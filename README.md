@@ -26,6 +26,7 @@ Dieses README beschreibt, wie das Framework funktioniert.
 ```
 common/            Framework - die Quelle der Wahrheit
   CLIENT_DATA/     setup/uninstall.opsiscript, declarations, ofw-*.opsiinc
+                   (kennen keinen Installertyp - der kommt aus product.opsiinc)
   OPSI/            preinst/postinst, properties.d/standard.toml
 products/<id>/     product.toml, probe.json, files/, payload/
 bin/win/           Windows: fetch, probe, transport, Panel
@@ -118,11 +119,44 @@ opsi-verwaltete von einer Fremdinstallation.
 
 ## Einen neuen Installertyp aufnehmen
 
-1. Zweig in `Sub_ofw_install` (`common/CLIENT_DATA/ofw-install.opsiinc`) und die
-   zugehörige `WinBatch`-Sektion ergänzen
-2. Silent-Schalter für die Deinstallation in `Sub_ofw_build_uninstall_args`
-3. Typnamen in `VALID_TYPES` in `bin/build/generate.py` aufnehmen
-4. bei Bedarf eine Signatur in `MARKERS` in `bin/win/probe.py`
+Alle Silent-Schalter stehen in **einer** Tabelle: `INSTALLER_TYPES` in
+`bin/build/generate.py`. Ein neuer Typ ist ein Eintrag darin:
+
+```python
+"wix": {
+    "install": '"{installer}" /quiet /norestart',
+    "runtime_args": ("extra",),
+    "uninstall_args": "/uninstall /quiet /norestart",
+},
+```
+
+Optional noch eine Signatur in `MARKERS` in `bin/win/probe.py`, damit `probe.py` einen
+Wechsel des Installertyps beim Aktualisieren bemerkt. An den opsi-Skripten ist **nichts**
+zu tun.
+
+Danach prüfen:
+
+```bash
+python bin/build/generate.py --selftest
+```
+
+**Die Invariante, die das trägt:** opsi-script ersetzt Variablen in Sektionstexten in
+*einem* Durchgang. Stünde in einer Variablen wieder ein `$...$`, bliebe es unersetzt —
+und zwar still, denn die Kommandozeile sähe im Log fast richtig aus. Die Tabelle darf
+deshalb nur Konstanten (`%ScriptPath%`, `%opsiLogDir%`) und Literale erzeugen; alles von
+den Properties Abhängige gehört in `runtime_args` und wird auf dem Client als bereits
+aufgelöster *Wert* angehängt. `check_no_variables()` bricht den Build ab, falls doch ein
+`$` durchrutscht.
+
+Bewusst nicht aufgenommen, weil sie eigene Code-Pfade bräuchten: **MSIX/APPX** (steht nicht
+in der Uninstall-Registry, braucht `Get-AppxProvisionedPackage`), **PortableApps** (kein
+Installer, sondern Entpacken plus Verknüpfung), **Qt Installer Framework** (nur mit
+mitgeliefertem Steuerskript) und **Winget** (setzt Internet auf dem Client voraus). Für
+alles Übrige genügt `type = "generic"` mit `install.command`.
+
+Vorsicht bei SetupFactory, InstallAware und Wise: deren Silent-Modus funktioniert nur,
+wenn der Hersteller ihn beim Bauen aktiviert hat. Ein benannter Typ darf darüber nicht
+hinwegtäuschen — die Nachverifikation des Frameworks fängt den Fall ab.
 
 ---
 

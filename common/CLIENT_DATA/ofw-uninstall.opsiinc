@@ -37,7 +37,6 @@ endif
 
 ; --- 4. UninstallString mit typabhaengigem Silent-Schalter ------------
 if ($OfwTmp$ = "unhandled") and not($FoundUninstallCmd$ = "")
-	Sub_ofw_build_uninstall_args
 	comment "Deinstallation ueber UninstallString mit Zusatz: " + $UninstallSilentArgs$
 	WinBatch_ofw_uninstall_string
 	Set $ExitCode$ = getLastExitCode
@@ -82,24 +81,6 @@ if $ExitStatus$ = "fatal"
 		comment "Exitcode 1614 - das Produkt war nicht installiert. Das ist bei einer Deinstallation kein Fehler."
 		Set $ExitStatus$ = "ok"
 	endif
-endif
-
-; ---------------------------------------------------------------------
-; Sub_ofw_build_uninstall_args
-; ---------------------------------------------------------------------
-[Sub_ofw_build_uninstall_args]
-Set $UninstallSilentArgs$ = "/S"
-if $InstallerType$ = "inno"
-	Set $UninstallSilentArgs$ = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
-endif
-if $InstallerType$ = "nsis"
-	Set $UninstallSilentArgs$ = "/S"
-endif
-if $InstallerType$ = "installshield"
-	Set $UninstallSilentArgs$ = "/s"
-endif
-if $InstallerType$ = "advancedmsi"
-	Set $UninstallSilentArgs$ = "/exenoui /qn /norestart"
 endif
 
 ; ---------------------------------------------------------------------
