@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""
+probe.py - liest unter Windows die Eckdaten aus einer Installerdatei
+und schreibt sie nach products/<id>/probe.json.
+
+Warum unter Windows und nicht auf dem Server: hier stehen die nativen
+Schnittstellen zur Verfuegung, die Windows auch selbst benutzt -
+msi.dll fuer MSI-Datenbanken und version.dll fuer den Versionsblock
+einer EXE. Damit braucht der opsi-Server weder msitools noch pefile.
+
+Es wird ausschliesslich die Standardbibliothek verwendet (ctypes),
+also kein pywin32 und kein pip install.
+
+Aufruf:
+    python bin\\win\\probe.py                 # alle Produkte
+    python bin\\win\\probe.py 7zip keepassxc  # nur diese
+"""
+
+import ctypes
+import ctypes.wintypes as wt
+import datetime
+import json
+import os
+import sys
+import tomllib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+ERROR_NO_MORE_ITEMS = 259
+ERROR_MORE_DATA = 234
+
+
+class ProbeError(Exception):
+    pass
+
+
+# =====================================================================
+# MSI-Datenbank ueber msi.dll
+# =====================================================================
+
+def _msi():
+    if sys.platform != "win32":
+        raise ProbeError("MSI-Dateien koennen nur unter Windows gelesen werden.")
+    lib = ctypes.WinDLL("msi.dll")
+    lib.MsiOpenDatabaseW.argtypes = [wt.LPCWSTR, ctypes.c_void_p,
+                                     ctypes.POINTER(ctypes.c_uint32)]
+    lib.MsiDatabaseOpenViewW.argtypes = [ctypes.c_uint32, wt.LPCWSTR,
+                                         ctypes.POINTER(ctypes.c_uint32)]
+    lib.MsiViewExecute.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    lib.MsiViewFetch.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+    lib.MsiRecordGetStringW.argtypes = [ctypes.c_uint32, ctypes.c_uint32,
+                                        wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
+    lib.MsiCloseHandle.argtypes = [ctypes.c_uint32]
+    return lib
+
+
+def _record_string(lib, record, field):
+    size = wt.DWORD(0)
+    buf = ctypes.create_unicode_buffer(1)
+    rc = lib.MsiRecordGetStringW(record, field, buf, ctypes.byref(size))
+    if rc == ERROR_MORE_DATA:
+        size.value += 1
+        buf = ctypes.create_unicode_buffer(size.value)
+        rc = lib.MsiRecordGetStringW(record, field, buf, ctypes.byref(size))
+    if rc != 0:
+        return ""
+    return buf.value
+
+
+def msi_query(path, query, fields):
+    """Fuehrt eine SQL-Abfrage gegen die MSI aus und liefert Tupel."""
+    lib = _msi()
+    db = ctypes.c_uint32(0)
+    rc = lib.MsiOpenDatabaseW(path, ctypes.c_void_p(0), ctypes.byref(db))
+    if rc != 0:
+        raise ProbeError(
+            "Die MSI-Datei konnte nicht geoeffnet werden (Fehler {0}): {1}".format(rc, path)
+        )
+    rows = []
+    view = ctypes.c_uint32(0)
+    try:
+        rc = lib.MsiDatabaseOpenViewW(db, query, ctypes.byref(view))
+        if rc != 0:
+            raise ProbeError("MSI-Abfrage fehlgeschlagen (Fehler {0}): {1}".format(rc, query))
+        if lib.MsiViewExecute(view, 0) != 0:
+            raise ProbeError("MSI-Abfrage konnte nicht ausgefuehrt werden: " + query)
+        while True:
+            rec = ctypes.c_uint32(0)
+            rc = lib.MsiViewFetch(view, ctypes.byref(rec))
+            if rc == ERROR_NO_MORE_ITEMS:
+                break
+            if rc != 0:
+                raise ProbeError("Fehler beim Lesen der MSI-Tabelle (Code {0}).".format(rc))
+            rows.append(tuple(_record_string(lib, rec, i) for i in range(1, fields + 1)))
+            lib.MsiCloseHandle(rec)
+    finally:
+        if view:
+            lib.MsiCloseHandle(view)
+        lib.MsiCloseHandle(db)
+    return rows
+
+
+def probe_msi(path):
+    props = dict(msi_query(path, "SELECT `Property`,`Value` FROM `Property`", 2))
+    result = {
+        "version": props.get("ProductVersion", ""),
+        "version_source": "MSI ProductVersion",
+        "product_code": props.get("ProductCode", ""),
+        "product_name": props.get("ProductName", ""),
+        "upgrade_code": props.get("UpgradeCode", ""),
+        "manufacturer": props.get("Manufacturer", ""),
+        "detected_type": "msi",
+        "features": [],
+        # Die ProductVersion einer MSI ist die Version des Produkts,
+        # nicht die eines Verpackungswerkzeugs - hier gibt es die
+        # Verwechslungsgefahr der EXE-Rahmen nicht.
+        "version_trusted": True,
+        "version_note": "",
+    }
+    # Die Feature-Tabelle ist optional - manche MSI haben nur ein Feature.
+    try:
+        rows = msi_query(path, "SELECT `Feature`,`Title`,`Level` FROM `Feature`", 3)
+        for name, title, level in rows:
+            if name:
+                result["features"].append(
+                    {"name": name, "title": title or name, "level": level or ""}
+                )
+    except ProbeError:
+        pass
+    return result
+
+
+# =====================================================================
+# Versionsblock einer EXE ueber version.dll
+# =====================================================================
+
+def probe_exe_version(path):
+    if sys.platform != "win32":
+        raise ProbeError("Der Versionsblock kann nur unter Windows gelesen werden.")
+    ver = ctypes.WinDLL("version.dll")
+    ver.GetFileVersionInfoSizeW.argtypes = [wt.LPCWSTR, ctypes.POINTER(wt.DWORD)]
+    ver.GetFileVersionInfoSizeW.restype = wt.DWORD
+    ver.GetFileVersionInfoW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_void_p]
+    ver.VerQueryValueW.argtypes = [ctypes.c_void_p, wt.LPCWSTR,
+                                   ctypes.POINTER(ctypes.c_void_p),
+                                   ctypes.POINTER(ctypes.c_uint)]
+
+    dummy = wt.DWORD(0)
+    size = ver.GetFileVersionInfoSizeW(path, ctypes.byref(dummy))
+    if not size:
+        return {"version": "", "version_source": "", "product_name": ""}
+
+    buf = ctypes.create_string_buffer(size)
+    if not ver.GetFileVersionInfoW(path, 0, size, buf):
+        return {"version": "", "version_source": "", "product_name": ""}
+
+    def query(sub):
+        ptr = ctypes.c_void_p()
+        length = ctypes.c_uint()
+        if not ver.VerQueryValueW(buf, sub, ctypes.byref(ptr), ctypes.byref(length)):
+            return None
+        return ptr, length
+
+    # Sprach-/Codepage-Kennung ermitteln
+    langs = []
+    got = query("\\VarFileInfo\\Translation")
+    if got:
+        ptr, length = got
+        count = length.value // 4
+        raw = ctypes.cast(ptr, ctypes.POINTER(ctypes.c_uint16 * (count * 2))).contents
+        for i in range(count):
+            langs.append("{0:04x}{1:04x}".format(raw[i * 2], raw[i * 2 + 1]))
+    langs.append("040904b0")  # US-Englisch/Unicode als haeufiger Rueckfall
+    langs.append("040904e4")
+
+    def string_value(name):
+        for lang in langs:
+            got = query("\\StringFileInfo\\{0}\\{1}".format(lang, name))
+            if got:
+                ptr, _length = got
+                # Die von VerQueryValue gemeldete Laenge ist nicht
+                # verlaesslich - manche Dateien geben Bytes statt Zeichen
+                # zurueck, dann liest man in die naechste Struktur hinein.
+                # Die Werte sind immer nullterminiert, also bis dahin lesen.
+                text = ctypes.wstring_at(ptr).strip()
+                if text:
+                    return text
+        return ""
+
+    product_version = string_value("ProductVersion")
+    file_version = string_value("FileVersion")
+    product_name = string_value("ProductName")
+    internal_name = string_value("InternalName")
+    original_name = string_value("OriginalFilename")
+
+    version = product_version or file_version
+    source = "ProductVersion" if product_version else ("FileVersion" if file_version else "")
+
+    # Rueckfall auf die feste Versionsstruktur
+    if not version:
+        got = query("\\")
+        if got:
+            ptr, _ = got
+            fixed = ctypes.cast(ptr, ctypes.POINTER(wt.DWORD * 13)).contents
+            ms, ls = fixed[2], fixed[3]
+            version = "{0}.{1}.{2}.{3}".format(
+                ms >> 16, ms & 0xFFFF, ls >> 16, ls & 0xFFFF
+            )
+            source = "VS_FIXEDFILEINFO"
+
+    # Ist die EXE nur ein selbstentpackender Rahmen um den eigentlichen
+    # Installer, gehoert die Versionsangabe dem Rahmen und nicht dem
+    # Programm. Beispiel Firefox: InternalName = 7zS.sfx, ProductVersion
+    # = 18.05 - das ist die Version des 7-Zip-SFX, nicht die von Firefox.
+    # Diese Verwechslung waere besonders heimtueckisch, weil eine falsche
+    # Paketversion dazu fuehrt, dass spaetere Updates nie ausgerollt
+    # werden. Deshalb wird sie hier erkannt und gemeldet.
+    wrapper_hints = (internal_name + " " + original_name).lower()
+    trusted = True
+    note = ""
+    for marker in ("sfx", "7zs", "self-extract", "setup.stub"):
+        if marker in wrapper_hints:
+            trusted = False
+            note = ("Die Datei ist ein selbstentpackender Rahmen "
+                    "(InternalName '{0}'). Die gelesene Version {1} gehoert dem "
+                    "Rahmen, nicht dem Programm.".format(
+                        internal_name or original_name, version or "?"))
+            break
+    if not version:
+        trusted = False
+        note = "Die Datei enthaelt keine lesbare Versionsangabe."
+
+    return {
+        "version": version,
+        "version_source": source,
+        "product_name": product_name,
+        "internal_name": internal_name,
+        "original_filename": original_name,
+        "version_trusted": trusted,
+        "version_note": note,
+    }
+
+
+# =====================================================================
+# Installertyp anhand von Signaturen im Binary
+# =====================================================================
+
+MARKERS = (
+    (b"Inno Setup", "inno"),
+    (b"JR.Inno.Setup", "inno"),
+    (b"Nullsoft Install System", "nsis"),
+    (b"NullsoftInst", "nsis"),
+    (b"InstallShield", "installshield"),
+    (b"Advanced Installer", "advancedmsi"),
+    (b".wixburn", "generic"),
+)
+
+
+def detect_type(path):
+    """
+    Liefert den vermuteten Installertyp oder "" wenn nichts passt.
+    Nur ein Hinweis - die Wahrheit steht in product.toml. Der Sinn ist,
+    einen Wechsel des Installertyps beim Aktualisieren zu bemerken.
+    """
+    if path.lower().endswith(".msi"):
+        return "msi"
+    hits = {}
+    chunk_size = 1 << 20
+    tail = b""
+    try:
+        with open(path, "rb") as handle:
+            while True:
+                chunk = handle.read(chunk_size)
+                if not chunk:
+                    break
+                window = tail + chunk
+                for marker, kind in MARKERS:
+                    if marker in window:
+                        hits[kind] = hits.get(kind, 0) + 1
+                tail = chunk[-64:]
+    except OSError as exc:
+        raise ProbeError("Die Datei konnte nicht gelesen werden: " + str(exc))
+    if not hits:
+        return ""
+    # InstallShield-Pakete enthalten haeufig auch NSIS-Fragmente;
+    # der spezifischere Treffer gewinnt.
+    for kind in ("installshield", "advancedmsi", "inno", "nsis"):
+        if kind in hits:
+            return kind
+    return sorted(hits, key=hits.get, reverse=True)[0]
+
+
+# =====================================================================
+# Ablauf je Produkt
+# =====================================================================
+
+def probe_product(product_id):
+    product_dir = os.path.join(ROOT, "products", product_id)
+    toml_path = os.path.join(product_dir, "product.toml")
+    if not os.path.isfile(toml_path):
+        raise ProbeError("Keine product.toml unter " + product_dir)
+
+    try:
+        with open(toml_path, "rb") as handle:
+            cfg = tomllib.load(handle)
+    except tomllib.TOMLDecodeError as exc:
+        raise ProbeError(
+            "product.toml ist syntaktisch fehlerhaft:" + os.linesep
+            + "    " + str(exc) + os.linesep
+            + "Haeufigste Ursache: ein einzelner Backslash in einem Pfad. In TOML "
+            "muss in einem normalen String jeder Backslash doppelt geschrieben "
+            "werden, also %ProgramFiles64Dir%" + "\\" * 2 + "Programm."
+        )
+
+    source = cfg.get("source", {})
+    rel = source.get("installer")
+    if not rel:
+        raise ProbeError("In product.toml fehlt [source] installer.")
+
+    path = os.path.join(product_dir, rel.replace("/", os.sep))
+    if not os.path.isfile(path):
+        raise ProbeError(
+            "Die Installerdatei fehlt:\n    {0}\n"
+            "Datei herunterladen und dort ablegen (bin\\win\\fetch.py kann das "
+            "uebernehmen, wenn [source] url gesetzt ist).".format(path)
+        )
+
+    declared = source.get("type", "")
+    detected = detect_type(path)
+
+    if path.lower().endswith(".msi"):
+        data = probe_msi(path)
+    else:
+        data = probe_exe_version(path)
+        data["product_code"] = ""
+        data["features"] = []
+        data["detected_type"] = detected
+
+    data["detected_type"] = data.get("detected_type") or detected
+    data["installer"] = os.path.basename(path)
+    data["size"] = os.path.getsize(path)
+    data["declared_type"] = declared
+    data["version_override"] = source.get("version", "")
+    data["probed_at"] = datetime.datetime.now().replace(microsecond=0).isoformat()
+
+    out_path = os.path.join(product_dir, "probe.json")
+    with open(out_path, "w", encoding="utf-8", newline="\n") as handle:
+        json.dump(data, handle, indent=2, ensure_ascii=False, sort_keys=True)
+        handle.write("\n")
+
+    return data, out_path
+
+
+def main(argv):
+    ids = argv[1:]
+    if not ids:
+        base = os.path.join(ROOT, "products")
+        ids = sorted(
+            name for name in os.listdir(base)
+            if os.path.isfile(os.path.join(base, name, "product.toml"))
+        )
+        if not ids:
+            print("Unter products/ liegt kein Produkt mit product.toml.")
+            return 1
+
+    failures = 0
+    for product_id in ids:
+        print("=" * 67)
+        print("Produkt: " + product_id)
+        try:
+            data, out_path = probe_product(product_id)
+        except ProbeError as exc:
+            print("  FEHLER: " + str(exc))
+            failures += 1
+            continue
+
+        print("  Datei          : {0} ({1} Byte)".format(data["installer"], data["size"]))
+        print("  Version        : {0}   [{1}]".format(
+            data.get("version") or "NICHT ERMITTELBAR", data.get("version_source", "")))
+        if data.get("product_code"):
+            print("  MSI-ProductCode: " + data["product_code"])
+        if data.get("features"):
+            names = [f["name"] for f in data["features"]]
+            print("  Features       : {0} ({1})".format(len(names), ", ".join(names[:8])))
+        print("  Typ erkannt    : " + (data.get("detected_type") or "unbekannt"))
+        print("  geschrieben    : " + out_path)
+
+        declared = data.get("declared_type", "")
+        detected = data.get("detected_type", "")
+        if declared and detected and declared != detected:
+            print("")
+            print("  WARNUNG: In product.toml steht source.type = '{0}',".format(declared))
+            print("           erkannt wurde aber '{0}'.".format(detected))
+            print("           Hat der Hersteller den Installertyp gewechselt?")
+            print("           Dann source.type anpassen - sonst schlaegt die stille")
+            print("           Installation auf dem Client fehl.")
+        if not data.get("version_trusted", True):
+            override = data.get("version_override", "")
+            print("")
+            print("  WARNUNG: " + data.get("version_note", ""))
+            if override:
+                print("           In product.toml ist source.version = '{0}'".format(override))
+                print("           gesetzt - dieser Wert wird benutzt, alles in Ordnung.")
+            else:
+                print("           Diese Version darf NICHT als Paketversion benutzt werden.")
+                print("           Die echte Programmversion in product.toml eintragen:")
+                print("               [source]")
+                print('               version = "140.3.0"')
+                print("           Ohne das bricht der Build ab - mit einer falschen")
+                print("           Paketversion wuerden spaetere Updates nie ausgerollt.")
+
+    print("=" * 67)
+    if failures:
+        print("{0} Produkt(e) mit Fehler.".format(failures))
+        return 1
+    print("Alle Produkte erfolgreich analysiert.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

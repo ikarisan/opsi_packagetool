@@ -1,0 +1,474 @@
+#!/usr/bin/env python3
+"""
+transport.py - Uebertragung zwischen Windows-Arbeitsplatz und
+opsi-Server, sowie Ausfuehrung von Befehlen auf dem Server.
+
+Zwei Wege, beim Start automatisch erkannt:
+  1. rsync ueber WSL  - Delta-Abgleich, deutlich schneller beim
+     wiederholten Uebertragen waehrend der Entwicklung
+  2. scp/ssh aus %WINDIR%\\System32\\OpenSSH - ohne Zusatzinstallation
+
+Die Anmeldung laeuft immer ueber einen SSH-Public-Key. BatchMode=yes
+und PasswordAuthentication=no sind nicht verhandelbar: eine GUI hat
+kein TTY, ohne diese Optionen wuerde ssh unsichtbar auf eine
+Passworteingabe warten und die Aktion scheinbar haengen.
+"""
+
+import os
+import posixpath
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# Achtung bei der Unterscheidung: "build" und "dist" duerfen NUR auf
+# oberster Ebene ausgeschlossen werden. Ein unverankertes --exclude build
+# wuerde auch bin/build/ treffen - und damit ausgerechnet das
+# Build-Skript nicht auf den Server uebertragen.
+ROOT_EXCLUDES = ("build", "dist")
+ANY_EXCLUDES = (".git", "__pycache__", ".vscode", ".pytest_cache")
+EXCLUDES = ROOT_EXCLUDES + ANY_EXCLUDES
+
+SSH_OPTIONS = (
+    "-o", "BatchMode=yes",
+    "-o", "PasswordAuthentication=no",
+    "-o", "StrictHostKeyChecking=accept-new",
+    "-o", "ConnectTimeout=15",
+)
+
+NO_WINDOW = 0
+if sys.platform == "win32":
+    NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+class TransportError(Exception):
+    pass
+
+
+# Der gerade laufende Unterprozess, damit die Oberflaeche ihn abbrechen
+# kann. Es laeuft immer hoechstens einer.
+CURRENT = None
+
+
+def cancel_current():
+    """Bricht den laufenden Unterprozess ab. Gibt True zurueck, wenn einer lief."""
+    proc = CURRENT
+    if proc is None or proc.poll() is not None:
+        return False
+    try:
+        proc.terminate()
+    except OSError:
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------
+# Prozessausfuehrung mit laufender Ausgabe
+# ---------------------------------------------------------------------
+
+def run(cmd, log=print, cwd=None, check=True):
+    """
+    Fuehrt cmd aus und gibt jede Zeile sofort an log weiter, damit die
+    Oberflaeche waehrend eines langen Builds nicht stumm bleibt.
+    Rueckgabe: (returncode, gesammelte Ausgabe)
+    """
+    log("$ " + " ".join(str(part) for part in cmd))
+    try:
+        proc = subprocess.Popen(
+            cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
+            errors="replace", bufsize=1, creationflags=NO_WINDOW,
+        )
+    except FileNotFoundError:
+        raise TransportError("Programm nicht gefunden: " + str(cmd[0]))
+
+    global CURRENT
+    CURRENT = proc
+    collected = []
+    try:
+        for line in proc.stdout:
+            line = line.rstrip("\n")
+            collected.append(line)
+            log(line)
+        proc.wait()
+    finally:
+        CURRENT = None
+    if check and proc.returncode != 0:
+        raise TransportError(
+            "Der Befehl endete mit Rueckgabewert {0}: {1}".format(
+                proc.returncode, " ".join(str(p) for p in cmd))
+        )
+    return proc.returncode, "\n".join(collected)
+
+
+# ---------------------------------------------------------------------
+# Erkennung
+# ---------------------------------------------------------------------
+
+def _quiet(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=25,
+                              stdin=subprocess.DEVNULL,
+                              creationflags=NO_WINDOW).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def detect_mode():
+    """Liefert 'rsync', 'scp' oder ''."""
+    if shutil.which("wsl") and _quiet(["wsl", "-e", "rsync", "--version"]):
+        return "rsync"
+    if shutil.which("ssh") and shutil.which("scp"):
+        return "scp"
+    return ""
+
+
+def mode_description(mode):
+    if mode == "rsync":
+        return "rsync ueber WSL (Delta-Abgleich)"
+    if mode == "scp":
+        return "scp/ssh (vollstaendige Uebertragung)"
+    return ("kein Uebertragungsweg gefunden - entweder WSL mit rsync "
+            "installieren oder den OpenSSH-Client von Windows aktivieren")
+
+
+def to_wsl_path(win_path):
+    out = subprocess.run(["wsl", "wslpath", "-a", win_path.replace("\\", "/")],
+                         capture_output=True, text=True, timeout=25,
+                         stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    if out.returncode != 0:
+        raise TransportError("wslpath konnte den Pfad nicht umsetzen: " + win_path)
+    return out.stdout.strip()
+
+
+# ---------------------------------------------------------------------
+# Server
+# ---------------------------------------------------------------------
+
+class Server:
+    def __init__(self, cfg, mode=None):
+        section = cfg.get("server", {}) or {}
+        self.host = (section.get("host") or "").strip()
+        self.user = (section.get("user") or "").strip()
+        self.remote = (section.get("remote_path") or "").strip()
+        self.depot = (section.get("depot") or "").strip()
+        identity = (section.get("identity_file") or "~/.ssh/id_ed25519").strip()
+        self.identity = os.path.expanduser(identity)
+        self.wsl_key_copy = bool(section.get("wsl_key_copy", True))
+
+        # [server] address_family = auto | ipv4 | ipv6
+        # Loest der Servername auf eine IPv6-Adresse auf, die nicht
+        # erreichbar ist, wartet ssh erst den ConnectTimeout ab, bevor es
+        # IPv4 versucht - jeder einzelne Aufruf dauert dann viele
+        # Sekunden und das Werkzeug wirkt haengend. "ipv4" erzwingt den
+        # kurzen Weg.
+        family = (section.get("address_family") or "auto").strip().lower()
+        if family not in ("auto", "ipv4", "ipv6"):
+            raise TransportError(
+                "Unbekannter Wert fuer [server] address_family: '{0}'. "
+                "Zulaessig sind auto, ipv4 und ipv6.".format(family)
+            )
+        self.family_flag = {"ipv4": "-4", "ipv6": "-6"}.get(family, "")
+
+        # [server] transport = auto | rsync | scp
+        # "auto" ist die Vorgabe. Festlegen ist nuetzlich, wenn WSL zwar
+        # vorhanden, das rsync darin aber unbrauchbar ist.
+        wanted = (section.get("transport") or "auto").strip().lower()
+        if mode:
+            self.mode = mode
+        elif wanted in ("rsync", "scp"):
+            self.mode = wanted
+        elif wanted == "auto":
+            self.mode = detect_mode()
+        else:
+            raise TransportError(
+                "Unbekannter Wert fuer [server] transport: '{0}'. "
+                "Zulaessig sind auto, rsync und scp.".format(wanted)
+            )
+
+        missing = [name for name, value in
+                   (("host", self.host), ("user", self.user),
+                    ("remote_path", self.remote)) if not value]
+        if missing:
+            raise TransportError(
+                "In bin/win/config.toml fehlen unter [server]: " + ", ".join(missing)
+                + "\nVorlage: bin/win/config.example.toml"
+            )
+
+    # --- Adressen ----------------------------------------------------
+
+    @property
+    def target(self):
+        return "{0}@{1}".format(self.user, self.host)
+
+    def remote_join(self, *parts):
+        return posixpath.join(self.remote, *parts)
+
+    # --- SSH ---------------------------------------------------------
+
+    def ssh_base(self):
+        cmd = ["ssh"]
+        if self.family_flag:
+            cmd.append(self.family_flag)
+        cmd.extend(SSH_OPTIONS)
+        if os.path.isfile(self.identity):
+            cmd.extend(["-i", self.identity])
+        cmd.append(self.target)
+        return cmd
+
+    def scp_base(self):
+        cmd = ["scp"]
+        if self.family_flag:
+            cmd.append(self.family_flag)
+        cmd.extend(SSH_OPTIONS)
+        if os.path.isfile(self.identity):
+            cmd.extend(["-i", self.identity])
+        return cmd
+
+    def ssh(self, remote_command, log=print, check=True):
+        return run(self.ssh_base() + [remote_command], log=log, check=check)
+
+    def public_key_text(self):
+        pub = self.identity + ".pub"
+        if not os.path.isfile(pub):
+            return (
+                "Es wurde kein oeffentlicher Schluessel gefunden unter:\n"
+                "    " + pub + "\n\n"
+                "Erzeugen mit:\n"
+                "    ssh-keygen -t ed25519\n"
+            )
+        with open(pub, encoding="utf-8") as handle:
+            key = handle.read().strip()
+        return (
+            "Oeffentlicher Schluessel (" + pub + "):\n\n" + key + "\n\n"
+            "Auf dem opsi-Server in die Datei ~/.ssh/authorized_keys des\n"
+            "Benutzers " + self.user + " eintragen, zum Beispiel so:\n\n"
+            "    ssh-copy-id -i " + self.identity + ".pub " + self.target + "\n\n"
+            "Das Panel traegt den Schluessel bewusst nicht selbst ein - dafuer\n"
+            "waere eine Passwortanmeldung noetig, die es hier nicht gibt.\n"
+        )
+
+    def test(self, log=print):
+        """Prueft die SSH-Verbindung und die Werkzeuge auf dem Server."""
+        if not self.mode:
+            raise TransportError(mode_description(""))
+        if not os.path.isfile(self.identity):
+            log("Hinweis: die Schluesseldatei " + self.identity + " gibt es nicht.")
+        started = time.time()
+        code, _ = self.ssh("echo verbunden; command -v opsi-makepackage "
+                           "opsi-package-manager || true", log=log, check=False)
+        seconds = time.time() - started
+
+        # Ein Verbindungsaufbau, der Sekunden braucht, ist fast immer eine
+        # nicht erreichbare IPv6-Adresse: ssh wartet erst den
+        # ConnectTimeout ab und faellt dann auf IPv4 zurueck. Das Panel
+        # setzt viele einzelne Verbindungen ab, dadurch wirkt es haengend.
+        if code == 0 and seconds > 3 and not self.family_flag:
+            log("")
+            log("WARNUNG: der Verbindungsaufbau hat {0:.0f} Sekunden gedauert.".format(seconds))
+            log("         Das ist fast immer eine IPv6-Adresse, die nicht erreichbar")
+            log("         ist - ssh wartet den ConnectTimeout ab und nimmt dann IPv4.")
+            log("         Abhilfe in bin/win/config.toml:")
+            log("             [server]")
+            log('             address_family = "ipv4"')
+        elif code == 0:
+            log("      Verbindungsaufbau: {0:.1f} s".format(seconds))
+
+        if code != 0:
+            raise TransportError(
+                "Die SSH-Verbindung zu " + self.target + " ist fehlgeschlagen.\n"
+                "Da BatchMode gesetzt ist, wird nicht nach einem Passwort gefragt.\n"
+                "Meist ist der oeffentliche Schluessel auf dem Server noch nicht\n"
+                "hinterlegt - Schaltflaeche 'Public Key anzeigen'."
+            )
+        return True
+
+    # --- Uebertragung hoch -------------------------------------------
+
+    def sync_up(self, log=print, products=None):
+        """
+        products: Liste der Produkte, die gebaut werden sollen. Nur der
+        scp-Weg wertet sie aus - er laesst dann die Installerdateien der
+        uebrigen Produkte weg, weil er anders als rsync jedes Mal alles
+        vollstaendig uebertragen wuerde. rsync gleicht ohnehin nur
+        Unterschiede ab und bekommt deshalb das ganze Repository.
+        """
+        if self.mode == "rsync":
+            return self._sync_up_rsync(log)
+        return self._sync_up_scp(log, products)
+
+    def _wsl_identity(self, log):
+        """
+        Der private Schluessel liegt im Windows-Benutzerverzeichnis. Ueber
+        /mnt/c sieht WSL ihn als 0777, und OpenSSH verweigert grundsaetzlich
+        jeden Schluessel, auf den andere zugreifen koennten ("bad
+        permissions"). rsync gibt dann nur ein nichtssagendes
+        "connection unexpectedly closed" mit Code 255 zurueck.
+
+        Deshalb wird der Schluessel bei jedem Sync in das Dateisystem der
+        WSL-Instanz kopiert, wo sich 0600 setzen laesst. Der Inhalt geht
+        ueber die Standardeingabe, damit er nicht in der Prozessliste
+        auftaucht. Abschaltbar ueber [server] wsl_key_copy = false.
+        """
+        if not os.path.isfile(self.identity):
+            return None
+        if not self.wsl_key_copy:
+            return to_wsl_path(self.identity)
+
+        home = subprocess.run(["wsl", "-e", "sh", "-c", "printf %s \"$HOME\""],
+                              capture_output=True, text=True, timeout=25,
+                              stdin=subprocess.DEVNULL,
+                              creationflags=NO_WINDOW).stdout.strip()
+        if not home:
+            raise TransportError("Das WSL-Benutzerverzeichnis war nicht ermittelbar.")
+        target = home + "/.ssh/opsi-framework-" + os.path.basename(self.identity)
+
+        with open(self.identity, "rb") as handle:
+            key_bytes = handle.read()
+
+        result = subprocess.run(
+            ["wsl", "-e", "sh", "-c",
+             'umask 077; mkdir -p "$(dirname "$1")"; cat > "$1"; chmod 600 "$1"',
+             "sh", target],
+            input=key_bytes, capture_output=True, timeout=60,
+            creationflags=NO_WINDOW)
+        if result.returncode != 0:
+            raise TransportError(
+                "Der SSH-Schluessel liess sich nicht nach WSL kopieren:\n  "
+                + result.stderr.decode("utf-8", "replace").strip()
+            )
+        log("SSH-Schluessel nach WSL gespiegelt (0600): " + target)
+        return target
+
+    def _sync_up_rsync(self, log):
+        source = to_wsl_path(ROOT)
+        if not source.endswith("/"):
+            source += "/"
+        identity = self._wsl_identity(log)
+        cmd = ["wsl", "-e", "rsync", "-az", "--delete"]
+        for name in ROOT_EXCLUDES:
+            # fuehrender Schraegstrich verankert das Muster an der Wurzel
+            cmd.extend(["--exclude", "/" + name + "/"])
+        for name in ANY_EXCLUDES:
+            cmd.extend(["--exclude", name])
+        ssh_remote = "ssh"
+        if self.family_flag:
+            ssh_remote += " " + self.family_flag
+        ssh_remote += " " + " ".join(SSH_OPTIONS)
+        if identity:
+            ssh_remote += " -i " + identity
+        cmd.extend(["-e", ssh_remote, source,
+                    "{0}:{1}/".format(self.target, self.remote)])
+        run(cmd, log=log)
+        return True
+
+    def _sync_up_scp(self, log, products=None):
+        """
+        Ohne rsync wird das Repository in ein tar-Archiv gepackt, einmal
+        uebertragen und auf dem Server entpackt. Das ist deutlich
+        schneller und zuverlaessiger als viele einzelne scp-Aufrufe.
+        """
+        wanted = set(products or [])
+        if wanted:
+            log("Packe das Repository (Installerdateien nur fuer: "
+                + ", ".join(sorted(wanted)) + ") ...")
+        else:
+            log("Packe das Repository ...")
+        temp_dir = tempfile.mkdtemp(prefix="opsi-sync-")
+        archive = os.path.join(temp_dir, "repo.tar.gz")
+
+        def skip(info):
+            parts = info.name.split("/")
+            # ANY_EXCLUDES gelten ueberall, ROOT_EXCLUDES nur ganz oben -
+            # sonst faellt bin/build/ mit heraus.
+            if any(part in ANY_EXCLUDES for part in parts):
+                return None
+            if parts[0] in ROOT_EXCLUDES:
+                return None
+            if parts[-1] == "config.toml" and "win" in parts:
+                return None  # lokale Zugangsdaten bleiben lokal
+            # Installerdateien nicht benoetigter Produkte weglassen -
+            # sonst wandern bei jedem Sync alle Installer erneut ueber
+            # die Leitung, auch die des 70-MB-Browsers.
+            if (wanted and len(parts) > 2 and parts[0] == "products"
+                    and parts[2] == "files" and parts[1] not in wanted):
+                return None
+            return info
+
+        try:
+            # Nur schwach komprimieren: Installer sind bereits gepackt,
+            # hoehere Stufen kosten viel Zeit und bringen nichts.
+            with tarfile.open(archive, "w:gz", compresslevel=1) as tar:
+                for entry in sorted(os.listdir(ROOT)):
+                    if entry in ROOT_EXCLUDES or entry in ANY_EXCLUDES:
+                        continue
+                    tar.add(os.path.join(ROOT, entry), arcname=entry, filter=skip)
+            size = os.path.getsize(archive) / 1048576
+            log("Archiv: {0:.1f} MB".format(size))
+
+            run(self.ssh_base() + ["mkdir -p " + self.remote], log=log)
+            scp = self.scp_base()
+            scp.extend([archive, "{0}:{1}/repo.tar.gz".format(self.target, self.remote)])
+            run(scp, log=log)
+            run(self.ssh_base() + [
+                "cd {0} && tar xzf repo.tar.gz && rm -f repo.tar.gz".format(self.remote)
+            ], log=log)
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+        return True
+
+    # --- Uebertragung zurueck ----------------------------------------
+
+    def fetch_packages(self, product_id, dest_dir, log=print):
+        """
+        Holt .opsi, .opsi.md5 und .opsi.zsync zurueck. Alle drei, weil
+        sie zusammengehoeren: ein .opsi ohne die beiden anderen taugt
+        als Archiv, aber nicht zum Einspielen auf einem zweiten Depot.
+        """
+        os.makedirs(dest_dir, exist_ok=True)
+        remote_dir = self.remote_join("build", product_id)
+        code, listing = self.ssh(
+            "ls -1 {0}/*.opsi {0}/*.opsi.md5 {0}/*.opsi.zsync 2>/dev/null".format(remote_dir),
+            log=lambda _line: None, check=False)
+        names = [line.strip() for line in listing.splitlines()
+                 if line.strip().startswith("/") or line.strip().startswith(self.remote)]
+        names = [n for n in names if n]
+        if not names:
+            raise TransportError(
+                "Auf dem Server liegt unter " + remote_dir + " kein fertiges Paket.\n"
+                "Wurde der Schritt 'Build' schon ausgefuehrt?"
+            )
+        scp = self.scp_base()
+        for name in names:
+            scp.append("{0}:{1}".format(self.target, name))
+        scp.append(dest_dir)
+        run(scp, log=log)
+        got = [os.path.basename(n) for n in names]
+        log("Zurueckgeholt: " + ", ".join(got))
+        missing = [suffix for suffix in (".opsi", ".opsi.md5", ".opsi.zsync")
+                   if not any(n.endswith(suffix) for n in got)]
+        if missing:
+            log("WARNUNG: es fehlen " + ", ".join(missing) +
+                " - wurde opsi-makepackage mit --no-zsync aufgerufen?")
+        return got
+
+
+def main(argv):
+    """Selbsttest: erkannten Uebertragungsweg anzeigen."""
+    mode = detect_mode()
+    print("Erkannter Uebertragungsweg: " + (mode or "keiner"))
+    print("  " + mode_description(mode))
+    if mode == "rsync":
+        try:
+            print("  Repository in WSL: " + to_wsl_path(ROOT))
+        except TransportError as exc:
+            print("  " + str(exc))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

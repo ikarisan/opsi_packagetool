@@ -1,0 +1,19 @@
+# Generierte Build-Verzeichnisse
+/build/
+/dist/
+
+# Lokale Konfiguration (enthaelt ggf. Proxy-Passwort und Serverdaten)
+bin/win/config.toml
+
+# Installerdateien werden nicht versioniert (zu gross, lizenzbehaftet)
+products/*/files/*
+!products/*/files/.gitkeep
+
+# Python
+__pycache__/
+*.pyc
+
+# Editor / OS
+.vscode/
+Thumbs.db
+desktop.ini

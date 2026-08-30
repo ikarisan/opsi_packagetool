@@ -1,0 +1,531 @@
+#!/usr/bin/env python3
+"""
+generate.py - baut aus product.toml + probe.json + common/ ein
+fertiges opsi-Quellverzeichnis unter build/<id>/.
+
+Laeuft auf dem Ubuntu-24.04-opsi-Server. Braucht nichts ausser der
+Standardbibliothek von Python 3.11+ (tomllib).
+
+Aufruf:  python3 bin/build/generate.py <repo-root> <produkt-id>
+Ausgabe: der Pfad des erzeugten Build-Verzeichnisses auf stdout.
+"""
+
+import json
+import os
+import re
+import shutil
+import sys
+import tomllib
+
+VALID_TYPES = ("msi", "advancedmsi", "inno", "nsis", "installshield", "generic")
+
+FRAMEWORK_FILES = (
+    "setup.opsiscript",
+    "uninstall.opsiscript",
+    "declarations.opsiinc",
+    "ofw-core.opsiinc",
+    "ofw-detect.opsiinc",
+    "ofw-install.opsiinc",
+    "ofw-uninstall.opsiinc",
+    "ofw-post.opsiinc",
+)
+
+
+class BuildError(Exception):
+    """Fehler, der dem Benutzer als Klartext gezeigt wird."""
+
+
+# ---------------------------------------------------------------------
+# kleine TOML-Ausgabehilfen (Python hat keinen Writer in der stdlib)
+# ---------------------------------------------------------------------
+
+def t_str(value):
+    """Ein TOML-Basic-String mit korrektem Escaping."""
+    out = str(value)
+    out = out.replace("\\", "\\\\").replace('"', '\\"')
+    out = out.replace("\n", "\\n").replace("\r", "").replace("\t", "\\t")
+    return '"' + out + '"'
+
+
+def t_list(values):
+    return "[" + ", ".join(t_str(v) for v in values) + "]"
+
+
+def t_bool(value):
+    return "true" if value else "false"
+
+
+# ---------------------------------------------------------------------
+# opsi-script Ausgabehilfen
+# ---------------------------------------------------------------------
+
+def o_str(value):
+    """
+    Ein opsi-script String-Literal. opsi-script kennt doppelte und
+    einfache Anfuehrungszeichen; wir waehlen die Variante, die nicht
+    im Wert vorkommt. Kommen beide vor, gewinnt der Abbruch - ein
+    stillschweigend falsch gequoteter Installeraufruf waere schlimmer.
+    """
+    text = str(value)
+    if '"' not in text:
+        return '"' + text + '"'
+    if "'" not in text:
+        return "'" + text + "'"
+    raise BuildError(
+        "Der Wert enthaelt sowohl einfache als auch doppelte "
+        "Anfuehrungszeichen und laesst sich in opsi-script nicht "
+        "darstellen: " + text
+    )
+
+
+def set_line(name, value, width=22):
+    return "Set ${0}$".format(name).ljust(width + 6) + " = " + o_str(value)
+
+
+# ---------------------------------------------------------------------
+# Einlesen und Pruefen
+# ---------------------------------------------------------------------
+
+def load_toml(path):
+    try:
+        with open(path, "rb") as handle:
+            return tomllib.load(handle)
+    except FileNotFoundError:
+        raise BuildError("Datei nicht gefunden: " + path)
+    except tomllib.TOMLDecodeError as exc:
+        raise BuildError("Fehler in " + path + ": " + str(exc))
+
+
+def require(cfg, section, key, path):
+    value = cfg.get(section, {}).get(key)
+    if value in (None, ""):
+        raise BuildError(
+            "In {0} fehlt der Pflichteintrag [{1}] {2}.".format(path, section, key)
+        )
+    return value
+
+
+def sanitize_version(raw):
+    """
+    opsi erlaubt in productVersion nur eine begrenzte Zeichenmenge.
+    Alles andere wird auf '.' abgebildet, damit der Build nicht erst
+    in opsi-makepackage scheitert.
+    """
+    clean = re.sub(r"[^A-Za-z0-9._-]", ".", str(raw)).strip(".")
+    clean = re.sub(r"\.{2,}", ".", clean)
+    if not clean:
+        raise BuildError("Die Produktversion ist nach der Bereinigung leer: " + str(raw))
+    return clean
+
+
+def split_display_name(pattern):
+    """
+    Loest die Wildcards aus detect.displayName auf, damit das
+    opsi-script nur noch drei einfache Faelle kennt.
+    Rueckgabe: (needle, mode)
+    """
+    if not pattern:
+        return "", "exact"
+    starts = pattern.startswith("*")
+    ends = pattern.endswith("*")
+    needle = pattern.strip("*")
+    if starts and ends:
+        return needle, "contains"
+    if ends:
+        return needle, "prefix"
+    if starts:
+        return needle, "contains"
+    return needle, "exact"
+
+
+def normalize_processes(names):
+    """Prozessnamen ohne .exe - Get-Process erwartet den blossen Namen."""
+    out = []
+    for name in names:
+        clean = str(name).strip()
+        if clean.lower().endswith(".exe"):
+            clean = clean[:-4]
+        if clean:
+            out.append(clean)
+    return out
+
+
+# ---------------------------------------------------------------------
+# Hauptarbeit
+# ---------------------------------------------------------------------
+
+def build(root, product_id):
+    product_dir = os.path.join(root, "products", product_id)
+    if not os.path.isdir(product_dir):
+        raise BuildError("Kein Produktverzeichnis: " + product_dir)
+
+    toml_path = os.path.join(product_dir, "product.toml")
+    cfg = load_toml(toml_path)
+
+    product = cfg.get("product", {})
+    source = cfg.get("source", {})
+    detect = cfg.get("detect", {})
+    install = cfg.get("install", {})
+    uninstall = cfg.get("uninstall", {})
+    post = cfg.get("post", {})
+    cleanup = cfg.get("cleanup", {})
+
+    pid = require(cfg, "product", "id", toml_path)
+    if pid != product_id:
+        raise BuildError(
+            "Die id in product.toml ({0}) passt nicht zum Verzeichnisnamen ({1}).".format(
+                pid, product_id
+            )
+        )
+
+    installer_rel = require(cfg, "source", "installer", toml_path)
+    installer_type = require(cfg, "source", "type", toml_path)
+    if installer_type not in VALID_TYPES:
+        raise BuildError(
+            "Unbekannter source.type '{0}'. Zulaessig: {1}".format(
+                installer_type, ", ".join(VALID_TYPES)
+            )
+        )
+
+    installer_path = os.path.join(product_dir, installer_rel)
+    installer_name = os.path.basename(installer_rel)
+    if not os.path.isfile(installer_path):
+        raise BuildError(
+            "Die Installerdatei fehlt: {0}\n"
+            "Datei ablegen und danach unter Windows bin/win/probe.py ausfuehren.".format(
+                installer_path
+            )
+        )
+
+    # --- probe.json: Bruecke von der Windows-Seite --------------------
+    probe_path = os.path.join(product_dir, "probe.json")
+    if not os.path.isfile(probe_path):
+        raise BuildError(
+            "Es fehlt {0}.\n"
+            "Unter Windows ausfuehren:  python bin\\win\\probe.py {1}".format(
+                probe_path, product_id
+            )
+        )
+    with open(probe_path, encoding="utf-8") as handle:
+        probe = json.load(handle)
+
+    actual_size = os.path.getsize(installer_path)
+    if probe.get("installer") != installer_name or probe.get("size") != actual_size:
+        raise BuildError(
+            "probe.json passt nicht zur vorliegenden Installerdatei.\n"
+            "  probe.json : {0} ({1} Byte)\n"
+            "  vorhanden  : {2} ({3} Byte)\n"
+            "Vermutlich wurde eine neue Version abgelegt, ohne probe.py erneut "
+            "auszufuehren. Unter Windows nachholen:  python bin\\win\\probe.py {4}".format(
+                probe.get("installer"), probe.get("size"),
+                installer_name, actual_size, product_id,
+            )
+        )
+
+    warnings = []
+    detected = probe.get("detected_type")
+    if detected and detected != installer_type:
+        warnings.append(
+            "probe.py hat den Installer als '{0}' erkannt, in product.toml steht "
+            "'{1}'. Wenn der Hersteller den Installertyp gewechselt hat, muss "
+            "source.type angepasst werden.".format(detected, installer_type)
+        )
+
+    # --- Version: product.toml uebersteuert probe.json ----------------
+    version = source.get("version") or probe.get("version") or ""
+    if not version:
+        raise BuildError(
+            "Keine Produktversion ermittelbar. Entweder liefert die Datei keine "
+            "Versionsangabe, dann source.version in product.toml eintragen, oder "
+            "probe.py erneut ausfuehren."
+        )
+
+    # Eine unglaubwuerdige Version ist gefaehrlicher als gar keine: das
+    # Paket liesse sich bauen, wuerde einmal installiert und danach nie
+    # wieder aktualisiert, weil die auf dem Client gefundene Version
+    # dauerhaft neuer waere als die Paketversion. Deshalb Abbruch.
+    if not source.get("version") and probe.get("version_trusted") is False:
+        raise BuildError(
+            "Die aus der Datei gelesene Version ist nicht verwendbar.\n"
+            "  " + (probe.get("version_note") or "") + "\n\n"
+            "Die echte Programmversion in products/{0}/product.toml eintragen:\n"
+            "    [source]\n"
+            '    version = "140.3.0"\n\n'
+            "Warum das wichtig ist: mit einer falschen Paketversion wuerde das\n"
+            "Produkt einmal installiert und danach als 'bereits neuer installiert'\n"
+            "uebersprungen - spaetere Updates kaemen nie auf den Clients an."
+            .format(product_id)
+        )
+    version = sanitize_version(version)
+    package_version = str(cfg.get("package", {}).get("version", 1))
+
+    # --- MSI-ProductCode ---------------------------------------------
+    product_code = detect.get("msiProductCode") or probe.get("product_code") or ""
+
+    # --- Zielverzeichnis frisch anlegen -------------------------------
+    build_dir = os.path.join(root, "build", product_id)
+    if os.path.isdir(build_dir):
+        shutil.rmtree(build_dir)
+    client_data = os.path.join(build_dir, "CLIENT_DATA")
+    opsi_dir = os.path.join(build_dir, "OPSI")
+    os.makedirs(os.path.join(client_data, "files"))
+    os.makedirs(opsi_dir)
+
+    common = os.path.join(root, "common")
+    for name in FRAMEWORK_FILES:
+        shutil.copy2(os.path.join(common, "CLIENT_DATA", name),
+                     os.path.join(client_data, name))
+    for name in ("preinst", "postinst"):
+        target = os.path.join(opsi_dir, name)
+        shutil.copy2(os.path.join(common, "OPSI", name), target)
+        os.chmod(target, 0o755)
+
+    shutil.copy2(installer_path, os.path.join(client_data, "files", installer_name))
+
+    transform_name = ""
+    if source.get("transform"):
+        transform_src = os.path.join(product_dir, source["transform"])
+        if not os.path.isfile(transform_src):
+            raise BuildError("Die konfigurierte Transform-Datei fehlt: " + transform_src)
+        transform_name = os.path.basename(source["transform"])
+        shutil.copy2(transform_src, os.path.join(client_data, "files", transform_name))
+
+    payload_src = os.path.join(product_dir, "payload")
+    if os.path.isdir(payload_src):
+        shutil.copytree(payload_src, os.path.join(client_data, "payload"))
+
+    # --- product.opsiinc ---------------------------------------------
+    needle, match_mode = split_display_name(detect.get("displayName", ""))
+    features_default = ",".join(install.get("addLocal", []))
+    exit_codes = ",".join(str(c) for c in install.get("exitCodesOk", [0, 3010, 1641]))
+    processes = ",".join(normalize_processes(install.get("blockingProcesses", [])))
+    msi_props = " ".join(install.get("msiProperties", []))
+
+    lines = [
+        "; =====================================================================",
+        "; product.opsiinc - ERZEUGT von bin/build/generate.py",
+        "; Nicht von Hand aendern. Quelle: products/{0}/product.toml".format(product_id),
+        "; =====================================================================",
+        "",
+        set_line("ProductId", pid),
+        set_line("ProductName", product.get("name", pid)),
+        set_line("ProductVersion", version),
+        set_line("InstallerType", installer_type),
+        set_line("InstallerFile", installer_name),
+        set_line("MsiProductCode", product_code),
+        set_line("MsiTransform", transform_name),
+        set_line("MsiProperties", msi_props),
+        set_line("DefaultFeatures", features_default),
+        set_line("InstallerArgs", install.get("args", "")),
+        set_line("InstallCommand", install.get("command", "")),
+        set_line("UninstallCommand", uninstall.get("command", "")),
+        "",
+        set_line("DetectDisplayName", detect.get("displayName", "")),
+        set_line("DetectNeedle", needle),
+        set_line("DetectMatchMode", match_mode),
+        set_line("DetectExePath", detect.get("exePath", "")),
+        "",
+        set_line("ExitCodesOk", exit_codes),
+        set_line("BlockingProcesses", processes),
+        set_line("MinSpaceMB", str(install.get("minSpaceMB", 500))),
+        set_line("MinOsBuild", str(product.get("min_os_build", ""))),
+        "",
+        set_line("AutoupdateServices", ",".join(post.get("services", []))),
+        set_line("AutoupdateTasks", ",".join(post.get("tasks", []))),
+        set_line("PayloadTarget", post.get("payload_target", "")),
+        set_line("IconName", post.get("icon_name", "")),
+        set_line("IconTarget", post.get("icon_target", "")),
+        set_line("IconWorkingDir", post.get("icon_working_dir", "")),
+        "",
+        set_line("CleanupPaths", "|".join(cleanup.get("paths", []))),
+        set_line("CleanupRegistry", "|".join(cleanup.get("registry", []))),
+        "",
+    ]
+    write_text(os.path.join(client_data, "product.opsiinc"), "\n".join(lines))
+
+    # --- product-sections.opsiinc ------------------------------------
+    write_text(os.path.join(client_data, "product-sections.opsiinc"),
+               render_product_sections(product_id, post.get("registry", [])))
+
+    # --- control.toml -------------------------------------------------
+    std_props = load_toml(os.path.join(common, "OPSI", "properties.d", "standard.toml"))
+    control = render_control(
+        cfg=cfg,
+        pid=pid,
+        version=version,
+        package_version=package_version,
+        std_properties=std_props.get("property", []),
+        own_properties=cfg.get("property", []),
+        defaults=cfg.get("property_defaults", {}),
+        feature_values=[f["name"] for f in probe.get("features", [])],
+        feature_default=install.get("addLocal", []),
+    )
+    write_text(os.path.join(opsi_dir, "control.toml"), control)
+
+    return build_dir, version, package_version, warnings
+
+
+def write_text(path, text):
+    if not text.endswith("\n"):
+        text += "\n"
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
+def render_product_sections(product_id, registry_entries):
+    out = [
+        "; =====================================================================",
+        "; product-sections.opsiinc - ERZEUGT von bin/build/generate.py",
+        "; Produktspezifische Nachbereitung fuer {0}.".format(product_id),
+        "; =====================================================================",
+        "",
+        "[Sub_ofw_product_post]",
+    ]
+    if registry_entries:
+        out.append('comment "Produktspezifische Registry-Eintraege werden gesetzt."')
+        out.append("Registry_ofw_product_post /64Bit")
+        out.append("")
+        out.append("[Registry_ofw_product_post]")
+        current_key = None
+        for entry in registry_entries:
+            key = entry.get("key", "")
+            if not key:
+                raise BuildError("Ein Eintrag unter [post] registry hat keinen key.")
+            if key != current_key:
+                out.append("openKey [{0}]".format(key))
+                current_key = key
+            name = entry.get("name", "")
+            value = entry.get("value", "")
+            kind = str(entry.get("type", "string")).lower()
+            if kind == "dword":
+                out.append('set "{0}" = REG_DWORD:{1}'.format(name, value))
+            else:
+                out.append('set "{0}" = "{1}"'.format(name, value))
+    else:
+        out.append('comment "Keine produktspezifische Nachbereitung konfiguriert."')
+    out.append("")
+    return "\n".join(out)
+
+
+def render_property(prop, defaults, feature_values, feature_default):
+    """Erzeugt einen [[ProductProperty]]-Block."""
+    name = prop["name"]
+    ptype = prop.get("type", "unicode")
+    lines = ["[[ProductProperty]]",
+             "type = " + t_str(ptype),
+             "name = " + t_str(name),
+             "description = " + t_str(prop.get("description", ""))]
+
+    if ptype == "bool":
+        default = defaults.get(name, prop.get("default", False))
+        if isinstance(default, list):
+            default = default[0] if default else False
+        lines.append("default = [" + t_bool(default) + "]")
+        return "\n".join(lines)
+
+    values = list(prop.get("values", []))
+    default = defaults.get(name, prop.get("default", []))
+    if not isinstance(default, list):
+        default = [default]
+
+    # Die features-Property wird aus dem Installer befuellt.
+    if name == "features":
+        values = list(feature_values)
+        if not default:
+            default = [v for v in feature_default]
+        for item in default:
+            if item not in values:
+                values.append(item)
+
+    for item in default:
+        if values and item not in values:
+            values.append(item)
+
+    lines.append("default = " + t_list(default))
+    lines.append("values = " + t_list(values))
+    lines.append("multivalue = " + t_bool(prop.get("multivalue", False)))
+    lines.append("editable = " + t_bool(prop.get("editable", True)))
+    return "\n".join(lines)
+
+
+def render_control(cfg, pid, version, package_version, std_properties,
+                   own_properties, defaults, feature_values, feature_default):
+    product = cfg.get("product", {})
+    out = [
+        "# ERZEUGT von bin/build/generate.py - nicht von Hand aendern.",
+        "# Quelle: products/{0}/product.toml".format(pid),
+        "",
+        "[Package]",
+        "version = " + t_str(package_version),
+        "depends = []",
+        "",
+        "[Product]",
+        'type = "localboot"',
+        "id = " + t_str(pid),
+        "name = " + t_str(product.get("name", pid)),
+        "description = " + t_str(product.get("description", "")),
+        "advice = " + t_str(product.get("advice", "")),
+        "version = " + t_str(version),
+        "priority = " + str(int(product.get("priority", 0))),
+        "licenseRequired = " + t_bool(product.get("licenseRequired", False)),
+        "productClasses = []",
+        'setupScript = "setup.opsiscript"',
+        'uninstallScript = "uninstall.opsiscript"',
+        'updateScript = ""',
+        'alwaysScript = ""',
+        'onceScript = ""',
+        'customScript = ""',
+        'userLoginScript = ""',
+        "windowsSoftwareIds = []",
+        "",
+    ]
+
+    for dep in cfg.get("dependency", []):
+        out.append("[[ProductDependency]]")
+        out.append("action = " + t_str(dep.get("action", "setup")))
+        out.append("requiredProduct = " + t_str(dep["requiredProduct"]))
+        out.append("requiredStatus = " + t_str(dep.get("requiredStatus", "installed")))
+        out.append("requirementType = " + t_str(dep.get("requirementType", "before")))
+        out.append("")
+
+    seen = set()
+    for prop in list(std_properties) + list(own_properties):
+        if prop["name"] in seen:
+            raise BuildError(
+                "Die Property '{0}' ist doppelt definiert. Standard-Properties "
+                "werden ueber [property_defaults] angepasst, nicht neu "
+                "deklariert.".format(prop["name"])
+            )
+        seen.add(prop["name"])
+        out.append(render_property(prop, defaults, feature_values, feature_default))
+        out.append("")
+
+    for unknown in defaults:
+        if unknown not in seen:
+            raise BuildError(
+                "[property_defaults] setzt '{0}', aber eine solche Property "
+                "gibt es nicht.".format(unknown)
+            )
+
+    return "\n".join(out)
+
+
+def main(argv):
+    if len(argv) != 3:
+        sys.stderr.write("Aufruf: generate.py <repo-root> <produkt-id>\n")
+        return 2
+    try:
+        build_dir, version, package_version, warnings = build(argv[1], argv[2])
+    except BuildError as exc:
+        sys.stderr.write("\nFEHLER: " + str(exc) + "\n\n")
+        return 1
+    for text in warnings:
+        sys.stderr.write("WARNUNG: " + text + "\n")
+    print(build_dir)
+    print(version)
+    print(package_version)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

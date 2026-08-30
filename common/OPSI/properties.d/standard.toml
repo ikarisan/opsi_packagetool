@@ -1,0 +1,72 @@
+# =====================================================================
+# Framework-Properties - werden JEDEM Paket automatisch hinzugefuegt.
+# ---------------------------------------------------------------------
+# Diese Datei ist die einzige Stelle, an der die einheitlichen
+# Properties gepflegt werden. Aenderungen hier wirken sich beim
+# naechsten Bauen auf alle Produkte aus.
+#
+# Ein Produkt kann einen Default ueberschreiben, indem es in seiner
+# product.toml unter [property_defaults] denselben Namen setzt.
+# =====================================================================
+
+[[property]]
+type = "unicode"
+name = "existing_install"
+description = """Verhalten, wenn das Programm bereits installiert ist (auch ohne opsi).
+version_check: gleiche oder neuere Version wird uebersprungen, aeltere wird entfernt und neu installiert.
+force: vorhandene Installation wird immer entfernt und neu installiert (erlaubt auch ein Downgrade).
+keep: eine vorhandene Installation wird nie angefasst."""
+default = ["version_check"]
+values = ["version_check", "force", "keep"]
+multivalue = false
+editable = false
+
+[[property]]
+type = "unicode"
+name = "features"
+description = """Auswahl der zu installierenden Programmfunktionen.
+Die moeglichen Werte werden beim Bauen aus dem Installer ausgelesen.
+Leer lassen bedeutet: der im Paket hinterlegte Standardumfang."""
+default = []
+values = []
+multivalue = true
+editable = true
+
+[[property]]
+type = "bool"
+name = "desktop_icon"
+description = "Desktop-Verknuepfung fuer alle Benutzer anlegen."
+default = false
+
+[[property]]
+type = "bool"
+name = "disable_autoupdate"
+description = """Selbstaktualisierung des Herstellers abschalten (Dienste, geplante Aufgaben, Richtlinien).
+Standard ist true, weil die Clients kein Internet haben und ein aktiver Updater dort nur Fehler erzeugt."""
+default = true
+
+[[property]]
+type = "bool"
+name = "kill_running_processes"
+description = """Blockierende Programme vor der Installation beenden.
+Standard ist false: laeuft ein blockierender Prozess, bricht das Paket mit einer klaren Meldung ab,
+statt dem Benutzer ungefragt die Anwendung zu schliessen."""
+default = false
+
+[[property]]
+type = "unicode"
+name = "reboot_policy"
+description = """Umgang mit einem vom Installer angeforderten Neustart.
+suppress: Neustart wird nur protokolliert, nicht ausgeloest.
+allow: Neustart wird am Ende der opsi-Aktionen ausgeloest.
+strict: wie allow, zusaetzlich wird die Installation verweigert, wenn bereits ein Neustart aussteht."""
+default = ["suppress"]
+values = ["suppress", "allow", "strict"]
+multivalue = false
+editable = false
+
+[[property]]
+type = "bool"
+name = "debug_logging"
+description = "Ausfuehrliches Protokoll (LogLevel 7). Nur zur Fehlersuche einschalten."
+default = false

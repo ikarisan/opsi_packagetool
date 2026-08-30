@@ -1,0 +1,91 @@
+; =====================================================================
+; ofw - opsi Framework / Variablendeklarationen
+; ---------------------------------------------------------------------
+; Diese Datei ist in JEDEM Paket identisch.
+; Die Werte werden in product.opsiinc gesetzt (generiert aus
+; product.toml durch bin/build/opsi-build.sh) bzw. zur Laufzeit
+; aus den opsi-Properties gelesen.
+; Nicht von Hand aendern - Aenderungen gehoeren nach common/.
+; =====================================================================
+
+; --- Produktkonstanten (aus product.toml / probe.json) ---------------
+DefVar $ProductId$
+DefVar $ProductName$
+DefVar $ProductVersion$
+DefVar $InstallerType$
+DefVar $InstallerFile$
+DefVar $MsiProductCode$
+DefVar $MsiTransform$
+DefVar $MsiProperties$
+DefVar $DefaultFeatures$
+DefVar $DetectDisplayName$
+DefVar $DetectNeedle$
+DefVar $DetectMatchMode$
+DefVar $DetectExePath$
+DefVar $BlockingProcesses$
+DefVar $ExitCodesOk$
+DefVar $MinSpaceMB$
+DefVar $MinOsBuild$
+DefVar $InstallCommand$
+DefVar $UninstallCommand$
+DefVar $CleanupPaths$
+DefVar $CleanupRegistry$
+DefVar $AutoupdateServices$
+DefVar $AutoupdateTasks$
+DefVar $InstallerArgs$
+DefVar $PayloadTarget$
+DefVar $IconName$
+DefVar $IconTarget$
+DefVar $IconWorkingDir$
+
+; --- opsi-Properties -------------------------------------------------
+DefVar $PropExistingInstall$
+DefVar $PropDesktopIcon$
+DefVar $PropDisableAutoupdate$
+DefVar $PropKillProcesses$
+DefVar $PropRebootPolicy$
+DefVar $PropDebugLogging$
+
+; --- abgeleitete Werte ----------------------------------------------
+DefVar $InstallerPath$
+DefVar $TransformPath$
+DefVar $MsiLogFile$
+DefVar $MarkerKey$
+DefVar $EffectiveFeatures$
+DefVar $AddLocalArg$
+DefVar $TransformArg$
+DefVar $ComponentsArg$
+DefVar $UninstallSilentArgs$
+
+; --- Ergebnis der Erkennung -----------------------------------------
+DefVar $FoundAny$
+DefVar $FoundVersion$
+DefVar $FoundDisplayName$
+DefVar $FoundUninstallCmd$
+DefVar $FoundQuietUninstallCmd$
+DefVar $FoundMsiCode$
+DefVar $FoundIsMsi$
+DefVar $FoundIsOpsiManaged$
+DefVar $FoundSource$
+
+; --- Ablaufsteuerung -------------------------------------------------
+DefVar $OfwMode$
+DefVar $OfwFailed$
+DefVar $OfwFailMsg$
+DefVar $OfwSkipped$
+DefVar $SkipReason$
+DefVar $DoInstall$
+DefVar $DoRemoveFirst$
+DefVar $RebootRequired$
+
+; --- Arbeitsvariablen ------------------------------------------------
+DefVar $ExitCode$
+DefVar $ExitStatus$
+DefVar $OfwTmp$
+DefVar $OfwTmp2$
+DefVar $OfwCurrentKey$
+DefVar $OfwBaseKey$
+DefVar $OfwCandidateName$
+DefStringList $OfwList$
+DefStringList $OfwList2$
+DefStringList $OfwMap$

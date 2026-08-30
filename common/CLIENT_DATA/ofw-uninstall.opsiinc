@@ -1,0 +1,154 @@
+; =====================================================================
+; ofw-uninstall - Entfernen einer vorhandenen Installation
+; ---------------------------------------------------------------------
+; Funktioniert ausdruecklich auch fuer Fremdinstallationen, die nie
+; ueber opsi eingespielt wurden. Die Kette geht vom Zuverlaessigsten
+; zum Allgemeinsten.
+; =====================================================================
+
+[Sub_ofw_uninstall_existing]
+Message "Entferne vorhandene Installation ..."
+Set $OfwTmp$   = "unhandled"
+Set $ExitCode$ = "0"
+
+; --- 1. produktspezifischer Override aus product.toml ----------------
+if not($UninstallCommand$ = "")
+	comment "Deinstallation ueber uninstall.command aus product.toml"
+	WinBatch_ofw_uninstall_custom
+	Set $ExitCode$ = getLastExitCode
+	Set $OfwTmp$   = "handled"
+endif
+
+; --- 2. MSI-ProductCode ----------------------------------------------
+if ($OfwTmp$ = "unhandled") and not($FoundMsiCode$ = "")
+	comment "Deinstallation ueber msiexec /x " + $FoundMsiCode$
+	WinBatch_ofw_uninstall_msi
+	Set $ExitCode$ = getLastExitCode
+	Set $OfwTmp$   = "handled"
+endif
+
+; --- 3. QuietUninstallString unveraendert ausfuehren ------------------
+if ($OfwTmp$ = "unhandled") and not($FoundQuietUninstallCmd$ = "")
+	comment "Deinstallation ueber QuietUninstallString aus der Registry"
+	WinBatch_ofw_uninstall_quiet
+	Set $ExitCode$ = getLastExitCode
+	Set $OfwTmp$   = "handled"
+endif
+
+; --- 4. UninstallString mit typabhaengigem Silent-Schalter ------------
+if ($OfwTmp$ = "unhandled") and not($FoundUninstallCmd$ = "")
+	Sub_ofw_build_uninstall_args
+	comment "Deinstallation ueber UninstallString mit Zusatz: " + $UninstallSilentArgs$
+	WinBatch_ofw_uninstall_string
+	Set $ExitCode$ = getLastExitCode
+	Set $OfwTmp$   = "handled"
+endif
+
+; --- nichts davon war moeglich ---------------------------------------
+if $OfwTmp$ = "unhandled"
+	Set $OfwFailMsg$ = "Es wurde eine Installation gefunden, aber kein Weg sie zu entfernen: weder ein MSI-ProductCode noch ein UninstallString in der Registry, und uninstall.command ist in product.toml nicht gesetzt."
+	Sub_ofw_fail
+else
+	comment "Deinstallation beendet mit Exitcode " + $ExitCode$
+	Sub_ofw_check_uninstall_exitcode
+	if $ExitStatus$ = "fatal"
+		Sub_ofw_dump_installer_log
+		Sub_ofw_fail
+	endif
+	if $ExitStatus$ = "reboot"
+		comment "Die Deinstallation meldet, dass ein Neustart erforderlich ist."
+		Set $RebootRequired$ = "true"
+	endif
+	; Manche Deinstallationen kehren zurueck, bevor die Dateien wirklich
+	; verschwunden sind. Kurz warten, sonst schlaegt die Verifikation
+	; bzw. eine unmittelbar folgende Installation grundlos fehl.
+	Sleep = 5
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_check_uninstall_exitcode
+; Wie bei der Installation, aber "war gar nicht installiert" ist hier
+; kein Fehler.
+; ---------------------------------------------------------------------
+[Sub_ofw_check_uninstall_exitcode]
+Sub_ofw_check_exitcode
+if $ExitStatus$ = "fatal"
+	; 1605 / 1614: das Produkt war dem Windows Installer nicht bekannt
+	if $ExitCode$ = "1605"
+		comment "Exitcode 1605 - das Produkt war dem Windows Installer nicht bekannt. Das ist bei einer Deinstallation kein Fehler."
+		Set $ExitStatus$ = "ok"
+	endif
+	if $ExitCode$ = "1614"
+		comment "Exitcode 1614 - das Produkt war nicht installiert. Das ist bei einer Deinstallation kein Fehler."
+		Set $ExitStatus$ = "ok"
+	endif
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_build_uninstall_args
+; ---------------------------------------------------------------------
+[Sub_ofw_build_uninstall_args]
+Set $UninstallSilentArgs$ = "/S"
+if $InstallerType$ = "inno"
+	Set $UninstallSilentArgs$ = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+endif
+if $InstallerType$ = "nsis"
+	Set $UninstallSilentArgs$ = "/S"
+endif
+if $InstallerType$ = "installshield"
+	Set $UninstallSilentArgs$ = "/s"
+endif
+if $InstallerType$ = "advancedmsi"
+	Set $UninstallSilentArgs$ = "/exenoui /qn /norestart"
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_cleanup
+; Reste entfernen, die der Deinstaller stehen laesst.
+; Laeuft auch dann, wenn nichts gefunden wurde - schadet nicht.
+; ---------------------------------------------------------------------
+[Sub_ofw_cleanup]
+if not($CleanupPaths$ = "")
+	comment "Entferne Reste im Dateisystem ..."
+	Set $OfwList$ = splitString($CleanupPaths$, "|")
+	for %ofwpath% in $OfwList$ do Sub_ofw_cleanup_one_path
+endif
+if not($CleanupRegistry$ = "")
+	comment "Entferne Reste in der Registry ..."
+	Set $OfwList$ = splitString($CleanupRegistry$, "|")
+	for %ofwregkey% in $OfwList$ do Sub_ofw_cleanup_one_regkey
+endif
+
+[Sub_ofw_cleanup_one_path]
+if directoryExists("%ofwpath%")
+	comment "  entferne Verzeichnis %ofwpath%"
+	Files_ofw_cleanup_path /64Bit
+else
+	comment "  Verzeichnis %ofwpath% ist bereits weg"
+endif
+
+[Files_ofw_cleanup_path]
+delete -sf "%ofwpath%\"
+
+[Sub_ofw_cleanup_one_regkey]
+comment "  entferne Registry-Schluessel %ofwregkey%"
+Registry_ofw_cleanup_regkey /64Bit
+
+[Registry_ofw_cleanup_regkey]
+deleteKey [%ofwregkey%]
+
+; ---------------------------------------------------------------------
+; Die Aufrufe
+; ---------------------------------------------------------------------
+
+[WinBatch_ofw_uninstall_custom]
+$UninstallCommand$
+
+[WinBatch_ofw_uninstall_msi]
+msiexec /x $FoundMsiCode$ /qn /norestart /l*v "$MsiLogFile$" REBOOT=ReallySuppress
+
+[WinBatch_ofw_uninstall_quiet]
+$FoundQuietUninstallCmd$
+
+[WinBatch_ofw_uninstall_string]
+$FoundUninstallCmd$ $UninstallSilentArgs$

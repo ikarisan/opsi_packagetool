@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""
+ofwhttp.py - gemeinsamer Download-Client fuer alle Windows-Werkzeuge
+dieses Repositories (fetch.py, fetch-defender.py, fetch-msu.py).
+
+Warum urllib und nicht requests:
+urllib liest unter Windows ueber getproxies_registry() die
+Systemproxy-Einstellungen aus der Registry aus - genau die, die auch
+der Browser benutzt. requests wertet nur Umgebungsvariablen aus und
+wuerde einen gesetzten Systemproxy schlicht ignorieren. Ausserdem
+bleibt so alles bei der Standardbibliothek.
+
+Rangfolge der Proxy-Ermittlung, absteigend:
+  1. [proxy] in bin/win/config.toml
+  2. Umgebungsvariablen HTTPS_PROXY / HTTP_PROXY / NO_PROXY
+  3. Windows-Systemproxy aus der Registry
+  4. Direktverbindung
+"""
+
+import os
+import socket
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.request
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python < 3.11
+    tomllib = None
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+CONFIG_PATH = os.path.join(ROOT, "bin", "win", "config.toml")
+
+USER_AGENT = "opsi-framework-fetch/1.0"
+TIMEOUT = 60
+RETRIES = 2
+RETRY_WAIT = 5
+
+
+class DownloadError(Exception):
+    """Fehler mit einer Meldung, die dem Benutzer weiterhilft."""
+
+
+# ---------------------------------------------------------------------
+# Konfiguration
+# ---------------------------------------------------------------------
+
+def load_config(path=None):
+    path = path or CONFIG_PATH
+    if not os.path.isfile(path):
+        return {}
+    if tomllib is None:
+        raise DownloadError(
+            "Dieses Python ist aelter als 3.11 und kann kein TOML lesen. "
+            "Bitte Python 3.11 oder neuer verwenden."
+        )
+    with open(path, "rb") as handle:
+        return tomllib.load(handle)
+
+
+# ---------------------------------------------------------------------
+# Proxy
+# ---------------------------------------------------------------------
+
+class Proxy:
+    """Ermittelter Proxy inklusive Herkunft, damit man ihn anzeigen kann."""
+
+    def __init__(self, handlers, description, source):
+        self.handlers = handlers
+        self.description = description
+        self.source = source
+
+    def __str__(self):
+        if not self.description:
+            return "Direktverbindung ohne Proxy"
+        return "{0}  (Quelle: {1})".format(self.description, self.source)
+
+
+def resolve_proxy(cfg=None):
+    cfg = cfg if cfg is not None else load_config()
+    section = cfg.get("proxy", {}) or {}
+
+    https = (section.get("https") or "").strip()
+    http = (section.get("http") or "").strip()
+    no_proxy = (section.get("no_proxy") or "").strip()
+
+    if https or http:
+        mapping = {}
+        if https:
+            mapping["https"] = https
+        if http:
+            mapping["http"] = http
+        if no_proxy:
+            mapping["no"] = no_proxy
+        return Proxy([urllib.request.ProxyHandler(mapping)],
+                     https or http, "config.toml")
+
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        value = os.environ.get(name)
+        if value:
+            # ProxyHandler(None) laesst urllib die Umgebung selbst auswerten.
+            return Proxy([urllib.request.ProxyHandler()], value,
+                         "Umgebungsvariable " + name)
+
+    system = urllib.request.getproxies()
+    if system:
+        shown = system.get("https") or system.get("http") or ""
+        return Proxy([urllib.request.ProxyHandler(system)], shown,
+                     "Windows-Systemeinstellung")
+
+    return Proxy([urllib.request.ProxyHandler({})], "", "keine")
+
+
+def build_opener(cfg=None):
+    cfg = cfg if cfg is not None else load_config()
+    proxy = resolve_proxy(cfg)
+
+    ca_bundle = (cfg.get("proxy", {}) or {}).get("ca_bundle", "").strip()
+    if ca_bundle:
+        if not os.path.isfile(ca_bundle):
+            raise DownloadError(
+                "Die unter [proxy] ca_bundle angegebene Datei gibt es nicht:\n"
+                "    " + ca_bundle
+            )
+        context = ssl.create_default_context(cafile=ca_bundle)
+    else:
+        context = ssl.create_default_context()
+
+    handlers = list(proxy.handlers) + [urllib.request.HTTPSHandler(context=context)]
+    opener = urllib.request.build_opener(*handlers)
+    opener.addheaders = [("User-Agent", USER_AGENT)]
+    return opener, proxy
+
+
+# ---------------------------------------------------------------------
+# Fehlerdeutung
+# ---------------------------------------------------------------------
+
+def explain(exc, url, proxy):
+    """Macht aus einer Ausnahme einen Satz, mit dem man etwas anfangen kann."""
+    via = str(proxy)
+
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code == 407:
+            return (
+                "Der Proxy verlangt eine Anmeldung (407).\n"
+                "  Proxy: " + via + "\n"
+                "  Bei Basic-Auth den Proxy in config.toml mit Zugangsdaten angeben:\n"
+                "      https = \"http://benutzer:passwort@proxy:3128\"\n"
+                "  Bei NTLM/Kerberos kann dieses Werkzeug sich nicht anmelden. Dann die\n"
+                "  Datei ueber den Browser laden und von Hand in files/ ablegen -\n"
+                "  probe.py laeuft anschliessend ganz normal."
+            )
+        if exc.code == 404:
+            return ("Die Datei gibt es unter dieser Adresse nicht (404).\n"
+                    "  URL: " + url + "\n"
+                    "  Vermutlich hat der Hersteller die Adresse geaendert. "
+                    "[source] url in product.toml pruefen.")
+        if exc.code in (401, 403):
+            return ("Der Zugriff wurde abgelehnt ({0}).\n  URL: {1}\n"
+                    "  Moeglicherweise blockiert der Proxy diese Seite.".format(exc.code, url))
+        return "Der Server antwortete mit HTTP {0}.\n  URL: {1}".format(exc.code, url)
+
+    if isinstance(exc, urllib.error.URLError):
+        reason = exc.reason
+        if isinstance(reason, ssl.SSLCertVerificationError):
+            return (
+                "Das TLS-Zertifikat wurde abgelehnt (CERTIFICATE_VERIFY_FAILED).\n"
+                "  Proxy: " + via + "\n"
+                "  Das ist typisch fuer Proxys, die HTTPS aufbrechen. Die Loesung ist\n"
+                "  NICHT, die Pruefung abzuschalten, sondern das Stammzertifikat der\n"
+                "  Firma zu hinterlegen:\n"
+                "      [proxy]\n"
+                "      ca_bundle = \"C:\\\\pfad\\\\firmen-ca.pem\""
+            )
+        if isinstance(reason, socket.gaierror):
+            return (
+                "Der Name konnte nicht aufgeloest werden.\n"
+                "  URL: " + url + "\n"
+                "  Proxy: " + via + "\n"
+                "  Wenn im Browser ein automatisches Konfigurationsskript (PAC) "
+                "hinterlegt ist,\n  findet dieses Werkzeug den Proxy nicht von "
+                "allein. Dann in config.toml\n  unter [proxy] https den Proxy "
+                "einmalig fest eintragen."
+            )
+        if isinstance(reason, (ConnectionRefusedError, TimeoutError, socket.timeout)):
+            return ("Es kam keine Verbindung zustande.\n  URL: " + url +
+                    "\n  Proxy: " + via + "\n  Adresse und Port des Proxys pruefen.")
+        return "Die Verbindung ist fehlgeschlagen: {0}\n  Proxy: {1}".format(reason, via)
+
+    if isinstance(exc, socket.timeout):
+        return "Zeitueberschreitung nach {0} Sekunden.\n  URL: {1}".format(TIMEOUT, url)
+
+    return "{0}: {1}\n  URL: {2}".format(type(exc).__name__, exc, url)
+
+
+def _is_retryable(exc):
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code not in (400, 401, 403, 404, 407, 410)
+    if isinstance(exc, urllib.error.URLError):
+        return not isinstance(exc.reason, ssl.SSLCertVerificationError)
+    return True
+
+
+# ---------------------------------------------------------------------
+# Download
+# ---------------------------------------------------------------------
+
+def download(url, dest_path, cfg=None, log=print):
+    """
+    Laedt url nach dest_path. Erst in eine .part-Datei, dann umbenennen -
+    so entsteht bei einem Abbruch keine halbe Datei, die spaeter fuer
+    einen gueltigen Installer gehalten wird.
+    """
+    opener, proxy = build_opener(cfg)
+    log("  Proxy: " + str(proxy))
+
+    os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
+    temp_path = dest_path + ".part"
+
+    last = None
+    for attempt in range(1, RETRIES + 2):
+        try:
+            with opener.open(url, timeout=TIMEOUT) as response:
+                total = response.headers.get("Content-Length")
+                total = int(total) if total and total.isdigit() else 0
+                done = 0
+                step = 0
+                with open(temp_path, "wb") as handle:
+                    while True:
+                        block = response.read(262144)
+                        if not block:
+                            break
+                        handle.write(block)
+                        done += len(block)
+                        if total and done // (5 * 1024 * 1024) > step:
+                            step = done // (5 * 1024 * 1024)
+                            log("  ... {0:.0f} MB von {1:.0f} MB".format(
+                                done / 1048576, total / 1048576))
+            if total and done != total:
+                raise DownloadError(
+                    "Der Download ist unvollstaendig ({0} von {1} Byte). "
+                    "Vermutlich wurde die Verbindung unterbrochen.".format(done, total)
+                )
+            if os.path.exists(dest_path):
+                os.remove(dest_path)
+            os.replace(temp_path, dest_path)
+            log("  {0:.1f} MB geladen -> {1}".format(done / 1048576, dest_path))
+            return dest_path
+        except Exception as exc:  # noqa: BLE001 - wird sofort uebersetzt
+            last = exc
+            if os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+            if attempt <= RETRIES and _is_retryable(exc):
+                log("  Versuch {0} fehlgeschlagen, neuer Versuch in {1} s ...".format(
+                    attempt, RETRY_WAIT))
+                time.sleep(RETRY_WAIT)
+                continue
+            break
+
+    raise DownloadError(explain(last, url, proxy))
+
+
+def resolve_final_url(url, cfg=None):
+    """Folgt Weiterleitungen und liefert die Zieladresse (fuer Dateinamen)."""
+    opener, proxy = build_opener(cfg)
+    try:
+        with opener.open(url, timeout=TIMEOUT) as response:
+            return response.geturl()
+    except Exception as exc:  # noqa: BLE001
+        raise DownloadError(explain(exc, url, proxy))
+
+
+def main(argv):
+    """Kleiner Selbsttest: zeigt den ermittelten Proxy an."""
+    cfg = load_config()
+    proxy = resolve_proxy(cfg)
+    print("Ermittelter Proxy: " + str(proxy))
+    if len(argv) > 1:
+        print("Teste Abruf von " + argv[1] + " ...")
+        try:
+            print("Erreichbar, Zieladresse: " + resolve_final_url(argv[1], cfg))
+        except DownloadError as exc:
+            print("\nFEHLER: " + str(exc))
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

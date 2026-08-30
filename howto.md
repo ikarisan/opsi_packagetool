@@ -1,0 +1,359 @@
+# Vom Installer zum fertigen opsi-Paket
+
+Diese Anleitung beschreibt den Weg von null bis zum eingespielten Paket.
+Sie erklärt nicht, was opsi ist — nur, was Sie in diesem Repository tun müssen.
+
+---
+
+## 1. Voraussetzungen
+
+**Windows-Arbeitsplatz** (hier wird heruntergeladen, analysiert und gesteuert)
+
+- Python 3.11 oder neuer, mit tkinter (in der Standardinstallation von python.org enthalten)
+- OpenSSH-Client — in Windows 10/11 vorhanden, sonst über *Einstellungen → Apps → Optionale Features*
+- optional WSL mit `rsync` — dann wird nur Geändertes übertragen statt jedes Mal alles
+
+**opsi-Server** (hier wird gebaut)
+
+- Ubuntu 24.04 mit Python 3.12
+- opsi 4.3, `opsi-makepackage` und `opsi-package-manager` im Pfad
+- SSH-Zugang mit Public-Key für einen Benutzer, der ins Zielverzeichnis schreiben darf
+
+**Zielclients**
+
+- Windows 11 x64
+- opsi-script 4.12.20 oder neuer
+
+Auf dem Server werden **keine** Zusatzpakete gebraucht — kein `msitools`, kein `pefile`,
+kein TOML-Modul. Die Binäranalyse läuft unter Windows.
+
+---
+
+## 2. Einmalige Einrichtung
+
+Das machen Sie genau einmal.
+
+### 2.1 SSH-Schlüssel
+
+Falls noch keiner existiert:
+
+```bash
+ssh-keygen -t ed25519
+```
+
+### 2.2 Konfiguration anlegen
+
+```bash
+copy bin\win\config.example.toml bin\win\config.toml
+```
+
+In `bin/win/config.toml` mindestens diese vier Werte setzen:
+
+```toml
+[server]
+host        = "opsi.firma.lan"
+user        = "opsiadmin"
+remote_path = "/home/opsiadmin/opsi-framework"
+identity_file = "~/.ssh/id_ed25519"
+```
+
+Die Datei steht in `.gitignore` und bleibt lokal.
+
+### 2.3 Proxy — nur falls nötig
+
+**Normalerweise ist hier nichts zu tun.** Der Download liest den Windows-Systemproxy aus
+der Registry selbst aus — dieselbe Einstellung, die auch Ihr Browser benutzt.
+
+Eintragen müssen Sie etwas nur in zwei Fällen, die Sie am Fehlerbild erkennen:
+
+| Fehlermeldung beim Download | Ursache | Eintrag in `config.toml` |
+|---|---|---|
+| „Der Name konnte nicht aufgelöst werden" trotz funktionierendem Browser | im Browser ist ein PAC-Skript hinterlegt, das findet die Registry-Auswertung nicht | `[proxy] https = "http://proxy:3128"` |
+| `CERTIFICATE_VERIFY_FAILED` | der Proxy bricht HTTPS auf | `[proxy] ca_bundle = "C:\\pfad\\firmen-ca.pem"` |
+
+Verlangt der Proxy eine NTLM-Anmeldung, kann das Werkzeug sich nicht anmelden. Dann laden
+Sie die Datei über den Browser und legen sie von Hand ab — ab Schritt 3.4 läuft alles normal
+weiter.
+
+### 2.4 Schlüssel auf dem Server hinterlegen und prüfen
+
+Panel starten:
+
+```bash
+python bin\win\opsi_panel.py
+```
+
+*Public Key anzeigen* → Schlüssel kopieren → auf dem Server in `~/.ssh/authorized_keys`
+eintragen. Dann *Verbindung testen*. Es müssen **beide** Zeilen in Ordnung sein:
+
+```
+[1/2] SSH nach opsiadmin@opsi.firma.lan
+      SSH: in Ordnung
+[2/2] Internetzugang ueber: Direktverbindung ohne Proxy
+      Internet: in Ordnung
+```
+
+Meldet SSH sofort einen Fehler statt zu hängen, ist das Absicht: es wird bewusst nie nach
+einem Passwort gefragt. Fast immer fehlt dann nur der Schlüssel auf dem Server.
+
+---
+
+## 3. Ein neues Programm paketieren
+
+Beispiel: Notepad++.
+
+### 3.1 Produktverzeichnis anlegen
+
+```bash
+mkdir products\notepadplusplus\files
+```
+
+Der Verzeichnisname ist die opsi-Produkt-ID. Nur Kleinbuchstaben, Ziffern, Bindestrich.
+
+### 3.2 Installerdatei ablegen
+
+Datei herunterladen und nach `products/notepadplusplus/files/` legen.
+
+**Wichtig: den Dateinamen von der Version befreien.** Aus `npp.8.6.9.Installer.x64.exe`
+wird `npp-x64.exe`. Der Name im Repository bleibt dann über alle Versionen gleich — die
+Version kommt aus der Datei selbst, nicht aus ihrem Namen.
+
+### 3.3 `product.toml` schreiben
+
+Am einfachsten eine vorhandene kopieren: `products/7zip/product.toml` für MSI,
+`products/firefox/product.toml` für EXE. Dann anpassen:
+
+```toml
+[product]
+id           = "notepadplusplus"    # muss dem Verzeichnisnamen entsprechen
+name         = "Notepad++"
+description  = "Texteditor"
+advice       = "Maschineninstallation fuer alle Benutzer."
+min_os_build = "19045"
+
+[package]
+version = 1
+
+[source]
+installer = "files/npp-x64.exe"
+type      = "inno"                  # siehe unten
+version   = ""                      # leer = aus der Datei lesen
+
+[detect]
+displayName = "Notepad++*"          # siehe unten
+exePath     = "%ProgramFiles64Dir%\\Notepad++\\notepad++.exe"
+
+[install]
+exitCodesOk       = [0, 3010, 1641]
+blockingProcesses = ["notepad++.exe"]
+minSpaceMB        = 300
+
+[cleanup]
+paths = ["%ProgramFiles64Dir%\\Notepad++"]
+```
+
+Zwei Felder müssen Sie tatsächlich herausfinden. Alles andere ist Kopieren.
+
+**`detect.displayName`** — so, wie das Programm in *Apps & Features* steht, bzw. als
+`DisplayName` unter
+`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\...`.
+Installieren Sie das Programm einmal von Hand auf einer Test-VM und schauen Sie nach.
+Ein `*` am Ende bedeutet „beginnt mit" — das ist fast immer die richtige Wahl, weil
+Hersteller die Version in den Namen schreiben (`Notepad++ (64-bit x64)`).
+
+**`source.type`** — `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic`.
+Wenn Sie es nicht wissen: irgendetwas eintragen und Schritt 3.4 ausführen. `probe.py`
+erkennt den Typ am Binary und sagt Ihnen, wenn er nicht passt.
+
+> **Backslashes müssen in TOML doppelt sein**: `%ProgramFiles64Dir%\\Notepad++`.
+> Ein einzelner Backslash ist der häufigste Anfängerfehler; die Fehlermeldung weist
+> ausdrücklich darauf hin.
+
+### 3.4 Analysieren
+
+Im Panel das Produkt auswählen und *Probe* drücken, oder:
+
+```bash
+python bin\win\probe.py notepadplusplus
+```
+
+Das schreibt `products/notepadplusplus/probe.json` mit Version, — bei MSI — ProductCode
+und Feature-Liste. Achten Sie auf Warnungen:
+
+- *„source.type ist 'inno', erkannt wurde 'nsis'"* → in `product.toml` korrigieren
+- *„keine lesbare Version"* → `source.version` in `product.toml` von Hand setzen
+- *„Die Datei ist ein selbstentpackender Rahmen"* → siehe unten
+
+**Der Sonderfall selbstentpackender Installer.** Manche EXE-Installer sind nur eine Hülle
+um den eigentlichen Setup — der Firefox-Installer etwa ist ein 7-Zip-Archiv, das sich
+selbst entpackt. Seine Dateimetadaten melden dann die Version *der Hülle*: Firefox 140
+gibt sich als `18.05` aus, weil das die Version des 7-Zip-SFX ist.
+
+`probe.py` erkennt das am `InternalName` und **der Build bricht ab**, solange Sie nichts
+tun. Das ist Absicht: eine falsche Paketversion wäre schlimmer als gar keine. Das Produkt
+würde einmal installiert und danach für immer als „bereits neuer installiert"
+übersprungen — spätere Updates kämen nie auf den Clients an.
+
+Abhilfe: die echte Version in `product.toml` eintragen.
+
+```toml
+[source]
+version = "140.14.0"
+```
+
+Woher Sie sie bekommen: aus dem Dateinamen beim Hersteller, oder — bei Download-Links mit
+Weiterleitung — aus der Zieladresse. Maßgeblich ist am Ende, was auf dem Client als
+`DisplayVersion` in der Registry steht. Weicht Ihr Wert davon ab, schreibt das Paket nach
+der ersten Testinstallation den richtigen Wert ins Log:
+
+```
+ofw: Abhilfe: in products/firefox/product.toml unter [source] version
+     genau diesen Wert eintragen: 140.14.0
+```
+
+### 3.5 Bauen
+
+Im Panel *Alles ausführen*. Das erledigt Sync → Build → Zurückholen. Das fertige Paket
+liegt danach in `dist/`.
+
+Nur bauen, ohne Panel, direkt auf dem Server:
+
+```bash
+./bin/build/opsi-build.sh notepadplusplus
+```
+
+### 3.6 Einspielen
+
+Im Panel *Publish* (die Property-Politik `keep` erhält bestehende Einstellungen auf dem
+Server).
+
+### 3.7 Auf einem Testclient prüfen
+
+Produkt einem Testclient auf `setup` setzen. Danach das Log ansehen:
+`c:\opsi.org\log\instlog.txt`. Am Ende steht immer eine dieser drei Zeilen:
+
+```
+Ergebnis: erfolgreich (setup notepadplusplus 8.6.9)
+Ergebnis: uebersprungen (Version 8.6.9 ist bereits installiert)
+Ergebnis: FEHLGESCHLAGEN - <Grund>
+```
+
+---
+
+## 4. Eine neue Version einspielen
+
+Das ist der Alltagsfall und geht in drei Schritten.
+
+1. Neue Datei nach `products/<id>/files/` legen — **mit demselben Namen wie bisher**
+2. *Probe* — liest die neue Version aus und aktualisiert `probe.json`
+3. *Alles ausführen* — mit gesetztem Haken *Paketversion erhöhen*, falls sich die
+   Programmversion nicht geändert hat, wohl aber das Paket
+
+Die Produktversion in opsi wird automatisch aus der Datei übernommen. Sie müssen nirgends
+eine Versionsnummer eintragen.
+
+Vergessen Sie Schritt 2, bricht der Build ab und sagt genau das:
+
+```
+FEHLER: probe.json passt nicht zur vorliegenden Installerdatei.
+```
+
+---
+
+## 5. Wenn etwas schiefgeht
+
+| Symptom | Ursache | Wo nachschauen |
+|---|---|---|
+| `probe.json passt nicht zur vorliegenden Installerdatei` | neue Datei abgelegt, `probe.py` vergessen | *Probe* ausführen |
+| `Es fehlt .../probe.json` | Produkt wurde noch nie analysiert | *Probe* ausführen |
+| `WARNUNG: source.type ist 'x', erkannt wurde 'y'` | Hersteller hat den Installertyp gewechselt | `source.type` in `product.toml` |
+| `Unbekannter source.type` | Tippfehler | erlaubte Werte stehen in der Meldung |
+| `Die aus der Datei gelesene Version ist nicht verwendbar` | selbstentpackender Installer, meldet die Version der Huelle | `source.version` setzen, siehe 3.4 |
+| Produkt wird nach dem ersten Mal immer uebersprungen | Paketversion passt nicht zur `DisplayVersion` auf dem Client | Log nennt den richtigen Wert fuer `source.version` |
+| SSH-Fehler sofort, ohne Passwortfrage | Public Key nicht auf dem Server | *Public Key anzeigen* |
+| Jeder Schritt dauert ~15 s, funktioniert aber | Servername loest auf eine unerreichbare IPv6-Adresse auf | `address_family = "ipv4"` in `config.toml`; der Verbindungstest weist darauf hin |
+| `rsync: connection unexpectedly closed`, Code 255 | Schluesselrechte: WSL sieht Windows-Dateien als 0777 | wird automatisch behoben (`wsl_key_copy`); sonst `transport = "scp"` |
+| `Service address undefined` beim Publish | opsi-Dienst nicht erreichbar bzw. Benutzer nicht angemeldet | auf dem Server `opsi-package-manager` einmal von Hand pruefen |
+| Client meldet `failed`, Log zeigt „Produkt ist danach nicht auffindbar" | `detect.displayName` passt nicht | Uninstall-Registry auf dem Client |
+| Client meldet `failed` mit Exitcode 1603 | Vorversion nicht sauber entfernt, oder Programm lief noch | MSI-Log, siehe unten |
+| Client bleibt auf `installed`, obwohl nichts passiert ist | kann nicht vorkommen — das Paket verifiziert nach der Installation | — |
+
+**Welches Log liegt wo:**
+
+| Log | Ort | Inhalt |
+|---|---|---|
+| opsi-Skript | `c:\opsi.org\log\instlog.txt` (Client) | der komplette Ablauf, Entscheidungen, Fehlergrund |
+| Installer | `c:\opsi.org\log\<produkt>.installer.log` (Client) | Rohausgabe von msiexec bzw. dem Setup |
+| Serverausgabe | Panel-Protokoll, *Protokoll speichern* | Build und Publish |
+
+Bei einem Fehlschlag hängt das Paket die letzten 60 Zeilen des Installer-Logs von selbst
+ins opsi-Log. Sie müssen sich in aller Regel **nicht** auf den Client verbinden.
+
+Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausführen.
+
+---
+
+## 6. Referenz
+
+### 6.1 `product.toml`
+
+| Feld | Bedeutung |
+|---|---|
+| `product.id` | opsi-Produkt-ID, muss dem Verzeichnisnamen entsprechen |
+| `product.min_os_build` | kleinste Windows-Buildnummer, z. B. `19045`. Leer = keine Prüfung |
+| `package.version` | Paketversion; erhöht sich mit `--bump` bzw. dem Haken im Panel |
+| `source.installer` | Pfad zur Datei, relativ zum Produktverzeichnis |
+| `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` |
+| `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json` |
+| `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
+| `source.url` | Download-Adresse für *Fetch*. Leer = Datei wird von Hand abgelegt |
+| `detect.displayName` | Suchmuster für die Uninstall-Registry, `*` am Anfang/Ende erlaubt |
+| `detect.msiProductCode` | übersteuert den Code aus `probe.json` |
+| `detect.exePath` | Rückfallebene, wenn kein Registry-Eintrag existiert |
+| `install.msiProperties` | zusätzliche MSI-Eigenschaften, z. B. `ALLUSERS=1` |
+| `install.addLocal` | Vorgabe-Featureset (`ADDLOCAL`) |
+| `install.args` | zusätzliche Kommandozeilenargumente |
+| `install.command` | vollständige Kommandozeile bei `type = "generic"` |
+| `install.exitCodesOk` | Exitcodes, die als Erfolg gelten |
+| `install.blockingProcesses` | Programme, die vorher nicht laufen dürfen (`.exe` optional) |
+| `install.minSpaceMB` | geforderter freier Speicher |
+| `uninstall.command` | eigene Deinstallation statt der automatisch ermittelten |
+| `post.services` / `post.tasks` | Dienste und geplante Aufgaben, die abgeschaltet werden |
+| `post.payload_target` | wohin der Inhalt von `payload/` kopiert wird |
+| `post.icon_name` / `icon_target` / `icon_working_dir` | Desktop-Verknüpfung |
+| `[[post.registry]]` | Registry-Einträge nach der Installation (`type = "string"` oder `"dword"`) |
+| `cleanup.paths` / `cleanup.registry` | Reste, die nach der Deinstallation entfernt werden |
+| `[property_defaults]` | ändert den Vorgabewert einer Standard-Property für dieses Produkt |
+| `[[property]]` | zusätzliche, produkteigene Property |
+
+### 6.2 Properties in jedem Paket
+
+Diese sind in allen Produkten vorhanden und pro Client oder Gruppe einstellbar.
+
+| Property | Vorgabe | Wirkung |
+|---|---|---|
+| `existing_install` | `version_check` | `version_check`: gleiche/neuere Version wird übersprungen, ältere entfernt und neu installiert · `force`: immer entfernen und neu installieren (auch Downgrade) · `keep`: vorhandene Installation nie anfassen |
+| `features` | Vorgabe aus dem Paket | Auswahl der Programmfunktionen; die möglichen Werte stammen aus dem Installer |
+| `desktop_icon` | `false` | Desktop-Verknüpfung für alle Benutzer |
+| `disable_autoupdate` | `true` | Hersteller-Updater abschalten |
+| `kill_running_processes` | `false` | blockierende Programme beenden statt abzubrechen |
+| `reboot_policy` | `suppress` | `suppress` · `allow` · `strict` |
+| `debug_logging` | `false` | ausführliches Protokoll |
+
+### 6.3 Kommandozeile
+
+```bash
+python bin\win\probe.py [produkt ...]
+```
+
+```bash
+python bin\win\fetch.py [produkt ...]
+```
+
+```bash
+python bin\win\opsi_panel.py --cli --products 7zip --all-steps --publish
+```
+
+```bash
+./bin/build/opsi-build.sh 7zip --bump --publish
+```

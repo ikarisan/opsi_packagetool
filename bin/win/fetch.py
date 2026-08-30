@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""
+fetch.py - laedt die Installerdatei eines Produkts herunter.
+
+Die URL steht in products/<id>/product.toml unter [source] url.
+Fehlt sie, ist der Schritt schlicht nicht zustaendig - die Datei wird
+dann von Hand in products/<id>/files/ abgelegt und nur probe.py
+ausgefuehrt.
+
+Der Zieldateiname kommt aus [source] installer und ist damit stabil,
+auch wenn der Hersteller die Versionsnummer in seinen Dateinamen
+schreibt. Genau darauf beruht die ganze Werkzeugkette: der Dateiname
+im Repository aendert sich nie, die Version kommt aus der Datei selbst.
+
+Aufruf:
+    python bin\\win\\fetch.py                 # alle Produkte mit url
+    python bin\\win\\fetch.py firefox 7zip    # nur diese
+"""
+
+import os
+import sys
+import tomllib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import ofwhttp  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+class FetchError(Exception):
+    pass
+
+
+def product_config(product_id):
+    path = os.path.join(ROOT, "products", product_id, "product.toml")
+    if not os.path.isfile(path):
+        raise FetchError("Keine product.toml fuer " + product_id)
+    try:
+        with open(path, "rb") as handle:
+            return tomllib.load(handle)
+    except tomllib.TOMLDecodeError as exc:
+        raise FetchError("product.toml ist fehlerhaft: " + str(exc))
+
+
+def fetch_product(product_id, cfg=None, log=print):
+    product = product_config(product_id)
+    source = product.get("source", {})
+    url = (source.get("url") or "").strip()
+    rel = source.get("installer")
+
+    if not rel:
+        raise FetchError("In product.toml fehlt [source] installer.")
+    if not url:
+        log("  Keine [source] url hinterlegt - die Datei wird von Hand abgelegt.")
+        return None
+
+    dest = os.path.join(ROOT, "products", product_id, rel.replace("/", os.sep))
+    log("  Quelle: " + url)
+    log("  Ziel  : " + dest)
+
+    previous = os.path.getsize(dest) if os.path.isfile(dest) else 0
+    try:
+        ofwhttp.download(url, dest, cfg=cfg, log=log)
+    except ofwhttp.DownloadError as exc:
+        raise FetchError(str(exc))
+
+    now = os.path.getsize(dest)
+    if previous and previous == now:
+        log("  Die Datei ist unveraendert geblieben (gleiche Groesse).")
+    elif previous:
+        log("  Die Datei wurde ersetzt ({0} -> {1} Byte).".format(previous, now))
+    log("  Nicht vergessen: probe.py ausfuehren, sonst bricht der Build ab.")
+    return dest
+
+
+def main(argv):
+    ids = argv[1:]
+    base = os.path.join(ROOT, "products")
+    if not ids:
+        ids = sorted(name for name in os.listdir(base)
+                     if os.path.isfile(os.path.join(base, name, "product.toml")))
+    cfg = ofwhttp.load_config()
+
+    failures = 0
+    for product_id in ids:
+        print("=" * 67)
+        print("Produkt: " + product_id)
+        try:
+            fetch_product(product_id, cfg=cfg)
+        except (FetchError, ofwhttp.DownloadError) as exc:
+            print("")
+            print("  FEHLER: " + str(exc))
+            failures += 1
+    print("=" * 67)
+    if failures:
+        print("{0} Produkt(e) mit Fehler.".format(failures))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,30 @@
+{
+  "declared_type": "msi",
+  "detected_type": "msi",
+  "features": [
+    {
+      "level": "1",
+      "name": "Program",
+      "title": "Program files"
+    },
+    {
+      "level": "1",
+      "name": "Complete",
+      "title": "7-Zip"
+    },
+    {
+      "level": "1",
+      "name": "LanguageFiles",
+      "title": "Localization files"
+    }
+  ],
+  "installer": "7z-x64.msi",
+  "manufacturer": "Igor Pavlov",
+  "probed_at": "2026-08-28T19:04:51",
+  "product_code": "{23170F69-40C1-2702-2501-000001000000}",
+  "product_name": "7-Zip 25.01 (x64 edition)",
+  "size": 1996800,
+  "upgrade_code": "{23170F69-40C1-2702-0000-000004000000}",
+  "version": "25.01.00.0",
+  "version_source": "MSI ProductVersion"
+}

@@ -1,0 +1,4 @@
+#!/bin/bash
+# Wird auf dem opsi-Server VOR dem Auspacken des Pakets ausgefuehrt.
+# Fuer die Standardprodukte dieses Frameworks ist nichts zu tun.
+exit 0

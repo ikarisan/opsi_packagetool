@@ -1,0 +1,99 @@
+; =====================================================================
+; ofw-install - Aufruf des Installers, je Installertyp ein Zweig
+; ---------------------------------------------------------------------
+; Wechselt der Hersteller den Installertyp, wird ausschliesslich
+; source.type in product.toml geaendert. Diese Datei bleibt unberuehrt.
+; =====================================================================
+
+[Sub_ofw_install]
+Message "Installiere " + $ProductName$ + " " + $ProductVersion$ + " ..."
+
+; Komponentenauswahl fuer Inno-Setups aus der Feature-Liste bilden
+Set $ComponentsArg$ = ""
+if not($EffectiveFeatures$ = "")
+	Set $ComponentsArg$ = "/COMPONENTS=" + '"' + $EffectiveFeatures$ + '"'
+endif
+
+Set $OfwTmp$   = "unhandled"
+Set $ExitCode$ = "0"
+
+if $InstallerType$ = "msi"
+	comment "msiexec /i mit ALLUSERS=1 - Maschineninstallation fuer alle Benutzer"
+	WinBatch_ofw_install_msi
+	Set $ExitCode$ = getLastExitCode
+	Set $OfwTmp$   = "handled"
+endif
+
+if $InstallerType$ = "advancedmsi"
+	comment "Advanced Installer EXE mit eingebettetem MSI"
+	WinBatch_ofw_install_advancedmsi
+	Set $ExitCode$ = getLastExitCode
+	Set $OfwTmp$   = "handled"
+endif
+
+if $InstallerType$ = "inno"
+	comment "Inno Setup, unbeaufsichtigt"
+	WinBatch_ofw_install_inno
+	Set $ExitCode$ = getLastExitCode
+	Set $OfwTmp$   = "handled"
+endif
+
+if $InstallerType$ = "nsis"
+	comment "NSIS, unbeaufsichtigt"
+	WinBatch_ofw_install_nsis
+	Set $ExitCode$ = getLastExitCode
+	Set $OfwTmp$   = "handled"
+endif
+
+if $InstallerType$ = "installshield"
+	comment "InstallShield, unbeaufsichtigt"
+	WinBatch_ofw_install_installshield
+	Set $ExitCode$ = getLastExitCode
+	Set $OfwTmp$   = "handled"
+endif
+
+if $InstallerType$ = "generic"
+	comment "Freie Kommandozeile aus install.command"
+	WinBatch_ofw_install_generic
+	Set $ExitCode$ = getLastExitCode
+	Set $OfwTmp$   = "handled"
+endif
+
+if $OfwTmp$ = "unhandled"
+	Set $OfwFailMsg$ = "Unbekannter Installertyp " + '"' + $InstallerType$ + '"' + " in product.toml. Zulaessig sind: msi, advancedmsi, inno, nsis, installshield, generic."
+	Sub_ofw_fail
+else
+	comment "Installer beendet mit Exitcode " + $ExitCode$
+	Sub_ofw_check_exitcode
+	if $ExitStatus$ = "fatal"
+		Sub_ofw_dump_installer_log
+		Sub_ofw_fail
+	endif
+	if $ExitStatus$ = "reboot"
+		comment "Der Installer meldet, dass ein Neustart erforderlich ist."
+		Set $RebootRequired$ = "true"
+	endif
+endif
+
+; ---------------------------------------------------------------------
+; Die Aufrufe. $MsiProperties$, $AddLocalArg$, $TransformArg$ und
+; $InstallerArgs$ stammen aus product.toml bzw. den Properties.
+; ---------------------------------------------------------------------
+
+[WinBatch_ofw_install_msi]
+msiexec /i "$InstallerPath$" /qn /norestart /l*v "$MsiLogFile$" $MsiProperties$ $AddLocalArg$ $TransformArg$ $InstallerArgs$
+
+[WinBatch_ofw_install_advancedmsi]
+"$InstallerPath$" /exenoui /qn /norestart $MsiProperties$ $AddLocalArg$ $InstallerArgs$
+
+[WinBatch_ofw_install_inno]
+"$InstallerPath$" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG="$MsiLogFile$" $ComponentsArg$ $InstallerArgs$
+
+[WinBatch_ofw_install_nsis]
+"$InstallerPath$" /S $InstallerArgs$
+
+[WinBatch_ofw_install_installshield]
+"$InstallerPath$" /s /w /v"/qn REBOOT=ReallySuppress" $InstallerArgs$
+
+[WinBatch_ofw_install_generic]
+$InstallCommand$

@@ -1,0 +1,268 @@
+; =====================================================================
+; ofw-detect - Erkennung vorhandener Installationen und Entscheidung
+; ---------------------------------------------------------------------
+; Die Erkennung macht bewusst KEINE Annahme ueber den Installertyp.
+; Sie stuetzt sich auf die Uninstall-Registry, weil dort jeder Installer
+; seine Spuren hinterlaesst - egal ob MSI, Inno, NSIS oder etwas anderes.
+; Genau das faengt den Fall ab, dass ein Hersteller den Installertyp
+; zwischen zwei Releases wechselt.
+; =====================================================================
+
+[Sub_ofw_detect]
+Message "Suche vorhandene Installation ..."
+Set $FoundAny$  = "false"
+Set $FoundSource$ = ""
+
+; --- 1. direkter Treffer ueber den bekannten MSI-ProductCode ---------
+if not($MsiProductCode$ = "")
+	Set $OfwCurrentKey$ = "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + $MsiProductCode$
+	if RegKeyExists($OfwCurrentKey$, "64bit")
+		Set $FoundAny$      = "true"
+		Set $FoundIsMsi$    = "true"
+		Set $FoundMsiCode$  = $MsiProductCode$
+		Set $FoundSource$   = "MSI-ProductCode"
+		Sub_ofw_read_uninstall_key
+	endif
+endif
+
+; --- 2. Suche ueber den DisplayName in beiden Registry-Sichten -------
+if ($FoundAny$ = "false") and not($DetectNeedle$ = "")
+	Set $OfwBaseKey$ = "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+	Set $OfwList$    = getRegistryKeyList64($OfwBaseKey$)
+	for %ofwkey% in $OfwList$ do Sub_ofw_probe_uninstall_entry
+endif
+
+if ($FoundAny$ = "false") and not($DetectNeedle$ = "")
+	Set $OfwBaseKey$ = "HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+	Set $OfwList$    = getRegistryKeyList64($OfwBaseKey$)
+	for %ofwkey% in $OfwList$ do Sub_ofw_probe_uninstall_entry
+endif
+
+; --- 3. Rueckfallebene: Programmdatei auf der Platte -----------------
+if ($FoundAny$ = "false") and not($DetectExePath$ = "")
+	if FileExists($DetectExePath$)
+		Set $OfwMap$        = getFileInfoMap($DetectExePath$)
+		Set $FoundVersion$  = getValue("FileVersion", $OfwMap$)
+		Set $FoundAny$      = "true"
+		Set $FoundSource$   = "Programmdatei " + $DetectExePath$
+		LogWarning "ofw: Installation nur ueber die Programmdatei erkannt, kein Uninstall-Eintrag gefunden. Eine Deinstallation ist so ggf. nicht moeglich."
+	endif
+endif
+
+; --- 4. opsi-Marker: verwaltet oder Fremdinstallation? ---------------
+if RegKeyExists($MarkerKey$, "64bit")
+	Set $FoundIsOpsiManaged$ = "true"
+endif
+
+; --- Ergebnis protokollieren ----------------------------------------
+if $FoundAny$ = "true"
+	comment "Gefunden : " + $FoundDisplayName$ + "  Version: " + $FoundVersion$
+	comment "Quelle   : " + $FoundSource$
+	if $FoundIsOpsiManaged$ = "true"
+		comment "Herkunft : von opsi installiert"
+	else
+		comment "Herkunft : FREMDINSTALLATION (kein opsi-Marker vorhanden)"
+	endif
+else
+	comment "Keine vorhandene Installation gefunden."
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_probe_uninstall_entry
+; Prueft einen einzelnen Uninstall-Schluessel gegen das Suchmuster.
+; Der erste Treffer gewinnt.
+; ---------------------------------------------------------------------
+[Sub_ofw_probe_uninstall_entry]
+if $FoundAny$ = "false"
+	Set $OfwCurrentKey$ = "%ofwkey%"
+	; getRegistryKeyList kann je nach Version nur den Namen oder den
+	; vollen Pfad liefern - beides wird unterstuetzt.
+	if strPos($OfwCurrentKey$, "\") = "0"
+		Set $OfwCurrentKey$ = $OfwBaseKey$ + "\" + $OfwCurrentKey$
+	endif
+	Set $OfwCandidateName$ = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] DisplayName")
+	if not($OfwCandidateName$ = "")
+		Sub_ofw_match_display_name
+		if $OfwTmp2$ = "yes"
+			Set $FoundAny$    = "true"
+			Set $FoundSource$ = "Uninstall-Registry: " + $OfwCurrentKey$
+			Sub_ofw_read_uninstall_key
+		endif
+	endif
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_match_display_name
+; $DetectMatchMode$ ist exact | prefix | contains und wird beim Bauen
+; aus detect.displayName abgeleitet (Wildcards werden dort aufgeloest).
+; Ausgabe: $OfwTmp2$ = yes | no
+; ---------------------------------------------------------------------
+[Sub_ofw_match_display_name]
+Set $OfwTmp2$ = "no"
+if $DetectMatchMode$ = "exact"
+	if lower($OfwCandidateName$) = lower($DetectNeedle$)
+		Set $OfwTmp2$ = "yes"
+	endif
+endif
+if $DetectMatchMode$ = "prefix"
+	if strPos(lower($OfwCandidateName$), lower($DetectNeedle$)) = "1"
+		Set $OfwTmp2$ = "yes"
+	endif
+endif
+if $DetectMatchMode$ = "contains"
+	if not(strPos(lower($OfwCandidateName$), lower($DetectNeedle$)) = "0")
+		Set $OfwTmp2$ = "yes"
+	endif
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_read_uninstall_key
+; Liest alle interessanten Werte aus $OfwCurrentKey$.
+; ---------------------------------------------------------------------
+[Sub_ofw_read_uninstall_key]
+Set $FoundDisplayName$       = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] DisplayName")
+Set $FoundVersion$           = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] DisplayVersion")
+Set $FoundUninstallCmd$      = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] UninstallString")
+Set $FoundQuietUninstallCmd$ = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] QuietUninstallString")
+
+; Ruft der Uninstall-Eintrag msiexec auf, ist es eine MSI-Installation.
+if not(strPos(lower($FoundUninstallCmd$), "msiexec") = "0")
+	Set $FoundIsMsi$ = "true"
+endif
+
+if $FoundIsMsi$ = "true"
+	if $FoundMsiCode$ = ""
+		Sub_ofw_extract_msi_code
+	endif
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_extract_msi_code
+; Holt den ProductCode aus dem Schluesselnamen (letztes Pfadsegment),
+; falls dieser die Form {GUID} hat.
+; ---------------------------------------------------------------------
+[Sub_ofw_extract_msi_code]
+Set $OfwList2$ = splitString($OfwCurrentKey$, "\")
+Set $OfwTmp$   = takeString(-1, $OfwList2$)
+if strPos($OfwTmp$, "{") = "1"
+	Set $FoundMsiCode$ = $OfwTmp$
+endif
+
+; =====================================================================
+; Sub_ofw_decide
+; Legt fest, was zu tun ist. Einzige Stelle mit dieser Entscheidung.
+; =====================================================================
+[Sub_ofw_decide]
+Set $DoInstall$     = "false"
+Set $DoRemoveFirst$ = "false"
+
+if $FoundAny$ = "false"
+	comment "Entscheidung: Neuinstallation."
+	Set $DoInstall$ = "true"
+else
+	if $PropExistingInstall$ = "keep"
+		Set $OfwSkipped$ = "true"
+		Set $SkipReason$ = "existing_install=keep und Version " + $FoundVersion$ + " ist bereits vorhanden"
+		comment "Entscheidung: nichts tun (Property existing_install=keep)."
+	endif
+
+	if $PropExistingInstall$ = "force"
+		comment "Entscheidung: vorhandene Installation entfernen und neu installieren (existing_install=force)."
+		Set $DoRemoveFirst$ = "true"
+		Set $DoInstall$     = "true"
+	endif
+
+	if $PropExistingInstall$ = "version_check"
+		Sub_ofw_decide_by_version
+	endif
+endif
+
+[Sub_ofw_decide_by_version]
+if $FoundVersion$ = ""
+	LogWarning "ofw: Die Version der vorhandenen Installation ist nicht ermittelbar. Sie wird sicherheitshalber entfernt und neu installiert."
+	Set $DoRemoveFirst$ = "true"
+	Set $DoInstall$     = "true"
+else
+	if $FoundVersion$ = $ProductVersion$
+		Set $OfwSkipped$ = "true"
+		Set $SkipReason$ = "Version " + $ProductVersion$ + " ist bereits installiert"
+		comment "Entscheidung: bereits in der Soll-Version installiert - nichts zu tun."
+		if $FoundIsOpsiManaged$ = "false"
+			LogWarning "ofw: Es handelt sich um eine Fremdinstallation in der passenden Version. Der opsi-Marker wird nachgetragen, die Installation bleibt unveraendert."
+			Sub_ofw_write_marker_for_foreign
+		endif
+	else
+		if CompareDotSeparatedNumbers($FoundVersion$, "<", $ProductVersion$)
+			comment "Entscheidung: vorhandene Version " + $FoundVersion$ + " ist aelter als " + $ProductVersion$ + " - entfernen und neu installieren."
+			Set $DoRemoveFirst$ = "true"
+			Set $DoInstall$     = "true"
+		else
+			Set $OfwSkipped$ = "true"
+			Set $SkipReason$ = "installierte Version " + $FoundVersion$ + " ist neuer als die Paketversion " + $ProductVersion$
+			LogWarning "ofw: Die installierte Version " + $FoundVersion$ + " ist NEUER als die im Paket enthaltene Version " + $ProductVersion$ + ". Es wird nichts geaendert. Fuer ein bewusstes Downgrade die Property existing_install auf force setzen."
+		endif
+	endif
+endif
+
+; Marker auch dann setzen, wenn wir nicht installieren, damit die
+; Fremdinstallation beim naechsten Lauf als bekannt gilt.
+[Sub_ofw_write_marker_for_foreign]
+Registry_ofw_write_marker_foreign /64Bit
+
+[Registry_ofw_write_marker_foreign]
+openKey [$MarkerKey$]
+set "ProductVersion" = "$FoundVersion$"
+set "ProductName"    = "$ProductName$"
+set "InstallerType"  = "$InstallerType$"
+set "InstalledBy"    = "fremd (von opsi uebernommen)"
+
+; =====================================================================
+; Sub_ofw_verify_install
+; Die wichtigste Pruefung des Frameworks: nach der Installation wird
+; erneut gesucht. Wird das Produkt nicht in der erwarteten Version
+; gefunden, endet das Skript mit einem Fehler - ein Paket darf nie
+; "installed" melden, wenn die Installation in Wahrheit scheiterte.
+; =====================================================================
+[Sub_ofw_verify_install]
+Message "Pruefe das Ergebnis der Installation ..."
+Set $FoundAny$           = "false"
+Set $FoundVersion$       = ""
+Set $FoundDisplayName$   = ""
+Set $FoundIsOpsiManaged$ = "false"
+Sub_ofw_detect
+
+if $FoundAny$ = "false"
+	Set $OfwFailMsg$ = "Der Installer meldete Erfolg, aber das Produkt ist danach nicht auffindbar. Erkennung pruefen (detect.displayName / detect.msiProductCode in product.toml) oder echter Fehlschlag des Installers."
+	Sub_ofw_dump_installer_log
+	Sub_ofw_fail
+else
+	if $FoundVersion$ = ""
+		LogWarning "ofw: Produkt gefunden, aber ohne lesbare Version. Die Versionspruefung entfaellt."
+	else
+		if $FoundVersion$ = $ProductVersion$
+			comment "Verifikation erfolgreich: Version " + $FoundVersion$ + " ist installiert."
+		else
+			LogWarning "ofw: Nach der Installation wurde Version " + $FoundVersion$ + " gefunden, erwartet war " + $ProductVersion$ + "."
+			LogWarning "ofw: Die Installation hat funktioniert, aber die Versionsangaben passen nicht zusammen. Solange das so bleibt, kann die Entscheidungslogik dieses Produkt nicht sauber vergleichen."
+			LogWarning "ofw: Abhilfe: in products/" + $ProductId$ + "/product.toml unter [source] version genau diesen Wert eintragen: " + $FoundVersion$
+		endif
+	endif
+endif
+
+; =====================================================================
+; Sub_ofw_verify_removed
+; =====================================================================
+[Sub_ofw_verify_removed]
+Message "Pruefe das Ergebnis der Deinstallation ..."
+Set $FoundAny$     = "false"
+Set $FoundVersion$ = ""
+Set $FoundMsiCode$ = ""
+Sub_ofw_detect
+
+if $FoundAny$ = "true"
+	Set $OfwFailMsg$ = "Nach der Deinstallation ist das Produkt weiterhin auffindbar (" + $FoundDisplayName$ + " " + $FoundVersion$ + ")."
+	Sub_ofw_dump_installer_log
+	Sub_ofw_fail
+else
+	comment "Verifikation erfolgreich: das Produkt ist entfernt."
+endif

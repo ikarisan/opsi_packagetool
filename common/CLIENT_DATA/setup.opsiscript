@@ -1,0 +1,62 @@
+; =====================================================================
+; ofw - opsi Framework / setup
+; ---------------------------------------------------------------------
+; Diese Datei ist in JEDEM Paket byte-identisch. Sie enthaelt KEIN
+; produktspezifisches Wissen - das steht ausschliesslich in
+; product.opsiinc, das beim Bauen aus product.toml erzeugt wird.
+; =====================================================================
+
+[Actions]
+requiredOpsiscriptVersion >= "4.12.20"
+ScriptErrorMessages = false
+ExitOnError         = false
+AutoActivityDisplay = true
+
+; Bibliotheken von uib (Exitcode-Bewertung, Reboot-Erkennung)
+importlib "uib_exitcode.opsiscript"
+
+; Framework-Sektionen an das Skriptende anhaengen. Diese Zeilen stehen
+; bewusst VOR dem ersten Aufruf, damit die Sektionen in jedem Fall
+; bekannt sind, bevor sie gebraucht werden.
+include_append "%ScriptPath%\ofw-core.opsiinc"
+include_append "%ScriptPath%\ofw-detect.opsiinc"
+include_append "%ScriptPath%\ofw-install.opsiinc"
+include_append "%ScriptPath%\ofw-uninstall.opsiinc"
+include_append "%ScriptPath%\ofw-post.opsiinc"
+include_append "%ScriptPath%\product-sections.opsiinc"
+
+; Deklarationen und generierte Produktkonstanten
+include_insert "%ScriptPath%\declarations.opsiinc"
+include_insert "%ScriptPath%\product.opsiinc"
+
+Set $OfwMode$ = "setup"
+
+Sub_ofw_init
+Sub_ofw_preflight
+
+if $OfwFailed$ = "false"
+	Sub_ofw_detect
+	Sub_ofw_decide
+endif
+
+if ($OfwFailed$ = "false") and ($DoRemoveFirst$ = "true")
+	Sub_ofw_uninstall_existing
+endif
+
+if ($OfwFailed$ = "false") and ($DoInstall$ = "true")
+	Sub_ofw_install
+endif
+
+if ($OfwFailed$ = "false") and ($DoInstall$ = "true")
+	Sub_ofw_verify_install
+endif
+
+if ($OfwFailed$ = "false") and ($DoInstall$ = "true")
+	Sub_ofw_post_install
+endif
+
+if $OfwFailed$ = "false"
+	Sub_ofw_write_marker
+endif
+
+Sub_ofw_finish

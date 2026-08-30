@@ -1,0 +1,382 @@
+; =====================================================================
+; ofw-core - Initialisierung, Vorbedingungen, Exitcodes, Abschluss
+; In JEDEM Paket identisch.
+; =====================================================================
+
+; ---------------------------------------------------------------------
+; Sub_ofw_init
+; Properties lesen, abgeleitete Werte bilden, Kopfzeilen ins Log.
+; ---------------------------------------------------------------------
+[Sub_ofw_init]
+Set $OfwFailed$        = "false"
+Set $OfwFailMsg$       = ""
+Set $OfwSkipped$       = "false"
+Set $SkipReason$       = ""
+Set $DoInstall$        = "false"
+Set $DoRemoveFirst$    = "false"
+Set $RebootRequired$   = "false"
+Set $FoundAny$         = "false"
+Set $FoundVersion$     = ""
+Set $FoundDisplayName$ = ""
+Set $FoundUninstallCmd$      = ""
+Set $FoundQuietUninstallCmd$ = ""
+Set $FoundMsiCode$     = ""
+Set $FoundIsMsi$       = "false"
+Set $FoundIsOpsiManaged$ = "false"
+Set $FoundSource$      = ""
+Set $ExitCode$         = "0"
+Set $ExitStatus$       = "ok"
+
+Set $PropExistingInstall$   = GetProductProperty("existing_install", "version_check")
+Set $PropDesktopIcon$       = GetProductProperty("desktop_icon", "false")
+Set $PropDisableAutoupdate$ = GetProductProperty("disable_autoupdate", "true")
+Set $PropKillProcesses$     = GetProductProperty("kill_running_processes", "false")
+Set $PropRebootPolicy$      = GetProductProperty("reboot_policy", "suppress")
+Set $PropDebugLogging$      = GetProductProperty("debug_logging", "false")
+
+if $PropDebugLogging$ = "true"
+	SetLogLevel = 7
+else
+	SetLogLevel = 6
+endif
+
+Set $MarkerKey$     = "HKEY_LOCAL_MACHINE\SOFTWARE\opsi.org\products\" + $ProductId$
+Set $InstallerPath$ = "%ScriptPath%\files\" + $InstallerFile$
+Set $MsiLogFile$    = "%opsiLogDir%\" + $ProductId$ + ".installer.log"
+
+Set $TransformPath$ = ""
+Set $TransformArg$  = ""
+if not($MsiTransform$ = "")
+	Set $TransformPath$ = "%ScriptPath%\files\" + $MsiTransform$
+	Set $TransformArg$  = "TRANSFORMS=" + '"' + $TransformPath$ + '"'
+endif
+
+; Feature-Auswahl: Property gewinnt, sonst der Default aus product.toml.
+; Die Normalisierung faengt beide moeglichen Darstellungen einer
+; Multivalue-Property ab (kommasepariert bzw. Listenschreibweise).
+Set $EffectiveFeatures$ = GetProductProperty("features", $DefaultFeatures$)
+Sub_ofw_normalize_features
+
+Set $AddLocalArg$ = ""
+if not($EffectiveFeatures$ = "")
+	Set $AddLocalArg$ = "ADDLOCAL=" + $EffectiveFeatures$
+endif
+
+comment "==================================================================="
+comment "opsi-Framework (ofw)  -  Modus: " + $OfwMode$
+comment "Produkt      : " + $ProductId$ + "  (" + $ProductName$ + ")"
+comment "Soll-Version : " + $ProductVersion$
+comment "Installer    : " + $InstallerFile$ + "   Typ: " + $InstallerType$
+comment "Features     : " + $EffectiveFeatures$
+comment "Erkennung    : " + $DetectDisplayName$ + "   (Modus: " + $DetectMatchMode$ + ")"
+comment "Property existing_install = " + $PropExistingInstall$
+comment "==================================================================="
+
+[Sub_ofw_normalize_features]
+Set $EffectiveFeatures$ = stringReplace($EffectiveFeatures$, "[", "")
+Set $EffectiveFeatures$ = stringReplace($EffectiveFeatures$, "]", "")
+Set $EffectiveFeatures$ = stringReplace($EffectiveFeatures$, '"', "")
+Set $EffectiveFeatures$ = stringReplace($EffectiveFeatures$, "'", "")
+Set $EffectiveFeatures$ = stringReplace($EffectiveFeatures$, " ", "")
+Set $EffectiveFeatures$ = trim($EffectiveFeatures$)
+
+; ---------------------------------------------------------------------
+; Sub_ofw_fail
+; Einzige Stelle, an der ein Fehler gesetzt wird. Sorgt dafuer, dass
+; opsi den Status auf "failed" setzt und nicht auf "installed".
+; Eingabe: $OfwFailMsg$
+; ---------------------------------------------------------------------
+[Sub_ofw_fail]
+Set $OfwFailed$ = "true"
+LogError "ofw: " + $OfwFailMsg$
+markErrorNumber
+isFatalError $OfwFailMsg$
+
+; ---------------------------------------------------------------------
+; Sub_ofw_preflight
+; Harte Vorbedingungen vor jeder Aenderung am System.
+; ---------------------------------------------------------------------
+[Sub_ofw_preflight]
+Message "Pruefe Voraussetzungen ..."
+
+; --- nur 64 Bit ---
+if not(GetSystemType = "64 Bit System")
+	Set $OfwFailMsg$ = "Dieses Paket ist ausschliesslich fuer Windows x64 gebaut, gefunden: " + GetSystemType
+	Sub_ofw_fail
+endif
+
+; --- Mindest-Buildnummer von Windows ---
+if ($OfwFailed$ = "false") and not($MinOsBuild$ = "")
+	Set $OfwTmp$ = GetRegistryStringValue64("[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion] CurrentBuild")
+	if $OfwTmp$ = ""
+		LogWarning "ofw: Windows-Buildnummer nicht lesbar - Pruefung wird uebersprungen."
+	else
+		if CompareDotSeparatedNumbers($OfwTmp$, "<", $MinOsBuild$)
+			Set $OfwFailMsg$ = "Windows-Build " + $OfwTmp$ + " ist aelter als der geforderte Mindest-Build " + $MinOsBuild$ + "."
+			Sub_ofw_fail
+		else
+			comment "Windows-Build " + $OfwTmp$ + " erfuellt die Mindestanforderung " + $MinOsBuild$ + "."
+		endif
+	endif
+endif
+
+; --- freier Plattenplatz ---
+if ($OfwFailed$ = "false") and not($MinSpaceMB$ = "")
+	if not(HasMinimumSpace("%SystemDrive%", $MinSpaceMB$ + " MB"))
+		Set $OfwFailMsg$ = "Zu wenig freier Speicher auf %SystemDrive% - benoetigt werden " + $MinSpaceMB$ + " MB."
+		Sub_ofw_fail
+	endif
+endif
+
+; --- Installerdatei vorhanden und nicht leer ---
+if $OfwFailed$ = "false"
+	if not(FileExists($InstallerPath$))
+		Set $OfwFailMsg$ = "Installerdatei fehlt im Paket: " + $InstallerPath$
+		Sub_ofw_fail
+	else
+		Set $OfwMap$  = getFileInfoMap($InstallerPath$)
+		Set $OfwTmp$  = getValue("FileSize", $OfwMap$)
+		if $OfwTmp$ = "0"
+			Set $OfwFailMsg$ = "Installerdatei ist leer (0 Byte): " + $InstallerPath$ + " - vermutlich ein abgebrochener Depot-Abgleich."
+			Sub_ofw_fail
+		endif
+	endif
+endif
+
+; --- optionale MST-Datei ---
+if ($OfwFailed$ = "false") and not($TransformPath$ = "")
+	if not(FileExists($TransformPath$))
+		Set $OfwFailMsg$ = "Konfigurierte Transform-Datei fehlt im Paket: " + $TransformPath$
+		Sub_ofw_fail
+	endif
+endif
+
+; --- ausstehender Neustart ---
+if $OfwFailed$ = "false"
+	Sub_ofw_check_pending_reboot
+endif
+
+; --- blockierende Prozesse ---
+if $OfwFailed$ = "false"
+	Sub_ofw_check_processes
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_preflight_uninstall
+; Fuer die Deinstallation gelten weniger Bedingungen: kein Platzbedarf,
+; keine Installerdatei. Blockierende Prozesse dagegen sehr wohl.
+; ---------------------------------------------------------------------
+[Sub_ofw_preflight_uninstall]
+Message "Pruefe Voraussetzungen ..."
+if not(GetSystemType = "64 Bit System")
+	Set $OfwFailMsg$ = "Dieses Paket ist ausschliesslich fuer Windows x64 gebaut, gefunden: " + GetSystemType
+	Sub_ofw_fail
+endif
+if $OfwFailed$ = "false"
+	Sub_ofw_check_processes
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_check_pending_reboot
+; ---------------------------------------------------------------------
+[Sub_ofw_check_pending_reboot]
+Set $OfwTmp$ = "false"
+if RegKeyExists("HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending", "64bit")
+	Set $OfwTmp$ = "true"
+endif
+if RegVarExists("HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager", "PendingFileRenameOperations", "64bit")
+	Set $OfwTmp$ = "true"
+endif
+if $OfwTmp$ = "true"
+	if $PropRebootPolicy$ = "strict"
+		Set $OfwFailMsg$ = "Es steht ein Windows-Neustart aus. Bei reboot_policy=strict wird deshalb nicht installiert. Client neu starten und erneut ausfuehren."
+		Sub_ofw_fail
+	else
+		LogWarning "ofw: Es steht bereits ein Windows-Neustart aus. Die Installation laeuft trotzdem (reboot_policy=" + $PropRebootPolicy$ + ")."
+	endif
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_check_processes
+; $BlockingProcesses$ enthaelt Prozessnamen OHNE .exe, kommasepariert.
+; ---------------------------------------------------------------------
+[Sub_ofw_check_processes]
+if not($BlockingProcesses$ = "")
+	Set $OfwList$ = splitString($BlockingProcesses$, ",")
+	for %ofwproc% in $OfwList$ do Sub_ofw_check_one_process
+endif
+
+[Sub_ofw_check_one_process]
+Set $OfwTmp$ = takeString(0, powershellCall('@(Get-Process -Name "%ofwproc%" -ErrorAction SilentlyContinue).Count'))
+Set $OfwTmp$ = trim($OfwTmp$)
+if not($OfwTmp$ = "0")
+	if $PropKillProcesses$ = "true"
+		LogWarning "ofw: Prozess %ofwproc% laeuft und wird beendet (Property kill_running_processes=true)."
+		Set $OfwList2$ = powershellCall('Stop-Process -Name "%ofwproc%" -Force -ErrorAction SilentlyContinue')
+		Sleep = 3
+	else
+		Set $OfwFailMsg$ = "Der Prozess %ofwproc% laeuft und wuerde die Installation stoeren. Programm schliessen oder die Property kill_running_processes auf true setzen."
+		Sub_ofw_fail
+	endif
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_check_exitcode
+; Einzige Stelle, an der Exitcodes bewertet werden.
+; Eingabe : $ExitCode$, $InstallerType$, $ExitCodesOk$
+; Ausgabe : $ExitStatus$ = ok | reboot | fatal   (+ $OfwFailMsg$)
+; ---------------------------------------------------------------------
+[Sub_ofw_check_exitcode]
+Set $ExitStatus$ = "fatal"
+Set $OfwTmp2$    = "no"
+
+; produktspezifische Freigabeliste aus product.toml
+if not($ExitCodesOk$ = "")
+	Set $OfwList2$ = splitString($ExitCodesOk$, ",")
+	for %ofwcode% in $OfwList2$ do Sub_ofw_match_exitcode
+endif
+
+if $OfwTmp2$ = "yes"
+	Set $ExitStatus$ = "ok"
+endif
+
+if $ExitCode$ = "0"
+	Set $ExitStatus$ = "ok"
+endif
+
+; Neustart angefordert - kein Fehler, wird an die Reboot-Policy gereicht
+if $ExitCode$ = "3010"
+	Set $ExitStatus$ = "reboot"
+endif
+if $ExitCode$ = "1641"
+	Set $ExitStatus$ = "reboot"
+endif
+
+if $ExitStatus$ = "fatal"
+	Sub_ofw_explain_exitcode
+endif
+
+[Sub_ofw_match_exitcode]
+if trim("%ofwcode%") = $ExitCode$
+	Set $OfwTmp2$ = "yes"
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_explain_exitcode
+; Uebersetzt die haeufigen Codes in Klartext, damit die Ursache allein
+; aus dem opsi-Log erkennbar ist.
+; ---------------------------------------------------------------------
+[Sub_ofw_explain_exitcode]
+Set $OfwTmp$ = "Unbekannter Fehlercode."
+if $InstallerType$ = "msi"
+	if $ExitCode$ = "1603"
+		Set $OfwTmp$ = "1603 - schwerer Fehler waehrend der Installation. Haeufigste Ursachen: Vorversion nicht sauber entfernt, fehlende Rechte, laufende Anwendung."
+	endif
+	if $ExitCode$ = "1618"
+		Set $OfwTmp$ = "1618 - eine andere Installation laeuft gerade. Spaeter erneut versuchen."
+	endif
+	if $ExitCode$ = "1619"
+		Set $OfwTmp$ = "1619 - das MSI-Paket konnte nicht geoeffnet werden. Datei beschaedigt oder Pfad nicht erreichbar."
+	endif
+	if $ExitCode$ = "1620"
+		Set $OfwTmp$ = "1620 - das MSI-Paket konnte nicht geoeffnet werden (ungueltiges Paket)."
+	endif
+	if $ExitCode$ = "1624"
+		Set $OfwTmp$ = "1624 - Fehler beim Anwenden der Transform-Datei (MST). Pfad und Passung zur MSI pruefen."
+	endif
+	if $ExitCode$ = "1625"
+		Set $OfwTmp$ = "1625 - die Installation ist per Richtlinie untersagt."
+	endif
+	if $ExitCode$ = "1638"
+		Set $OfwTmp$ = "1638 - eine andere Version dieses Produkts ist bereits installiert. Fremdinstallation zuerst entfernen (Property existing_install=force)."
+	endif
+	if $ExitCode$ = "1639"
+		Set $OfwTmp$ = "1639 - ungueltiges Kommandozeilenargument. msiProperties in product.toml pruefen."
+	endif
+endif
+if $InstallerType$ = "inno"
+	if $ExitCode$ = "1"
+		Set $OfwTmp$ = "1 - Setup konnte nicht initialisiert werden."
+	endif
+	if $ExitCode$ = "2"
+		Set $OfwTmp$ = "2 - Setup wurde abgebrochen, bevor etwas installiert wurde."
+	endif
+	if $ExitCode$ = "5"
+		Set $OfwTmp$ = "5 - Setup wurde abgebrochen."
+	endif
+endif
+if $InstallerType$ = "nsis"
+	if $ExitCode$ = "1"
+		Set $OfwTmp$ = "1 - Installation wurde abgebrochen."
+	endif
+	if $ExitCode$ = "2"
+		Set $OfwTmp$ = "2 - Installation ist fehlgeschlagen."
+	endif
+endif
+Set $OfwFailMsg$ = "Installer meldete Exitcode " + $ExitCode$ + ": " + $OfwTmp$
+
+; ---------------------------------------------------------------------
+; Sub_ofw_dump_installer_log
+; Haengt das Ende des Installer-Logs an das opsi-Log an, damit eine
+; Fehleranalyse ohne Zugriff auf den Client moeglich ist.
+; ---------------------------------------------------------------------
+[Sub_ofw_dump_installer_log]
+if FileExists($MsiLogFile$)
+	comment "----- letzte Zeilen aus " + $MsiLogFile$ + " -----"
+	Set $OfwList$ = loadTextFileWithEncoding($MsiLogFile$, "system")
+	Set $OfwList$ = getSubList(-60, -1, $OfwList$)
+	for %ofwline% in $OfwList$ do comment "  | %ofwline%"
+	comment "----- Ende des Installer-Logs -----"
+else
+	comment "Kein Installer-Log unter " + $MsiLogFile$ + " gefunden."
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_write_marker / Sub_ofw_remove_marker
+; Der Marker unterscheidet eine opsi-verwaltete Installation von einer
+; Fremdinstallation.
+; ---------------------------------------------------------------------
+[Sub_ofw_write_marker]
+if $DoInstall$ = "true"
+	Registry_ofw_write_marker /64Bit
+endif
+
+[Registry_ofw_write_marker]
+openKey [$MarkerKey$]
+set "ProductVersion" = "$ProductVersion$"
+set "ProductName"    = "$ProductName$"
+set "InstallerType"  = "$InstallerType$"
+set "Features"       = "$EffectiveFeatures$"
+set "InstalledBy"    = "opsi"
+
+[Sub_ofw_remove_marker]
+Registry_ofw_remove_marker /64Bit
+
+[Registry_ofw_remove_marker]
+deleteKey [$MarkerKey$]
+
+; ---------------------------------------------------------------------
+; Sub_ofw_finish
+; Zusammenfassung und Reboot-Politik.
+; ---------------------------------------------------------------------
+[Sub_ofw_finish]
+comment "-------------------------------------------------------------------"
+if $OfwFailed$ = "true"
+	comment "Ergebnis: FEHLGESCHLAGEN - " + $OfwFailMsg$
+else
+	if $OfwSkipped$ = "true"
+		comment "Ergebnis: uebersprungen (" + $SkipReason$ + ")"
+	else
+		comment "Ergebnis: erfolgreich (" + $OfwMode$ + " " + $ProductId$ + " " + $ProductVersion$ + ")"
+	endif
+endif
+comment "-------------------------------------------------------------------"
+
+if $RebootRequired$ = "true"
+	if $PropRebootPolicy$ = "suppress"
+		LogWarning "ofw: Ein Neustart ist erforderlich, wird aber wegen reboot_policy=suppress nicht ausgeloest."
+	else
+		comment "Neustart wird angefordert (reboot_policy=" + $PropRebootPolicy$ + ")."
+		ExitWindows /Reboot
+	endif
+endif

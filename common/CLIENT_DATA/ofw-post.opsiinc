@@ -1,0 +1,87 @@
+; =====================================================================
+; ofw-post - Nachbereitung nach erfolgreicher Installation
+; ---------------------------------------------------------------------
+; Enthaelt nur generische Schritte. Alles wirklich Produktspezifische
+; steht in Sub_ofw_product_post, das beim Bauen aus product.toml
+; erzeugt wird (product-sections.opsiinc).
+; =====================================================================
+
+[Sub_ofw_post_install]
+Message "Nachbereitung ..."
+
+; --- 1. Zusatzdateien ausrollen (z.B. policies.json, Vorlagen) -------
+if not($PayloadTarget$ = "")
+	if directoryExists("%ScriptPath%\payload")
+		comment "Kopiere Zusatzdateien nach " + $PayloadTarget$
+		Files_ofw_payload /64Bit
+	else
+		LogWarning "ofw: payload_target ist gesetzt, aber im Paket gibt es kein Verzeichnis payload."
+	endif
+endif
+
+; --- 2. Auto-Update des Herstellers abschalten -----------------------
+; Auf Clients ohne Internet erzeugt ein Hersteller-Updater nur
+; Fehlermeldungen und unnoetigen Netzverkehr.
+if $PropDisableAutoupdate$ = "true"
+	Sub_ofw_disable_autoupdate
+else
+	comment "Auto-Update wird auf Wunsch nicht abgeschaltet (Property disable_autoupdate=false)."
+endif
+
+; --- 3. Desktop-Verknuepfung -----------------------------------------
+if not($IconTarget$ = "")
+	if $PropDesktopIcon$ = "true"
+		comment "Lege Desktop-Verknuepfung an: " + $IconName$
+		LinkFolder_ofw_desktop_icon
+	else
+		comment "Entferne eine ggf. vorhandene Desktop-Verknuepfung: " + $IconName$
+		LinkFolder_ofw_desktop_icon_remove
+	endif
+endif
+
+; --- 4. produktspezifische Nachbereitung -----------------------------
+Sub_ofw_product_post
+
+; ---------------------------------------------------------------------
+; Sub_ofw_disable_autoupdate
+; ---------------------------------------------------------------------
+[Sub_ofw_disable_autoupdate]
+if not($AutoupdateServices$ = "")
+	Set $OfwList$ = splitString($AutoupdateServices$, ",")
+	for %ofwsvc% in $OfwList$ do Sub_ofw_disable_one_service
+endif
+if not($AutoupdateTasks$ = "")
+	Set $OfwList$ = splitString($AutoupdateTasks$, ",")
+	for %ofwtask% in $OfwList$ do Sub_ofw_disable_one_task
+endif
+
+[Sub_ofw_disable_one_service]
+comment "  deaktiviere Dienst %ofwsvc%"
+Set $OfwList2$ = powershellCall('Stop-Service -Name "%ofwsvc%" -Force -ErrorAction SilentlyContinue; Set-Service -Name "%ofwsvc%" -StartupType Disabled -ErrorAction SilentlyContinue')
+
+[Sub_ofw_disable_one_task]
+comment "  deaktiviere geplante Aufgabe %ofwtask%"
+Set $OfwList2$ = powershellCall('Get-ScheduledTask -TaskName "%ofwtask%" -ErrorAction SilentlyContinue | Disable-ScheduledTask -ErrorAction SilentlyContinue')
+
+; ---------------------------------------------------------------------
+; Sekundaere Sektionen
+; ---------------------------------------------------------------------
+
+[Files_ofw_payload]
+copy -s "%ScriptPath%\payload\*.*" "$PayloadTarget$"
+
+[LinkFolder_ofw_desktop_icon]
+set_basefolder common_desktopdirectory
+set_subfolder ""
+set_link
+	name: $IconName$
+	target: $IconTarget$
+	working_dir: $IconWorkingDir$
+	icon_file: $IconTarget$
+	icon_index: 0
+end_link
+
+[LinkFolder_ofw_desktop_icon_remove]
+set_basefolder common_desktopdirectory
+set_subfolder ""
+delete_element $IconName$

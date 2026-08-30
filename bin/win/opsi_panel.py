@@ -1,0 +1,677 @@
+#!/usr/bin/env python3
+"""
+opsi_panel.py - Steuerung der gesamten Werkzeugkette.
+
+  Fetch -> Probe -> Sync -> Build -> Publish -> Zurueckholen
+
+Zwei Betriebsarten:
+
+  Oberflaeche (Vorgabe):
+      python bin\\win\\opsi_panel.py
+
+  Kopflos, fuer geplante Aufgaben:
+      python bin\\win\\opsi_panel.py --cli --products 7zip --all-steps
+      python bin\\win\\opsi_panel.py --cli --all --steps sync,build --bump
+
+Der kopflose Kern ist derselbe Code, den die Oberflaeche benutzt. Die
+Oberflaeche ist nur eine Huelle darum - deshalb laesst sich alles auch
+ohne Bildschirm automatisieren.
+"""
+
+import os
+import sys
+import threading
+import time
+import traceback
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import fetch as fetch_mod          # noqa: E402
+import ofwhttp                     # noqa: E402
+import probe as probe_mod          # noqa: E402
+import transport                   # noqa: E402
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    tomllib = None
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+ALL_STEPS = ("fetch", "probe", "sync", "build", "publish", "retrieve")
+DEFAULT_STEPS = ("fetch", "probe", "sync", "build", "retrieve")
+
+STEP_LABELS = {
+    "fetch": "Fetch",
+    "probe": "Probe",
+    "sync": "Sync",
+    "build": "Build",
+    "publish": "Publish",
+    "retrieve": "Zurueckholen",
+}
+
+
+class Stopped(Exception):
+    """Der Benutzer hat abgebrochen."""
+
+
+# =====================================================================
+# Zustand der Produkte fuer die Uebersicht
+# =====================================================================
+
+def list_products():
+    base = os.path.join(ROOT, "products")
+    if not os.path.isdir(base):
+        return []
+    return sorted(name for name in os.listdir(base)
+                  if os.path.isfile(os.path.join(base, name, "product.toml")))
+
+
+def product_status(product_id):
+    """Alles, was die Uebersicht ueber ein Produkt anzeigt."""
+    directory = os.path.join(ROOT, "products", product_id)
+    info = {
+        "id": product_id, "type": "?", "version": "-", "package": "-",
+        "installer": "fehlt", "probe": "fehlt", "dist": "-",
+    }
+
+    try:
+        with open(os.path.join(directory, "product.toml"), "rb") as handle:
+            cfg = tomllib.load(handle)
+    except Exception:  # noqa: BLE001 - defekte TOML soll die Liste nicht sprengen
+        info["type"] = "product.toml fehlerhaft"
+        return info
+
+    source = cfg.get("source", {})
+    info["type"] = source.get("type", "?")
+    info["package"] = str(cfg.get("package", {}).get("version", "-"))
+
+    rel = source.get("installer", "")
+    path = os.path.join(directory, rel.replace("/", os.sep)) if rel else ""
+    size = os.path.getsize(path) if path and os.path.isfile(path) else 0
+    if size:
+        info["installer"] = "{0:.1f} MB".format(size / 1048576)
+
+    probe_path = os.path.join(directory, "probe.json")
+    if os.path.isfile(probe_path):
+        import json
+        try:
+            with open(probe_path, encoding="utf-8") as handle:
+                data = json.load(handle)
+            info["version"] = source.get("version") or data.get("version") or "-"
+            info["probe"] = "aktuell" if data.get("size") == size and size else "veraltet"
+        except Exception:  # noqa: BLE001
+            info["probe"] = "unlesbar"
+
+    dist_dir = os.path.join(ROOT, "dist")
+    if os.path.isdir(dist_dir):
+        packages = sorted(name for name in os.listdir(dist_dir)
+                          if name.startswith(product_id + "_") and name.endswith(".opsi"))
+        if packages:
+            info["dist"] = packages[-1]
+    return info
+
+
+# =====================================================================
+# Der Kern - wird von CLI und Oberflaeche gleichermassen benutzt
+# =====================================================================
+
+class Runner:
+    def __init__(self, log=print, bump=False, properties="keep",
+                 stop_on_error=False):
+        self.log = log
+        self.bump = bump
+        self.properties = properties
+        self.stop_on_error = stop_on_error
+        self.stop_flag = threading.Event()
+        self._server = None
+        self._config = None
+        self._synced = False
+
+    # --- Hilfen ------------------------------------------------------
+
+    def check_stop(self):
+        if self.stop_flag.is_set():
+            raise Stopped()
+
+    @property
+    def config(self):
+        if self._config is None:
+            self._config = ofwhttp.load_config()
+        return self._config
+
+    def server(self):
+        if self._server is None:
+            if not os.path.isfile(ofwhttp.CONFIG_PATH):
+                raise transport.TransportError(
+                    "Es gibt noch keine bin/win/config.toml.\n"
+                    "Vorlage kopieren und ausfuellen:\n"
+                    "    copy bin\\win\\config.example.toml bin\\win\\config.toml"
+                )
+            self._server = transport.Server(self.config)
+        return self._server
+
+    # --- Einzelschritte ----------------------------------------------
+
+    def step_fetch(self, product_id):
+        self.check_stop()
+        self.log("--- Fetch: " + product_id)
+        fetch_mod.fetch_product(product_id, cfg=self.config, log=self.log)
+
+    def step_probe(self, product_id):
+        self.check_stop()
+        self.log("--- Probe: " + product_id)
+        data, out_path = probe_mod.probe_product(product_id)
+        self.log("  Version : {0}   [{1}]".format(
+            data.get("version") or "NICHT ERMITTELBAR", data.get("version_source", "")))
+        if data.get("product_code"):
+            self.log("  Code    : " + data["product_code"])
+        if data.get("features"):
+            self.log("  Features: " + ", ".join(f["name"] for f in data["features"]))
+        declared = data.get("declared_type", "")
+        detected = data.get("detected_type", "")
+        if declared and detected and declared != detected:
+            self.log("WARNUNG: source.type ist '{0}', erkannt wurde '{1}'. "
+                     "Hat der Hersteller den Installertyp gewechselt?".format(
+                         declared, detected))
+        if not data.get("version"):
+            self.log("WARNUNG: keine lesbare Version in der Datei - "
+                     "source.version in product.toml setzen.")
+        self.log("  geschrieben: " + out_path)
+
+    def step_sync(self, products=None):
+        """Laeuft je Durchgang nur einmal, das Repository ist gemeinsam."""
+        self.check_stop()
+        if self._synced:
+            self.log("--- Sync: bereits in diesem Durchgang erledigt")
+            return
+        server = self.server()
+        self.log("--- Sync nach {0}:{1}  ({2})".format(
+            server.target, server.remote, transport.mode_description(server.mode)))
+        server.sync_up(log=self.log, products=products)
+        self._synced = True
+
+    def step_build(self, product_id):
+        self.check_stop()
+        server = self.server()
+        self.log("--- Build: " + product_id)
+        args = "--bump " if self.bump else ""
+        server.ssh("cd {0} && bash bin/build/opsi-build.sh {1} {2}".format(
+            server.remote, product_id, args).strip(), log=self.log)
+
+    def step_publish(self, product_id):
+        self.check_stop()
+        server = self.server()
+        self.log("--- Publish: " + product_id)
+        depot = " -d " + server.depot if server.depot else ""
+        command = (
+            'cd {remote} && PKG="$(ls -1t build/{pid}/*.opsi 2>/dev/null | head -n 1)" && '
+            'if [ -z "$PKG" ]; then echo "Kein Paket gefunden - erst Build ausfuehren."; '
+            'exit 1; fi && opsi-package-manager -i "$PKG" -p {mode}{depot}'
+        ).format(remote=server.remote, pid=product_id,
+                 mode=self.properties, depot=depot)
+        server.ssh(command, log=self.log)
+
+    def step_retrieve(self, product_id):
+        self.check_stop()
+        server = self.server()
+        dist = self.config.get("local", {}).get("dist_dir", "dist")
+        dest = dist if os.path.isabs(dist) else os.path.join(ROOT, dist)
+        self.log("--- Zurueckholen: " + product_id + " -> " + dest)
+        server.fetch_packages(product_id, dest, log=self.log)
+
+    # --- Ablauf ------------------------------------------------------
+
+    def run(self, products, steps):
+        """
+        Fuehrt steps fuer jedes Produkt aus.
+        Rueckgabe: (erfolgreiche, fehlgeschlagene)
+        """
+        steps = [s for s in ALL_STEPS if s in steps]
+        if not products:
+            self.log("Kein Produkt ausgewaehlt.")
+            return [], []
+        if not steps:
+            self.log("Kein Schritt ausgewaehlt.")
+            return [], []
+
+        self._synced = False
+        started = time.time()
+        self.log("=" * 67)
+        self.log("Schritte: " + ", ".join(STEP_LABELS[s] for s in steps))
+        self.log("Produkte: " + ", ".join(products))
+        self.log("=" * 67)
+
+        # Sync gilt fuer das ganze Repository und laeuft deshalb einmal
+        # vorweg, nicht je Produkt.
+        if "sync" in steps:
+            try:
+                self.step_sync(products)
+            except Stopped:
+                self.log("Abgebrochen.")
+                return [], list(products)
+            except Exception as exc:  # noqa: BLE001
+                self.log("FEHLER beim Sync: " + str(exc))
+                self.log("Ohne Sync haben Build und Publish keinen Sinn - Abbruch.")
+                return [], list(products)
+
+        ok, failed = [], []
+        for product_id in products:
+            self.log("")
+            self.log("#" * 67)
+            self.log("# " + product_id)
+            self.log("#" * 67)
+            try:
+                for step in steps:
+                    if step == "sync":
+                        continue
+                    getattr(self, "step_" + step)(product_id)
+                ok.append(product_id)
+            except Stopped:
+                self.log("Abgebrochen.")
+                failed.append(product_id)
+                break
+            except Exception as exc:  # noqa: BLE001
+                self.log("")
+                self.log("FEHLER bei " + product_id + ": " + str(exc))
+                failed.append(product_id)
+                if self.stop_on_error:
+                    self.log("Abbruch, weil 'bei Fehler ganz abbrechen' gesetzt ist.")
+                    break
+                self.log("Weiter mit dem naechsten Produkt.")
+
+        seconds = int(time.time() - started)
+        self.log("")
+        self.log("=" * 67)
+        self.log("Fertig nach {0} s: {1} erfolgreich{2}, {3} fehlgeschlagen{4}".format(
+            seconds, len(ok), " (" + ", ".join(ok) + ")" if ok else "",
+            len(failed), " (" + ", ".join(failed) + ")" if failed else ""))
+        self.log("=" * 67)
+        return ok, failed
+
+
+# =====================================================================
+# Kopfloser Betrieb
+# =====================================================================
+
+def run_cli(args):
+    products = []
+    steps = []
+    bump = False
+    publish = False
+    properties = "keep"
+    stop_on_error = False
+    use_all = False
+
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--products":
+            index += 1
+            products.extend(part for part in args[index].split(",") if part)
+        elif arg == "--all":
+            use_all = True
+        elif arg == "--steps":
+            index += 1
+            steps.extend(part for part in args[index].split(",") if part)
+        elif arg == "--all-steps":
+            steps.extend(DEFAULT_STEPS)
+        elif arg == "--publish":
+            publish = True
+        elif arg == "--bump":
+            bump = True
+        elif arg == "--properties":
+            index += 1
+            properties = args[index]
+        elif arg == "--stop-on-error":
+            stop_on_error = True
+        elif arg == "--cli":
+            pass
+        else:
+            sys.stderr.write("Unbekannte Option: " + arg + "\n")
+            return 2
+        index += 1
+
+    if use_all:
+        products = list_products()
+    if not products:
+        sys.stderr.write(
+            "Kein Produkt angegeben. --products <id[,id]> oder --all verwenden.\n")
+        return 2
+    if not steps:
+        steps = list(DEFAULT_STEPS)
+    if publish and "publish" not in steps:
+        steps.append("publish")
+
+    unknown = [s for s in steps if s not in ALL_STEPS]
+    if unknown:
+        sys.stderr.write("Unbekannte Schritte: " + ", ".join(unknown) + "\n")
+        sys.stderr.write("Zulaessig: " + ", ".join(ALL_STEPS) + "\n")
+        return 2
+
+    runner = Runner(log=lambda line: print(line, flush=True), bump=bump,
+                    properties=properties, stop_on_error=stop_on_error)
+    _ok, failed = runner.run(products, steps)
+    return 1 if failed else 0
+
+
+# =====================================================================
+# Oberflaeche
+# =====================================================================
+
+def run_gui():
+    import queue
+    import tkinter as tk
+    from tkinter import messagebox, scrolledtext, ttk
+
+    messages = queue.Queue()
+    root = tk.Tk()
+    root.title("opsi-Paketbau")
+    root.geometry("1080x760")
+    root.minsize(900, 600)
+
+    state = {"worker": None, "runner": None}
+
+    # --- Kopfbereich -------------------------------------------------
+    top = ttk.Frame(root, padding=(10, 8))
+    top.pack(fill="x")
+
+    server_var = tk.StringVar(value="Server: -")
+    mode_var = tk.StringVar(value="Transport: wird ermittelt ...")
+    proxy_var = tk.StringVar(value="Proxy: wird ermittelt ...")
+
+    ttk.Label(top, textvariable=server_var, font=("Segoe UI", 10, "bold")).grid(
+        row=0, column=0, sticky="w")
+    ttk.Label(top, textvariable=mode_var).grid(row=1, column=0, sticky="w")
+    ttk.Label(top, textvariable=proxy_var).grid(row=2, column=0, sticky="w")
+    top.columnconfigure(1, weight=1)
+
+    buttons = ttk.Frame(top)
+    buttons.grid(row=0, column=2, rowspan=3, sticky="e")
+
+    # --- Produktliste ------------------------------------------------
+    middle = ttk.Frame(root, padding=(10, 0))
+    middle.pack(fill="both", expand=False)
+
+    columns = ("type", "version", "package", "installer", "probe", "dist")
+    headings = {
+        "type": "Typ", "version": "Version", "package": "Paket",
+        "installer": "Installer", "probe": "probe.json", "dist": "Paket in dist/",
+    }
+    widths = {"type": 90, "version": 130, "package": 55, "installer": 90,
+              "probe": 90, "dist": 260}
+
+    tree = ttk.Treeview(middle, columns=columns, selectmode="extended", height=9)
+    tree.heading("#0", text="Produkt")
+    tree.column("#0", width=170, anchor="w")
+    for name in columns:
+        tree.heading(name, text=headings[name])
+        tree.column(name, width=widths[name], anchor="w")
+    scroll = ttk.Scrollbar(middle, orient="vertical", command=tree.yview)
+    tree.configure(yscrollcommand=scroll.set)
+    tree.pack(side="left", fill="both", expand=True)
+    scroll.pack(side="right", fill="y")
+    tree.tag_configure("stale", foreground="#b06000")
+    tree.tag_configure("missing", foreground="#a00000")
+
+    def refresh_tree():
+        selected = set(tree.selection())
+        tree.delete(*tree.get_children())
+        for product_id in list_products():
+            info = product_status(product_id)
+            tag = ""
+            if info["installer"] == "fehlt":
+                tag = "missing"
+            elif info["probe"] != "aktuell":
+                tag = "stale"
+            tree.insert("", "end", iid=product_id, text=product_id,
+                        values=tuple(info[name] for name in columns),
+                        tags=(tag,) if tag else ())
+        for iid in selected:
+            if tree.exists(iid):
+                tree.selection_add(iid)
+
+    # --- Optionen ----------------------------------------------------
+    options = ttk.LabelFrame(root, text="Optionen", padding=(10, 6))
+    options.pack(fill="x", padx=10, pady=(8, 4))
+
+    bump_var = tk.BooleanVar(value=False)
+    stop_var = tk.BooleanVar(value=False)
+    prop_var = tk.StringVar(value="keep")
+
+    ttk.Checkbutton(options, text="Paketversion erhoehen (--bump)",
+                    variable=bump_var).grid(row=0, column=0, sticky="w", padx=(0, 20))
+    ttk.Checkbutton(options, text="bei Fehler ganz abbrechen",
+                    variable=stop_var).grid(row=0, column=1, sticky="w", padx=(0, 20))
+    ttk.Label(options, text="Properties beim Publish:").grid(row=0, column=2, sticky="e")
+    ttk.Combobox(options, textvariable=prop_var, width=10, state="readonly",
+                 values=("keep", "default", "ask")).grid(row=0, column=3, sticky="w")
+
+    # --- Aktionen ----------------------------------------------------
+    actions = ttk.Frame(root, padding=(10, 4))
+    actions.pack(fill="x")
+
+    progress = ttk.Progressbar(root, mode="indeterminate")
+    progress.pack(fill="x", padx=10, pady=(0, 4))
+
+    # --- Protokoll ---------------------------------------------------
+    log_frame = ttk.LabelFrame(root, text="Protokoll", padding=(6, 4))
+    log_frame.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+    log_widget = scrolledtext.ScrolledText(log_frame, wrap="none", height=16,
+                                           font=("Consolas", 9))
+    log_widget.pack(fill="both", expand=True)
+    log_widget.tag_configure("warn", foreground="#b06000")
+    log_widget.tag_configure("error", foreground="#a00000")
+    log_widget.tag_configure("head", foreground="#00468c")
+
+    status_var = tk.StringVar(value="Bereit.")
+    ttk.Label(root, textvariable=status_var, relief="sunken",
+              anchor="w", padding=(6, 2)).pack(fill="x", side="bottom")
+
+    def emit(line):
+        messages.put(str(line))
+
+    def drain():
+        """
+        Laeuft ausschliesslich im Tk-Hauptthread. Arbeitsthreads schieben
+        nur Nachrichten in die Queue und fassen kein Widget an - Tk ist
+        nicht threadsicher.
+        """
+        while True:
+            try:
+                line = messages.get_nowait()
+            except queue.Empty:
+                break
+            if isinstance(line, tuple):
+                if line[0] == "done":
+                    busy(False, line[1])
+                    refresh_tree()
+                continue
+            lowered = line.lower()
+            tag = ""
+            if lowered.startswith("fehler") or "FEHLER" in line or "Traceback" in line:
+                tag = "error"
+            elif lowered.startswith("warnung") or "WARNUNG" in line:
+                tag = "warn"
+            elif line.startswith("---") or line.startswith("#") or line.startswith("="):
+                tag = "head"
+            log_widget.insert("end", line + "\n", tag)
+            log_widget.see("end")
+        root.after(120, drain)
+
+    def busy(flag, text=None):
+        # Separatoren kennen weder -text noch -state, deshalb nur echte
+        # Schaltflaechen anfassen.
+        for child in list(actions.winfo_children()) + list(buttons.winfo_children()):
+            if not isinstance(child, ttk.Button) or child is cancel_button:
+                continue
+            child.configure(state="disabled" if flag else "normal")
+        cancel_button.configure(state="normal" if flag else "disabled")
+        if flag:
+            progress.start(12)
+        else:
+            progress.stop()
+        if text:
+            status_var.set(text)
+
+    def selected_products():
+        return list(tree.selection())
+
+    def start(steps, need_selection=True):
+        if state["worker"] and state["worker"].is_alive():
+            messagebox.showinfo("Laeuft bereits",
+                                "Es laeuft noch eine Aktion. Bitte abwarten "
+                                "oder abbrechen.")
+            return
+        products = selected_products()
+        if need_selection and not products:
+            messagebox.showinfo("Keine Auswahl",
+                                "Bitte oben mindestens ein Produkt auswaehlen.\n"
+                                "Mehrfachauswahl mit Strg oder Umschalt.")
+            return
+
+        runner = Runner(log=emit, bump=bump_var.get(),
+                        properties=prop_var.get(), stop_on_error=stop_var.get())
+        state["runner"] = runner
+        busy(True, "Laeuft: " + ", ".join(STEP_LABELS[s] for s in steps))
+
+        def work():
+            try:
+                runner.run(products, list(steps))
+            except Exception:  # noqa: BLE001 - nie stumm scheitern
+                emit("FEHLER: unerwarteter Abbruch")
+                for line in traceback.format_exc().splitlines():
+                    emit("  " + line)
+            finally:
+                messages.put(("done", "Bereit."))
+
+        state["worker"] = threading.Thread(target=work, daemon=True)
+        state["worker"].start()
+
+    def do_cancel():
+        runner = state.get("runner")
+        if runner:
+            runner.stop_flag.set()
+        killed = transport.cancel_current()
+        emit("")
+        emit("WARNUNG: Abbruch angefordert" +
+             (" - der laufende Unterprozess wurde beendet." if killed else
+              " - er wird nach dem aktuellen Schritt wirksam."))
+        status_var.set("Abbruch angefordert ...")
+
+    def do_test():
+        def work():
+            emit("")
+            emit("--- Verbindungstest")
+            try:
+                server = Runner(log=emit).server()
+                emit("[1/2] SSH nach " + server.target)
+                server.test(log=emit)
+                emit("      SSH: in Ordnung")
+            except Exception as exc:  # noqa: BLE001
+                emit("      SSH FEHLER: " + str(exc))
+            try:
+                proxy = ofwhttp.resolve_proxy(ofwhttp.load_config())
+                emit("[2/2] Internetzugang ueber: " + str(proxy))
+                ofwhttp.resolve_final_url("https://www.7-zip.org/",
+                                          ofwhttp.load_config())
+                emit("      Internet: in Ordnung")
+            except Exception as exc:  # noqa: BLE001
+                emit("      Internet FEHLER: " + str(exc))
+            messages.put(("done", "Bereit."))
+
+        busy(True, "Verbindungstest laeuft ...")
+        threading.Thread(target=work, daemon=True).start()
+
+    def do_pubkey():
+        try:
+            text = Runner(log=emit).server().public_key_text()
+        except Exception as exc:  # noqa: BLE001
+            text = str(exc)
+        window = tk.Toplevel(root)
+        window.title("SSH Public Key")
+        window.geometry("760x360")
+        box = scrolledtext.ScrolledText(window, wrap="word", font=("Consolas", 9))
+        box.pack(fill="both", expand=True, padx=8, pady=8)
+        box.insert("1.0", text)
+
+        def copy():
+            root.clipboard_clear()
+            root.clipboard_append(text.split("\n\n")[1] if "\n\n" in text else text)
+            status_var.set("Public Key in die Zwischenablage kopiert.")
+
+        ttk.Button(window, text="Schluessel kopieren", command=copy).pack(pady=(0, 8))
+
+    def save_log():
+        path = os.path.join(ROOT, "dist", "panel-log.txt")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(log_widget.get("1.0", "end"))
+        status_var.set("Protokoll gespeichert: " + path)
+
+    ttk.Button(buttons, text="Verbindung testen", command=do_test).pack(
+        side="left", padx=3)
+    ttk.Button(buttons, text="Public Key anzeigen", command=do_pubkey).pack(
+        side="left", padx=3)
+    ttk.Button(buttons, text="Liste neu lesen", command=lambda: refresh_tree()).pack(
+        side="left", padx=3)
+
+    for step in ALL_STEPS:
+        ttk.Button(actions, text=STEP_LABELS[step],
+                   command=lambda s=step: start([s])).pack(side="left", padx=3)
+    ttk.Separator(actions, orient="vertical").pack(side="left", fill="y", padx=8)
+    ttk.Button(actions, text="Alles ausfuehren",
+               command=lambda: start(list(DEFAULT_STEPS))).pack(side="left", padx=3)
+    ttk.Button(actions, text="Alles + Publish",
+               command=lambda: start(list(DEFAULT_STEPS) + ["publish"])).pack(
+        side="left", padx=3)
+    ttk.Button(actions, text="Protokoll speichern", command=save_log).pack(
+        side="right", padx=3)
+    cancel_button = ttk.Button(actions, text="Abbrechen", command=do_cancel,
+                               state="disabled")
+    cancel_button.pack(side="right", padx=3)
+
+    # --- Startzustand ------------------------------------------------
+    def probe_environment():
+        try:
+            cfg = ofwhttp.load_config()
+        except Exception:  # noqa: BLE001
+            cfg = {}
+        if not os.path.isfile(ofwhttp.CONFIG_PATH):
+            server_var.set("Server: keine config.toml - "
+                           "bin/win/config.example.toml kopieren")
+        else:
+            section = cfg.get("server", {})
+            server_var.set("Server: {0}@{1}:{2}".format(
+                section.get("user", "?"), section.get("host", "?"),
+                section.get("remote_path", "?")))
+        mode = transport.detect_mode()
+        mode_var.set("Transport: " + transport.mode_description(mode))
+        try:
+            proxy_var.set("Proxy: " + str(ofwhttp.resolve_proxy(cfg)))
+        except Exception as exc:  # noqa: BLE001
+            proxy_var.set("Proxy: nicht ermittelbar (" + str(exc) + ")")
+
+    refresh_tree()
+    probe_environment()
+    emit("opsi-Paketbau bereit.")
+    emit("Produkte oben auswaehlen (Mehrfachauswahl mit Strg), dann einen "
+         "Schritt oder 'Alles ausfuehren'.")
+    emit("")
+    drain()
+    root.mainloop()
+    return 0
+
+
+def main(argv):
+    if "--cli" in argv or "--help" in argv or "-h" in argv:
+        if "--help" in argv or "-h" in argv:
+            print(__doc__)
+            print("Schritte: " + ", ".join(ALL_STEPS))
+            return 0
+        return run_cli(argv[1:])
+    return run_gui()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

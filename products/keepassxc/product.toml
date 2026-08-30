@@ -1,0 +1,63 @@
+# =====================================================================
+# KeePassXC - MSI mit Feature-Auswahl und MST-Moeglichkeit
+# ---------------------------------------------------------------------
+# Zeigt, wie "nicht alle Funktionen installieren" funktioniert:
+# probe.py liest die Feature-Tabelle aus der MSI, der Build traegt sie
+# als moegliche Werte der Property "features" in die control.toml ein.
+# Der Vorgabeumfang steht hier unter install.addLocal.
+# =====================================================================
+
+[product]
+id              = "keepassxc"
+name            = "KeePassXC"
+description     = "Passwortmanager, lokal und ohne Cloud-Anbindung"
+advice          = """Maschineninstallation fuer alle Benutzer.
+Die Aktualisierungspruefung ist abgeschaltet, weil die Clients kein Internet haben.
+Der gewuenschte Funktionsumfang wird ueber die Property features gesteuert."""
+priority        = 0
+licenseRequired = false
+min_os_build    = "19045"
+
+[package]
+version = 1
+
+[source]
+installer = "files/KeePassXC-Win64.msi"
+type      = "msi"
+version   = ""
+# Eine firmeneigene Anpassung als Transform hier eintragen, z.B.
+# transform = "files/keepassxc-firma.mst"
+transform = ""
+
+[detect]
+displayName    = "KeePassXC*"
+msiProductCode = ""
+exePath        = "%ProgramFiles64Dir%\\KeePassXC\\KeePassXC.exe"
+
+[install]
+msiProperties = ["ALLUSERS=1", "REBOOT=ReallySuppress"]
+# Vorgabe-Featureset. Nach dem ersten probe.py stehen die tatsaechlich
+# vorhandenen Namen in products/keepassxc/probe.json - diese Liste
+# daran anpassen.
+addLocal          = []
+args              = ""
+exitCodesOk       = [0, 3010, 1641]
+blockingProcesses = ["KeePassXC.exe", "keepassxc-proxy.exe"]
+minSpaceMB        = 400
+
+[post]
+icon_name        = "KeePassXC"
+icon_target      = "%ProgramFiles64Dir%\\KeePassXC\\KeePassXC.exe"
+icon_working_dir = "%ProgramFiles64Dir%\\KeePassXC"
+
+# Aktualisierungspruefung abschalten - ohne Internet erzeugt sie nur
+# Fehlermeldungen beim Benutzer.
+[[post.registry]]
+key   = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\KeePassXC"
+name  = "CheckForUpdates"
+type  = "dword"
+value = "0"
+
+[cleanup]
+paths    = ["%ProgramFiles64Dir%\\KeePassXC"]
+registry = []

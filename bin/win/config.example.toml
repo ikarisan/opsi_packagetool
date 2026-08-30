@@ -1,0 +1,76 @@
+# =====================================================================
+# Vorlage fuer bin/win/config.toml
+# ---------------------------------------------------------------------
+# Diese Datei kopieren nach:   bin/win/config.toml
+# und dort die Werte eintragen. config.toml steht in .gitignore, weil
+# sie ein Proxy-Passwort enthalten kann.
+# =====================================================================
+
+[server]
+# Der opsi-Server (Ubuntu 24.04), auf dem gebaut wird.
+host = "opsi.firma.lan"
+user = "opsiadmin"
+
+# Wohin das Repository auf dem Server uebertragen wird.
+# Der Benutzer muss dort schreiben duerfen.
+remote_path = "/home/opsiadmin/opsi-framework"
+
+# Privater SSH-Schluessel. Der zugehoerige .pub-Schluessel muss auf dem
+# Server in ~/.ssh/authorized_keys stehen - das Panel zeigt ihn auf
+# Knopfdruck an. Eine Passwortanmeldung ist bewusst nicht moeglich.
+identity_file = "~/.ssh/id_ed25519"
+
+# Zieldepot fuer das Einspielen. Leer lassen = Standarddepot.
+depot = ""
+
+# auto (Vorgabe) | ipv4 | ipv6
+#
+# Loest der Servername auf eine IPv6-Adresse auf, die nicht erreichbar
+# ist, wartet ssh bei JEDEM Aufruf erst den ConnectTimeout ab und nimmt
+# dann IPv4. Aus 0,3 Sekunden werden so 15 - das Panel wirkt dann
+# haengend, obwohl alles funktioniert. Der Verbindungstest misst die
+# Dauer und weist auf diesen Fall hin.
+address_family = "auto"
+
+# auto (Vorgabe) | rsync | scp
+#
+# auto nimmt rsync ueber WSL, wenn vorhanden (Delta-Abgleich, schneller
+# beim wiederholten Uebertragen), sonst scp. Festlegen ist nuetzlich,
+# wenn WSL zwar da, das rsync darin aber unbrauchbar ist.
+transport = "auto"
+
+# Nur fuer den rsync-Weg.
+#
+# Der private Schluessel liegt im Windows-Benutzerverzeichnis und
+# erscheint WSL ueber /mnt/c als 0777. OpenSSH verweigert solche
+# Schluessel grundsaetzlich, rsync meldet dann nur ein nichtssagendes
+# "connection unexpectedly closed" mit Code 255. Deshalb wird der
+# Schluessel vor jedem Sync mit 0600 in das WSL-Dateisystem gespiegelt.
+#
+# Auf false setzen, wenn kein privater Schluessel in WSL liegen soll -
+# dann muss der Schluessel dort von Hand mit passenden Rechten liegen.
+wsl_key_copy = true
+
+
+[local]
+# Hierhin werden die fertigen Pakete zurueckgeholt.
+dist_dir = "dist"
+
+
+[proxy]
+# In den meisten Faellen bleibt dieser Abschnitt LEER: urllib liest den
+# Windows-Systemproxy aus der Registry selbst aus - dieselbe Einstellung,
+# die auch der Browser benutzt.
+#
+# Eintragen nur dann, wenn
+#   * im Browser ein automatisches Konfigurationsskript (PAC) hinterlegt
+#     ist - das findet die Registry-Auswertung nicht, oder
+#   * ein anderer Proxy als der des Systems benutzt werden soll.
+https    = ""
+http     = ""
+no_proxy = "localhost,127.0.0.1"
+
+# Bricht der Proxy HTTPS auf, scheitert jeder Download mit
+# CERTIFICATE_VERIFY_FAILED. Dann hier das Stammzertifikat der Firma
+# im PEM-Format angeben. Die Zertifikatspruefung wird NICHT abgeschaltet.
+ca_bundle = ""

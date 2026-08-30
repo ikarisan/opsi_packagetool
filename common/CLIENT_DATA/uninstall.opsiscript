@@ -1,0 +1,50 @@
+; =====================================================================
+; ofw - opsi Framework / uninstall
+; ---------------------------------------------------------------------
+; In JEDEM Paket byte-identisch. Siehe setup.opsiscript.
+; =====================================================================
+
+[Actions]
+requiredOpsiscriptVersion >= "4.12.20"
+ScriptErrorMessages = false
+ExitOnError         = false
+AutoActivityDisplay = true
+
+importlib "uib_exitcode.opsiscript"
+
+include_append "%ScriptPath%\ofw-core.opsiinc"
+include_append "%ScriptPath%\ofw-detect.opsiinc"
+include_append "%ScriptPath%\ofw-install.opsiinc"
+include_append "%ScriptPath%\ofw-uninstall.opsiinc"
+include_append "%ScriptPath%\ofw-post.opsiinc"
+include_append "%ScriptPath%\product-sections.opsiinc"
+
+include_insert "%ScriptPath%\declarations.opsiinc"
+include_insert "%ScriptPath%\product.opsiinc"
+
+Set $OfwMode$ = "uninstall"
+
+Sub_ofw_init
+Sub_ofw_preflight_uninstall
+
+if $OfwFailed$ = "false"
+	Sub_ofw_detect
+endif
+
+if $OfwFailed$ = "false"
+	if $FoundAny$ = "true"
+		Sub_ofw_uninstall_existing
+	else
+		comment "Keine Installation gefunden - nichts zu tun."
+		Set $OfwSkipped$ = "true"
+		Set $SkipReason$ = "war nicht installiert"
+	endif
+endif
+
+if ($OfwFailed$ = "false") and ($OfwSkipped$ = "false")
+	Sub_ofw_verify_removed
+endif
+
+Sub_ofw_cleanup
+Sub_ofw_remove_marker
+Sub_ofw_finish
