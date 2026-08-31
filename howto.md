@@ -35,11 +35,31 @@ Das machen Sie genau einmal.
 
 ### 2.1 SSH-Schlüssel
 
-Falls noch keiner existiert:
+Legen Sie einen **eigenen Schlüssel nur für den Paketbau** an:
 
 ```bash
-ssh-keygen -t ed25519
+ssh-keygen -t ed25519 -f ~/.ssh/opsi_paketbau -C "opsi-paketbau" -N ""
 ```
+
+Beide Zusätze sind wichtig:
+
+**`-f ~/.ssh/opsi_paketbau`** — ohne `-f` schreibt `ssh-keygen` nach `~/.ssh/id_ed25519`.
+Liegt dort schon Ihr persönlicher Schlüssel, ist er nach einer einzigen Rückfrage
+überschrieben. Ein eigener Dateiname schließt das aus.
+
+**`-N ""`** — vergibt keine Passphrase. Das ist hier Absicht: alle Aufrufe laufen mit
+`BatchMode=yes` und können einen geschützten Schlüssel nicht entsperren; die Anmeldung
+scheitert sonst mit einem irreführenden „Permission denied (publickey)".
+
+Wenn Sie eine Passphrase wollen, geht das auch — dann muss der Schlüssel im ssh-agent
+liegen:
+
+```bash
+ssh-add ~/.ssh/opsi_paketbau
+```
+
+Dafür muss der Dienst *OpenSSH Authentication Agent* laufen. Der Verbindungstest im Panel
+erkennt beide Fälle und sagt Ihnen im Klartext, was zu tun ist.
 
 ### 2.2 Konfiguration anlegen
 
@@ -54,7 +74,7 @@ In `bin/win/config.toml` mindestens diese vier Werte setzen:
 host        = "opsi.firma.lan"
 user        = "opsiadmin"
 remote_path = "/home/opsiadmin/opsi-framework"
-identity_file = "~/.ssh/id_ed25519"
+identity_file = "~/.ssh/opsi_paketbau"
 ```
 
 Die Datei steht in `.gitignore` und bleibt lokal.
@@ -171,7 +191,7 @@ erkennt den Typ am Binary und sagt Ihnen, wenn er nicht passt.
 
 ### 3.4 Analysieren
 
-Im Panel das Produkt auswählen und *Probe* drücken, oder:
+Im Panel das Produkt auswählen und *Analysieren* drücken, oder:
 
 ```bash
 python bin\win\probe.py notepadplusplus
@@ -213,7 +233,8 @@ ofw: Abhilfe: in products/firefox/product.toml unter [source] version
 
 ### 3.5 Bauen
 
-Im Panel *Alles ausführen*. Das erledigt Sync → Build → Zurückholen. Das fertige Paket
+Im Panel *Alles ausführen*. Das erledigt Hochladen → Paket bauen → Paket abholen.
+Das fertige Paket
 liegt danach in `dist/`.
 
 Nur bauen, ohne Panel, direkt auf dem Server:
@@ -224,7 +245,7 @@ Nur bauen, ohne Panel, direkt auf dem Server:
 
 ### 3.6 Einspielen
 
-Im Panel *Publish* (die Property-Politik `keep` erhält bestehende Einstellungen auf dem
+Im Panel *Auf Depot einspielen* (die Property-Politik `keep` erhält bestehende Einstellungen auf dem
 Server).
 
 ### 3.7 Auf einem Testclient prüfen
@@ -245,7 +266,7 @@ Ergebnis: FEHLGESCHLAGEN - <Grund>
 Das ist der Alltagsfall und geht in drei Schritten.
 
 1. Neue Datei nach `products/<id>/files/` legen — **mit demselben Namen wie bisher**
-2. *Probe* — liest die neue Version aus und aktualisiert `probe.json`
+2. *Analysieren* — liest die neue Version aus und aktualisiert `probe.json`
 3. *Alles ausführen* — mit gesetztem Haken *Paketversion erhöhen*, falls sich die
    Programmversion nicht geändert hat, wohl aber das Paket
 
@@ -264,8 +285,8 @@ FEHLER: probe.json passt nicht zur vorliegenden Installerdatei.
 
 | Symptom | Ursache | Wo nachschauen |
 |---|---|---|
-| `probe.json passt nicht zur vorliegenden Installerdatei` | neue Datei abgelegt, `probe.py` vergessen | *Probe* ausführen |
-| `Es fehlt .../probe.json` | Produkt wurde noch nie analysiert | *Probe* ausführen |
+| `probe.json passt nicht zur vorliegenden Installerdatei` | neue Datei abgelegt, `probe.py` vergessen | *Analysieren* drücken |
+| `Es fehlt .../probe.json` | Produkt wurde noch nie analysiert | *Analysieren* drücken |
 | `WARNUNG: source.type ist 'x', erkannt wurde 'y'` | Hersteller hat den Installertyp gewechselt | `source.type` in `product.toml` |
 | `Unbekannter source.type` | Tippfehler | erlaubte Werte stehen in der Meldung |
 | `Die aus der Datei gelesene Version ist nicht verwendbar` | selbstentpackender Installer, meldet die Version der Huelle | `source.version` setzen, siehe 3.4 |
@@ -306,7 +327,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` |
 | `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json` |
 | `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
-| `source.url` | Download-Adresse für *Fetch*. Leer = Datei wird von Hand abgelegt |
+| `source.url` | Download-Adresse für *Von URL laden*. Leer = Datei wird von Hand abgelegt |
 | `detect.displayName` | Suchmuster für die Uninstall-Registry, `*` am Anfang/Ende erlaubt |
 | `detect.msiProductCode` | übersteuert den Code aus `probe.json` |
 | `detect.exePath` | Rückfallebene, wenn kein Registry-Eintrag existiert |
