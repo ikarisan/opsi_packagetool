@@ -165,6 +165,17 @@ def load_toml(path):
         raise BuildError("Fehler in " + path + ": " + str(exc))
 
 
+def load_framework(root):
+    """
+    framework.toml im Wurzelverzeichnis - gilt fuer beide Seiten.
+    Fehlt sie, gelten die Vorgaben (kein Praefix).
+    """
+    path = os.path.join(root, "framework.toml")
+    if not os.path.isfile(path):
+        return {}
+    return load_toml(path)
+
+
 def require(cfg, section, key, path):
     value = cfg.get(section, {}).get(key)
     if value in (None, ""):
@@ -281,12 +292,28 @@ def build(root, product_id):
     post = cfg.get("post", {})
     cleanup = cfg.get("cleanup", {})
 
+    framework = load_framework(root)
+    prefix = (framework.get("products", {}).get("prefix") or "").strip()
+
     pid = require(cfg, "product", "id", toml_path)
     if pid != product_id:
         raise BuildError(
             "Die id in product.toml ({0}) passt nicht zum Verzeichnisnamen ({1}).".format(
                 pid, product_id
             )
+        )
+
+    # Die ID in opsi bekommt das Praefix aus framework.toml. Lokal
+    # bleibt alles beim Verzeichnisnamen - das Praefix steht dadurch an
+    # genau einer Stelle und laesst sich spaeter zentral aendern.
+    opsi_id = prefix + pid
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", opsi_id):
+        raise BuildError(
+            "Die opsi-Produkt-ID '{0}' ist unzulaessig. Erlaubt sind "
+            "Kleinbuchstaben, Ziffern, Punkt, Bindestrich und Unterstrich; "
+            "das erste Zeichen muss ein Buchstabe oder eine Ziffer sein.\n"
+            "Zusammengesetzt aus dem Praefix '{1}' (framework.toml) und der "
+            "id '{2}' (product.toml).".format(opsi_id, prefix, pid)
         )
 
     installer_rel = require(cfg, "source", "installer", toml_path)
@@ -413,15 +440,16 @@ def build(root, product_id):
 
     spec = INSTALLER_TYPES[installer_type]
     install_cmd = render_install_command(
-        installer_type, installer_name, product_id, install)
+        installer_type, installer_name, opsi_id, install)
 
     lines = [
         "; =====================================================================",
         "; product.opsiinc - ERZEUGT von bin/build/generate.py",
         "; Nicht von Hand aendern. Quelle: products/{0}/product.toml".format(product_id),
+        "; opsi-Produkt-ID: {0}".format(opsi_id),
         "; =====================================================================",
         "",
-        set_line("ProductId", pid),
+        set_line("ProductId", opsi_id),
         set_line("ProductName", product.get("name", pid)),
         set_line("ProductVersion", version),
         set_line("InstallerType", installer_type),
@@ -470,7 +498,7 @@ def build(root, product_id):
     std_props = load_toml(os.path.join(common, "OPSI", "properties.d", "standard.toml"))
     control = render_control(
         cfg=cfg,
-        pid=pid,
+        pid=opsi_id,
         version=version,
         package_version=package_version,
         std_properties=std_props.get("property", []),
