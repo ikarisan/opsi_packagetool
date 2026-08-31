@@ -95,8 +95,48 @@ STEP_GROUPS = (
 )
 
 
+# Praefix der iid im Baum fuer Zeilen, die es nur auf dem Server gibt.
+# Damit kollidieren sie nicht mit den lokalen Produkt-IDs.
+NUR_SERVER = "@server:"
+
+# Schritte, die ein lokales Produktverzeichnis brauchen. Fuer eine Zeile,
+# die es nur auf dem Server gibt, sind sie sinnlos und werden ausgegraut.
+BRAUCHT_LOKAL = ("fetch", "probe", "sync", "build")
+
+
 class Stopped(Exception):
     """Der Benutzer hat abgebrochen."""
+
+
+def load_framework():
+    """framework.toml aus dem Wurzelverzeichnis - Praefix und Depot-Pfad."""
+    path = os.path.join(ROOT, "framework.toml")
+    if not os.path.isfile(path) or tomllib is None:
+        return {}
+    try:
+        with open(path, "rb") as handle:
+            return tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def product_prefix():
+    return (load_framework().get("products", {}).get("prefix") or "").strip()
+
+
+def depot_path():
+    return (load_framework().get("depot", {}).get("path")
+            or "/var/lib/opsi/depot").strip()
+
+
+def format_zeit(zeitstempel):
+    """Sekunden seit Epoche als kurzes Datum. 0 bedeutet unbekannt."""
+    if not zeitstempel:
+        return ""
+    try:
+        return time.strftime("%d.%m.%Y %H:%M", time.localtime(float(zeitstempel)))
+    except (ValueError, OSError):
+        return ""
 
 
 # =====================================================================
@@ -147,12 +187,13 @@ def product_status(product_id):
         except Exception:  # noqa: BLE001
             info["probe"] = "unlesbar"
 
+    # Die zurueckgeholten Pakete tragen die opsi-ID, also mit Praefix.
     dist_dir = os.path.join(ROOT, "dist")
     if os.path.isdir(dist_dir):
+        rumpf = product_prefix() + product_id + "_"
         packages = sorted(name for name in os.listdir(dist_dir)
-                          if name.startswith(product_id + "_") and name.endswith(".opsi"))
-        if packages:
-            info["dist"] = packages[-1]
+                          if name.startswith(rumpf) and name.endswith(".opsi"))
+        info["dist"] = "ja" if packages else "-"
     return info
 
 
@@ -305,8 +346,26 @@ class Runner:
             self.log("#" * 67)
             self.log("# " + product_id)
             self.log("#" * 67)
+            # Zweite Absicherung neben dem Ausgrauen in der Oberflaeche:
+            # ohne lokales Produktverzeichnis sind die meisten Schritte
+            # gegenstandslos. Das betrifft auch den kopflosen Betrieb.
+            lokal = os.path.isfile(
+                os.path.join(ROOT, "products", product_id, "product.toml"))
+            if not lokal:
+                offen = [s for s in steps if s in BRAUCHT_LOKAL]
+                if offen:
+                    self.log("Kein lokales Produktverzeichnis products/"
+                             + product_id + "/ - folgende Schritte entfallen: "
+                             + ", ".join(STEP_LABELS[s] for s in offen))
+                steps_hier = [s for s in steps if s not in BRAUCHT_LOKAL]
+                if not steps_hier:
+                    self.log("Nichts zu tun fuer " + product_id + ".")
+                    continue
+            else:
+                steps_hier = list(steps)
+
             try:
-                for step in steps:
+                for step in steps_hier:
                     if step == "sync":
                         continue
                     getattr(self, "step_" + step)(product_id)
@@ -414,7 +473,16 @@ def run_gui():
     root.geometry("1080x760")
     root.minsize(900, 600)
 
-    state = {"worker": None, "runner": None}
+    state = {
+        "worker": None,
+        "runner": None,
+        # Serverstand: opsi-Produkt-ID -> Eintrag aus depot-list.py.
+        # Wird erst durch "Serverstand abrufen" gefuellt, damit das Panel
+        # ohne Serververbindung uneingeschraenkt benutzbar bleibt.
+        "server": {},
+        "server_abgefragt": False,
+        "prefix": product_prefix(),
+    }
 
     # --- Kopfbereich -------------------------------------------------
     top = ttk.Frame(root, padding=(10, 8))
@@ -437,17 +505,19 @@ def run_gui():
     middle = ttk.Frame(root, padding=(10, 0))
     middle.pack(fill="both", expand=False)
 
-    columns = ("type", "version", "package", "installer", "probe", "dist")
+    columns = ("type", "version", "server", "server_date",
+               "installer", "probe", "dist")
     headings = {
-        "type": "Typ", "version": "Version", "package": "Paket",
-        "installer": "Installer", "probe": "probe.json", "dist": "Paket in dist/",
+        "type": "Typ", "version": "Version lokal", "server": "Version Server",
+        "server_date": "Stand Server", "installer": "Installer",
+        "probe": "probe.json", "dist": "in dist/",
     }
-    widths = {"type": 90, "version": 130, "package": 55, "installer": 90,
-              "probe": 90, "dist": 260}
+    widths = {"type": 85, "version": 120, "server": 120, "server_date": 105,
+              "installer": 85, "probe": 85, "dist": 80}
 
     tree = ttk.Treeview(middle, columns=columns, selectmode="extended", height=9)
     tree.heading("#0", text="Produkt")
-    tree.column("#0", width=170, anchor="w")
+    tree.column("#0", width=180, anchor="w")
     for name in columns:
         tree.heading(name, text=headings[name])
         tree.column(name, width=widths[name], anchor="w")
@@ -457,23 +527,63 @@ def run_gui():
     scroll.pack(side="right", fill="y")
     tree.tag_configure("stale", foreground="#b06000")
     tree.tag_configure("missing", foreground="#a00000")
+    tree.tag_configure("nur_server", foreground="#606060")
+    tree.tag_configure("abweichend", foreground="#00468c")
+
+    tree.bind("<<TreeviewSelect>>", lambda _e: aktualisiere_schaltflaechen())
 
     def refresh_tree():
         selected = set(tree.selection())
         tree.delete(*tree.get_children())
+        server = state.get("server") or {}
+        abgefragt = state.get("server_abgefragt", False)
+        gesehen = set()
+
         for product_id in list_products():
             info = product_status(product_id)
+            opsi_id = state["prefix"] + product_id
+            eintrag = server.get(opsi_id)
+            gesehen.add(opsi_id)
+
+            if eintrag:
+                info["server"] = "{0}-{1}".format(eintrag.get("version", "?"),
+                                                  eintrag.get("package_version", "?"))
+                info["server_date"] = format_zeit(eintrag.get("mtime", 0))
+            else:
+                info["server"] = "-" if abgefragt else ""
+                info["server_date"] = ""
+
             tag = ""
             if info["installer"] == "fehlt":
                 tag = "missing"
             elif info["probe"] != "aktuell":
                 tag = "stale"
+            elif eintrag and info["version"] not in ("", "-"):
+                # Nur die Produktversion vergleichen, nicht die Paketversion:
+                # ein reiner Paketwechsel ist kein Grund fuer eine Warnfarbe.
+                if eintrag.get("version") != info["version"]:
+                    tag = "abweichend"
+
             tree.insert("", "end", iid=product_id, text=product_id,
                         values=tuple(info[name] for name in columns),
                         tags=(tag,) if tag else ())
+
+        # Produkte, die es nur auf dem Server gibt
+        for opsi_id in sorted(set(server) - gesehen):
+            eintrag = server[opsi_id]
+            werte = {name: "" for name in columns}
+            werte["type"] = "nur Server"
+            werte["server"] = "{0}-{1}".format(eintrag.get("version", "?"),
+                                               eintrag.get("package_version", "?"))
+            werte["server_date"] = format_zeit(eintrag.get("mtime", 0))
+            tree.insert("", "end", iid=NUR_SERVER + opsi_id, text=opsi_id,
+                        values=tuple(werte[name] for name in columns),
+                        tags=("nur_server",))
+
         for iid in selected:
             if tree.exists(iid):
                 tree.selection_add(iid)
+        aktualisiere_schaltflaechen()
 
     # --- Optionen ----------------------------------------------------
     options = ttk.LabelFrame(root, text="Optionen", padding=(10, 6))
@@ -592,7 +702,30 @@ def run_gui():
             status_var.set(text)
 
     def selected_products():
-        return list(tree.selection())
+        """Nur die lokal vorhandenen Produkte der Auswahl."""
+        return [iid for iid in tree.selection() if not iid.startswith(NUR_SERVER)]
+
+    def selection_nur_server():
+        """True, wenn ausgewaehlt wurde, aber ausschliesslich Server-Zeilen."""
+        auswahl = tree.selection()
+        return bool(auswahl) and all(iid.startswith(NUR_SERVER) for iid in auswahl)
+
+    def aktualisiere_schaltflaechen(*_event):
+        """
+        Graut die Schritte aus, die ein lokales Produktverzeichnis
+        brauchen, sobald ausschliesslich Server-Zeilen ausgewaehlt sind.
+        Bei gemischter Auswahl bleiben sie bedienbar - die Server-Zeilen
+        werden dann uebersprungen, statt die anderen Produkte zu blockieren.
+        """
+        if state["worker"] and state["worker"].is_alive():
+            return
+        sperren = selection_nur_server()
+        for step in BRAUCHT_LOKAL:
+            knopf = state["step_buttons"].get(step)
+            if knopf is not None:
+                knopf.configure(state="disabled" if sperren else "normal")
+        for knopf in state.get("ablauf_buttons", []):
+            knopf.configure(state="disabled" if sperren else "normal")
 
     def start(steps, need_selection=True):
         if state["worker"] and state["worker"].is_alive():
@@ -602,9 +735,20 @@ def run_gui():
             return
         products = selected_products()
         if need_selection and not products:
-            messagebox.showinfo("Keine Auswahl",
-                                "Bitte oben mindestens ein Produkt auswählen.\n"
-                                "Mehrfachauswahl mit Strg oder Umschalt.")
+            if selection_nur_server():
+                # Ausgewaehlt wurde etwas, nur eben ausschliesslich
+                # Produkte ohne lokales Verzeichnis. "Keine Auswahl"
+                # waere hier schlicht falsch.
+                messagebox.showinfo(
+                    "Nur auf dem Server vorhanden",
+                    "Die Auswahl enthält ausschließlich Produkte, die es auf "
+                    "dem Depot gibt, aber nicht in diesem Repository.\n\n"
+                    "Für sie fehlen die Quellen - product.toml, Installerdatei "
+                    "und probe.json. Dieser Schritt kann darauf nicht arbeiten.")
+            else:
+                messagebox.showinfo("Keine Auswahl",
+                                    "Bitte oben mindestens ein Produkt auswählen.\n"
+                                    "Mehrfachauswahl mit Strg oder Umschalt.")
             return
 
         runner = Runner(log=emit, bump=bump_var.get(),
@@ -660,6 +804,40 @@ def run_gui():
         busy(True, "Verbindungstest läuft ...")
         threading.Thread(target=work, daemon=True).start()
 
+    def do_serverstand():
+        """
+        Fragt ab, welche Produkte auf dem Depot liegen. Bewusst ein
+        eigener Knopf und nicht Teil von "Liste neu lesen": der Abruf
+        braucht eine Serververbindung, und das Panel soll auch ohne
+        uneingeschraenkt benutzbar bleiben.
+        """
+        def work():
+            emit("")
+            emit("--- Serverstand abrufen")
+            try:
+                server = Runner(log=emit).server()
+                prefix = product_prefix()
+                pfad = depot_path()
+                emit("Depot {0} auf {1}, Filter '{2}'".format(
+                    pfad, server.target, prefix or "(keiner)"))
+                produkte = server.list_depot_products(pfad, prefix, log=emit)
+                state["server"] = {p["id"]: p for p in produkte}
+                state["server_abgefragt"] = True
+                emit("{0} Produkt(e) auf dem Depot gefunden.".format(len(produkte)))
+                for p in produkte:
+                    emit("  {0:<32} {1}-{2}   {3}".format(
+                        p["id"], p.get("version", "?"), p.get("package_version", "?"),
+                        format_zeit(p.get("mtime", 0))))
+                if not prefix:
+                    emit("Hinweis: in framework.toml ist kein Praefix gesetzt - "
+                         "die Liste enthaelt deshalb auch opsis eigene Produkte.")
+            except Exception as exc:  # noqa: BLE001
+                emit("FEHLER: " + str(exc))
+            messages.put(("done", "Bereit."))
+
+        busy(True, "Serverstand wird abgerufen ...")
+        threading.Thread(target=work, daemon=True).start()
+
     def do_pubkey():
         try:
             text = Runner(log=emit).server().public_key_text()
@@ -690,10 +868,20 @@ def run_gui():
         side="left", padx=3)
     ttk.Button(buttons, text="Public Key anzeigen", command=do_pubkey).pack(
         side="left", padx=3)
-    ttk.Button(buttons, text="Liste neu lesen", command=lambda: refresh_tree()).pack(
-        side="left", padx=3)
+    serverstand = ttk.Button(buttons, text="Serverstand abrufen",
+                             command=do_serverstand)
+    serverstand.pack(side="left", padx=3)
+    mit_hinweis(serverstand,
+                "Fragt ueber SSH ab, welche Produkte auf dem Depot liegen, "
+                "mit Version und Datum. Setzt ein vorheriges Hochladen voraus.")
+    liste_neu = ttk.Button(buttons, text="Liste neu lesen",
+                           command=lambda: refresh_tree())
+    liste_neu.pack(side="left", padx=3)
+    mit_hinweis(liste_neu, "Liest die lokalen Produktverzeichnisse neu ein. "
+                           "Ohne Serververbindung.")
 
     # Einzelschritte, nach Ort gruppiert
+    state["step_buttons"] = {}
     for zeile, (gruppe, steps) in enumerate(STEP_GROUPS):
         ttk.Label(schritte, text=gruppe).grid(
             row=zeile, column=0, sticky="w", padx=(0, 10), pady=2)
@@ -704,6 +892,7 @@ def run_gui():
                                command=lambda s=step: start([s]))
             knopf.pack(side="left", padx=3)
             mit_hinweis(knopf, STEP_HINTS[step])
+            state["step_buttons"][step] = knopf
 
     # Ganzer Ablauf
     alles = ttk.Button(actions, text="Alles ausführen",
@@ -719,6 +908,7 @@ def run_gui():
     mit_hinweis(alles_publish,
                 "Wie 'Alles ausführen', zusätzlich wird das Paket auf dem "
                 "Depot eingespielt.")
+    state["ablauf_buttons"] = [alles, alles_publish]
 
     protokoll = ttk.Button(actions, text="Protokoll speichern", command=save_log)
     protokoll.pack(side="right", padx=3)

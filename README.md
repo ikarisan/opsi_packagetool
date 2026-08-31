@@ -29,6 +29,7 @@ common/            Framework - die Quelle der Wahrheit
                    (kennen keinen Installertyp - der kommt aus product.opsiinc)
   OPSI/            preinst/postinst, properties.d/standard.toml
 products/<id>/     product.toml, probe.json, files/, payload/
+framework.toml     Produkt-Praefix und Depot-Pfad (gilt fuer beide Seiten)
 bin/win/           Windows: fetch, probe, transport, Panel
 bin/build/         Ubuntu:  generate.py, opsi-build.sh
 build/             erzeugt, nicht versioniert
@@ -178,6 +179,21 @@ der Hülle, nicht die des Programms. Eine solche Paketversion wäre schlimmer al
 das Produkt würde einmal installiert und danach dauerhaft als „bereits neuer installiert"
 übersprungen — Updates kämen nie an. `probe.py` erkennt den Fall, `generate.py` verweigert
 den Build, bis `source.version` gesetzt ist.
+
+**Das Produkt-Präfix steht an genau einer Stelle.** `framework.toml` legt fest, was allen
+opsi-Produkt-IDs vorangestellt wird (`intern_`). Die Verzeichnisse unter `products/` und die
+`id` in `product.toml` bleiben unberührt; `generate.py` setzt das Präfix beim Bauen. Dadurch
+kann der Filter für die Depot-Abfrage aus derselben Quelle kommen und nie auseinanderlaufen,
+und ein Wechsel des Präfixes ist eine Zeile statt einer Umbenennungsaktion.
+
+**Der Serverstand kommt aus dem Dateisystem des Depots, nicht aus der opsi-Datenbank.**
+`bin/build/depot-list.py` liest `/var/lib/opsi/depot/<id>/OPSI/control.toml` und gibt JSON
+aus. Gründe: es funktioniert auch bei nicht erreichbarem opsi-Dienst, die Ausgabe ist ein
+stabiles Format statt eines Textlayouts, das sich zwischen opsi-Versionen ändern kann — und
+vor allem gibt es das **Datum nur dort**. `ProductOnDepot` kennt ausschließlich `productId`,
+`productType`, `productVersion`, `packageVersion`, `depotId` und `locked`; einen Zeitstempel
+hat opsis Datenmodell nicht. Angezeigt wird deshalb die Änderungszeit des
+Produktverzeichnisses.
 
 **`ofwhttp.py` heißt nicht `http.py`.** Ein Modul namens `http` im selben Verzeichnis würde
 das gleichnamige Standardbibliotheksmodul überschatten und `urllib` zerbrechen.

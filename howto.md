@@ -61,7 +61,30 @@ ssh-add ~/.ssh/opsi_paketbau
 Dafür muss der Dienst *OpenSSH Authentication Agent* laufen. Der Verbindungstest im Panel
 erkennt beide Fälle und sagt Ihnen im Klartext, was zu tun ist.
 
-### 2.2 Konfiguration anlegen
+### 2.2 Produkt-Präfix festlegen
+
+In `framework.toml` steht, welches Präfix allen Produkt-IDs in opsi vorangestellt wird:
+
+```toml
+[products]
+prefix = "intern_"
+```
+
+Aus `products/firefox/` mit `id = "firefox"` wird damit auf dem Server das Produkt
+`intern_firefox`. Verzeichnisse und `product.toml` bleiben unverändert — das Präfix steht
+nur an dieser einen Stelle.
+
+Wozu: Auf dem Depot liegen auch opsis eigene Produkte (`opsi-client-agent`, `javavm` …).
+Erst das Präfix macht unterscheidbar, welche Produkte aus diesem Repository stammen. Genau
+danach filtert *Serverstand abrufen*.
+
+> **Vor dem ersten Bauen festlegen.** Die Produkt-ID ist in opsi die Identität. Ändern Sie
+> das Präfix später, bleibt ein bereits ausgerolltes Produkt auf den Clients unter der
+> alten ID installiert und müsste von Hand entfernt werden.
+
+Leer lassen schaltet die Funktion ab.
+
+### 2.3 Konfiguration anlegen
 
 ```bash
 copy bin\win\config.example.toml bin\win\config.toml
@@ -79,7 +102,7 @@ identity_file = "~/.ssh/opsi_paketbau"
 
 Die Datei steht in `.gitignore` und bleibt lokal.
 
-### 2.3 Proxy — nur falls nötig
+### 2.4 Proxy — nur falls nötig
 
 **Normalerweise ist hier nichts zu tun.** Der Download liest den Windows-Systemproxy aus
 der Registry selbst aus — dieselbe Einstellung, die auch Ihr Browser benutzt.
@@ -95,7 +118,7 @@ Verlangt der Proxy eine NTLM-Anmeldung, kann das Werkzeug sich nicht anmelden. D
 Sie die Datei über den Browser und legen sie von Hand ab — ab Schritt 3.4 läuft alles normal
 weiter.
 
-### 2.4 Schlüssel auf dem Server hinterlegen und prüfen
+### 2.5 Schlüssel auf dem Server hinterlegen und prüfen
 
 Panel starten:
 
@@ -281,7 +304,37 @@ FEHLER: probe.json passt nicht zur vorliegenden Installerdatei.
 
 ---
 
-## 5. Wenn etwas schiefgeht
+## 5. Was liegt auf dem Server?
+
+*Serverstand abrufen* fragt über SSH ab, welche Produkte mit Ihrem Präfix auf dem Depot
+liegen — mit Version und Datum. Bewusst ein eigener Knopf: der Abruf braucht eine
+Serververbindung, und das Panel soll auch ohne benutzbar bleiben. Er setzt ein vorheriges
+*Hochladen* voraus, weil das Abfrageskript mit dem Repository auf den Server wandert.
+
+Danach zeigt die Liste drei Fälle:
+
+| Anzeige | Bedeutung |
+|---|---|
+| Version lokal und Version Server gleich | alles im Takt |
+| Version Server = `-` | lokal vorhanden, aber noch nie veröffentlicht |
+| Zeile mit Typ *nur Server*, grau | auf dem Depot vorhanden, in diesem Repository nicht — typischerweise von einem anderen Rechner veröffentlicht |
+| Versionen weichen ab, Zeile blau | Ihr Stand ist ein anderer als der auf dem Depot |
+
+Für eine Zeile mit *nur Server* fehlen die Quellen, also `product.toml`, Installerdatei und
+`probe.json`. *Von URL laden*, *Analysieren*, *Hochladen* und *Paket bauen* sind deshalb
+ausgegraut, sobald ausschließlich solche Zeilen ausgewählt sind. Bei gemischter Auswahl
+bleiben sie bedienbar — die Server-Zeilen werden dann übersprungen, statt die anderen
+Produkte zu blockieren.
+
+**Zum Datum:** opsis Datenmodell kennt zu einem Produkt auf einem Depot keinen Zeitstempel
+(nur `productId`, `productType`, `productVersion`, `packageVersion`, `depotId`, `locked`).
+Angezeigt wird deshalb das Änderungsdatum des Produktverzeichnisses auf dem Depot — also
+wann es zuletzt eingespielt wurde. Es ändert sich auch, wenn dort jemand von Hand etwas
+anfasst.
+
+---
+
+## 6. Wenn etwas schiefgeht
 
 | Symptom | Ursache | Wo nachschauen |
 |---|---|---|
@@ -314,7 +367,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 
 ---
 
-## 6. Referenz
+## 7. Referenz
 
 ### 6.1 `product.toml`
 

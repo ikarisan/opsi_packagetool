@@ -14,6 +14,7 @@ kein TTY, ohne diese Optionen wuerde ssh unsichtbar auf eine
 Passworteingabe warten und die Aktion scheinbar haengen.
 """
 
+import json
 import os
 import posixpath
 import shutil
@@ -504,6 +505,50 @@ class Server:
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
         return True
+
+    # --- Serverstand --------------------------------------------------
+
+    def list_depot_products(self, depot_path, prefix, log=print):
+        """
+        Fragt ab, welche Produkte auf dem Depot liegen.
+
+        Die Auswertung macht bin/build/depot-list.py auf dem Server; hier
+        wird nur das JSON eingesammelt. Voraussetzung ist deshalb ein
+        vorheriges Hochladen - andernfalls liegt das Skript dort nicht.
+
+        Rueckgabe: Liste von Dictionaries mit id, version, package_version,
+        name, description und mtime.
+        """
+        befehl = 'cd {0} && python3 bin/build/depot-list.py "{1}" "{2}"'.format(
+            self.remote, depot_path, prefix)
+        code, ausgabe = self.ssh(befehl, log=lambda _zeile: None, check=False)
+
+        if code != 0:
+            if "No such file or directory" in ausgabe or "can't open file" in ausgabe:
+                raise TransportError(
+                    "Auf dem Server gibt es bin/build/depot-list.py noch nicht.\n"
+                    "Einmal 'Hochladen' ausfuehren, dann erneut versuchen."
+                )
+            raise TransportError(
+                "Die Abfrage des Serverstands ist fehlgeschlagen:\n" + ausgabe.strip()
+            )
+
+        # Aus der Ausgabe nur die JSON-Zeile herausziehen: eine
+        # Anmeldemeldung des Servers (motd) wuerde sonst stoeren.
+        for zeile in reversed(ausgabe.splitlines()):
+            zeile = zeile.strip()
+            if zeile.startswith("{") and zeile.endswith("}"):
+                try:
+                    daten = json.loads(zeile)
+                except ValueError:
+                    continue
+                if daten.get("error"):
+                    raise TransportError(daten["error"])
+                return daten.get("products", [])
+
+        raise TransportError(
+            "Die Antwort des Servers war nicht lesbar:\n" + ausgabe.strip()[:500]
+        )
 
     # --- Uebertragung zurueck ----------------------------------------
 
