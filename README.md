@@ -26,8 +26,10 @@ Dieses README beschreibt, wie das Framework funktioniert.
 ```
 common/            Framework - die Quelle der Wahrheit
   CLIENT_DATA/     setup/uninstall.opsiscript, declarations, ofw-*.opsiinc
+                   (kennen keinen Installertyp - der kommt aus product.opsiinc)
   OPSI/            preinst/postinst, properties.d/standard.toml
 products/<id>/     product.toml, probe.json, files/, payload/
+framework.toml     Produkt-Praefix und Depot-Pfad (gilt fuer beide Seiten)
 bin/win/           Windows: fetch, probe, transport, Panel
 bin/build/         Ubuntu:  generate.py, opsi-build.sh
 build/             erzeugt, nicht versioniert
@@ -118,11 +120,44 @@ opsi-verwaltete von einer Fremdinstallation.
 
 ## Einen neuen Installertyp aufnehmen
 
-1. Zweig in `Sub_ofw_install` (`common/CLIENT_DATA/ofw-install.opsiinc`) und die
-   zugehörige `WinBatch`-Sektion ergänzen
-2. Silent-Schalter für die Deinstallation in `Sub_ofw_build_uninstall_args`
-3. Typnamen in `VALID_TYPES` in `bin/build/generate.py` aufnehmen
-4. bei Bedarf eine Signatur in `MARKERS` in `bin/win/probe.py`
+Alle Silent-Schalter stehen in **einer** Tabelle: `INSTALLER_TYPES` in
+`bin/build/generate.py`. Ein neuer Typ ist ein Eintrag darin:
+
+```python
+"wix": {
+    "install": '"{installer}" /quiet /norestart',
+    "runtime_args": ("extra",),
+    "uninstall_args": "/uninstall /quiet /norestart",
+},
+```
+
+Optional noch eine Signatur in `MARKERS` in `bin/win/probe.py`, damit `probe.py` einen
+Wechsel des Installertyps beim Aktualisieren bemerkt. An den opsi-Skripten ist **nichts**
+zu tun.
+
+Danach prüfen:
+
+```bash
+python bin/build/generate.py --selftest
+```
+
+**Die Invariante, die das trägt:** opsi-script ersetzt Variablen in Sektionstexten in
+*einem* Durchgang. Stünde in einer Variablen wieder ein `$...$`, bliebe es unersetzt —
+und zwar still, denn die Kommandozeile sähe im Log fast richtig aus. Die Tabelle darf
+deshalb nur Konstanten (`%ScriptPath%`, `%opsiLogDir%`) und Literale erzeugen; alles von
+den Properties Abhängige gehört in `runtime_args` und wird auf dem Client als bereits
+aufgelöster *Wert* angehängt. `check_no_variables()` bricht den Build ab, falls doch ein
+`$` durchrutscht.
+
+Bewusst nicht aufgenommen, weil sie eigene Code-Pfade bräuchten: **MSIX/APPX** (steht nicht
+in der Uninstall-Registry, braucht `Get-AppxProvisionedPackage`), **PortableApps** (kein
+Installer, sondern Entpacken plus Verknüpfung), **Qt Installer Framework** (nur mit
+mitgeliefertem Steuerskript) und **Winget** (setzt Internet auf dem Client voraus). Für
+alles Übrige genügt `type = "generic"` mit `install.command`.
+
+Vorsicht bei SetupFactory, InstallAware und Wise: deren Silent-Modus funktioniert nur,
+wenn der Hersteller ihn beim Bauen aktiviert hat. Ein benannter Typ darf darüber nicht
+hinwegtäuschen — die Nachverifikation des Frameworks fängt den Fall ab.
 
 ---
 
@@ -144,6 +179,21 @@ der Hülle, nicht die des Programms. Eine solche Paketversion wäre schlimmer al
 das Produkt würde einmal installiert und danach dauerhaft als „bereits neuer installiert"
 übersprungen — Updates kämen nie an. `probe.py` erkennt den Fall, `generate.py` verweigert
 den Build, bis `source.version` gesetzt ist.
+
+**Das Produkt-Präfix steht an genau einer Stelle.** `framework.toml` legt fest, was allen
+opsi-Produkt-IDs vorangestellt wird (`intern_`). Die Verzeichnisse unter `products/` und die
+`id` in `product.toml` bleiben unberührt; `generate.py` setzt das Präfix beim Bauen. Dadurch
+kann der Filter für die Depot-Abfrage aus derselben Quelle kommen und nie auseinanderlaufen,
+und ein Wechsel des Präfixes ist eine Zeile statt einer Umbenennungsaktion.
+
+**Der Serverstand kommt aus dem Dateisystem des Depots, nicht aus der opsi-Datenbank.**
+`bin/build/depot-list.py` liest `/var/lib/opsi/depot/<id>/OPSI/control.toml` und gibt JSON
+aus. Gründe: es funktioniert auch bei nicht erreichbarem opsi-Dienst, die Ausgabe ist ein
+stabiles Format statt eines Textlayouts, das sich zwischen opsi-Versionen ändern kann — und
+vor allem gibt es das **Datum nur dort**. `ProductOnDepot` kennt ausschließlich `productId`,
+`productType`, `productVersion`, `packageVersion`, `depotId` und `locked`; einen Zeitstempel
+hat opsis Datenmodell nicht. Angezeigt wird deshalb die Änderungszeit des
+Produktverzeichnisses.
 
 **`ofwhttp.py` heißt nicht `http.py`.** Ein Modul namens `http` im selben Verzeichnis würde
 das gleichnamige Standardbibliotheksmodul überschatten und `urllib` zerbrechen.

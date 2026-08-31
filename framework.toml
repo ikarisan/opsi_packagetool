@@ -1,0 +1,34 @@
+# =====================================================================
+# Einstellungen des Frameworks selbst.
+# ---------------------------------------------------------------------
+# Diese Datei wird versioniert und von BEIDEN Seiten gelesen: vom Build
+# auf dem opsi-Server und vom Panel unter Windows. Rechnerbezogenes
+# (Servername, Schluessel, Proxy) gehoert dagegen in bin/win/config.toml.
+# =====================================================================
+
+[products]
+# Praefix, das allen Produkt-IDs in opsi vorangestellt wird.
+#
+# Die Verzeichnisse unter products/ und die id in product.toml bleiben
+# davon unberuehrt: aus products/firefox/ mit id = "firefox" wird auf
+# dem Server das Produkt "intern_firefox". Das Praefix wird beim Bauen
+# gesetzt, steht also nur an dieser einen Stelle.
+#
+# Wozu: auf einem Depot liegen auch opsis eigene Produkte
+# (opsi-client-agent, javavm und weitere). Erst das Praefix macht
+# unterscheidbar, welche Produkte aus diesem Repository stammen - danach
+# filtert die Abfrage "Serverstand abrufen".
+#
+# Leer lassen schaltet die Funktion ab; die Produkt-IDs sind dann genau
+# die Verzeichnisnamen und der Serverstand zeigt alle Produkte des
+# Depots.
+#
+# ACHTUNG beim nachtraeglichen Aendern: die Produkt-ID ist in opsi die
+# Identitaet. Ein bereits ausgerolltes Produkt bleibt auf den Clients
+# unter der alten ID installiert und muesste von Hand entfernt werden.
+prefix = "intern_"
+
+[depot]
+# Wo auf dem opsi-Server die Produkte liegen. Wird fuer "Serverstand
+# abrufen" gebraucht. Der Vorgabewert ist der opsi-Standard.
+path = "/var/lib/opsi/depot"

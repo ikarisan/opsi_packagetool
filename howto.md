@@ -35,13 +35,56 @@ Das machen Sie genau einmal.
 
 ### 2.1 SSH-Schlüssel
 
-Falls noch keiner existiert:
+Legen Sie einen **eigenen Schlüssel nur für den Paketbau** an:
 
 ```bash
-ssh-keygen -t ed25519
+ssh-keygen -t ed25519 -f ~/.ssh/opsi_paketbau -C "opsi-paketbau" -N ""
 ```
 
-### 2.2 Konfiguration anlegen
+Beide Zusätze sind wichtig:
+
+**`-f ~/.ssh/opsi_paketbau`** — ohne `-f` schreibt `ssh-keygen` nach `~/.ssh/id_ed25519`.
+Liegt dort schon Ihr persönlicher Schlüssel, ist er nach einer einzigen Rückfrage
+überschrieben. Ein eigener Dateiname schließt das aus.
+
+**`-N ""`** — vergibt keine Passphrase. Das ist hier Absicht: alle Aufrufe laufen mit
+`BatchMode=yes` und können einen geschützten Schlüssel nicht entsperren; die Anmeldung
+scheitert sonst mit einem irreführenden „Permission denied (publickey)".
+
+Wenn Sie eine Passphrase wollen, geht das auch — dann muss der Schlüssel im ssh-agent
+liegen:
+
+```bash
+ssh-add ~/.ssh/opsi_paketbau
+```
+
+Dafür muss der Dienst *OpenSSH Authentication Agent* laufen. Der Verbindungstest im Panel
+erkennt beide Fälle und sagt Ihnen im Klartext, was zu tun ist.
+
+### 2.2 Produkt-Präfix festlegen
+
+In `framework.toml` steht, welches Präfix allen Produkt-IDs in opsi vorangestellt wird:
+
+```toml
+[products]
+prefix = "intern_"
+```
+
+Aus `products/firefox/` mit `id = "firefox"` wird damit auf dem Server das Produkt
+`intern_firefox`. Verzeichnisse und `product.toml` bleiben unverändert — das Präfix steht
+nur an dieser einen Stelle.
+
+Wozu: Auf dem Depot liegen auch opsis eigene Produkte (`opsi-client-agent`, `javavm` …).
+Erst das Präfix macht unterscheidbar, welche Produkte aus diesem Repository stammen. Genau
+danach filtert *Serverstand abrufen*.
+
+> **Vor dem ersten Bauen festlegen.** Die Produkt-ID ist in opsi die Identität. Ändern Sie
+> das Präfix später, bleibt ein bereits ausgerolltes Produkt auf den Clients unter der
+> alten ID installiert und müsste von Hand entfernt werden.
+
+Leer lassen schaltet die Funktion ab.
+
+### 2.3 Konfiguration anlegen
 
 ```bash
 copy bin\win\config.example.toml bin\win\config.toml
@@ -54,12 +97,12 @@ In `bin/win/config.toml` mindestens diese vier Werte setzen:
 host        = "opsi.firma.lan"
 user        = "opsiadmin"
 remote_path = "/home/opsiadmin/opsi-framework"
-identity_file = "~/.ssh/id_ed25519"
+identity_file = "~/.ssh/opsi_paketbau"
 ```
 
 Die Datei steht in `.gitignore` und bleibt lokal.
 
-### 2.3 Proxy — nur falls nötig
+### 2.4 Proxy — nur falls nötig
 
 **Normalerweise ist hier nichts zu tun.** Der Download liest den Windows-Systemproxy aus
 der Registry selbst aus — dieselbe Einstellung, die auch Ihr Browser benutzt.
@@ -75,7 +118,7 @@ Verlangt der Proxy eine NTLM-Anmeldung, kann das Werkzeug sich nicht anmelden. D
 Sie die Datei über den Browser und legen sie von Hand ab — ab Schritt 3.4 läuft alles normal
 weiter.
 
-### 2.4 Schlüssel auf dem Server hinterlegen und prüfen
+### 2.5 Schlüssel auf dem Server hinterlegen und prüfen
 
 Panel starten:
 
@@ -171,7 +214,7 @@ erkennt den Typ am Binary und sagt Ihnen, wenn er nicht passt.
 
 ### 3.4 Analysieren
 
-Im Panel das Produkt auswählen und *Probe* drücken, oder:
+Im Panel das Produkt auswählen und *Analysieren* drücken, oder:
 
 ```bash
 python bin\win\probe.py notepadplusplus
@@ -213,7 +256,8 @@ ofw: Abhilfe: in products/firefox/product.toml unter [source] version
 
 ### 3.5 Bauen
 
-Im Panel *Alles ausführen*. Das erledigt Sync → Build → Zurückholen. Das fertige Paket
+Im Panel *Alles ausführen*. Das erledigt Hochladen → Paket bauen → Paket abholen.
+Das fertige Paket
 liegt danach in `dist/`.
 
 Nur bauen, ohne Panel, direkt auf dem Server:
@@ -224,7 +268,7 @@ Nur bauen, ohne Panel, direkt auf dem Server:
 
 ### 3.6 Einspielen
 
-Im Panel *Publish* (die Property-Politik `keep` erhält bestehende Einstellungen auf dem
+Im Panel *Auf Depot einspielen* (die Property-Politik `keep` erhält bestehende Einstellungen auf dem
 Server).
 
 ### 3.7 Auf einem Testclient prüfen
@@ -245,7 +289,7 @@ Ergebnis: FEHLGESCHLAGEN - <Grund>
 Das ist der Alltagsfall und geht in drei Schritten.
 
 1. Neue Datei nach `products/<id>/files/` legen — **mit demselben Namen wie bisher**
-2. *Probe* — liest die neue Version aus und aktualisiert `probe.json`
+2. *Analysieren* — liest die neue Version aus und aktualisiert `probe.json`
 3. *Alles ausführen* — mit gesetztem Haken *Paketversion erhöhen*, falls sich die
    Programmversion nicht geändert hat, wohl aber das Paket
 
@@ -260,12 +304,42 @@ FEHLER: probe.json passt nicht zur vorliegenden Installerdatei.
 
 ---
 
-## 5. Wenn etwas schiefgeht
+## 5. Was liegt auf dem Server?
+
+*Serverstand abrufen* fragt über SSH ab, welche Produkte mit Ihrem Präfix auf dem Depot
+liegen — mit Version und Datum. Bewusst ein eigener Knopf: der Abruf braucht eine
+Serververbindung, und das Panel soll auch ohne benutzbar bleiben. Er setzt ein vorheriges
+*Hochladen* voraus, weil das Abfrageskript mit dem Repository auf den Server wandert.
+
+Danach zeigt die Liste drei Fälle:
+
+| Anzeige | Bedeutung |
+|---|---|
+| Version lokal und Version Server gleich | alles im Takt |
+| Version Server = `-` | lokal vorhanden, aber noch nie veröffentlicht |
+| Zeile mit Typ *nur Server*, grau | auf dem Depot vorhanden, in diesem Repository nicht — typischerweise von einem anderen Rechner veröffentlicht |
+| Versionen weichen ab, Zeile blau | Ihr Stand ist ein anderer als der auf dem Depot |
+
+Für eine Zeile mit *nur Server* fehlen die Quellen, also `product.toml`, Installerdatei und
+`probe.json`. *Von URL laden*, *Analysieren*, *Hochladen* und *Paket bauen* sind deshalb
+ausgegraut, sobald ausschließlich solche Zeilen ausgewählt sind. Bei gemischter Auswahl
+bleiben sie bedienbar — die Server-Zeilen werden dann übersprungen, statt die anderen
+Produkte zu blockieren.
+
+**Zum Datum:** opsis Datenmodell kennt zu einem Produkt auf einem Depot keinen Zeitstempel
+(nur `productId`, `productType`, `productVersion`, `packageVersion`, `depotId`, `locked`).
+Angezeigt wird deshalb das Änderungsdatum des Produktverzeichnisses auf dem Depot — also
+wann es zuletzt eingespielt wurde. Es ändert sich auch, wenn dort jemand von Hand etwas
+anfasst.
+
+---
+
+## 6. Wenn etwas schiefgeht
 
 | Symptom | Ursache | Wo nachschauen |
 |---|---|---|
-| `probe.json passt nicht zur vorliegenden Installerdatei` | neue Datei abgelegt, `probe.py` vergessen | *Probe* ausführen |
-| `Es fehlt .../probe.json` | Produkt wurde noch nie analysiert | *Probe* ausführen |
+| `probe.json passt nicht zur vorliegenden Installerdatei` | neue Datei abgelegt, `probe.py` vergessen | *Analysieren* drücken |
+| `Es fehlt .../probe.json` | Produkt wurde noch nie analysiert | *Analysieren* drücken |
 | `WARNUNG: source.type ist 'x', erkannt wurde 'y'` | Hersteller hat den Installertyp gewechselt | `source.type` in `product.toml` |
 | `Unbekannter source.type` | Tippfehler | erlaubte Werte stehen in der Meldung |
 | `Die aus der Datei gelesene Version ist nicht verwendbar` | selbstentpackender Installer, meldet die Version der Huelle | `source.version` setzen, siehe 3.4 |
@@ -293,7 +367,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 
 ---
 
-## 6. Referenz
+## 7. Referenz
 
 ### 6.1 `product.toml`
 
@@ -306,7 +380,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` |
 | `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json` |
 | `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
-| `source.url` | Download-Adresse für *Fetch*. Leer = Datei wird von Hand abgelegt |
+| `source.url` | Download-Adresse für *Von URL laden*. Leer = Datei wird von Hand abgelegt |
 | `detect.displayName` | Suchmuster für die Uninstall-Registry, `*` am Anfang/Ende erlaubt |
 | `detect.msiProductCode` | übersteuert den Code aus `probe.json` |
 | `detect.exePath` | Rückfallebene, wenn kein Registry-Eintrag existiert |

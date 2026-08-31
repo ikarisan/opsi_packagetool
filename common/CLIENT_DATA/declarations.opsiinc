@@ -16,7 +16,6 @@ DefVar $InstallerType$
 DefVar $InstallerFile$
 DefVar $MsiProductCode$
 DefVar $MsiTransform$
-DefVar $MsiProperties$
 DefVar $DefaultFeatures$
 DefVar $DetectDisplayName$
 DefVar $DetectNeedle$
@@ -26,13 +25,14 @@ DefVar $BlockingProcesses$
 DefVar $ExitCodesOk$
 DefVar $MinSpaceMB$
 DefVar $MinOsBuild$
-DefVar $InstallCommand$
 DefVar $UninstallCommand$
 DefVar $CleanupPaths$
 DefVar $CleanupRegistry$
 DefVar $AutoupdateServices$
 DefVar $AutoupdateTasks$
 DefVar $InstallerArgs$
+DefVar $InstallCmdPrefix$
+DefVar $RuntimeArgSlots$
 DefVar $PayloadTarget$
 DefVar $IconName$
 DefVar $IconTarget$
@@ -55,6 +55,7 @@ DefVar $EffectiveFeatures$
 DefVar $AddLocalArg$
 DefVar $TransformArg$
 DefVar $ComponentsArg$
+DefVar $InstallCommandLine$
 DefVar $UninstallSilentArgs$
 
 ; --- Ergebnis der Erkennung -----------------------------------------

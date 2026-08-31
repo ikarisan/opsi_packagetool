@@ -17,8 +17,21 @@ remote_path = "/home/opsiadmin/opsi-framework"
 
 # Privater SSH-Schluessel. Der zugehoerige .pub-Schluessel muss auf dem
 # Server in ~/.ssh/authorized_keys stehen - das Panel zeigt ihn auf
-# Knopfdruck an. Eine Passwortanmeldung ist bewusst nicht moeglich.
-identity_file = "~/.ssh/id_ed25519"
+# Knopfdruck an.
+#
+# Bewusst NICHT ~/.ssh/id_ed25519: unter diesem Standardnamen liegt bei
+# vielen bereits ein persoenlicher Schluessel, den ein "ssh-keygen -t
+# ed25519" ohne -f nach nur einer Rueckfrage ueberschreibt. Ein eigener
+# Name fuer den Paketbau schliesst das aus:
+#
+#     ssh-keygen -t ed25519 -f ~/.ssh/opsi_paketbau -C "opsi-paketbau" -N ""
+#
+# Das -N "" vergibt keine Passphrase. Das ist hier Absicht: alle Aufrufe
+# laufen mit BatchMode=yes und koennten einen geschuetzten Schluessel
+# nicht entsperren. Wer eine Passphrase will, muss den Schluessel in den
+# ssh-agent laden (ssh-add) - dann funktioniert es ebenfalls. Der
+# Verbindungstest erkennt beide Faelle und sagt, was zu tun ist.
+identity_file = "~/.ssh/opsi_paketbau"
 
 # Zieldepot fuer das Einspielen. Leer lassen = Standarddepot.
 depot = ""

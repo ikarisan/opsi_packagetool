@@ -17,7 +17,76 @@ import shutil
 import sys
 import tomllib
 
-VALID_TYPES = ("msi", "advancedmsi", "inno", "nsis", "installshield", "generic")
+# =====================================================================
+# Die Wahrheit ueber die Installertypen - einzige Stelle im ganzen
+# Projekt, an der Silent-Schalter stehen.
+# ---------------------------------------------------------------------
+# install        Kommandozeile fuer die Installation. Platzhalter:
+#                {installer}      %ScriptPath%\files\<datei>
+#                {log}            %opsiLogDir%\<produkt>.installer.log
+#                {msi_properties} aus install.msiProperties
+#                {command}        aus install.command
+# runtime_args   Bestandteile, die erst auf dem Client feststehen und
+#                dort angehaengt werden:
+#                  addlocal    Feature-Auswahl als ADDLOCAL=...
+#                  components  Inno-Komponenten als /COMPONENTS="..."
+#                  transform   TRANSFORMS="..." fuer eine MST-Datei
+#                  extra       install.args unveraendert
+# uninstall_args Zusatz hinter dem UninstallString aus der Registry.
+#                Leer bei MSI: dort wird ueber den ProductCode entfernt.
+#
+# WICHTIG - siehe check_no_variables(): der gerenderte Aufruf darf
+# ausschliesslich Konstanten (%ScriptPath%, %opsiLogDir%) und Literale
+# enthalten, niemals opsi-script-Variablen ($...$). opsi-script ersetzt
+# Variablen in einem einzigen Durchgang; eine Variable innerhalb eines
+# Variablenwertes bliebe unersetzt stehen - und zwar still, denn die
+# Kommandozeile saehe im Log fast richtig aus.
+#
+# Einen neuen Typ aufnehmen heisst: hier einen Eintrag ergaenzen.
+# Beispiel fuer WiX-/Burn-Bundles, falls einmal gebraucht:
+#   "wix": {
+#       "install": '"{installer}" /quiet /norestart',
+#       "runtime_args": ("extra",),
+#       "uninstall_args": "/uninstall /quiet /norestart",
+#   },
+# Vorsicht bei SetupFactory, InstallAware und Wise: deren Silent-Modus
+# funktioniert nur, wenn der Hersteller ihn beim Bauen aktiviert hat.
+# =====================================================================
+
+INSTALLER_TYPES = {
+    "msi": {
+        "install": 'msiexec /i "{installer}" /qn /norestart /l*v "{log}"{msi_properties}',
+        "runtime_args": ("addlocal", "transform", "extra"),
+        "uninstall_args": "",
+    },
+    "advancedmsi": {
+        "install": '"{installer}" /exenoui /qn /norestart{msi_properties}',
+        "runtime_args": ("addlocal", "extra"),
+        "uninstall_args": "/exenoui /qn /norestart",
+    },
+    "inno": {
+        "install": '"{installer}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG="{log}"',
+        "runtime_args": ("components", "extra"),
+        "uninstall_args": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+    },
+    "nsis": {
+        "install": '"{installer}" /S',
+        "runtime_args": ("extra",),
+        "uninstall_args": "/S",
+    },
+    "installshield": {
+        "install": '"{installer}" /s /w /v"/qn REBOOT=ReallySuppress"',
+        "runtime_args": ("extra",),
+        "uninstall_args": "/s",
+    },
+    "generic": {
+        "install": "{command}",
+        "runtime_args": (),
+        "uninstall_args": "",
+    },
+}
+
+VALID_TYPES = tuple(INSTALLER_TYPES)
 
 FRAMEWORK_FILES = (
     "setup.opsiscript",
@@ -96,6 +165,17 @@ def load_toml(path):
         raise BuildError("Fehler in " + path + ": " + str(exc))
 
 
+def load_framework(root):
+    """
+    framework.toml im Wurzelverzeichnis - gilt fuer beide Seiten.
+    Fehlt sie, gelten die Vorgaben (kein Praefix).
+    """
+    path = os.path.join(root, "framework.toml")
+    if not os.path.isfile(path):
+        return {}
+    return load_toml(path)
+
+
 def require(cfg, section, key, path):
     value = cfg.get(section, {}).get(key)
     if value in (None, ""):
@@ -138,6 +218,48 @@ def split_display_name(pattern):
     return needle, "exact"
 
 
+def check_no_variables(text, installer_type):
+    """
+    Stellt sicher, dass in einer gerenderten Kommandozeile keine
+    opsi-script-Variable steht. Siehe die Erlaeuterung an INSTALLER_TYPES:
+    opsi-script ersetzt nur einmal, eine Variable in einem Variablenwert
+    bliebe stehen und der Installeraufruf waere still kaputt.
+    """
+    if "$" in text:
+        raise BuildError(
+            "Der Aufruf fuer den Typ '{0}' enthaelt ein '$':\n    {1}\n"
+            "In INSTALLER_TYPES sind nur Konstanten (%ScriptPath%, %opsiLogDir%) "
+            "und Literale erlaubt. Von der Laufzeit abhaengige Teile gehoeren "
+            "in runtime_args.".format(installer_type, text)
+        )
+    return text
+
+
+def render_install_command(installer_type, installer_name, product_id, install_cfg):
+    """
+    Baut den festen Teil der Installations-Kommandozeile. Die von den
+    Properties abhaengigen Teile haengt das opsi-Skript zur Laufzeit an.
+    """
+    spec = INSTALLER_TYPES[installer_type]
+    # Optionale Bestandteile bringen ihr fuehrendes Leerzeichen selbst mit.
+    # So entstehen bei leeren Werten erst gar keine doppelten Leerzeichen,
+    # und es muss nichts nachtraeglich zusammengezogen werden - was sonst
+    # Leerzeichen in einem Dateinamen beschaedigen wuerde.
+    properties = " ".join(install_cfg.get("msiProperties", []))
+    command = spec["install"].format(
+        installer="%ScriptPath%\\files\\" + installer_name,
+        log="%opsiLogDir%\\" + product_id + ".installer.log",
+        msi_properties=(" " + properties) if properties else "",
+        command=install_cfg.get("command", "").strip(),
+    ).strip()
+    if installer_type == "generic" and not command:
+        raise BuildError(
+            "Bei source.type = \"generic\" muss [install] command gesetzt sein - "
+            "das ist die vollstaendige Kommandozeile."
+        )
+    return check_no_variables(command, installer_type)
+
+
 def normalize_processes(names):
     """Prozessnamen ohne .exe - Get-Process erwartet den blossen Namen."""
     out = []
@@ -170,12 +292,28 @@ def build(root, product_id):
     post = cfg.get("post", {})
     cleanup = cfg.get("cleanup", {})
 
+    framework = load_framework(root)
+    prefix = (framework.get("products", {}).get("prefix") or "").strip()
+
     pid = require(cfg, "product", "id", toml_path)
     if pid != product_id:
         raise BuildError(
             "Die id in product.toml ({0}) passt nicht zum Verzeichnisnamen ({1}).".format(
                 pid, product_id
             )
+        )
+
+    # Die ID in opsi bekommt das Praefix aus framework.toml. Lokal
+    # bleibt alles beim Verzeichnisnamen - das Praefix steht dadurch an
+    # genau einer Stelle und laesst sich spaeter zentral aendern.
+    opsi_id = prefix + pid
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", opsi_id):
+        raise BuildError(
+            "Die opsi-Produkt-ID '{0}' ist unzulaessig. Erlaubt sind "
+            "Kleinbuchstaben, Ziffern, Punkt, Bindestrich und Unterstrich; "
+            "das erste Zeichen muss ein Buchstabe oder eine Ziffer sein.\n"
+            "Zusammengesetzt aus dem Praefix '{1}' (framework.toml) und der "
+            "id '{2}' (product.toml).".format(opsi_id, prefix, pid)
         )
 
     installer_rel = require(cfg, "source", "installer", toml_path)
@@ -299,26 +437,35 @@ def build(root, product_id):
     features_default = ",".join(install.get("addLocal", []))
     exit_codes = ",".join(str(c) for c in install.get("exitCodesOk", [0, 3010, 1641]))
     processes = ",".join(normalize_processes(install.get("blockingProcesses", [])))
-    msi_props = " ".join(install.get("msiProperties", []))
+
+    spec = INSTALLER_TYPES[installer_type]
+    install_cmd = render_install_command(
+        installer_type, installer_name, opsi_id, install)
 
     lines = [
         "; =====================================================================",
         "; product.opsiinc - ERZEUGT von bin/build/generate.py",
         "; Nicht von Hand aendern. Quelle: products/{0}/product.toml".format(product_id),
+        "; opsi-Produkt-ID: {0}".format(opsi_id),
         "; =====================================================================",
         "",
-        set_line("ProductId", pid),
+        set_line("ProductId", opsi_id),
         set_line("ProductName", product.get("name", pid)),
         set_line("ProductVersion", version),
         set_line("InstallerType", installer_type),
         set_line("InstallerFile", installer_name),
         set_line("MsiProductCode", product_code),
         set_line("MsiTransform", transform_name),
-        set_line("MsiProperties", msi_props),
         set_line("DefaultFeatures", features_default),
         set_line("InstallerArgs", install.get("args", "")),
-        set_line("InstallCommand", install.get("command", "")),
         set_line("UninstallCommand", uninstall.get("command", "")),
+        "",
+        "; Fester Teil des Installeraufrufs, zusammengesetzt aus",
+        "; INSTALLER_TYPES in bin/build/generate.py. Die von den",
+        "; Properties abhaengigen Teile haengt ofw-install.opsiinc an.",
+        set_line("InstallCmdPrefix", install_cmd),
+        set_line("RuntimeArgSlots", ",".join(spec["runtime_args"])),
+        set_line("UninstallSilentArgs", spec["uninstall_args"]),
         "",
         set_line("DetectDisplayName", detect.get("displayName", "")),
         set_line("DetectNeedle", needle),
@@ -351,7 +498,7 @@ def build(root, product_id):
     std_props = load_toml(os.path.join(common, "OPSI", "properties.d", "standard.toml"))
     control = render_control(
         cfg=cfg,
-        pid=pid,
+        pid=opsi_id,
         version=version,
         package_version=package_version,
         std_properties=std_props.get("property", []),
@@ -510,9 +657,44 @@ def render_control(cfg, pid, version, package_version, std_properties,
     return "\n".join(out)
 
 
+def selftest():
+    """
+    Rendert jeden Eintrag aus INSTALLER_TYPES und prueft die Invariante,
+    dass keine opsi-script-Variable in der Kommandozeile landet.
+    Aufruf: python3 bin/build/generate.py --selftest
+    """
+    beispiel = {
+        "msiProperties": ["ALLUSERS=1", "REBOOT=ReallySuppress"],
+        "command": "setup.exe --mode unattended",
+    }
+    print("Selbsttest INSTALLER_TYPES ({0} Typen)".format(len(INSTALLER_TYPES)))
+    fehler = 0
+    for name in INSTALLER_TYPES:
+        try:
+            command = render_install_command(name, "setup-x64.exe", "demo", beispiel)
+        except BuildError as exc:
+            print("  FEHLER  {0}: {1}".format(name, exc))
+            fehler += 1
+            continue
+        spec = INSTALLER_TYPES[name]
+        print("  ok      {0}".format(name))
+        print("            Aufruf      : " + command)
+        print("            runtime_args: "
+              + (", ".join(spec["runtime_args"]) or "keine"))
+        print("            Deinstall   : "
+              + (spec["uninstall_args"] or "(ueber ProductCode bzw. Registry)"))
+    print("")
+    print("Ergebnis: " + ("alle Typen in Ordnung" if not fehler
+                          else "{0} fehlerhaft".format(fehler)))
+    return 1 if fehler else 0
+
+
 def main(argv):
+    if len(argv) == 2 and argv[1] == "--selftest":
+        return selftest()
     if len(argv) != 3:
         sys.stderr.write("Aufruf: generate.py <repo-root> <produkt-id>\n")
+        sys.stderr.write("        generate.py --selftest\n")
         return 2
     try:
         build_dir, version, package_version, warnings = build(argv[1], argv[2])

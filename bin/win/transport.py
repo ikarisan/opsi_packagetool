@@ -14,6 +14,7 @@ kein TTY, ohne diese Optionen wuerde ssh unsichtbar auf eine
 Passworteingabe warten und die Aktion scheinbar haengen.
 """
 
+import json
 import os
 import posixpath
 import shutil
@@ -156,7 +157,12 @@ class Server:
         self.user = (section.get("user") or "").strip()
         self.remote = (section.get("remote_path") or "").strip()
         self.depot = (section.get("depot") or "").strip()
-        identity = (section.get("identity_file") or "~/.ssh/id_ed25519").strip()
+        # Bewusst NICHT ~/.ssh/id_ed25519 als Vorgabe: das ist der
+        # Standardname, unter dem viele bereits einen persoenlichen
+        # Schluessel liegen haben. Ein eigener Dateiname fuer den
+        # Paketbau verhindert, dass beim Erzeugen versehentlich ein
+        # vorhandener Schluessel ueberschrieben wird.
+        identity = (section.get("identity_file") or "~/.ssh/opsi_paketbau").strip()
         self.identity = os.path.expanduser(identity)
         self.wsl_key_copy = bool(section.get("wsl_key_copy", True))
 
@@ -232,18 +238,86 @@ class Server:
     def ssh(self, remote_command, log=print, check=True):
         return run(self.ssh_base() + [remote_command], log=log, check=check)
 
+    def keygen_hint(self, path=None):
+        """
+        Der Befehl zum Erzeugen des Schluessels - immer mit -f auf einen
+        ausdruecklichen Dateinamen. Ohne -f legt ssh-keygen den Schluessel
+        unter ~/.ssh/id_ed25519 an und ueberschreibt dabei nach nur einer
+        Rueckfrage einen bereits vorhandenen persoenlichen Schluessel.
+        """
+        return ('ssh-keygen -t ed25519 -f "{0}" -C "opsi-paketbau {1}" -N ""'
+                .format(path or self.identity, self.host))
+
+    def suggested_new_key_path(self):
+        """
+        Ein Dateiname fuer einen NEU anzulegenden Schluessel, der
+        garantiert nichts Vorhandenes ueberschreibt.
+        """
+        folder = os.path.dirname(self.identity) or os.path.expanduser("~/.ssh")
+        base = os.path.join(folder, "opsi_paketbau")
+        kandidat = base
+        zaehler = 2
+        while os.path.exists(kandidat) or kandidat == self.identity:
+            kandidat = "{0}_{1}".format(base, zaehler)
+            zaehler += 1
+        return kandidat
+
+    def key_is_encrypted(self):
+        """
+        True, wenn der private Schluessel mit einer Passphrase geschuetzt
+        ist; False wenn nicht; None wenn es sich nicht feststellen liess.
+
+        Das ist wichtig, weil alle Aufrufe mit BatchMode=yes laufen: ein
+        Schluessel mit Passphrase kann dort nicht entsperrt werden und
+        die Anmeldung scheitert mit einem irrefuehrenden
+        "Permission denied (publickey)".
+        """
+        if not os.path.isfile(self.identity):
+            return None
+        try:
+            result = subprocess.run(
+                ["ssh-keygen", "-y", "-P", "", "-f", self.identity],
+                capture_output=True, timeout=20, stdin=subprocess.DEVNULL,
+                creationflags=NO_WINDOW)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return result.returncode != 0
+
+    def passphrase_hint(self):
+        neu = self.suggested_new_key_path()
+        return (
+            "Der private Schluessel ist mit einer Passphrase geschuetzt:\n"
+            "    " + self.identity + "\n\n"
+            "Alle Aufrufe laufen mit BatchMode=yes und koennen ihn deshalb\n"
+            "nicht entsperren. Ohne diese Option wuerde ssh unsichtbar auf\n"
+            "eine Eingabe warten und das Panel schiene zu haengen.\n\n"
+            "Zwei Wege:\n\n"
+            "  a) Den Schluessel in den ssh-agent laden - dann funktioniert es\n"
+            "     auch mit Passphrase:\n"
+            '         ssh-add "' + self.identity + '"\n'
+            "     Der Dienst 'OpenSSH Authentication Agent' muss dafuer laufen.\n\n"
+            "  b) Einen eigenen Schluessel ohne Passphrase nur fuer den\n"
+            "     Paketbau anlegen. Der Dateiname ist bewusst ein anderer,\n"
+            "     damit nichts Vorhandenes ueberschrieben wird:\n"
+            "         " + self.keygen_hint(neu) + "\n\n"
+            "     Danach in bin/win/config.toml eintragen:\n"
+            '         identity_file = "' + neu.replace("\\", "\\\\") + '"\n'
+        )
+
     def public_key_text(self):
         pub = self.identity + ".pub"
         if not os.path.isfile(pub):
             return (
                 "Es wurde kein oeffentlicher Schluessel gefunden unter:\n"
                 "    " + pub + "\n\n"
-                "Erzeugen mit:\n"
-                "    ssh-keygen -t ed25519\n"
+                "Erzeugen - der Dateiname ist wichtig, sonst wird ein\n"
+                "vorhandener persoenlicher Schluessel ueberschrieben:\n\n"
+                "    " + self.keygen_hint() + "\n\n"
+                "Danach dieses Fenster erneut oeffnen.\n"
             )
         with open(pub, encoding="utf-8") as handle:
             key = handle.read().strip()
-        return (
+        text = (
             "Oeffentlicher Schluessel (" + pub + "):\n\n" + key + "\n\n"
             "Auf dem opsi-Server in die Datei ~/.ssh/authorized_keys des\n"
             "Benutzers " + self.user + " eintragen, zum Beispiel so:\n\n"
@@ -251,13 +325,23 @@ class Server:
             "Das Panel traegt den Schluessel bewusst nicht selbst ein - dafuer\n"
             "waere eine Passwortanmeldung noetig, die es hier nicht gibt.\n"
         )
+        if self.key_is_encrypted():
+            text += "\n" + ("-" * 60) + "\n\nACHTUNG\n\n" + self.passphrase_hint()
+        return text
 
     def test(self, log=print):
         """Prueft die SSH-Verbindung und die Werkzeuge auf dem Server."""
         if not self.mode:
             raise TransportError(mode_description(""))
         if not os.path.isfile(self.identity):
-            log("Hinweis: die Schluesseldatei " + self.identity + " gibt es nicht.")
+            raise TransportError(
+                "Die Schluesseldatei gibt es nicht:\n    " + self.identity + "\n\n"
+                "Erzeugen - der Dateiname ist wichtig, sonst wird ein vorhandener\n"
+                "persoenlicher Schluessel ueberschrieben:\n\n    "
+                + self.keygen_hint()
+            )
+        if self.key_is_encrypted():
+            raise TransportError(self.passphrase_hint())
         started = time.time()
         code, _ = self.ssh("echo verbunden; command -v opsi-makepackage "
                            "opsi-package-manager || true", log=log, check=False)
@@ -283,7 +367,8 @@ class Server:
                 "Die SSH-Verbindung zu " + self.target + " ist fehlgeschlagen.\n"
                 "Da BatchMode gesetzt ist, wird nicht nach einem Passwort gefragt.\n"
                 "Meist ist der oeffentliche Schluessel auf dem Server noch nicht\n"
-                "hinterlegt - Schaltflaeche 'Public Key anzeigen'."
+                "hinterlegt - Schaltflaeche 'Public Key anzeigen'.\n"
+                "Verwendeter Schluessel: " + self.identity
             )
         return True
 
@@ -420,6 +505,50 @@ class Server:
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
         return True
+
+    # --- Serverstand --------------------------------------------------
+
+    def list_depot_products(self, depot_path, prefix, log=print):
+        """
+        Fragt ab, welche Produkte auf dem Depot liegen.
+
+        Die Auswertung macht bin/build/depot-list.py auf dem Server; hier
+        wird nur das JSON eingesammelt. Voraussetzung ist deshalb ein
+        vorheriges Hochladen - andernfalls liegt das Skript dort nicht.
+
+        Rueckgabe: Liste von Dictionaries mit id, version, package_version,
+        name, description und mtime.
+        """
+        befehl = 'cd {0} && python3 bin/build/depot-list.py "{1}" "{2}"'.format(
+            self.remote, depot_path, prefix)
+        code, ausgabe = self.ssh(befehl, log=lambda _zeile: None, check=False)
+
+        if code != 0:
+            if "No such file or directory" in ausgabe or "can't open file" in ausgabe:
+                raise TransportError(
+                    "Auf dem Server gibt es bin/build/depot-list.py noch nicht.\n"
+                    "Einmal 'Hochladen' ausfuehren, dann erneut versuchen."
+                )
+            raise TransportError(
+                "Die Abfrage des Serverstands ist fehlgeschlagen:\n" + ausgabe.strip()
+            )
+
+        # Aus der Ausgabe nur die JSON-Zeile herausziehen: eine
+        # Anmeldemeldung des Servers (motd) wuerde sonst stoeren.
+        for zeile in reversed(ausgabe.splitlines()):
+            zeile = zeile.strip()
+            if zeile.startswith("{") and zeile.endswith("}"):
+                try:
+                    daten = json.loads(zeile)
+                except ValueError:
+                    continue
+                if daten.get("error"):
+                    raise TransportError(daten["error"])
+                return daten.get("products", [])
+
+        raise TransportError(
+            "Die Antwort des Servers war nicht lesbar:\n" + ausgabe.strip()[:500]
+        )
 
     # --- Uebertragung zurueck ----------------------------------------
 
