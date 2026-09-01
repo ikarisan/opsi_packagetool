@@ -270,27 +270,25 @@ def dependency_einfach(product_id):
     Ob die Abhaengigkeiten dieses Produkts von der Oberflaeche bearbeitet
     werden duerfen.
 
-    Erlaubt ist genau der Alltagsfall: keine oder eine Abhaengigkeit mit
-    den Vorgabewerten. Sobald jemand mehrere angelegt oder von den
-    Vorgaben abgewichen ist (requiredAction, requirementType = "after",
-    action = "uninstall"), waere ein Auswahlfeld eine Verkuerzung, die
-    beim Speichern etwas verloere. Dann bleibt die Bearbeitung in
-    product.toml.
+    Erlaubt ist der Alltagsfall in beliebiger Anzahl: jede Abhaengigkeit
+    bedeutet "muss vorher installiert sein". Sobald eine davon abweicht
+    (requiredAction, requirementType = "after", action = "uninstall"),
+    waere eine blosse Produktliste eine Verkuerzung, die beim Speichern
+    etwas verloere. Dann bleibt die Bearbeitung in product.toml.
 
-    Rueckgabe: (einfach, aktuelles_ziel_oder_leer)
+    Rueckgabe: (einfach, [ziele])
     """
-    deps = lade_dependencies(product_id)
-    if not deps:
-        return True, ""
-    if len(deps) > 1:
-        return False, ""
-    dep = deps[0]
-    if dep.get("requiredAction"):
-        return False, ""
-    for schluessel, vorgabe in DEP_VORGABE.items():
-        if dep.get(schluessel, vorgabe) != vorgabe:
-            return False, ""
-    return True, (dep.get("requiredProduct") or "").strip()
+    ziele = []
+    for dep in lade_dependencies(product_id):
+        if dep.get("requiredAction"):
+            return False, []
+        for schluessel, vorgabe in DEP_VORGABE.items():
+            if dep.get(schluessel, vorgabe) != vorgabe:
+                return False, []
+        ziel = (dep.get("requiredProduct") or "").strip()
+        if ziel:
+            ziele.append(ziel)
+    return True, ziele
 
 
 def andere_produkte(product_id):
@@ -307,10 +305,39 @@ def andere_produkte(product_id):
 DEP_MARKE = "# Voraussetzung fuer dieses Paket."
 
 
-def setze_dependency(product_id, ziel, log=print):
+def _entferne_einen_dependency_block(zeilen):
     """
-    Legt genau eine [[dependency]] an, ersetzt die vorhandene oder
-    entfernt sie (ziel = "").
+    Entfernt den ersten [[dependency]]-Block aus der Zeilenliste.
+    Rueckgabe: (zeilen, gefunden)
+    """
+    start = None
+    for index, zeile in enumerate(zeilen):
+        if zeile.strip() == "[[dependency]]":
+            start = index
+            break
+    if start is None:
+        return zeilen, False
+
+    ende = start + 1
+    while ende < len(zeilen) and not zeilen[ende].lstrip().startswith("["):
+        ende += 1
+    # angehaengte Leerzeilen gehoeren noch zum Block
+    while ende > start + 1 and not zeilen[ende - 1].strip():
+        ende -= 1
+    # Kommentarzeilen unmittelbar oberhalb ebenfalls - sonst blieben
+    # Waisen stehen, die auf einen nicht mehr vorhandenen Block zeigen.
+    while start > 0 and zeilen[start - 1].lstrip().startswith("#"):
+        start -= 1
+    rest = zeilen[ende:]
+    while rest and not rest[0].strip():
+        rest.pop(0)
+    return zeilen[:start] + rest, True
+
+
+def setze_dependencies(product_id, ziele, log=print):
+    """
+    Schreibt die Abhaengigkeiten neu: alle vorhandenen Bloecke weg, fuer
+    jedes genannte Produkt einer hin. Leere Liste heisst: keine.
 
     Zeilenweise wie setze_wert(), aus demselben Grund: die Kommentare in
     product.toml sollen erhalten bleiben. Ein Tabellenblock reicht
@@ -319,41 +346,26 @@ def setze_dependency(product_id, ziel, log=print):
     pfad = os.path.join(produkt_pfad(product_id), "product.toml")
     zeilen = io.open(pfad, encoding="utf-8").read().splitlines()
 
-    # --- vorhandenen Block samt zugehoeriger Kommentare entfernen -----
-    start = None
-    for index, zeile in enumerate(zeilen):
-        if zeile.strip() == "[[dependency]]":
-            start = index
+    while True:
+        zeilen, gefunden = _entferne_einen_dependency_block(zeilen)
+        if not gefunden:
             break
 
-    if start is not None:
-        ende = start + 1
-        while ende < len(zeilen) and not zeilen[ende].lstrip().startswith("["):
-            ende += 1
-        # Leerzeilen davor mitnehmen, damit keine Luecke bleibt
-        while ende > start + 1 and not zeilen[ende - 1].strip():
-            ende -= 1
-        # Kommentarzeilen unmittelbar oberhalb gehoeren zum Block
-        while start > 0 and zeilen[start - 1].lstrip().startswith("#"):
-            start -= 1
-        rest = zeilen[ende:]
-        while rest and not rest[0].strip():
-            rest.pop(0)
-        zeilen = zeilen[:start] + rest
-
-    # --- neuen Block einfuegen ----------------------------------------
-    if ziel:
+    if ziele:
         block = [
             DEP_MARKE,
             "# requiredProduct steht ohne Praefix da, genau wie id - das",
             "# Praefix aus framework.toml kommt beim Bauen dazu.",
-            "[[dependency]]",
-            'requiredProduct = "' + ziel + '"',
-            'action          = "setup"',
-            'requiredStatus  = "installed"',
-            'requirementType = "before"',
-            "",
         ]
+        for ziel in ziele:
+            block += [
+                "[[dependency]]",
+                'requiredProduct = "' + ziel + '"',
+                'action          = "setup"',
+                'requiredStatus  = "installed"',
+                'requirementType = "before"',
+                "",
+            ]
         # Vor [package] einsortieren, sonst ans Ende. [package] steht in
         # allen Vorlagen direkt hinter [product] und ist damit eine
         # verlaessliche Marke.
@@ -366,7 +378,7 @@ def setze_dependency(product_id, ziel, log=print):
 
     io.open(pfad, "w", encoding="utf-8", newline="\n").write(
         "\n".join(zeilen).rstrip("\n") + "\n")
-    log("  Abhaengigkeit: " + (ziel if ziel else "entfernt"))
+    log("  Abhaengigkeiten: " + (", ".join(ziele) if ziele else "keine"))
     return True
 
 

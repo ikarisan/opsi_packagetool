@@ -353,7 +353,7 @@ class Runner:
             # Die Abhaengigkeit ist ein Tabellenblock, kein Einzelwert -
             # sie wird getrennt geschrieben.
             if "dependency" in geaendert:
-                review_mod.setze_dependency(
+                review_mod.setze_dependencies(
                     product_id, geaendert.pop("dependency"), self.log)
             review_mod.uebernehmen(product_id, geaendert, self.log)
 
@@ -633,28 +633,46 @@ def zeige_review(parent, pruefung):
                        + ", ".join(pruefung["features"])).pack(
             anchor="w", pady=(8, 0))
 
-    # --- Abhaengigkeit ------------------------------------------------
-    KEINE = "(keine)"
-    abh = ttk.LabelFrame(rahmen, text="Abhängigkeit", padding=8)
-    abh.pack(fill="x", pady=(10, 0))
-    abh.columnconfigure(1, weight=1)
-    dep_var = tk.StringVar(value=pruefung["dependency"] or KEINE)
+    # --- Abhaengigkeiten ----------------------------------------------
+    abh = ttk.LabelFrame(rahmen, text="Setzt voraus", padding=8)
+    abh.pack(fill="both", expand=True, pady=(10, 0))
+    dep_liste = None
 
     if pruefung["dependency_einfach"]:
-        ttk.Label(abh, text="Setzt voraus:").grid(row=0, column=0, sticky="w",
-                                                  padx=(0, 10))
-        ttk.Combobox(abh, textvariable=dep_var, state="readonly",
-                     values=[KEINE] + pruefung["dependency_auswahl"]).grid(
-            row=0, column=1, sticky="ew")
         ttk.Label(abh, foreground="#555", wraplength=700,
-                  text="Wird das ausgewählte Produkt gebraucht, sorgt opsi selbst "
-                       "dafür, dass es vorher installiert ist.").grid(
-            row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
+                  text="Produkte, die vorher installiert sein müssen. opsi sorgt "
+                       "selbst für die Reihenfolge und holt Fehlendes nach. "
+                       "Mehrfachauswahl mit Strg oder Umschalt; nichts ausgewählt "
+                       "bedeutet: keine Abhängigkeit.").pack(anchor="w",
+                                                             pady=(0, 6))
+        kasten = ttk.Frame(abh)
+        kasten.pack(fill="both", expand=True)
+        dep_liste = tk.Listbox(kasten, selectmode="extended", height=5,
+                               exportselection=False, activestyle="none")
+        leiste = ttk.Scrollbar(kasten, orient="vertical",
+                               command=dep_liste.yview)
+        dep_liste.configure(yscrollcommand=leiste.set)
+        dep_liste.pack(side="left", fill="both", expand=True)
+        leiste.pack(side="right", fill="y")
+        for zeile, name in enumerate(pruefung["dependency_auswahl"]):
+            dep_liste.insert("end", name)
+            if name in pruefung["dependency"]:
+                dep_liste.selection_set(zeile)
+        # Eine bereits eingetragene Abhaengigkeit auf ein Produkt, das es
+        # hier nicht mehr gibt, darf nicht stillschweigend verschwinden.
+        verwaist = [z for z in pruefung["dependency"]
+                    if z not in pruefung["dependency_auswahl"]]
+        if verwaist:
+            ttk.Label(abh, foreground="#b00000", wraplength=700,
+                      text="Eingetragen, aber nicht im Repository: "
+                           + ", ".join(verwaist)
+                           + ". Beim Übernehmen geht dieser Eintrag verloren.").pack(
+                anchor="w", pady=(6, 0))
     else:
-        # Mehrere Abhaengigkeiten oder abweichende Felder lassen sich
-        # mit einem Auswahlfeld nicht abbilden, ohne beim Speichern
-        # etwas zu verlieren. Also anzeigen, nicht anfassen.
-        dep_var = None
+        # Abweichende Felder lassen sich mit einer blossen Produktliste
+        # nicht abbilden, ohne beim Speichern etwas zu verlieren.
+        # Also anzeigen, nicht anfassen.
+        dep_liste = None
         for zeile, dep in enumerate(review_mod.lade_dependencies(
                 pruefung["produkt"])):
             ttk.Label(abh, text="• " + (dep.get("requiredProduct") or "?")
@@ -692,10 +710,9 @@ def zeige_review(parent, pruefung):
             neu = eingaben[feld["schluessel"]].get().strip()
             if neu != str(feld["bisher"]):
                 geaendert[feld["schluessel"]] = neu
-        if dep_var is not None:
-            gewaehlt = dep_var.get()
-            gewaehlt = "" if gewaehlt == KEINE else gewaehlt
-            if gewaehlt != pruefung["dependency"]:
+        if dep_liste is not None:
+            gewaehlt = [dep_liste.get(i) for i in dep_liste.curselection()]
+            if gewaehlt != list(pruefung["dependency"]):
                 geaendert["dependency"] = gewaehlt
         ergebnis["wert"] = geaendert
         fenster.destroy()
