@@ -445,9 +445,41 @@ Nach der Installation wird geprüft, ob **jede** Datei am Ziel liegt. Fehlt eine
 Paket mit `failed` und nennt sie im Log. Ein Kopiervorgang liefert keinen Exitcode — diese
 Prüfung ist deshalb die einzige Kontrolle, und dafür die gründlichere.
 
-> Ein Datei-Paket setzt nichts voraus. Wenn die Dateien nur zusammen mit einem Programm
-> sinnvoll sind, tragen Sie in `product.toml` eine Abhängigkeit ein, damit opsi die
-> Reihenfolge kennt.
+### Abhängigkeit von einem anderen Produkt
+
+Plugins für Notepad++ haben ohne Notepad++ keinen Ort, an den sie gehören. Statt das nur
+im `advice`-Text zu erwähnen, tragen Sie es maschinenlesbar ein:
+
+```toml
+[[dependency]]
+requiredProduct = "notepadplusplus"
+action          = "setup"
+requiredStatus  = "installed"
+requirementType = "before"
+```
+
+Damit sorgt **opsi selbst** für die Reihenfolge: wird dieses Paket auf `setup` gesetzt,
+installiert opsi vorher Notepad++, falls es fehlt. Sie müssen im Skript nichts prüfen.
+
+Die vier Felder:
+
+| Feld | Bedeutung |
+|---|---|
+| `requiredProduct` | Verzeichnisname des anderen Produkts, **ohne Präfix** — genau wie `id`. Das Präfix kommt beim Bauen aus `framework.toml` dazu |
+| `action` | *unsere* Aktion, die die Abhängigkeit auslöst. Meist `setup` |
+| `requiredStatus` | `installed` — muss installiert **sein**; opsi holt es nach, falls es fehlt. Der Normalfall |
+| `requiredAction` | Alternative zu `requiredStatus`: `setup` erzwingt, dass das andere Produkt in diesem Lauf **mitläuft**, auch wenn es schon installiert ist |
+| `requirementType` | `before` oder `after` — vor oder nach diesem Paket |
+
+`requiredStatus` und `requiredAction` schließen einander aus; der Build bricht ab, wenn
+beide gesetzt sind.
+
+Der Build prüft außerdem, ob die Abhängigkeiten einen **Ring** bilden (A braucht B braucht
+A). Den könnte opsi nicht auflösen, und der Fehler zeigte sich erst auf dem Client.
+
+> **Fremdprodukte** wie `javavm` oder `mshotfix` tragen kein Präfix und liegen nicht in
+> diesem Repository. Sie können trotzdem genannt werden — der Build übernimmt den Namen
+> dann unverändert und warnt, weil an derselben Stelle auch ein Tippfehler stehen könnte.
 
 ---
 
@@ -560,6 +592,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `install.addLocal` | Vorgabe-Featureset (`ADDLOCAL`) |
 | `install.args` | zusätzliche Kommandozeilenargumente |
 | `install.command` | vollständige Kommandozeile bei `type = "generic"` |
+| `[[dependency]]` | Abhängigkeit von einem anderen Produkt; Felder `requiredProduct` (ohne Präfix), `action`, `requiredStatus` **oder** `requiredAction`, `requirementType`. Beliebig oft |
 | `[[payload]]` `from` / `to` | Quell-Unterverzeichnis unter `payload/` und Zielpfad auf dem Client; beliebig oft |
 | `install.exitCodesOk` | Exitcodes, die als Erfolg gelten |
 | `install.blockingProcesses` | Programme, die vorher nicht laufen dürfen (`.exe` optional) |

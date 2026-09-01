@@ -29,6 +29,17 @@ priority        = 0
 licenseRequired = false
 min_os_build    = "19045"
 
+# Ohne Notepad++ haben die Plugins keinen Ort, an den sie gehoeren.
+# opsi loest das selbst auf: wird dieses Paket auf setup gesetzt, sorgt
+# opsi dafuer, dass notepadplusplus vorher installiert ist.
+# requiredProduct steht ohne Praefix da, genau wie id - das Praefix aus
+# framework.toml kommt beim Bauen dazu.
+[[dependency]]
+requiredProduct = "notepadplusplus"
+action          = "setup"
+requiredStatus  = "installed"
+requirementType = "before"
+
 [package]
 version = 1
 

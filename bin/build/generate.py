@@ -282,6 +282,154 @@ def pruefe_bildgroesse(pfad):
     return []
 
 
+DEP_ACTIONS = ("setup", "uninstall", "update", "always", "once", "custom")
+DEP_STATUS = ("installed", "not_installed", "unknown")
+DEP_TYPES = ("before", "after")
+
+
+def lies_abhaengigkeiten(root, pid):
+    """Die [[dependency]]-Eintraege eines Produkts, roh aus product.toml."""
+    pfad = os.path.join(root, "products", pid, "product.toml")
+    if not os.path.isfile(pfad):
+        return []
+    try:
+        with open(pfad, "rb") as handle:
+            return tomllib.load(handle).get("dependency", [])
+    except (OSError, tomllib.TOMLDecodeError):
+        return []
+
+
+def pruefe_dependency_zyklus(root, pid):
+    """
+    Sucht einen Ring in den Abhaengigkeiten, ausgehend von pid.
+
+    opsi loest Abhaengigkeiten selbst auf - einen Ring kann es dabei aber
+    nicht aufloesen, und der Fehler zeigt sich erst auf dem Client. Hier
+    ist er billig zu finden, weil alle Produkte im selben Repository
+    liegen.
+    """
+    pfad_bisher = []
+
+    def gehe(aktuell):
+        if aktuell in pfad_bisher:
+            ring = pfad_bisher[pfad_bisher.index(aktuell):] + [aktuell]
+            raise BuildError(
+                "Die Abhaengigkeiten bilden einen Ring:\n  "
+                + " -> ".join(ring) + "\n\n"
+                "opsi kann das nicht aufloesen. Eine der Abhaengigkeiten muss "
+                "entfallen oder auf requirementType = \"after\" wechseln."
+            )
+        pfad_bisher.append(aktuell)
+        for dep in lies_abhaengigkeiten(root, aktuell):
+            ziel = (dep.get("requiredProduct") or "").strip()
+            if ziel and os.path.isdir(os.path.join(root, "products", ziel)):
+                gehe(ziel)
+        pfad_bisher.pop()
+
+    gehe(pid)
+
+
+def render_dependencies(cfg, root, prefix, pid, warnings):
+    """
+    Erzeugt die [[ProductDependency]]-Abschnitte fuer control.toml.
+
+    Die Feldnamen sind die der control.toml, nicht die des opsi-
+    Datenmodells: dort heisst es requiredStatus, nicht
+    requiredInstallationStatus.
+
+    requiredProduct wird ohne Praefix geschrieben - genau wie id in
+    product.toml. Das Praefix kommt hier dazu, aber nur, wenn das
+    genannte Produkt in diesem Repository liegt: eine Abhaengigkeit auf
+    ein opsi-Standardprodukt wie javavm traegt kein Praefix und muss
+    unveraendert durchgereicht werden.
+    """
+    zeilen = []
+    for nummer, dep in enumerate(cfg.get("dependency", []), start=1):
+        ziel = (dep.get("requiredProduct") or "").strip()
+        if not ziel:
+            raise BuildError(
+                "In [[dependency]] Nr. {0} fehlt requiredProduct.".format(nummer))
+
+        action = dep.get("action", "setup")
+        req_type = dep.get("requirementType", "before")
+        req_status = dep.get("requiredStatus")
+        req_action = dep.get("requiredAction")
+
+        if action not in DEP_ACTIONS:
+            raise BuildError(
+                "Unbekannte action '{0}' in [[dependency]] fuer '{1}'. "
+                "Zulaessig: {2}".format(action, ziel, ", ".join(DEP_ACTIONS)))
+        if req_type not in DEP_TYPES:
+            raise BuildError(
+                "Unbekannter requirementType '{0}' in [[dependency]] fuer '{1}'. "
+                "Zulaessig: {2}".format(req_type, ziel, ", ".join(DEP_TYPES)))
+        if req_status is not None and req_status not in DEP_STATUS:
+            raise BuildError(
+                "Unbekannter requiredStatus '{0}' in [[dependency]] fuer '{1}'. "
+                "Zulaessig: {2}".format(req_status, ziel, ", ".join(DEP_STATUS)))
+        if req_action is not None and req_action not in DEP_ACTIONS:
+            raise BuildError(
+                "Unbekannte requiredAction '{0}' in [[dependency]] fuer '{1}'. "
+                "Zulaessig: {2}".format(req_action, ziel, ", ".join(DEP_ACTIONS)))
+
+        # Beides zugleich ist mehrdeutig: requiredStatus verlangt einen
+        # Zustand, requiredAction erzwingt eine Aktion. Wer beides setzt,
+        # meint fast immer nur eines davon.
+        if req_status and req_action:
+            raise BuildError(
+                "In [[dependency]] fuer '{0}' sind requiredStatus und "
+                "requiredAction gleichzeitig gesetzt.\n"
+                "  requiredStatus  = \"installed\"  -> muss installiert SEIN; "
+                "opsi installiert es, falls es fehlt (der Normalfall)\n"
+                "  requiredAction  = \"setup\"       -> muss in diesem Lauf "
+                "MITLAUFEN, auch wenn es schon installiert ist\n"
+                "Bitte nur eines von beiden angeben.".format(ziel))
+        if not req_status and not req_action:
+            req_status = "installed"
+
+        # --- Praefix, aber nur fuer eigene Produkte -------------------
+        # Der wahrscheinlichste Tippfehler: die ID gleich mit Praefix
+        # hinschreiben. Das Paket funktioniert dann sogar - bis jemand
+        # das Praefix in framework.toml aendert; danach zeigt die
+        # Abhaengigkeit still ins Leere. Deshalb Abbruch, nicht Warnung.
+        if prefix and ziel.startswith(prefix) \
+                and os.path.isdir(os.path.join(root, "products",
+                                               ziel[len(prefix):])):
+            raise BuildError(
+                "Die Abhaengigkeit nennt '{0}', also die opsi-ID mit Praefix.\n"
+                "In product.toml steht der Verzeichnisname ohne Praefix, genau "
+                "wie bei id:\n"
+                "    requiredProduct = \"{1}\"\n\n"
+                "Das Praefix '{2}' kommt beim Bauen aus framework.toml dazu. "
+                "Fest hineingeschrieben ueberlebt es keine Aenderung dort."
+                .format(ziel, ziel[len(prefix):], prefix))
+
+        lokal = os.path.isdir(os.path.join(root, "products", ziel))
+        if lokal:
+            ziel_id = prefix + ziel
+        else:
+            ziel_id = ziel
+            warnings.append(
+                "Die Abhaengigkeit auf '{0}' zeigt auf kein Produkt in diesem "
+                "Repository. Sie wird unveraendert als opsi-ID uebernommen, ohne "
+                "Praefix - richtig fuer ein Fremdprodukt wie javavm, ein Fehler "
+                "bei einem Tippfehler.".format(ziel))
+        if ziel_id == prefix + pid:
+            raise BuildError(
+                "Das Produkt '{0}' haengt von sich selbst ab.".format(pid))
+
+        zeilen.append("[[ProductDependency]]")
+        zeilen.append("action = " + t_str(action))
+        zeilen.append("requiredProduct = " + t_str(ziel_id))
+        if req_status:
+            zeilen.append("requiredStatus = " + t_str(req_status))
+        else:
+            zeilen.append("requiredAction = " + t_str(req_action))
+        zeilen.append("requirementType = " + t_str(req_type))
+        zeilen.append("")
+    return zeilen
+
+
 def split_display_name(pattern):
     """
     Loest die Wildcards aus detect.displayName auf, damit das
@@ -471,6 +619,10 @@ def build(root, product_id):
             "Zusammengesetzt aus dem Praefix '{1}' (framework.toml) und der "
             "id '{2}' (product.toml).".format(opsi_id, prefix, pid)
         )
+
+    # Frueh pruefen: ein Ring in den Abhaengigkeiten laesst sich hier
+    # billig finden, waehrend opsi ihn erst auf dem Client bemerkt.
+    pruefe_dependency_zyklus(root, pid)
 
     installer_type = require(cfg, "source", "type", toml_path)
     if installer_type not in VALID_TYPES:
@@ -776,6 +928,7 @@ def build(root, product_id):
         defaults=cfg.get("property_defaults", {}),
         feature_values=[f["name"] for f in probe.get("features", [])],
         feature_default=install.get("addLocal", []),
+        dependencies=render_dependencies(cfg, root, prefix, pid, warnings),
     )
     write_text(os.path.join(opsi_dir, "control.toml"), control)
 
@@ -866,7 +1019,8 @@ def render_property(prop, defaults, feature_values, feature_default):
 
 
 def render_control(cfg, pid, version, package_version, std_properties,
-                   own_properties, defaults, feature_values, feature_default):
+                   own_properties, defaults, feature_values, feature_default,
+                   dependencies=()):
     product = cfg.get("product", {})
     out = [
         "# ERZEUGT von bin/build/generate.py - nicht von Hand aendern.",
@@ -897,13 +1051,7 @@ def render_control(cfg, pid, version, package_version, std_properties,
         "",
     ]
 
-    for dep in cfg.get("dependency", []):
-        out.append("[[ProductDependency]]")
-        out.append("action = " + t_str(dep.get("action", "setup")))
-        out.append("requiredProduct = " + t_str(dep["requiredProduct"]))
-        out.append("requiredStatus = " + t_str(dep.get("requiredStatus", "installed")))
-        out.append("requirementType = " + t_str(dep.get("requirementType", "before")))
-        out.append("")
+    out.extend(dependencies)
 
     seen = set()
     for prop in list(std_properties) + list(own_properties):
