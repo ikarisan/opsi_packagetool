@@ -20,6 +20,7 @@ ohne Bildschirm automatisieren.
 """
 
 import os
+import re
 import sys
 import threading
 import time
@@ -149,6 +150,45 @@ def format_zeit(zeitstempel):
         return time.strftime("%d.%m.%Y %H:%M", time.localtime(float(zeitstempel)))
     except (ValueError, OSError):
         return ""
+
+
+def sortier_schluessel(spalte, wert):
+    """
+    Wonach eine Spalte sortiert wird.
+
+    Textvergleich taugt hier fuer die wenigsten Spalten: "26.10.0" kaeme
+    vor "26.8.0", und ein Datum in der Form 01.09.2026 sortierte nach
+    dem Tag statt nach dem Zeitpunkt. Deshalb je Spalte ein eigener
+    Schluessel.
+
+    Wichtig: je Spalte muss immer derselbe Typ herauskommen, sonst
+    scheitert der Vergleich zwischen zwei Zeilen.
+    """
+    wert = (wert or "").strip()
+
+    if spalte == "server_date":
+        # "01.09.2026 20:47" -> (2026, 9, 1, 20, 47); leer sortiert zuerst
+        try:
+            datum, _, uhrzeit = wert.partition(" ")
+            tag, monat, jahr = (int(t) for t in datum.split("."))
+            stunde, minute = (int(t) for t in uhrzeit.split(":"))
+            return (jahr, monat, tag, stunde, minute)
+        except ValueError:
+            return (0, 0, 0, 0, 0)
+
+    if spalte == "installer":
+        # "1.9 MB" -> 1.9; "fehlt" sortiert vor allen Groessen
+        try:
+            return float(wert.split()[0].replace(",", "."))
+        except (ValueError, IndexError):
+            return -1.0
+
+    if spalte in ("version", "server"):
+        # "26.8.0.3-1" -> (26, 8, 0, 3, 1). Fehlende Angaben ("-", "")
+        # ergeben ein leeres Tupel und stehen damit ganz vorn.
+        return tuple(int(t) for t in re.findall(r"\d+", wert))
+
+    return wert.lower()
 
 
 # =====================================================================
@@ -650,6 +690,9 @@ def run_gui():
         "server": {},
         "server_abgefragt": False,
         "prefix": product_prefix(),
+        # Sortierung der Produktliste: (Spalte, absteigend). "#0" ist die
+        # Namensspalte des Baums.
+        "sortierung": ("#0", False),
     }
 
     # --- Kopfbereich -------------------------------------------------
@@ -751,7 +794,43 @@ def run_gui():
         for iid in selected:
             if tree.exists(iid):
                 tree.selection_add(iid)
+        # Der Baum wird bei jeder Aktualisierung neu aufgebaut, deshalb
+        # muss die gewaehlte Sortierung danach erneut angewandt werden.
+        wende_sortierung_an()
         aktualisiere_schaltflaechen()
+
+    # --- Sortieren per Klick auf die Spaltenueberschrift --------------
+
+    def wende_sortierung_an():
+        spalte, absteigend = state["sortierung"]
+        zeilen = list(tree.get_children(""))
+
+        def schluessel(iid):
+            wert = tree.item(iid, "text") if spalte == "#0" else tree.set(iid, spalte)
+            return sortier_schluessel(spalte, wert)
+
+        zeilen.sort(key=schluessel, reverse=absteigend)
+        for platz, iid in enumerate(zeilen):
+            tree.move(iid, "", platz)
+
+        # Die Richtung an der Ueberschrift zeigen - sonst raet man, wie
+        # der naechste Klick wirkt.
+        for name in ("#0",) + columns:
+            text = "Produkt" if name == "#0" else headings[name]
+            if name == spalte:
+                text += "  ▼" if absteigend else "  ▲"
+            tree.heading(name, text=text)
+
+    def sortiere(spalte):
+        """Erneuter Klick auf dieselbe Spalte dreht die Richtung um."""
+        aktuell, absteigend = state["sortierung"]
+        state["sortierung"] = (spalte,
+                               not absteigend if spalte == aktuell else False)
+        wende_sortierung_an()
+
+    tree.heading("#0", command=lambda: sortiere("#0"))
+    for _name in columns:
+        tree.heading(_name, command=lambda s=_name: sortiere(s))
 
     # --- Optionen ----------------------------------------------------
     options = ttk.LabelFrame(root, text="Optionen", padding=(10, 6))
