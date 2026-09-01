@@ -256,7 +256,7 @@ Installieren Sie das Programm einmal von Hand auf einer Test-VM und schauen Sie 
 Ein `*` am Ende bedeutet „beginnt mit" — das ist fast immer die richtige Wahl, weil
 Hersteller die Version in den Namen schreiben (`Notepad++ (64-bit x64)`).
 
-**`source.type`** — `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` · `files`.
+**`source.type`** — `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` · `files` · `delldup`.
 Wenn Sie es nicht wissen: irgendetwas eintragen und Schritt 3.4 ausführen. `probe.py`
 erkennt den Typ am Binary und sagt Ihnen, wenn er nicht passt.
 
@@ -533,7 +533,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `product.min_os_build` | kleinste Windows-Buildnummer, z. B. `19045`. Leer = keine Prüfung |
 | `package.version` | Paketversion; erhöht sich mit `--bump` bzw. dem Haken im Panel |
 | `source.installer` | Pfad zur Datei, relativ zum Produktverzeichnis |
-| `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` · `files` (nur Dateien ausrollen) |
+| `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` · `files` (nur Dateien ausrollen) · `delldup` (Dell-BIOS, siehe [docs/dell-bios.md](docs/dell-bios.md)) |
 | `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json` |
 | `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
 | `source.url` | Download-Adresse für *Von URL laden*. Leer = Datei wird von Hand abgelegt |

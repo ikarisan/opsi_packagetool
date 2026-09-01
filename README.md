@@ -132,6 +132,17 @@ Alle Silent-Schalter stehen in **einer** Tabelle: `INSTALLER_TYPES` in
 },
 ```
 
+Zwei optionale Felder dazu, falls der Typ eigene Exitcodes hat: `reboot_codes` (kein
+Fehler, sondern ein angeforderter Neustart — Vorgabe `(3010, 1641)`, die
+Windows-Installer-Codes) und `skip_codes` (»es gab nichts zu tun«, wird als Warnung
+protokolliert). Damit steht auch die *Bedeutung* der Rückgabewerte in derselben Tabelle wie
+die Schalter, statt im opsi-Skript fest verdrahtet zu sein.
+
+Der Typ `delldup` nutzt beides: bei einem Dell Update Package ist der Erfolgsfall nicht 0,
+sondern **2** — die EXE flasht nicht selbst, sie legt die Firmware für den nächsten POST
+bereit. Was daraus folgt, steht in [docs/dell-bios.md](docs/dell-bios.md); ein BIOS-Produkt
+gibt es noch nicht.
+
 Optional noch eine Signatur in `MARKERS` in `bin/win/probe.py`, damit `probe.py` einen
 Wechsel des Installertyps beim Aktualisieren bemerkt. An den opsi-Skripten ist **nichts**
 zu tun.

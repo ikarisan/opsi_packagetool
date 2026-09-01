@@ -314,11 +314,27 @@ if $ExitCode$ = "0"
 	Set $ExitStatus$ = "ok"
 endif
 
-; Neustart angefordert - kein Fehler, wird an die Reboot-Policy gereicht
-if $ExitCode$ = "3010"
-	Set $ExitStatus$ = "reboot"
+; "Es gab nichts zu tun" - kein Fehler, aber auch kein Vollzug. Beim
+; Dell-DUP heisst Code 3: gleiche oder aeltere Version bereits vorhanden.
+Set $OfwTmp2$ = "no"
+if not($SkipExitCodes$ = "")
+	Set $OfwList2$ = splitString($SkipExitCodes$, ",")
+	for %ofwcode% in $OfwList2$ do Sub_ofw_match_exitcode
 endif
-if $ExitCode$ = "1641"
+if $OfwTmp2$ = "yes"
+	Set $ExitStatus$ = "ok"
+	LogWarning "ofw: Der Installer meldet mit Exitcode " + $ExitCode$ + ", dass nichts zu tun war (bereits vorhandene oder neuere Version)."
+endif
+
+; Neustart angefordert - kein Fehler, wird an die Reboot-Policy gereicht.
+; Welche Codes das sind, steht in der Typtabelle in generate.py: fuer die
+; meisten Typen 3010 und 1641, fuer den Dell-DUP 2, 6 und 14.
+Set $OfwTmp2$ = "no"
+if not($RebootExitCodes$ = "")
+	Set $OfwList2$ = splitString($RebootExitCodes$, ",")
+	for %ofwcode% in $OfwList2$ do Sub_ofw_match_exitcode
+endif
+if $OfwTmp2$ = "yes"
 	Set $ExitStatus$ = "reboot"
 endif
 
@@ -381,6 +397,22 @@ if $InstallerType$ = "nsis"
 	endif
 	if $ExitCode$ = "2"
 		Set $OfwTmp$ = "2 - Installation ist fehlgeschlagen."
+	endif
+endif
+; Dell Update Package. 0, 2, 3, 6, 13 und 14 gelten bereits vorher als
+; ok bzw. reboot - hier stehen nur die, die wirklich Fehler sind.
+if $InstallerType$ = "delldup"
+	if $ExitCode$ = "1"
+		Set $OfwTmp$ = "1 - das Update ist fehlgeschlagen. Haeufige Ursachen bei einem BIOS-Update: Geraet laeuft auf Akku bzw. Ladestand zu niedrig, oder ein gesetztes BIOS-Administratorkennwort verlangt den Schalter /p. Einzelheiten im DUP-Log."
+	endif
+	if $ExitCode$ = "4"
+		Set $OfwTmp$ = "4 - eine harte Voraussetzung fehlt. Meist ist eine Zwischenversion des BIOS noetig, bevor diese eingespielt werden kann."
+	endif
+	if $ExitCode$ = "5"
+		Set $OfwTmp$ = "5 - dieses Update passt nicht zu diesem System (falsches Modell). Es wurde nichts geflasht. Die Zuweisung in opsi pruefen: je Modell ein eigenes Produkt."
+	endif
+	if $ExitCode$ = "9"
+		Set $OfwTmp$ = "9 - die Pruefsumme der DUP-Hilfsprogramme stimmt nicht. Die Datei ist beschaedigt oder manipuliert - neu herunterladen."
 	endif
 endif
 Set $OfwFailMsg$ = "Installer meldete Exitcode " + $ExitCode$ + ": " + $OfwTmp$

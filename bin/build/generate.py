@@ -34,6 +34,12 @@ import tomllib
 #                  extra       install.args unveraendert
 # uninstall_args Zusatz hinter dem UninstallString aus der Registry.
 #                Leer bei MSI: dort wird ueber den ProductCode entfernt.
+# reboot_codes   Exitcodes, die keinen Fehler bedeuten, sondern einen
+#                angeforderten Neustart. Vorgabe (3010, 1641) - die
+#                Windows-Installer-Codes, die fuer fast jeden Typ gelten.
+# skip_codes     Exitcodes, die "es gab nichts zu tun" bedeuten. Kein
+#                Fehler, aber auch kein Vollzug - wird als Warnung
+#                protokolliert.
 #
 # WICHTIG - siehe check_no_variables(): der gerenderte Aufruf darf
 # ausschliesslich Konstanten (%ScriptPath%, %opsiLogDir%) und Literale
@@ -84,6 +90,35 @@ INSTALLER_TYPES = {
         "runtime_args": (),
         "uninstall_args": "",
     },
+    # Dell Update Package (DUP) - BIOS/UEFI-Firmware fuer Dell-Geraete.
+    #
+    # Anders als bei einem Programminstaller flasht die EXE nicht selbst:
+    # sie legt die Firmware bereit, geflasht wird beim naechsten POST,
+    # vor Windows. Deshalb ist der Erfolgsfall nicht 0, sondern 2
+    # (REBOOT_REQUIRED) - und deshalb kann die Nachverifikation des
+    # Frameworks hier nicht im selben Lauf greifen: unmittelbar nach dem
+    # Staging meldet Win32_BIOS noch die alte Version.
+    #
+    # Kein /r: der Neustart bleibt Sache der reboot_policy. "/s" allein
+    # staged und startet nicht neu - genau das, was fuer Arbeitsplaetze
+    # gebraucht wird, an denen ein Neustart nicht erzwungen werden soll.
+    #
+    # Code 5 (QUAL_HARD_ERROR) heisst: das DUP passt nicht zu diesem
+    # Modell. Es bricht dann ab, ohne zu flashen, und laesst sich laut
+    # Dell auch mit /f nicht dazu ueberreden. Eine versehentliche
+    # Zuweisung an das falsche Geraet scheitert also gefahrlos.
+    #
+    # NOCH ZU KLAEREN, siehe docs/dell-bios.md:
+    #   - ob "/l=" Anfuehrungszeichen um den Pfad akzeptiert
+    #   - ob bei gesetztem BIOS-Administratorkennwort "/p=" noetig ist
+    #     und ob die Abfrage stattdessen beim POST erscheint
+    "delldup": {
+        "install": '"{installer}" /s /l="{log}"',
+        "runtime_args": ("extra",),
+        "uninstall_args": "",       # ein BIOS laesst sich nicht deinstallieren
+        "reboot_codes": (2, 6, 14),
+        "skip_codes": (3,),
+    },
     # Kein Installer, sondern reines Ausrollen von Dateien aus payload/.
     # Version, Erkennung und Deinstallation laufen ueber den opsi-Marker
     # bzw. die beim Bauen erzeugte Dateiliste - siehe collect_payload().
@@ -97,6 +132,11 @@ INSTALLER_TYPES = {
 
 for _spec in INSTALLER_TYPES.values():
     _spec.setdefault("needs_installer", True)
+    # 3010 und 1641 sind die Windows-Installer-Codes fuer "Neustart
+    # noetig" und galten bisher fest verdrahtet fuer jeden Typ. Als
+    # Vorgabe bleibt das genau so; nur wer eigene Codes nennt, weicht ab.
+    _spec.setdefault("reboot_codes", (3010, 1641))
+    _spec.setdefault("skip_codes", ())
 
 VALID_TYPES = tuple(INSTALLER_TYPES)
 
@@ -636,6 +676,10 @@ def build(root, product_id):
         set_line("DetectExePath", detect.get("exePath", "")),
         "",
         set_line("ExitCodesOk", exit_codes),
+        # Aus der Typtabelle, nicht aus product.toml: was ein Exitcode
+        # bedeutet, haengt am Installer, nicht am einzelnen Programm.
+        set_line("RebootExitCodes", ",".join(str(c) for c in spec["reboot_codes"])),
+        set_line("SkipExitCodes", ",".join(str(c) for c in spec["skip_codes"])),
         set_line("BlockingProcesses", processes),
         set_line("MinSpaceMB", str(install.get("minSpaceMB", 500))),
         set_line("CopySpaceMB", copy_space_mb),

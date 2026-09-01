@@ -23,6 +23,8 @@ DefVar $DetectMatchMode$
 DefVar $DetectExePath$
 DefVar $BlockingProcesses$
 DefVar $ExitCodesOk$
+DefVar $RebootExitCodes$
+DefVar $SkipExitCodes$
 DefVar $MinSpaceMB$
 DefVar $CopySpaceMB$
 DefVar $MinOsBuild$
