@@ -8,7 +8,7 @@
 [product]
 id              = "usb-network-gate-11"
 name            = "USB Network Gate"
-description     = ""            # TODO: kurze Beschreibung
+description     = "Programm um USB-Geräte über das Netzwerk freizugeben."   # TODO: kurze Beschreibung
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false
