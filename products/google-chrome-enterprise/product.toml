@@ -8,7 +8,7 @@
 [product]
 id              = "google-chrome-enterprise"
 name            = "Google Chrome"
-description     = ""            # TODO: kurze Beschreibung
+description     = "Beliebter Webbrowser von Google"
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false

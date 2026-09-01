@@ -45,6 +45,14 @@ class DownloadError(Exception):
     """Fehler mit einer Meldung, die dem Benutzer weiterhilft."""
 
 
+class ContentError(DownloadError):
+    """
+    Der Server hat geantwortet, aber etwas anderes geliefert als
+    erwartet. Ein Wiederholungsversuch ist sinnlos - eine Landeseite
+    bleibt auch beim dritten Mal eine Landeseite.
+    """
+
+
 # ---------------------------------------------------------------------
 # Konfiguration
 # ---------------------------------------------------------------------
@@ -199,6 +207,9 @@ def explain(exc, url, proxy):
 
 
 def _is_retryable(exc):
+    # Inhaltliche Fehler aendern sich durch Wiederholen nicht.
+    if isinstance(exc, ContentError):
+        return False
     if isinstance(exc, urllib.error.HTTPError):
         return exc.code not in (400, 401, 403, 404, 407, 410)
     if isinstance(exc, urllib.error.URLError):
@@ -244,7 +255,7 @@ def download(url, dest_path, cfg=None, log=print):
             typ = response.headers.get("Content-Type", "").lower()
             if (typ.startswith("text/html")
                     and dest_path.lower().endswith((".msi", ".exe"))):
-                raise DownloadError(
+                raise ContentError(
                     "Die Adresse liefert eine Webseite (text/html), keine "
                     "Installerdatei:\n  " + url + "\n\n"
                     "Das ist meist eine Downloadseite, die den eigentlichen "
@@ -262,6 +273,15 @@ def download(url, dest_path, cfg=None, log=print):
             os.replace(temp_path, dest_path)
             log("  {0:.1f} MB geladen -> {1}".format(done / 1048576, dest_path))
             return dest_path
+        except ContentError:
+            # Bereits eine fertige, verstaendliche Meldung - nicht noch
+            # einmal durch explain() schicken.
+            if os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+            raise
         except Exception as exc:  # noqa: BLE001 - wird sofort uebersetzt
             last = exc
             if os.path.exists(temp_path):
