@@ -24,6 +24,7 @@ DefVar $DetectExePath$
 DefVar $BlockingProcesses$
 DefVar $ExitCodesOk$
 DefVar $MinSpaceMB$
+DefVar $CopySpaceMB$
 DefVar $MinOsBuild$
 DefVar $UninstallCommand$
 DefVar $CleanupPaths$
@@ -33,7 +34,10 @@ DefVar $AutoupdateTasks$
 DefVar $InstallerArgs$
 DefVar $InstallCmdPrefix$
 DefVar $RuntimeArgSlots$
-DefVar $PayloadTarget$
+DefVar $PayloadPairs$
+DefVar $PayloadFiles$
+DefVar $PayloadFrom$
+DefVar $PayloadTo$
 DefVar $IconName$
 DefVar $IconTarget$
 DefVar $IconWorkingDir$
@@ -45,6 +49,7 @@ DefVar $PropDisableAutoupdate$
 DefVar $PropKillProcesses$
 DefVar $PropRebootPolicy$
 DefVar $PropDebugLogging$
+DefVar $PropCopyToLocal$
 
 ; --- abgeleitete Werte ----------------------------------------------
 DefVar $InstallerPath$
@@ -56,6 +61,9 @@ DefVar $AddLocalArg$
 DefVar $TransformArg$
 DefVar $ComponentsArg$
 DefVar $InstallCommandLine$
+DefVar $LocalFilesDir$
+DefVar $CopiedToLocal$
+DefVar $PayloadMissing$
 DefVar $UninstallSilentArgs$
 
 ; --- Ergebnis der Erkennung -----------------------------------------

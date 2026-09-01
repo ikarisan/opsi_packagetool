@@ -33,6 +33,7 @@ Set $PropDisableAutoupdate$ = GetProductProperty("disable_autoupdate", "true")
 Set $PropKillProcesses$     = GetProductProperty("kill_running_processes", "false")
 Set $PropRebootPolicy$      = GetProductProperty("reboot_policy", "suppress")
 Set $PropDebugLogging$      = GetProductProperty("debug_logging", "false")
+Set $PropCopyToLocal$       = GetProductProperty("copy_to_local", "false")
 
 if $PropDebugLogging$ = "true"
 	SetLogLevel = 7
@@ -43,6 +44,8 @@ endif
 Set $MarkerKey$     = "HKEY_LOCAL_MACHINE\SOFTWARE\opsi.org\products\" + $ProductId$
 Set $InstallerPath$ = "%ScriptPath%\files\" + $InstallerFile$
 Set $MsiLogFile$    = "%opsiLogDir%\" + $ProductId$ + ".installer.log"
+Set $LocalFilesDir$ = "%opsiTmpDir%\" + $ProductId$ + "\files"
+Set $CopiedToLocal$ = "false"
 
 Set $TransformPath$ = ""
 Set $TransformArg$  = ""
@@ -70,6 +73,7 @@ comment "Installer    : " + $InstallerFile$ + "   Typ: " + $InstallerType$
 comment "Features     : " + $EffectiveFeatures$
 comment "Erkennung    : " + $DetectDisplayName$ + "   (Modus: " + $DetectMatchMode$ + ")"
 comment "Property existing_install = " + $PropExistingInstall$
+comment "Property copy_to_local    = " + $PropCopyToLocal$
 comment "==================================================================="
 
 [Sub_ofw_normalize_features]
@@ -129,7 +133,21 @@ if ($OfwFailed$ = "false") and not($MinSpaceMB$ = "")
 endif
 
 ; --- Installerdatei vorhanden und nicht leer ---
-if $OfwFailed$ = "false"
+; Entfaellt bei Paketen, die nur Dateien ausrollen (Typ "files") - die
+; haben keinen Installer. Fuer sie wird stattdessen das payload-
+; Verzeichnis geprueft.
+if ($OfwFailed$ = "false") and ($InstallerType$ = "files")
+	if not(directoryExists("%ScriptPath%\payload"))
+		Set $OfwFailMsg$ = "Im Paket fehlt das Verzeichnis payload mit den auszurollenden Dateien."
+		Sub_ofw_fail
+	endif
+	if $PayloadFiles$ = ""
+		Set $OfwFailMsg$ = "Das Paket enthaelt keine Dateiliste. Es wurde vermutlich fehlerhaft gebaut - bitte neu bauen."
+		Sub_ofw_fail
+	endif
+endif
+
+if ($OfwFailed$ = "false") and not($InstallerType$ = "files")
 	if not(FileExists($InstallerPath$))
 		Set $OfwFailMsg$ = "Installerdatei fehlt im Paket: " + $InstallerPath$
 		Sub_ofw_fail
@@ -219,6 +237,58 @@ if not($OfwTmp$ = "0")
 		Sub_ofw_fail
 	endif
 endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_copy_to_local
+; Kopiert die Installerdateien in ein lokales, temporaeres Verzeichnis
+; und laesst die Installation von dort laufen (Property copy_to_local).
+;
+; Warum das noetig sein kann: manche Installer verlieren beim Starten
+; von Kindprozessen die Netzwerkanmeldung an die Depot-Freigabe, andere
+; kommen mit UNC-Pfaden nicht zurecht, und bei langen Installationen
+; kann die Verbindung zum Depot abreissen.
+; ---------------------------------------------------------------------
+[Sub_ofw_copy_to_local]
+comment "Kopiere die Installerdateien nach " + $LocalFilesDir$
+
+; Platzbedarf pruefen, bevor kopiert wird - eine halb kopierte
+; Installerdatei waere schlimmer als ein sauberer Abbruch.
+; $CopySpaceMB$ wird beim Bauen aus der tatsaechlichen Dateigroesse
+; berechnet (plus Reserve), damit hier nicht gerechnet werden muss.
+if not($CopySpaceMB$ = "")
+	if not(HasMinimumSpace("%SystemDrive%", $CopySpaceMB$ + " MB"))
+		Set $OfwFailMsg$ = "Fuer die lokale Kopie der Installerdateien werden " + $CopySpaceMB$ + " MB gebraucht, so viel ist auf %SystemDrive% nicht frei. Property copy_to_local abschalten oder Platz schaffen."
+		Sub_ofw_fail
+	endif
+endif
+
+if $OfwFailed$ = "false"
+	Files_ofw_copy_to_local /64Bit
+	if directoryExists($LocalFilesDir$)
+		Set $CopiedToLocal$ = "true"
+	else
+		Set $OfwFailMsg$ = "Die Installerdateien liessen sich nicht nach " + $LocalFilesDir$ + " kopieren."
+		Sub_ofw_fail
+	endif
+endif
+
+[Files_ofw_copy_to_local]
+copy -s "%ScriptPath%\files\*.*" "$LocalFilesDir$"
+
+; ---------------------------------------------------------------------
+; Sub_ofw_cleanup_local
+; Raeumt die lokale Kopie wieder weg. Wird am Ende immer aufgerufen,
+; auch nach einem Fehlschlag - sonst bliebe bei jedem Versuch eine
+; Kopie liegen.
+; ---------------------------------------------------------------------
+[Sub_ofw_cleanup_local]
+if $CopiedToLocal$ = "true"
+	comment "Entferne die lokale Kopie " + $LocalFilesDir$
+	Files_ofw_cleanup_local /64Bit
+endif
+
+[Files_ofw_cleanup_local]
+delete -sf "$LocalFilesDir$\"
 
 ; ---------------------------------------------------------------------
 ; Sub_ofw_check_exitcode
@@ -360,6 +430,7 @@ deleteKey [$MarkerKey$]
 ; Zusammenfassung und Reboot-Politik.
 ; ---------------------------------------------------------------------
 [Sub_ofw_finish]
+Sub_ofw_cleanup_local
 comment "-------------------------------------------------------------------"
 if $OfwFailed$ = "true"
 	comment "Ergebnis: FEHLGESCHLAGEN - " + $OfwFailMsg$

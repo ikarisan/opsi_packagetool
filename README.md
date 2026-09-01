@@ -155,6 +155,9 @@ Installer, sondern Entpacken plus Verknüpfung), **Qt Installer Framework** (nur
 mitgeliefertem Steuerskript) und **Winget** (setzt Internet auf dem Client voraus). Für
 alles Übrige genügt `type = "generic"` mit `install.command`.
 
+Kein Installer, sondern reines Ausrollen von Dateien: dafür gibt es `type = "files"` mit
+`[[payload]]`-Einträgen — siehe [howto.md](howto.md), Abschnitt 5.
+
 Vorsicht bei SetupFactory, InstallAware und Wise: deren Silent-Modus funktioniert nur,
 wenn der Hersteller ihn beim Bauen aktiviert hat. Ein benannter Typ darf darüber nicht
 hinwegtäuschen — die Nachverifikation des Frameworks fängt den Fall ab.
@@ -179,6 +182,22 @@ der Hülle, nicht die des Programms. Eine solche Paketversion wäre schlimmer al
 das Produkt würde einmal installiert und danach dauerhaft als „bereits neuer installiert"
 übersprungen — Updates kämen nie an. `probe.py` erkennt den Fall, `generate.py` verweigert
 den Build, bis `source.version` gesetzt ist.
+
+**Der Typ `files` ist kein Installertyp, sondern die Abwesenheit eines Installers.** Er
+teilt sich die gesamte Mechanik mit den übrigen Typen — Preflight, Entscheidungstabelle,
+Marker, Reboot-Politik — und unterscheidet sich nur an drei Stellen: die Installation ist
+ein Kopiervorgang, die Erkennung stützt sich allein auf den opsi-Marker (es gibt keinen
+Uninstall-Eintrag), und die Verifikation prüft die Zieldateien statt einen Exitcode. Die
+Liste der ausgerollten Dateien entsteht beim Bauen und wandert ins Paket, damit die
+Deinstallation genau die eigenen Dateien entfernt und nicht das Zielverzeichnis.
+
+**`copy_to_local` löst den Pfad erst zur Laufzeit um.** Der Installeraufruf hat den Pfad
+fest einbetoniert (`%ScriptPath%iles\…`), weil eine Variable im Variablenwert unersetzt
+bliebe. Die lokale Kopie wird deshalb nicht beim Bauen berücksichtigt, sondern per
+`stringReplace` auf der fertig zusammengesetzten Kommandozeile — beide Seiten des Ersatzes
+werden beim `Set` gleich aufgelöst und passen dadurch zusammen. Der Platzbedarf für die
+Kopie wird beim Bauen aus der echten Dateigröße berechnet, damit im opsi-Skript nicht
+gerechnet werden muss.
 
 **Das Produkt-Präfix steht an genau einer Stelle.** `framework.toml` legt fest, was allen
 opsi-Produkt-IDs vorangestellt wird (`intern_`). Die Verzeichnisse unter `products/` und die

@@ -84,7 +84,19 @@ INSTALLER_TYPES = {
         "runtime_args": (),
         "uninstall_args": "",
     },
+    # Kein Installer, sondern reines Ausrollen von Dateien aus payload/.
+    # Version, Erkennung und Deinstallation laufen ueber den opsi-Marker
+    # bzw. die beim Bauen erzeugte Dateiliste - siehe collect_payload().
+    "files": {
+        "install": "",
+        "runtime_args": (),
+        "uninstall_args": "",
+        "needs_installer": False,
+    },
 }
+
+for _spec in INSTALLER_TYPES.values():
+    _spec.setdefault("needs_installer", True)
 
 VALID_TYPES = tuple(INSTALLER_TYPES)
 
@@ -260,6 +272,78 @@ def render_install_command(installer_type, installer_name, product_id, install_c
     return check_no_variables(command, installer_type)
 
 
+def collect_payload(product_dir, cfg):
+    """
+    Ermittelt, welche Dateien aus payload/ wohin kopiert werden.
+
+    Zwei Schreibweisen in product.toml:
+
+        [[payload]]
+        from = "plugins"
+        to   = "%ProgramFiles64Dir%\\\\Notepad++\\\\plugins"
+
+    und die aeltere, die ein einzelnes Ziel fuer das ganze payload/ setzt:
+
+        [post]
+        payload_target = "..."
+
+    Rueckgabe: (paare, dateien)
+      paare   -> [(quell-unterverzeichnis, zielpfad), ...]
+      dateien -> [vollstaendiger zielpfad, ...]
+
+    Die Dateiliste entsteht beim Bauen und wandert ins Paket. Die
+    Deinstallation entfernt dadurch genau die Dateien, die dieses Produkt
+    abgelegt hat - und nicht das ganze Zielverzeichnis, in dem auch
+    fremde Dateien liegen koennen.
+    """
+    paare = []
+    for eintrag in cfg.get("payload", []):
+        ziel = (eintrag.get("to") or "").strip()
+        if not ziel:
+            raise BuildError("Ein Eintrag unter [[payload]] hat kein Ziel (to).")
+        paare.append(((eintrag.get("from") or "").strip(), ziel))
+
+    einzelziel = (cfg.get("post", {}).get("payload_target") or "").strip()
+    if einzelziel:
+        if paare:
+            raise BuildError(
+                "In product.toml stehen sowohl [[payload]]-Eintraege als auch "
+                "[post] payload_target. Bitte nur eine der beiden Schreibweisen "
+                "verwenden - [[payload]] ist die allgemeinere."
+            )
+        paare.append(("", einzelziel))
+
+    dateien = []
+    for quelle, ziel in paare:
+        basis = os.path.join(product_dir, "payload")
+        if quelle:
+            basis = os.path.join(basis, quelle.replace("/", os.sep))
+        if not os.path.isdir(basis):
+            raise BuildError(
+                "Das Quellverzeichnis fuer die Payload gibt es nicht:\n    "
+                + basis + "\nEs muss unterhalb von products/<id>/payload/ liegen."
+            )
+        gefunden = False
+        for wurzel, _unterverzeichnisse, namen in os.walk(basis):
+            for name in sorted(namen):
+                voll = os.path.join(wurzel, name)
+                relativ = os.path.relpath(voll, basis).replace(os.sep, "\\")
+                dateien.append(ziel.rstrip("\\") + "\\" + relativ)
+                gefunden = True
+        if not gefunden:
+            raise BuildError(
+                "Im Quellverzeichnis liegt keine einzige Datei:\n    " + basis
+            )
+
+    for wert in [z for _q, z in paare] + dateien:
+        if "|" in wert or ">>" in wert:
+            raise BuildError(
+                "Pfade duerfen weder '|' noch '>>' enthalten - diese Zeichen "
+                "trennen die Listen im erzeugten Skript: " + wert
+            )
+    return paare, dateien
+
+
 def normalize_processes(names):
     """Prozessnamen ohne .exe - Get-Process erwartet den blossen Namen."""
     out = []
@@ -316,7 +400,6 @@ def build(root, product_id):
             "id '{2}' (product.toml).".format(opsi_id, prefix, pid)
         )
 
-    installer_rel = require(cfg, "source", "installer", toml_path)
     installer_type = require(cfg, "source", "type", toml_path)
     if installer_type not in VALID_TYPES:
         raise BuildError(
@@ -324,54 +407,90 @@ def build(root, product_id):
                 installer_type, ", ".join(VALID_TYPES)
             )
         )
+    braucht_installer = INSTALLER_TYPES[installer_type]["needs_installer"]
 
-    installer_path = os.path.join(product_dir, installer_rel)
-    installer_name = os.path.basename(installer_rel)
-    if not os.path.isfile(installer_path):
+    # Payload: welche Dateien werden wohin kopiert
+    payload_paare, payload_dateien = collect_payload(product_dir, cfg)
+    if not braucht_installer and not payload_paare:
         raise BuildError(
-            "Die Installerdatei fehlt: {0}\n"
-            "Datei ablegen und danach unter Windows bin/win/probe.py ausfuehren.".format(
-                installer_path
+            'Bei source.type = "' + installer_type + '" muss mindestens ein '
+            "[[payload]]-Eintrag angegeben sein - sonst wuerde das Paket nichts tun."
+        )
+
+    installer_rel = (source.get("installer") or "").strip()
+    installer_name = ""
+    installer_path = ""
+    if braucht_installer:
+        if not installer_rel:
+            raise BuildError(
+                "In {0} fehlt der Pflichteintrag [source] installer.".format(toml_path)
             )
+        installer_path = os.path.join(product_dir, installer_rel)
+        installer_name = os.path.basename(installer_rel)
+        if not os.path.isfile(installer_path):
+            raise BuildError(
+                "Die Installerdatei fehlt: {0}\n"
+                "Datei ablegen und danach unter Windows bin/win/probe.py ausfuehren.".format(
+                    installer_path
+                )
+            )
+    elif installer_rel:
+        raise BuildError(
+            'Bei source.type = "' + installer_type + '" darf keine Installerdatei '
+            "angegeben werden. [source] installer bitte entfernen."
         )
 
     # --- probe.json: Bruecke von der Windows-Seite --------------------
-    probe_path = os.path.join(product_dir, "probe.json")
-    if not os.path.isfile(probe_path):
-        raise BuildError(
-            "Es fehlt {0}.\n"
-            "Unter Windows ausfuehren:  python bin\\win\\probe.py {1}".format(
-                probe_path, product_id
-            )
-        )
-    with open(probe_path, encoding="utf-8") as handle:
-        probe = json.load(handle)
-
-    actual_size = os.path.getsize(installer_path)
-    if probe.get("installer") != installer_name or probe.get("size") != actual_size:
-        raise BuildError(
-            "probe.json passt nicht zur vorliegenden Installerdatei.\n"
-            "  probe.json : {0} ({1} Byte)\n"
-            "  vorhanden  : {2} ({3} Byte)\n"
-            "Vermutlich wurde eine neue Version abgelegt, ohne probe.py erneut "
-            "auszufuehren. Unter Windows nachholen:  python bin\\win\\probe.py {4}".format(
-                probe.get("installer"), probe.get("size"),
-                installer_name, actual_size, product_id,
-            )
-        )
-
+    # Ohne Installerdatei gibt es nichts zu analysieren.
+    probe = {}
     warnings = []
-    detected = probe.get("detected_type")
-    if detected and detected != installer_type:
-        warnings.append(
-            "probe.py hat den Installer als '{0}' erkannt, in product.toml steht "
-            "'{1}'. Wenn der Hersteller den Installertyp gewechselt hat, muss "
-            "source.type angepasst werden.".format(detected, installer_type)
-        )
+    probe_path = os.path.join(product_dir, "probe.json")
+    if braucht_installer:
+        if not os.path.isfile(probe_path):
+            raise BuildError(
+                "Es fehlt {0}.\n"
+                "Unter Windows ausfuehren:  python bin\\win\\probe.py {1}".format(
+                    probe_path, product_id
+                )
+            )
+        with open(probe_path, encoding="utf-8") as handle:
+            probe = json.load(handle)
+
+        actual_size = os.path.getsize(installer_path)
+        if probe.get("installer") != installer_name or probe.get("size") != actual_size:
+            raise BuildError(
+                "probe.json passt nicht zur vorliegenden Installerdatei.\n"
+                "  probe.json : {0} ({1} Byte)\n"
+                "  vorhanden  : {2} ({3} Byte)\n"
+                "Vermutlich wurde eine neue Version abgelegt, ohne probe.py erneut "
+                "auszufuehren. Unter Windows nachholen:  python bin\\win\\probe.py {4}".format(
+                    probe.get("installer"), probe.get("size"),
+                    installer_name, actual_size, product_id,
+                )
+            )
+
+        detected = probe.get("detected_type")
+        if detected and detected != installer_type:
+            warnings.append(
+                "probe.py hat den Installer als '{0}' erkannt, in product.toml steht "
+                "'{1}'. Wenn der Hersteller den Installertyp gewechselt hat, muss "
+                "source.type angepasst werden.".format(detected, installer_type)
+            )
 
     # --- Version: product.toml uebersteuert probe.json ----------------
     version = source.get("version") or probe.get("version") or ""
     if not version:
+        if not braucht_installer:
+            raise BuildError(
+                'Bei source.type = "' + installer_type + '" gibt es keine Datei, aus '
+                "der sich eine Version lesen liesse.\n"
+                "Bitte in products/{0}/product.toml eintragen:\n"
+                "    [source]\n"
+                '    version = "2026.09"\n\n'
+                "Die Version ist das, was opsi vergleicht: erhoehen Sie sie bei jeder "
+                "inhaltlichen Aenderung, sonst rollt das Paket nicht neu aus."
+                .format(product_id)
+            )
         raise BuildError(
             "Keine Produktversion ermittelbar. Entweder liefert die Datei keine "
             "Versionsangabe, dann source.version in product.toml eintragen, oder "
@@ -418,7 +537,8 @@ def build(root, product_id):
         shutil.copy2(os.path.join(common, "OPSI", name), target)
         os.chmod(target, 0o755)
 
-    shutil.copy2(installer_path, os.path.join(client_data, "files", installer_name))
+    if braucht_installer:
+        shutil.copy2(installer_path, os.path.join(client_data, "files", installer_name))
 
     transform_name = ""
     if source.get("transform"):
@@ -438,9 +558,22 @@ def build(root, product_id):
     exit_codes = ",".join(str(c) for c in install.get("exitCodesOk", [0, 3010, 1641]))
     processes = ",".join(normalize_processes(install.get("blockingProcesses", [])))
 
+    # Platzbedarf fuer die lokale Kopie (Property copy_to_local):
+    # tatsaechliche Dateigroesse plus Reserve, aufgerundet auf MB. Wird
+    # hier berechnet, damit im opsi-Skript nicht gerechnet werden muss.
+    copy_space_mb = ""
+    if braucht_installer:
+        groesse = os.path.getsize(installer_path)
+        if transform_name:
+            groesse += os.path.getsize(
+                os.path.join(client_data, "files", transform_name))
+        copy_space_mb = str(groesse // 1048576 + 50)
+
     spec = INSTALLER_TYPES[installer_type]
-    install_cmd = render_install_command(
-        installer_type, installer_name, opsi_id, install)
+    install_cmd = ""
+    if braucht_installer:
+        install_cmd = render_install_command(
+            installer_type, installer_name, opsi_id, install)
 
     lines = [
         "; =====================================================================",
@@ -475,11 +608,14 @@ def build(root, product_id):
         set_line("ExitCodesOk", exit_codes),
         set_line("BlockingProcesses", processes),
         set_line("MinSpaceMB", str(install.get("minSpaceMB", 500))),
+        set_line("CopySpaceMB", copy_space_mb),
         set_line("MinOsBuild", str(product.get("min_os_build", ""))),
         "",
         set_line("AutoupdateServices", ",".join(post.get("services", []))),
         set_line("AutoupdateTasks", ",".join(post.get("tasks", []))),
-        set_line("PayloadTarget", post.get("payload_target", "")),
+        set_line("PayloadPairs", "|".join(
+            (q + ">>" + z) for q, z in payload_paare)),
+        set_line("PayloadFiles", "|".join(payload_dateien)),
         set_line("IconName", post.get("icon_name", "")),
         set_line("IconTarget", post.get("icon_target", "")),
         set_line("IconWorkingDir", post.get("icon_working_dir", "")),
