@@ -21,6 +21,7 @@ import ctypes.wintypes as wt
 import datetime
 import json
 import os
+import re
 import sys
 import tomllib
 
@@ -139,6 +140,41 @@ def probe_msi(path):
 # Versionsblock einer EXE ueber version.dll
 # =====================================================================
 
+# Eine Versionsangabe innerhalb eines laengeren Textes: Ziffern mit
+# mindestens einem Punkt. "11.0.2772" ja, "11." nein, "2019" nein.
+VERSION_IM_TEXT = re.compile(r"\d+(?:\.\d+)+")
+
+
+def bereinige_version(roh):
+    """
+    Holt aus einem Versionsfeld die eigentliche Versionsangabe.
+
+    Wohlgeformte Angaben bleiben unangetastet: alles ohne Leerzeichen,
+    das mit einer Ziffer beginnt, wird unveraendert uebernommen - also
+    auch "140.14.0", "18.05" oder "115.0.1esr".
+
+    Nur wenn Text darin steht, wird herausgeloest. Anlass war
+    "Usb Network Gate 11.0.2772                        " - Produktname,
+    Version und Auffuellzeichen in einem Feld. Ohne Bereinigung landet
+    der ganze Satz als Produktversion im opsi-Paket.
+
+    Rueckgabe: (version, hinweis). Der Hinweis ist leer, wenn nichts zu
+    tun war.
+    """
+    text = (roh or "").strip()
+    if not text:
+        return "", ""
+    if " " not in text and "\t" not in text and text[0].isdigit():
+        return text, ""
+    treffer = VERSION_IM_TEXT.search(text)
+    if treffer:
+        return treffer.group(0), (
+            "Die Versionsangabe wurde aus einem laengeren Text herausgeloest: "
+            + repr(text.strip())
+        )
+    return "", ""
+
+
 def probe_exe_version(path):
     if sys.platform != "win32":
         raise ProbeError("Der Versionsblock kann nur unter Windows gelesen werden.")
@@ -198,8 +234,17 @@ def probe_exe_version(path):
     internal_name = string_value("InternalName")
     original_name = string_value("OriginalFilename")
 
-    version = product_version or file_version
-    source = "ProductVersion" if product_version else ("FileVersion" if file_version else "")
+    # Manche Hersteller schreiben den Produktnamen mit in die
+    # Versionsfelder, etwa "Usb Network Gate 11.0.2772". Daraus muss die
+    # eigentliche Versionsangabe herausgeloest werden - sonst landet der
+    # ganze Satz als Produktversion im opsi-Paket.
+    version, source, versionshinweis = "", "", ""
+    for kandidat, feldname in ((product_version, "ProductVersion"),
+                               (file_version, "FileVersion")):
+        wert, hinweis = bereinige_version(kandidat)
+        if wert:
+            version, source, versionshinweis = wert, feldname, hinweis
+            break
 
     # Rueckfall auf die feste Versionsstruktur
     if not version:
@@ -222,7 +267,7 @@ def probe_exe_version(path):
     # werden. Deshalb wird sie hier erkannt und gemeldet.
     wrapper_hints = (internal_name + " " + original_name).lower()
     trusted = True
-    note = ""
+    note = versionshinweis
     for marker in ("sfx", "7zs", "self-extract", "setup.stub"):
         if marker in wrapper_hints:
             trusted = False
@@ -399,6 +444,11 @@ def main(argv):
             print("           Hat der Hersteller den Installertyp gewechselt?")
             print("           Dann source.type anpassen - sonst schlaegt die stille")
             print("           Installation auf dem Client fehl.")
+        # Hinweis auch dann zeigen, wenn die Version brauchbar ist -
+        # eine herausgeloeste Version sollte man einmal gegenlesen.
+        if data.get("version_trusted", True) and data.get("version_note"):
+            print("")
+            print("  Hinweis: " + data["version_note"])
         if not data.get("version_trusted", True):
             override = data.get("version_override", "")
             print("")
