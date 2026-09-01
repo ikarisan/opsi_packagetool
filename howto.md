@@ -145,6 +145,58 @@ einem Passwort gefragt. Fast immer fehlt dann nur der Schlüssel auf dem Server.
 
 Beispiel: Notepad++.
 
+### 3.0 Der schnelle Weg: *Neues Paket anlegen*
+
+Im Panel gibt es dafür einen Knopf. Sie geben eine Produkt-ID an und wählen entweder eine
+Adresse oder eine vorhandene Datei:
+
+```
+Produkt-ID:  notepadplusplus
+( ) Von dieser Adresse laden:  https://github.com/…/npp.8.9.8.Installer.x64.msi
+( ) Diese Datei verwenden:     [Durchsuchen …]
+```
+
+Die Datei wird geladen bzw. kopiert, als `files/<produkt-id>-x64.msi` abgelegt, analysiert
+und daraus eine `product.toml` erzeugt. **Bei einer MSI ist das Ergebnis meist schon
+baubar** — Name, Version, Installertyp, ProductCode und sogar `detect.displayName` stehen
+darin. Offen bleiben nur Beschreibung, blockierende Prozesse und Aufräumpfade, jeweils mit
+`TODO` markiert und im Protokoll aufgelistet.
+
+Woher der DisplayName kommt: Windows trägt in die Uninstall-Registry die MSI-Eigenschaft
+`ARPDISPLAYNAME` ein, und wenn die fehlt, `ProductName`. Genau diese Regel wird
+nachgebildet, die Versionsangabe abgeschnitten und ein `*` angehängt — aus
+`7-Zip 25.01 (x64 edition)` wird `7-Zip*`.
+
+**Bei einer EXE bleibt `detect.displayName` leer.** Dort gibt es keine verlässliche Quelle;
+das Feld müssen Sie ausfüllen. Wie, steht in Schritt 3.3.
+
+**Adressen, denen man die Datei nicht ansieht**, werden trotzdem verarbeitet. Drei Fälle:
+
+| Adresse | Was passiert |
+|---|---|
+| endet auf `.msi` / `.exe` | direkt verwendet |
+| Downloadseite mit eingebetteter Adresse, z. B. `adoptium.net/de/download?link=…` | die Adresse aus dem Parameter wird genommen — die Seite selbst liefert nur HTML |
+| kein Hinweis im Pfad, z. B. `api.adoptium.net/v3/installer/latest/21/…` | der Server wird gefragt; er nennt den Dateinamen im `Content-Disposition`-Kopf |
+
+Der dritte Fall ist der interessanteste, weil solche Adressen **keine Versionsnummer
+enthalten** und dadurch über Releases hinweg gültig bleiben. Für Adoptium etwa:
+
+```
+https://api.adoptium.net/v3/installer/latest/21/ga/windows/x64/jre/hotspot/normal/eclipse
+```
+
+Wo ein Hersteller so etwas anbietet, ist es einer versionierten Adresse immer vorzuziehen —
+dann funktioniert *Von URL laden* auch beim nächsten Update noch.
+
+Zwei Dinge, die der Generator bewusst nicht verschweigt: Enthält die Adresse eine
+Versionsnummer — wie bei GitHub-Release-Links —, wird sie beim nächsten Release des
+Herstellers tot sein; das steht als Warnung in der erzeugten Datei. Und ist die
+Versionsangabe der Datei unbrauchbar (selbstentpackender Installer, siehe 3.4), wird das
+als TODO vermerkt statt stillschweigend übernommen.
+
+Die folgenden Abschnitte beschreiben denselben Weg von Hand — nützlich, um zu verstehen,
+was der Generator erzeugt hat, und unverzichtbar für alles, was er nicht wissen kann.
+
 ### 3.1 Produktverzeichnis anlegen
 
 ```bash

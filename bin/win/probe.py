@@ -107,6 +107,11 @@ def probe_msi(path):
         "version_source": "MSI ProductVersion",
         "product_code": props.get("ProductCode", ""),
         "product_name": props.get("ProductName", ""),
+        # Windows traegt als DisplayName in die Uninstall-Registry
+        # ARPDISPLAYNAME ein - fehlt die Eigenschaft, gilt ProductName.
+        # Genau diese Regel braucht newproduct.py, um detect.displayName
+        # vorzubelegen.
+        "arp_display_name": props.get("ARPDISPLAYNAME", ""),
         "upgrade_code": props.get("UpgradeCode", ""),
         "manufacturer": props.get("Manufacturer", ""),
         "detected_type": "msi",

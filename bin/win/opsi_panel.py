@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import fetch as fetch_mod          # noqa: E402
 import ofwhttp                     # noqa: E402
+import newproduct as newproduct_mod  # noqa: E402
 import probe as probe_mod          # noqa: E402
 import transport                   # noqa: E402
 
@@ -465,7 +466,7 @@ def run_cli(args):
 def run_gui():
     import queue
     import tkinter as tk
-    from tkinter import messagebox, scrolledtext, ttk
+    from tkinter import filedialog, messagebox, scrolledtext, ttk
 
     messages = queue.Queue()
     root = tk.Tk()
@@ -804,6 +805,114 @@ def run_gui():
         busy(True, "Verbindungstest läuft ...")
         threading.Thread(target=work, daemon=True).start()
 
+    def do_neues_paket():
+        """
+        Legt ein neues Produkt an: Name eingeben, Quelle waehlen, fertig.
+        Die Installerdatei wird heruntergeladen oder kopiert, analysiert
+        und daraus eine product.toml erzeugt, die so weit vorbefuellt
+        ist, wie es sich aus der Datei verantworten laesst.
+        """
+        dialog = tk.Toplevel(root)
+        dialog.title("Neues Paket anlegen")
+        dialog.transient(root)
+        dialog.resizable(False, False)
+        rahmen = ttk.Frame(dialog, padding=(14, 12))
+        rahmen.pack(fill="both", expand=True)
+
+        ttk.Label(rahmen, text="Produkt-ID:").grid(row=0, column=0, sticky="w", pady=4)
+        id_var = tk.StringVar()
+        eingabe = ttk.Entry(rahmen, textvariable=id_var, width=44)
+        eingabe.grid(row=0, column=1, columnspan=2, sticky="we", pady=4)
+        ttk.Label(rahmen, foreground="#555555",
+                  text="Kleinbuchstaben, Ziffern, Bindestrich. Wird auch der "
+                       "Verzeichnisname.\nDas Präfix aus framework.toml kommt "
+                       "beim Bauen von selbst dazu.").grid(
+            row=1, column=1, columnspan=2, sticky="w")
+
+        quelle_var = tk.StringVar(value="url")
+        ttk.Separator(rahmen, orient="horizontal").grid(
+            row=2, column=0, columnspan=3, sticky="we", pady=(12, 8))
+
+        ttk.Radiobutton(rahmen, text="Von dieser Adresse laden:",
+                        variable=quelle_var, value="url").grid(
+            row=3, column=0, columnspan=3, sticky="w")
+        url_var = tk.StringVar()
+        ttk.Entry(rahmen, textvariable=url_var, width=64).grid(
+            row=4, column=0, columnspan=3, sticky="we", padx=(20, 0), pady=(2, 8))
+
+        ttk.Radiobutton(rahmen, text="Diese Datei verwenden:",
+                        variable=quelle_var, value="file").grid(
+            row=5, column=0, columnspan=3, sticky="w")
+        datei_var = tk.StringVar()
+        ttk.Entry(rahmen, textvariable=datei_var, width=52).grid(
+            row=6, column=0, columnspan=2, sticky="we", padx=(20, 0), pady=(2, 8))
+
+        def waehlen():
+            pfad = filedialog.askopenfilename(
+                title="Installerdatei wählen",
+                filetypes=[("Installer", "*.msi *.exe"), ("Alle Dateien", "*.*")])
+            if pfad:
+                datei_var.set(pfad)
+                quelle_var.set("file")
+
+        ttk.Button(rahmen, text="Durchsuchen ...", command=waehlen).grid(
+            row=6, column=2, sticky="e", pady=(2, 8))
+
+        ttk.Label(rahmen, foreground="#555555", justify="left",
+                  text="Aus einer MSI lassen sich Name, Version, ProductCode, "
+                       "Features und der\nDisplayName ableiten. Bei einer EXE "
+                       "bleibt der DisplayName offen — er ist\ndort nicht "
+                       "ermittelbar und wird als TODO vermerkt.").grid(
+            row=7, column=0, columnspan=3, sticky="w", pady=(4, 10))
+
+        knopfleiste = ttk.Frame(rahmen)
+        knopfleiste.grid(row=8, column=0, columnspan=3, sticky="e")
+
+        def anlegen():
+            produkt = id_var.get().strip().lower()
+            art = quelle_var.get()
+            wert = (url_var.get() if art == "url" else datei_var.get()).strip()
+            if not produkt:
+                messagebox.showinfo("Kein Name",
+                                    "Bitte eine Produkt-ID eingeben.", parent=dialog)
+                return
+            if not wert:
+                messagebox.showinfo(
+                    "Keine Quelle",
+                    "Bitte eine Adresse eingeben oder eine Datei auswählen.",
+                    parent=dialog)
+                return
+            dialog.destroy()
+
+            def work():
+                emit("")
+                emit("--- Neues Paket anlegen: " + produkt)
+                try:
+                    pfad = newproduct_mod.create(
+                        produkt, art, wert, cfg=ofwhttp.load_config(), log=emit)
+                    emit("Angelegt: " + pfad)
+                    offen = newproduct_mod.offene_punkte(pfad)
+                    if offen:
+                        emit("")
+                        emit("Noch auszufuellen in product.toml:")
+                        for zeile in offen:
+                            emit("  " + zeile)
+                except Exception as exc:  # noqa: BLE001
+                    emit("FEHLER: " + str(exc))
+                messages.put(("done", "Bereit."))
+
+            busy(True, "Neues Paket wird angelegt ...")
+            threading.Thread(target=work, daemon=True).start()
+
+        ttk.Button(knopfleiste, text="Anlegen", command=anlegen).pack(
+            side="right", padx=3)
+        ttk.Button(knopfleiste, text="Abbrechen", command=dialog.destroy).pack(
+            side="right", padx=3)
+
+        eingabe.focus_set()
+        dialog.bind("<Return>", lambda _e: anlegen())
+        dialog.bind("<Escape>", lambda _e: dialog.destroy())
+
     def do_serverstand():
         """
         Fragt ab, welche Produkte auf dem Depot liegen. Bewusst ein
@@ -864,6 +973,13 @@ def run_gui():
             handle.write(log_widget.get("1.0", "end"))
         status_var.set("Protokoll gespeichert: " + path)
 
+    neues_paket = ttk.Button(buttons, text="Neues Paket anlegen",
+                             command=do_neues_paket)
+    neues_paket.pack(side="left", padx=3)
+    mit_hinweis(neues_paket,
+                "Legt ein neues Produkt an: Installerdatei von einer Adresse "
+                "laden oder eine vorhandene waehlen, analysieren und daraus "
+                "eine vorbefuellte product.toml erzeugen.")
     ttk.Button(buttons, text="Verbindung testen", command=do_test).pack(
         side="left", padx=3)
     ttk.Button(buttons, text="Public Key anzeigen", command=do_pubkey).pack(

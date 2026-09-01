@@ -1,0 +1,56 @@
+# =====================================================================
+# notepadplusplus - erzeugt von bin/win/newproduct.py
+# ---------------------------------------------------------------------
+# Ausgangspunkt war die Analyse der MSI; die TODO-Stellen sind
+# ausgefuellt.
+# =====================================================================
+
+[product]
+id              = "notepadplusplus"
+name            = "Notepad++"
+description     = "Texteditor mit Syntaxhervorhebung"
+advice          = "Maschineninstallation fuer alle Benutzer."
+priority        = 0
+licenseRequired = false
+min_os_build    = "19045"
+
+[package]
+version = 1
+
+[source]
+installer = "files/notepadplusplus-x64.msi"
+type      = "msi"   # von probe.py erkannt
+version   = ""   # leer = Wert aus probe.json (8.9.8)
+transform = ""
+# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist
+# beim naechsten Release des Herstellers tot. Dann entweder
+# hier anpassen oder die Datei von Hand ablegen.
+url       = "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.8/npp.8.9.8.Installer.x64.msi"
+
+[detect]
+displayName    = "Notepad++*"   # aus der MSI abgeleitet
+msiProductCode = ""   # leer = Wert aus probe.json
+exePath        = ""   # optional: Rueckfallebene, z.B.
+                      # "%ProgramFiles64Dir%\\Programm\\app.exe"
+
+[install]
+msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]
+# In der MSI vorhandene Features: AutoUpdaterFeature, NativeLangFeature, MainApplication
+# Leere Liste bedeutet: der Standardumfang des Installers.
+# AutoUpdaterFeature bleibt bewusst weg: die Clients haben kein
+# Internet, der Updater wuerde dort nur Fehler erzeugen.
+addLocal          = ["MainApplication", "NativeLangFeature"]
+args              = ""
+exitCodesOk       = [0, 3010, 1641]
+blockingProcesses = ["notepad++.exe"]
+minSpaceMB        = 300
+
+[post]
+icon_name        = "Notepad++"
+icon_target      = "%ProgramFiles64Dir%\\Notepad++\\notepad++.exe"
+icon_working_dir = "%ProgramFiles64Dir%\\Notepad++"
+
+[cleanup]
+paths    = ["%ProgramFiles64Dir%\\Notepad++"]
+registry = []
+

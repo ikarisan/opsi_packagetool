@@ -1,0 +1,59 @@
+# =====================================================================
+# adoptium-jre21 - erzeugt von bin/win/newproduct.py
+# ---------------------------------------------------------------------
+# Ausgangspunkt war die Analyse der MSI; die TODO-Stellen sind
+# ausgefuellt.
+#
+# Die Adresse enthaelt bewusst KEINE Versionsnummer: api.adoptium.net
+# liefert unter installer/latest immer die aktuelle Ausgabe. Damit
+# bleibt "Von URL laden" ueber Releases hinweg gueltig.
+# =====================================================================
+
+[product]
+id              = "adoptium-jre21"
+name            = "Eclipse Temurin JRE with Hotspot"
+description     = "Java-Laufzeitumgebung (Eclipse Temurin 21)"
+advice          = "Maschineninstallation fuer alle Benutzer."
+priority        = 0
+licenseRequired = false
+min_os_build    = "19045"
+
+[package]
+version = 1
+
+[source]
+installer = "files/adoptium-jre21-x64.msi"
+type      = "msi"   # von probe.py erkannt
+version   = ""   # leer = Wert aus probe.json (21.0.12.101)
+transform = ""
+url       = "https://api.adoptium.net/v3/installer/latest/21/ga/windows/x64/jre/hotspot/normal/eclipse"
+
+[detect]
+displayName    = "Eclipse Temurin JRE with Hotspot*"   # aus der MSI abgeleitet
+msiProductCode = ""   # leer = Wert aus probe.json
+exePath        = ""   # optional: Rueckfallebene, z.B.
+                      # "%ProgramFiles64Dir%\\Programm\\app.exe"
+
+[install]
+msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]
+# In der MSI vorhandene Features: FeatureEnvironment, FeatureMain, FeatureJarFileRunWith, FeatureJavaHome, FeatureOracleJavaSoft
+# Leere Liste bedeutet: der Standardumfang des Installers.
+# FeatureMain ist die Laufzeitumgebung selbst, FeatureEnvironment setzt
+# den PATH, FeatureJavaHome die Variable JAVA_HOME.
+# Bewusst weggelassen: FeatureJarFileRunWith (Doppelklick auf .jar) und
+# FeatureOracleJavaSoft (Registry-Eintraege zur Oracle-Kompatibilitaet).
+addLocal          = ["FeatureMain", "FeatureEnvironment", "FeatureJavaHome"]
+args              = ""
+exitCodesOk       = [0, 3010, 1641]
+blockingProcesses = ["java.exe", "javaw.exe"]
+minSpaceMB        = 400
+
+[post]
+icon_name        = ""   # optional: Desktop-Verknuepfung
+icon_target      = ""
+icon_working_dir = ""
+
+[cleanup]
+paths    = ["%ProgramFiles64Dir%\\Eclipse Adoptium"]
+registry = []
+
