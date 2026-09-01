@@ -8,7 +8,7 @@
 [product]
 id              = "pdfxchange-v11"
 name            = "PDF-XChange Editor"
-description     = "PDF-Viewer und Editor als Alternative zum AdobeAcrobat"   # TODO: kurze Beschreibung
+description     = "PDF-Viewer und Editor als Alternative zum AdobeAcrobat"
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false

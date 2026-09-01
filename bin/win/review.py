@@ -287,6 +287,29 @@ def bekannte_typen():
 # Zurueckschreiben
 # ---------------------------------------------------------------------
 
+def _todo_erledigt(kommentar, wert):
+    """
+    Ob ein Kommentar am Zeilenende mit dem neuen Wert hinfaellig wird.
+
+    Betrifft ausschliesslich Merkposten der Form '# TODO: ...', wie sie
+    newproduct.py an noch auszufuellende Zeilen schreibt. Ist der Wert
+    eingetragen, ist der Merkposten erledigt und stuende sonst dauerhaft
+    irrefuehrend hinter einer laengst gefuellten Zeile.
+
+    Erklaerende Kommentare bleiben unangetastet - etwa
+    '# leer = Wert aus probe.json', der auch mit gesetztem Wert noch
+    beschreibt, was ein leeres Feld bedeutet.
+
+    Ein leer bleibendes Feld laesst den Merkposten unberuehrt - dort ist
+    er ja weiterhin zutreffend. Zurueckholen laesst er sich allerdings
+    nicht: wer ein einmal gefuelltes Feld wieder leert, bekommt kein
+    neues TODO.
+    """
+    if not str(wert).strip():
+        return False
+    return kommentar.strip().upper().startswith("TODO")
+
+
 def setze_wert(pfad, sektion, schluessel, wert):
     """
     Aendert einen einzelnen Wert in einer TOML-Datei, zeilenweise.
@@ -329,12 +352,20 @@ def setze_wert(pfad, sektion, schluessel, wert):
             # ausgerichtet, das soll eine Aenderung nicht zerstoeren.
             kopf = re.match(r"^\s*" + re.escape(schluessel) + r"\s*=\s*",
                             zeile).group(0)
+            rumpf = kopf + neuer_text.split("=", 1)[1].strip()
             kommentar = ""
             if "#" in zeile:
                 vor, _, nach = zeile.partition("#")
-                if vor.count('"') % 2 == 0:
-                    kommentar = "   #" + nach
-            zeilen[index] = kopf + neuer_text.split("=", 1)[1].strip() + kommentar
+                # Ein '#' innerhalb des Werts ist kein Kommentar. Steht
+                # eine ungerade Zahl Anfuehrungszeichen davor, sind wir
+                # mitten in einer Zeichenkette.
+                if vor.count('"') % 2 == 0 and not _todo_erledigt(nach, wert):
+                    # Den Kommentar in seiner Spalte belassen, solange
+                    # der neue Wert dort noch hineinpasst - auch die
+                    # Kommentare sind in diesen Dateien ausgerichtet.
+                    luecke = max(len(vor) - len(rumpf), 3)
+                    kommentar = " " * luecke + "#" + nach
+            zeilen[index] = rumpf + kommentar
             io.open(pfad, "w", encoding="utf-8", newline="\n").write(
                 "\n".join(zeilen) + "\n")
             return True
