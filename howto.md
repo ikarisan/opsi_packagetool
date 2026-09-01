@@ -260,6 +260,21 @@ Hersteller die Version in den Namen schreiben (`Notepad++ (64-bit x64)`).
 Wenn Sie es nicht wissen: irgendetwas eintragen und Schritt 3.4 ausführen. `probe.py`
 erkennt den Typ am Binary und sagt Ihnen, wenn er nicht passt.
 
+**`product.icon`** — optional. Ein Bild, das während der Installation im opsi-Fenster
+erscheint, damit am Client erkennbar ist, was gerade läuft:
+
+```toml
+[product]
+icon = "icon.png"
+```
+
+Die Datei liegt neben `product.toml` im Produktverzeichnis. PNG, BMP oder JPG; opsi
+empfiehlt **160×160** — bei abweichender Größe baut das Paket trotzdem, es gibt nur eine
+Warnung. Ohne Eintrag bleibt das Fenster wie bisher.
+
+> Nicht verwechseln mit `post.icon_name`: das ist die **Desktop-Verknüpfung** auf dem
+> Client, also etwas völlig anderes.
+
 > **Backslashes müssen in TOML doppelt sein**: `%ProgramFiles64Dir%\\Notepad++`.
 > Ein einzelner Backslash ist der häufigste Anfängerfehler; die Fehlermeldung weist
 > ausdrücklich darauf hin.
@@ -531,6 +546,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 |---|---|
 | `product.id` | opsi-Produkt-ID, muss dem Verzeichnisnamen entsprechen |
 | `product.min_os_build` | kleinste Windows-Buildnummer, z. B. `19045`. Leer = keine Prüfung |
+| `product.icon` | Bild, das **während der Installation** im opsi-Fenster erscheint. PNG, BMP oder JPG, empfohlen 160×160, relativ zum Produktverzeichnis. Leer = keines. Nicht zu verwechseln mit `post.icon_name` — das ist die Desktop-Verknüpfung |
 | `package.version` | Paketversion; erhöht sich mit `--bump` bzw. dem Haken im Panel |
 | `source.installer` | Pfad zur Datei, relativ zum Produktverzeichnis |
 | `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` · `files` (nur Dateien ausrollen) · `delldup` (Dell-BIOS, siehe [docs/dell-bios.md](docs/dell-bios.md)) |
@@ -551,7 +567,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `uninstall.command` | eigene Deinstallation statt der automatisch ermittelten |
 | `post.services` / `post.tasks` | Dienste und geplante Aufgaben, die abgeschaltet werden |
 | `post.payload_target` | wohin der Inhalt von `payload/` kopiert wird |
-| `post.icon_name` / `icon_target` / `icon_working_dir` | Desktop-Verknüpfung |
+| `post.icon_name` / `icon_target` / `icon_working_dir` | Desktop-Verknüpfung (nicht das Bild im Installationsfenster, das ist `product.icon`) |
 | `[[post.registry]]` | Registry-Einträge nach der Installation (`type = "string"` oder `"dword"`) |
 | `cleanup.paths` / `cleanup.registry` | Reste, die nach der Deinstallation entfernt werden |
 | `[property_defaults]` | ändert den Vorgabewert einer Standard-Property für dieses Produkt |

@@ -22,6 +22,7 @@ DefVar $DetectNeedle$
 DefVar $DetectMatchMode$
 DefVar $DetectExePath$
 DefVar $BlockingProcesses$
+DefVar $ProductIcon$
 DefVar $ExitCodesOk$
 DefVar $RebootExitCodes$
 DefVar $SkipExitCodes$

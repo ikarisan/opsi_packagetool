@@ -172,6 +172,7 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
         "id              = " + t(product_id),
         "name            = " + t(name),
         'description     = ""            # TODO: kurze Beschreibung',
+        'icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)',
         'advice          = "Maschineninstallation fuer alle Benutzer."',
         "priority        = 0",
         "licenseRequired = false",

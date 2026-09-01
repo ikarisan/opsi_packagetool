@@ -250,6 +250,38 @@ def sanitize_version(raw):
     return clean
 
 
+def pruefe_bildgroesse(pfad):
+    """
+    Warnt, wenn das Bild nicht 160x160 gross ist - die von opsi
+    empfohlene Groesse fuer das Installationsfenster.
+
+    Nur eine Warnung, kein Abbruch: ein zu grosses Bild wird angezeigt,
+    es sieht nur womoeglich nicht gut aus. Und nur fuer PNG und BMP -
+    deren Kopf laesst sich in wenigen Zeilen lesen. Fuer JPEG waere ein
+    Parser noetig, den dieses Projekt sich fuer eine Schoenheitswarnung
+    nicht einhandelt.
+    """
+    try:
+        with open(pfad, "rb") as handle:
+            kopf = handle.read(32)
+    except OSError:
+        return []
+
+    breite = hoehe = 0
+    if kopf[:8] == b"\x89PNG\r\n\x1a\n" and kopf[12:16] == b"IHDR":
+        breite = int.from_bytes(kopf[16:20], "big")
+        hoehe = int.from_bytes(kopf[20:24], "big")
+    elif kopf[:2] == b"BM" and len(kopf) >= 26:
+        breite = int.from_bytes(kopf[18:22], "little", signed=True)
+        hoehe = abs(int.from_bytes(kopf[22:26], "little", signed=True))
+
+    if breite and (breite, hoehe) != (160, 160):
+        return ["Das Bild {0} ist {1}x{2} gross. opsi empfiehlt 160x160 fuer "
+                "das Installationsfenster.".format(
+                    os.path.basename(pfad), breite, hoehe)]
+    return []
+
+
 def split_display_name(pattern):
     """
     Loest die Wildcards aus detect.displayName auf, damit das
@@ -622,6 +654,32 @@ def build(root, product_id):
     if os.path.isdir(payload_src):
         shutil.copytree(payload_src, os.path.join(client_data, "payload"))
 
+    # --- Bild fuer das Installationsfenster ---------------------------
+    # Wird unter festem Namen abgelegt, damit die opsi-script-Zeile eine
+    # Konstante bleibt; nur die Endung wandert mit, weil opsi-script das
+    # Format daran erkennt.
+    icon_ref = ""
+    icon_rel = (product.get("icon") or "").strip()
+    if icon_rel:
+        icon_src = os.path.join(product_dir, icon_rel.replace("/", os.sep))
+        if not os.path.isfile(icon_src):
+            raise BuildError(
+                "Das konfigurierte Bild fehlt: " + icon_src + "\n"
+                "[product] icon verweist auf eine Datei relativ zum "
+                "Produktverzeichnis, zum Beispiel icon = \"icon.png\"."
+            )
+        endung = os.path.splitext(icon_src)[1].lower()
+        if endung not in (".png", ".bmp", ".jpg", ".jpeg"):
+            raise BuildError(
+                "Als Bild im Installationsfenster kann opsi-script nur PNG, BMP "
+                "oder JPG anzeigen, nicht '" + endung + "'."
+            )
+        icon_name = "product-icon" + endung
+        shutil.copy2(icon_src, os.path.join(client_data, icon_name))
+        icon_ref = "%ScriptPath%" + chr(92) + icon_name
+        for hinweis in pruefe_bildgroesse(icon_src):
+            warnings.append(hinweis)
+
     # --- product.opsiinc ---------------------------------------------
     needle, match_mode = split_display_name(detect.get("displayName", ""))
     features_default = ",".join(install.get("addLocal", []))
@@ -654,6 +712,8 @@ def build(root, product_id):
         "",
         set_line("ProductId", opsi_id),
         set_line("ProductName", product.get("name", pid)),
+        # Bild im Installationsfenster; leer = es wird keines gezeigt.
+        set_line("ProductIcon", icon_ref),
         set_line("ProductVersion", version),
         set_line("InstallerType", installer_type),
         set_line("InstallerFile", installer_name),

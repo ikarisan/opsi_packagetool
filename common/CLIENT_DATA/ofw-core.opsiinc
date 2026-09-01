@@ -8,6 +8,14 @@
 ; Properties lesen, abgeleitete Werte bilden, Kopfzeilen ins Log.
 ; ---------------------------------------------------------------------
 [Sub_ofw_init]
+; Bild im Installationsfenster. Steht bewusst ganz vorn: es soll waehrend
+; der ganzen Arbeit sichtbar sein, nicht erst am Ende. Ist keines
+; hinterlegt, bleibt das Fenster wie bisher - ShowBitmap ohne Dateiname
+; wuerde ein vorhandenes Bild loeschen, deshalb der Zweig.
+if not($ProductIcon$ = "")
+	ShowBitmap $ProductIcon$ $ProductName$
+endif
+
 Set $OfwFailed$        = "false"
 Set $OfwFailMsg$       = ""
 Set $OfwSkipped$       = "false"
