@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""
+newproduct.py - legt ein neues Produkt an.
+
+Zwei Quellen:
+  * eine URL   - die Datei wird heruntergeladen
+  * eine Datei - sie wird ins Repository kopiert
+
+Danach wird sie mit probe.py analysiert und daraus eine product.toml
+erzeugt, die so weit vorbefuellt ist, wie es sich verantworten laesst.
+
+Was sich ableiten laesst und was nicht:
+
+  MSI   Version, ProductCode, Feature-Liste und der DisplayName. Windows
+        nimmt als DisplayName die Eigenschaft ARPDISPLAYNAME, und wenn
+        die fehlt, ProductName - genau diese Regel wird hier
+        nachgebildet. Ein MSI-Produkt ist damit oft schon baubar.
+
+  EXE   Version und Installertyp. Der DisplayName laesst sich NICHT
+        ableiten; dafuer bleibt ein TODO stehen. Ohne ihn scheitert das
+        Paket spaeter auf dem Client mit einer klaren Meldung, statt
+        still das Falsche zu tun.
+
+Aufruf:
+    python bin\\win\\newproduct.py <id> --url <adresse>
+    python bin\\win\\newproduct.py <id> --file <pfad>
+"""
+
+import os
+import re
+import shutil
+import sys
+import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import ofwhttp                     # noqa: E402
+import probe as probe_mod          # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+ID_MUSTER = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+
+# Ein Token gilt als Versionsangabe, wenn es aus Ziffern mit mindestens
+# einem Punkt besteht - "25.01" ja, "7-Zip" nein. Genau diese
+# Unterscheidung braucht es, damit aus "7-Zip 25.01 (x64 edition)" nicht
+# versehentlich "*" wird.
+VERSION_TOKEN = re.compile(r"^v?\d+(\.\d+)+", re.IGNORECASE)
+
+
+class NewProductError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------
+# Ableitungen
+# ---------------------------------------------------------------------
+
+def basisname(anzeigename):
+    """
+    Schneidet die Versionsangabe und alles danach ab.
+    "7-Zip 25.01 (x64 edition)" -> "7-Zip"
+    "KeePassXC"                 -> "KeePassXC"
+    """
+    if not anzeigename:
+        return ""
+    teile = anzeigename.split()
+    behalten = []
+    for index, teil in enumerate(teile):
+        if index > 0 and VERSION_TOKEN.match(teil):
+            break
+        if index > 0 and teil.startswith("(") :
+            break
+        behalten.append(teil)
+    return " ".join(behalten).strip(" -,")
+
+
+def display_name_muster(daten):
+    """
+    Das Suchmuster fuer die Uninstall-Registry. Nur aus einer MSI
+    ableitbar - dort steht der Wert, den Windows spaeter selbst
+    eintraegt.
+    """
+    roh = (daten.get("arp_display_name") or daten.get("product_name") or "").strip()
+    basis = basisname(roh)
+    return (basis + "*") if basis else ""
+
+
+def geschaetzter_platz(groesse_bytes):
+    """
+    Grobe Schaetzung des Platzbedarfs: das Dreifache der Installerdatei,
+    mindestens 200 MB, auf 50 aufgerundet. Bewusst grosszuegig - der Wert
+    steht in product.toml und ist von Hand korrigierbar.
+    """
+    mb = (groesse_bytes * 3) // 1048576
+    mb = max(mb, 200)
+    return int((mb + 49) // 50 * 50)
+
+
+# ---------------------------------------------------------------------
+# TOML erzeugen
+# ---------------------------------------------------------------------
+
+def t(value):
+    """TOML-String mit verdoppelten Backslashes."""
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def render_toml(product_id, daten, installer_name, url, hinweise):
+    ist_msi = installer_name.lower().endswith(".msi")
+    name = basisname(daten.get("product_name", "")) or product_id
+    typ = daten.get("detected_type") or ""
+    version = "" if not daten.get("version_trusted", True) else ""
+    muster = display_name_muster(daten) if ist_msi else ""
+    features = [f["name"] for f in daten.get("features", [])]
+    platz = geschaetzter_platz(daten.get("size", 0))
+
+    zeilen = [
+        "# =====================================================================",
+        "# {0} - erzeugt von bin/win/newproduct.py".format(product_id),
+        "# ---------------------------------------------------------------------",
+        "# Die mit TODO markierten Stellen muessen Sie noch ausfuellen.",
+        "# Alles andere stammt aus der Analyse der Installerdatei.",
+        "# =====================================================================",
+        "",
+        "[product]",
+        "id              = " + t(product_id),
+        "name            = " + t(name),
+        'description     = ""            # TODO: kurze Beschreibung',
+        'advice          = "Maschineninstallation fuer alle Benutzer."',
+        "priority        = 0",
+        "licenseRequired = false",
+        'min_os_build    = "19045"',
+        "",
+        "[package]",
+        "version = 1",
+        "",
+        "[source]",
+        "installer = " + t("files/" + installer_name),
+    ]
+
+    if typ:
+        zeilen.append("type      = " + t(typ) + "   # von probe.py erkannt")
+    else:
+        zeilen.append('type      = ""   # TODO: msi, advancedmsi, inno, nsis,')
+        zeilen.append("                 # installshield oder generic. probe.py")
+        zeilen.append("                 # konnte den Typ nicht erkennen.")
+
+    if daten.get("version_trusted", True):
+        zeilen.append('version   = ""   # leer = Wert aus probe.json ('
+                      + str(daten.get("version", "?")) + ")")
+    else:
+        zeilen.append('version   = ""   # TODO: die aus der Datei gelesene Version')
+        zeilen.append("                 # " + str(daten.get("version_note", "")))
+        zeilen.append("                 # ist unbrauchbar. Echte Version eintragen,")
+        zeilen.append("                 # sonst bricht der Build ab.")
+
+    zeilen.append('transform = ""')
+    if url:
+        if VERSION_TOKEN.search(url) or re.search(r"\d+\.\d+", url):
+            zeilen.append("# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist")
+            zeilen.append("# beim naechsten Release des Herstellers tot. Dann entweder")
+            zeilen.append("# hier anpassen oder die Datei von Hand ablegen.")
+        zeilen.append("url       = " + t(url))
+    else:
+        zeilen.append('url       = ""   # optional: Adresse fuer "Von URL laden"')
+
+    zeilen += ["", "[detect]"]
+    if muster:
+        zeilen.append("displayName    = " + t(muster)
+                      + "   # aus der MSI abgeleitet")
+    else:
+        zeilen.append('displayName    = ""   # TODO: so, wie das Programm in')
+        zeilen.append("                      # Apps & Features steht, mit * am Ende.")
+        zeilen.append("                      # Aus einer EXE nicht ableitbar - einmal")
+        zeilen.append("                      # von Hand installieren und nachsehen.")
+    zeilen.append('msiProductCode = ""   # leer = Wert aus probe.json')
+    zeilen.append('exePath        = ""   # optional: Rueckfallebene, z.B.')
+    zeilen.append('                      # "%ProgramFiles64Dir%\\\\Programm\\\\app.exe"')
+
+    zeilen += ["", "[install]"]
+    if ist_msi:
+        zeilen.append('msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]')
+    else:
+        zeilen.append("msiProperties     = []")
+    if features:
+        zeilen.append("# In der MSI vorhandene Features: " + ", ".join(features))
+        zeilen.append("# Leere Liste bedeutet: der Standardumfang des Installers.")
+    zeilen.append("addLocal          = []")
+    zeilen.append('args              = ""')
+    zeilen.append("exitCodesOk       = [0, 3010, 1641]")
+    zeilen.append('blockingProcesses = []   # TODO: Programme, die vorher nicht')
+    zeilen.append("                         # laufen duerfen, z.B. [\"app.exe\"]")
+    zeilen.append("minSpaceMB        = {0}   # geschaetzt".format(platz))
+
+    zeilen += [
+        "",
+        "[post]",
+        'icon_name        = ""   # optional: Desktop-Verknuepfung',
+        'icon_target      = ""',
+        'icon_working_dir = ""',
+        "",
+        "[cleanup]",
+        'paths    = []   # TODO: Reste, die der Deinstaller stehen laesst',
+        "registry = []",
+        "",
+    ]
+
+    for hinweis in hinweise:
+        zeilen.insert(6, "# HINWEIS: " + hinweis)
+
+    return "\n".join(zeilen) + "\n"
+
+
+# ---------------------------------------------------------------------
+# Ablauf
+# ---------------------------------------------------------------------
+
+def create(product_id, quelle_art, quelle_wert, cfg=None, log=print):
+    product_id = (product_id or "").strip().lower()
+    if not ID_MUSTER.match(product_id):
+        raise NewProductError(
+            "Ungueltige Produkt-ID: " + (product_id or "(leer)") + "\n"
+            "Erlaubt sind Kleinbuchstaben, Ziffern, Punkt, Bindestrich und "
+            "Unterstrich; das erste Zeichen muss ein Buchstabe oder eine Ziffer sein."
+        )
+
+    product_dir = os.path.join(ROOT, "products", product_id)
+    if os.path.exists(product_dir):
+        raise NewProductError(
+            "Das Produkt gibt es schon: " + product_dir + "\n"
+            "Bitte einen anderen Namen waehlen oder das Verzeichnis vorher entfernen."
+        )
+
+    # Endung bestimmen
+    if quelle_art == "url":
+        pfad = urllib.parse.urlparse(quelle_wert).path
+        endung = os.path.splitext(pfad)[1].lower()
+    else:
+        endung = os.path.splitext(quelle_wert)[1].lower()
+    if endung not in (".msi", ".exe"):
+        raise NewProductError(
+            "Es werden nur .msi- und .exe-Dateien unterstuetzt, gefunden: "
+            + (endung or "keine Endung")
+        )
+
+    # Stabiler Dateiname im Repository: die Version steckt in der Datei,
+    # nicht im Namen. Dadurch aendert sich source.installer beim naechsten
+    # Update nicht.
+    installer_name = product_id + "-x64" + endung
+    files_dir = os.path.join(product_dir, "files")
+    ziel = os.path.join(files_dir, installer_name)
+
+    os.makedirs(files_dir)
+    hinweise = []
+    try:
+        if quelle_art == "url":
+            log("Lade herunter: " + quelle_wert)
+            ofwhttp.download(quelle_wert, ziel, cfg=cfg, log=log)
+        else:
+            if not os.path.isfile(quelle_wert):
+                raise NewProductError("Die Datei gibt es nicht: " + quelle_wert)
+            log("Kopiere " + quelle_wert)
+            shutil.copy2(quelle_wert, ziel)
+        log("Abgelegt als files/" + installer_name)
+
+        # Vorlaeufige product.toml, damit probe.py sie lesen kann
+        vorlaeufig = "\n".join([
+            "[product]", "id = " + t(product_id),
+            "", "[source]",
+            "installer = " + t("files/" + installer_name),
+            'type = "msi"' if endung == ".msi" else 'type = "generic"',
+            "",
+        ])
+        with open(os.path.join(product_dir, "product.toml"), "w",
+                  encoding="utf-8", newline="\n") as handle:
+            handle.write(vorlaeufig)
+
+        log("Analysiere ...")
+        daten, _pfad = probe_mod.probe_product(product_id)
+        log("  Version : " + (daten.get("version") or "nicht ermittelbar"))
+        log("  Typ     : " + (daten.get("detected_type") or "nicht erkannt"))
+        if daten.get("product_code"):
+            log("  Code    : " + daten["product_code"])
+        if daten.get("features"):
+            log("  Features: " + ", ".join(f["name"] for f in daten["features"]))
+        if not daten.get("version_trusted", True):
+            hinweise.append(daten.get("version_note", ""))
+        if not daten.get("detected_type"):
+            hinweise.append("Der Installertyp konnte nicht erkannt werden - "
+                            "source.type von Hand setzen.")
+
+        url = quelle_wert if quelle_art == "url" else ""
+        with open(os.path.join(product_dir, "product.toml"), "w",
+                  encoding="utf-8", newline="\n") as handle:
+            handle.write(render_toml(product_id, daten, installer_name, url, hinweise))
+    except Exception:
+        # Halb angelegte Produkte sind schlimmer als gar keine.
+        shutil.rmtree(product_dir, ignore_errors=True)
+        raise
+
+    return os.path.join(product_dir, "product.toml")
+
+
+def offene_punkte(toml_pfad):
+    """Die TODO-Zeilen der erzeugten Datei, fuer die Ausgabe im Panel."""
+    treffer = []
+    with open(toml_pfad, encoding="utf-8") as handle:
+        for zeile in handle:
+            if "TODO" in zeile:
+                treffer.append(zeile.strip())
+    return treffer
+
+
+def main(argv):
+    if len(argv) < 4 or argv[2] not in ("--url", "--file"):
+        sys.stderr.write(__doc__ + "\n")
+        return 2
+    try:
+        pfad = create(argv[1], "url" if argv[2] == "--url" else "file", argv[3])
+    except (NewProductError, ofwhttp.DownloadError, probe_mod.ProbeError) as exc:
+        sys.stderr.write("\nFEHLER: " + str(exc) + "\n")
+        return 1
+    print("")
+    print("Angelegt: " + pfad)
+    offen = offene_punkte(pfad)
+    if offen:
+        print("")
+        print("Noch auszufuellen:")
+        for zeile in offen:
+            print("  " + zeile)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -44,6 +44,7 @@ dist/              zurückgeholte Pakete, nicht versioniert
 | Binäranalyse | Windows | `bin/win/probe.py` → `probe.json` |
 | Bauen, Paketieren | Ubuntu 24.04 | `bin/build/opsi-build.sh` |
 | Steuerung | Windows | `bin/win/opsi_panel.py` |
+| Neues Produkt anlegen | Windows | `bin/win/newproduct.py` |
 
 Die Analyse läuft unter Windows, weil dort die nativen Schnittstellen zur Verfügung stehen:
 `msi.dll` für MSI-Datenbanken (ProductVersion, ProductCode, Feature-Tabelle) und
@@ -182,6 +183,13 @@ der Hülle, nicht die des Programms. Eine solche Paketversion wäre schlimmer al
 das Produkt würde einmal installiert und danach dauerhaft als „bereits neuer installiert"
 übersprungen — Updates kämen nie an. `probe.py` erkennt den Fall, `generate.py` verweigert
 den Build, bis `source.version` gesetzt ist.
+
+**`newproduct.py` leitet `detect.displayName` aus der MSI ab.** Windows trägt in die
+Uninstall-Registry `ARPDISPLAYNAME` ein und, wenn die Eigenschaft fehlt, `ProductName` —
+diese Regel wird nachgebildet, die Versionsangabe abgeschnitten und ein `*` angehängt. Damit
+ist ausgerechnet das Feld vorbelegt, das die Anleitung als einzige echte Hürde benennt. Aus
+einer EXE lässt es sich nicht ableiten; dort bleibt ein TODO stehen, und das Paket scheitert
+später mit einer klaren Meldung statt still das Falsche zu tun.
 
 **Der Typ `files` ist kein Installertyp, sondern die Abwesenheit eines Installers.** Er
 teilt sich die gesamte Mechanik mit den übrigen Typen — Preflight, Entscheidungstabelle,
