@@ -170,6 +170,24 @@ nachgebildet, die Versionsangabe abgeschnitten und ein `*` angehängt — aus
 **Bei einer EXE bleibt `detect.displayName` leer.** Dort gibt es keine verlässliche Quelle;
 das Feld müssen Sie ausfüllen. Wie, steht in Schritt 3.3.
 
+**Adressen, denen man die Datei nicht ansieht**, werden trotzdem verarbeitet. Drei Fälle:
+
+| Adresse | Was passiert |
+|---|---|
+| endet auf `.msi` / `.exe` | direkt verwendet |
+| Downloadseite mit eingebetteter Adresse, z. B. `adoptium.net/de/download?link=…` | die Adresse aus dem Parameter wird genommen — die Seite selbst liefert nur HTML |
+| kein Hinweis im Pfad, z. B. `api.adoptium.net/v3/installer/latest/21/…` | der Server wird gefragt; er nennt den Dateinamen im `Content-Disposition`-Kopf |
+
+Der dritte Fall ist der interessanteste, weil solche Adressen **keine Versionsnummer
+enthalten** und dadurch über Releases hinweg gültig bleiben. Für Adoptium etwa:
+
+```
+https://api.adoptium.net/v3/installer/latest/21/ga/windows/x64/jre/hotspot/normal/eclipse
+```
+
+Wo ein Hersteller so etwas anbietet, ist es einer versionierten Adresse immer vorzuziehen —
+dann funktioniert *Von URL laden* auch beim nächsten Update noch.
+
 Zwei Dinge, die der Generator bewusst nicht verschweigt: Enthält die Adresse eine
 Versionsnummer — wie bei GitHub-Release-Links —, wird sie beim nächsten Release des
 Herstellers tot sein; das steht als Warnung in der erzeugten Datei. Und ist die

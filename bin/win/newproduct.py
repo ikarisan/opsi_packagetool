@@ -86,6 +86,51 @@ def display_name_muster(daten):
     return (basis + "*") if basis else ""
 
 
+def aufloesen(url, cfg, log):
+    """
+    Ermittelt zu einer Adresse die tatsaechlich zu ladende Adresse und
+    die Dateiendung. Drei Faelle, in dieser Reihenfolge:
+
+    1. Die Adresse endet auf .msi oder .exe - fertig.
+
+    2. Sie enthaelt eine eingebettete Adresse in einem Parameter. So
+       arbeiten Downloadseiten wie adoptium.net/de/download?link=...
+       Die Seite selbst liefert HTML, der Parameter zeigt auf die Datei.
+
+    3. Weder noch: dann wird der Server gefragt. Adressen wie
+       api.adoptium.net/v3/installer/latest/... sehen nach nichts aus,
+       nennen den Dateinamen aber im Content-Disposition-Kopf.
+
+    Rueckgabe: (adresse, endung)
+    """
+    endung = os.path.splitext(urllib.parse.urlparse(url).path)[1].lower()
+    if endung in (".msi", ".exe"):
+        return url, endung
+
+    # 2. eingebettete Adresse in den Parametern
+    for werte in urllib.parse.parse_qs(urllib.parse.urlparse(url).query).values():
+        for wert in werte:
+            if not wert.lower().startswith(("http://", "https://")):
+                continue
+            innen = os.path.splitext(urllib.parse.urlparse(wert).path)[1].lower()
+            if innen in (".msi", ".exe"):
+                log("Die Adresse ist eine Downloadseite. Verwende die darin "
+                    "enthaltene Adresse:")
+                log("  " + wert)
+                return wert, innen
+
+    # 3. den Server nach dem Dateinamen fragen
+    log("Der Adresse ist der Dateityp nicht anzusehen - frage den Server ...")
+    ziel, name = ofwhttp.probe_download(url, cfg=cfg)
+    innen = os.path.splitext(name)[1].lower()
+    if innen not in (".msi", ".exe"):
+        innen = os.path.splitext(urllib.parse.urlparse(ziel).path)[1].lower()
+    if innen in (".msi", ".exe"):
+        log("  Server nennt: " + (name or ziel))
+        return url, innen
+    return url, innen
+
+
 def geschaetzter_platz(groesse_bytes):
     """
     Grobe Schaetzung des Platzbedarfs: das Dreifache der Installerdatei,
@@ -234,8 +279,7 @@ def create(product_id, quelle_art, quelle_wert, cfg=None, log=print):
 
     # Endung bestimmen
     if quelle_art == "url":
-        pfad = urllib.parse.urlparse(quelle_wert).path
-        endung = os.path.splitext(pfad)[1].lower()
+        quelle_wert, endung = aufloesen(quelle_wert, cfg, log)
     else:
         endung = os.path.splitext(quelle_wert)[1].lower()
     if endung not in (".msi", ".exe"):

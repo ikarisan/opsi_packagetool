@@ -18,11 +18,13 @@ Rangfolge der Proxy-Ermittlung, absteigend:
 """
 
 import os
+import re
 import socket
 import ssl
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 try:
@@ -239,6 +241,17 @@ def download(url, dest_path, cfg=None, log=print):
                             step = done // (5 * 1024 * 1024)
                             log("  ... {0:.0f} MB von {1:.0f} MB".format(
                                 done / 1048576, total / 1048576))
+            typ = response.headers.get("Content-Type", "").lower()
+            if (typ.startswith("text/html")
+                    and dest_path.lower().endswith((".msi", ".exe"))):
+                raise DownloadError(
+                    "Die Adresse liefert eine Webseite (text/html), keine "
+                    "Installerdatei:\n  " + url + "\n\n"
+                    "Das ist meist eine Downloadseite, die den eigentlichen "
+                    "Download erst im Browser ausloest. Gesucht ist die "
+                    "direkte Adresse der Datei - bei solchen Seiten steckt sie "
+                    "oft in einem Parameter wie link= in der Adresse selbst."
+                )
             if total and done != total:
                 raise DownloadError(
                     "Der Download ist unvollstaendig ({0} von {1} Byte). "
@@ -264,6 +277,35 @@ def download(url, dest_path, cfg=None, log=print):
             break
 
     raise DownloadError(explain(last, url, proxy))
+
+
+def probe_download(url, cfg=None):
+    """
+    Ermittelt Zieladresse und Dateinamen, ohne die Datei zu laden.
+
+    Noetig fuer Adressen, denen man den Dateityp nicht ansieht - etwa
+    https://api.adoptium.net/v3/installer/latest/21/ga/windows/x64/jre/...
+    Die weist keine Endung auf, liefert aber ueber Content-Disposition
+    den echten Namen: OpenJDK21U-jre_x64_windows_hotspot_21.0.12.1_1.msi
+
+    Rueckgabe: (endgueltige_url, dateiname). Der Dateiname kann leer
+    sein, wenn der Server keinen nennt.
+    """
+    opener, proxy = build_opener(cfg)
+    try:
+        with opener.open(url, timeout=TIMEOUT) as response:
+            ziel = response.geturl()
+            verfuegung = response.headers.get("Content-Disposition", "")
+    except Exception as exc:  # noqa: BLE001
+        raise DownloadError(explain(exc, url, proxy))
+
+    name = ""
+    treffer = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', verfuegung)
+    if treffer:
+        name = os.path.basename(treffer.group(1).strip())
+    if not name:
+        name = os.path.basename(urllib.parse.urlparse(ziel).path)
+    return ziel, name
 
 
 def resolve_final_url(url, cfg=None):

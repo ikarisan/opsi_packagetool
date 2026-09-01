@@ -1,0 +1,24 @@
+{
+  "arp_display_name": "",
+  "declared_type": "msi",
+  "detected_type": "msi",
+  "features": [
+    {
+      "level": "1",
+      "name": "Complete",
+      "title": "Complete"
+    }
+  ],
+  "installer": "google-chrome-enterprise-x64.msi",
+  "manufacturer": "Google LLC",
+  "probed_at": "2026-09-01T19:47:42",
+  "product_code": "{0B88FC14-4367-3E1D-AD60-246E1A58122E}",
+  "product_name": "Google Chrome",
+  "size": 165920768,
+  "upgrade_code": "{C1DFDF69-5945-32F2-A35E-EE94C99C7CF4}",
+  "version": "152.0.7977.65",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "MSI ProductVersion",
+  "version_trusted": true
+}
