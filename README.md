@@ -30,7 +30,7 @@ common/            Framework - die Quelle der Wahrheit
   OPSI/            preinst/postinst, properties.d/standard.toml
 products/<id>/     product.toml, probe.json, files/, payload/
 framework.toml     Produkt-Praefix und Depot-Pfad (gilt fuer beide Seiten)
-bin/win/           Windows: fetch, probe, transport, Panel
+bin/win/           Windows: fetch, probe, review, transport, Panel
 bin/build/         Ubuntu:  generate.py, opsi-build.sh
 build/             erzeugt, nicht versioniert
 dist/              zurückgeholte Pakete, nicht versioniert
@@ -237,6 +237,36 @@ Aktion schiene zu hängen. So kommt sofort eine lesbare Meldung.
 ausschließlich Nachrichten in eine `queue.Queue`; ein `after`-Ticker im Hauptthread leert
 sie. Tk ist nicht threadsicher.
 
+Das Bestätigungsfenster nach dem Analysieren muss aber *rückwärts* wirken: der
+Arbeitsthread braucht eine Antwort, bevor er weitermacht. Deshalb schiebt er ein
+`("review", …, Event, Kasten)` in dieselbe Queue und blockiert auf dem `Event`. Das
+Fenster entsteht im Hauptthread, legt die Antwort in den Kasten und setzt das `Event`.
+Das Schließkreuz zählt ausdrücklich als Antwort — sonst hinge der Arbeitsthread
+für immer.
+
+**Der Abgleich nach dem Analysieren liegt in `review.py`, nicht in der Oberfläche.** Eine
+Prüfung, die nur beim Klicken greift, ist keine Prüfung: `--cli` muss unbeaufsichtigt
+laufen und darf kein Fenster öffnen. Also berechnet `review.py` die Befunde ohne jedes
+Tk, die Oberfläche zeigt sie in einem Fenster, der kopflose Betrieb schreibt dieselben
+Zeilen ins Protokoll.
+
+Die beiden Fälle, bei denen ein Weitermachen sicher schiefgeht — ein `addLocal` mit
+unbekanntem Feature und eine unbrauchbare Version — prüft zusätzlich `generate.py` und
+**bricht den Bau ab**. Damit hängt die Absicherung nicht daran, ob jemand das Fenster
+gelesen hat.
+
+**Das Erkennungsmuster wird nur gegen eine MSI geprüft.** Bei einer MSI ist
+`ARPDISPLAYNAME` bzw. `ProductName` genau der Name, den Windows in die
+Uninstall-Registry schreibt — also das, wonach `detect.displayName` sucht. Bei einer EXE
+stammt `ProductName` aus der Versionsressource und hat mit dem Registrierungseintrag
+nichts zu tun: Firefox nennt sich dort schlicht `Firefox`, in der Registry aber
+`Mozilla Firefox (x64 de)`. Ein Vergleich wäre dort ein zuverlässiger Fehlalarm.
+
+**`review.py` schreibt `product.toml` zeilenweise um, nicht über ein TOML-Modul.** Die
+Standardbibliothek kann TOML nur lesen; ein Neuschreiben verlöre sämtliche Kommentare —
+gerade die erklärenden, die den Dateien ihren Wert geben. Geändert wird deshalb genau
+die eine Zeile, samt Einrückung, Spaltenausrichtung und Kommentar am Zeilenende.
+
 **Prozessnamen ohne `.exe`.** `Get-Process` erwartet den blossen Namen; die Normalisierung
 passiert beim Bauen in Python, nicht im opsi-Skript.
 
@@ -264,6 +294,15 @@ Python 3.12.3):
 echten Hersteller-Downloads, alle Abbruchpfade von `generate.py`, beide Transportwege
 (tar-Inhalt und rsync-Ausschlüsse), Panel im CLI-Modus und der Zustandswechsel der
 Oberfläche.
+
+Für den Abgleich nach dem Analysieren im Einzelnen: alle sechs Befunde gegen
+konstruierte Vorgängerstände (Versionssprung, entfallenes Feature, geänderter
+ProductCode, gewechselter Installertyp, nicht mehr passendes Erkennungsmuster,
+unbrauchbare Version); das Zurückschreiben in `product.toml` mit anschließender Prüfung,
+dass die Datei gültiges TOML bleibt und alle 19 Kommentare samt Spaltenausrichtung
+erhalten sind; das Bestätigungsfenster gebaut und über den Knopf bedient; Überspringen
+eines von drei Produkten, ohne die übrigen mitzureißen; `--cli` läuft ohne Fenster und
+ohne zu warten durch.
 
 **Verifiziert gegen einen echten SSH-Server** (WSL `Ubuntu-24.04`, Benutzer `claude`):
 

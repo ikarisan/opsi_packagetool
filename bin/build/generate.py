@@ -477,6 +477,36 @@ def build(root, product_id):
                 "source.type angepasst werden.".format(detected, installer_type)
             )
 
+        # --- Featurenamen gegen die Datei pruefen ---------------------
+        # Ein ADDLOCAL mit einem Feature, das die MSI nicht kennt, laesst
+        # sich fehlerfrei bauen und scheitert erst auf dem Client - mit
+        # einer Meldung, die den falschen Namen nicht nennt. Nach einem
+        # Versionswechsel benennen Hersteller Features durchaus um.
+        # Deshalb hier abbrechen, solange der Fehler noch billig ist.
+        gewuenschte_features = install.get("addLocal", [])
+        vorhandene_features = [f["name"] for f in probe.get("features", [])]
+        if gewuenschte_features and vorhandene_features:
+            fehlend = [f for f in gewuenschte_features
+                       if f not in vorhandene_features]
+            if fehlend:
+                raise BuildError(
+                    "install.addLocal nennt Features, die es in dieser Datei nicht "
+                    "gibt:\n"
+                    "  unbekannt : " + ", ".join(fehlend) + "\n"
+                    "  vorhanden : " + ", ".join(vorhandene_features) + "\n\n"
+                    "Entweder wurden die Features vom Hersteller umbenannt, dann "
+                    "products/{0}/product.toml anpassen, oder es liegt ein Tippfehler "
+                    "vor. Ein ADDLOCAL mit unbekanntem Feature bricht die Installation "
+                    "auf dem Client mit einer Meldung ab, die den Namen nicht nennt."
+                    .format(product_id)
+                )
+        elif gewuenschte_features and not vorhandene_features:
+            warnings.append(
+                "install.addLocal ist gesetzt, aber probe.json kennt keine Features. "
+                "Die Auswahl kann nicht geprueft werden und wird ungeprueft "
+                "uebernommen."
+            )
+
     # --- Version: product.toml uebersteuert probe.json ----------------
     version = source.get("version") or probe.get("version") or ""
     if not version:

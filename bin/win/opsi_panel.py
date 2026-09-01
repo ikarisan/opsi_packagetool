@@ -31,6 +31,7 @@ import fetch as fetch_mod          # noqa: E402
 import ofwhttp                     # noqa: E402
 import newproduct as newproduct_mod  # noqa: E402
 import probe as probe_mod          # noqa: E402
+import review as review_mod        # noqa: E402
 import transport                   # noqa: E402
 
 try:
@@ -106,7 +107,17 @@ BRAUCHT_LOKAL = ("fetch", "probe", "sync", "build")
 
 
 class Stopped(Exception):
-    """Der Benutzer hat abgebrochen."""
+    """Der Benutzer hat den ganzen Durchgang abgebrochen."""
+
+
+class Uebersprungen(Exception):
+    """
+    Der Benutzer hat nur dieses eine Produkt verworfen.
+
+    Unterschied zu Stopped: dort endet der ganze Durchgang, hier geht es
+    mit dem naechsten Produkt weiter. Wer bei einem von fuenf Produkten
+    im Bestaetigungsfenster abbricht, meint selten alle fuenf.
+    """
 
 
 def load_framework():
@@ -204,11 +215,17 @@ def product_status(product_id):
 
 class Runner:
     def __init__(self, log=print, bump=False, properties="keep",
-                 stop_on_error=False):
+                 stop_on_error=False, review_hook=None):
         self.log = log
         self.bump = bump
         self.properties = properties
         self.stop_on_error = stop_on_error
+        # Setzt die grafische Oberflaeche: bekommt das Ergebnis der
+        # Analyse und liefert die bestaetigten Werte zurueck. Im
+        # kopflosen Betrieb bleibt der Haken leer - dort darf nichts
+        # auf eine Eingabe warten, deshalb werden die Befunde nur
+        # protokolliert.
+        self.review_hook = review_hook
         self.stop_flag = threading.Event()
         self._server = None
         self._config = None
@@ -247,6 +264,16 @@ class Runner:
     def step_probe(self, product_id):
         self.check_stop()
         self.log("--- " + STEP_LABELS["probe"] + ": " + product_id)
+        # Ein reines Dateipaket hat keinen Installer, aus dem sich etwas
+        # lesen liesse. Das ist kein Fehler, sondern die Bauart - also
+        # ueberspringen statt scheitern.
+        if not review_mod.braucht_installer(product_id):
+            self.log("  Kein Installer in diesem Pakettyp - nichts zu analysieren.")
+            return
+        # Den bisherigen Stand sichern, bevor probe.json ueberschrieben
+        # wird - erst der Vergleich beider Staende zeigt, was sich
+        # geaendert hat.
+        vorher = review_mod.lade_probe(product_id)
         data, out_path = probe_mod.probe_product(product_id)
         self.log("  Version : {0}   [{1}]".format(
             data.get("version") or "NICHT ERMITTELBAR", data.get("version_source", "")))
@@ -254,16 +281,22 @@ class Runner:
             self.log("  Code    : " + data["product_code"])
         if data.get("features"):
             self.log("  Features: " + ", ".join(f["name"] for f in data["features"]))
-        declared = data.get("declared_type", "")
-        detected = data.get("detected_type", "")
-        if declared and detected and declared != detected:
-            self.log("WARNUNG: source.type ist '{0}', erkannt wurde '{1}'. "
-                     "Hat der Hersteller den Installertyp gewechselt?".format(
-                         declared, detected))
-        if not data.get("version"):
-            self.log("WARNUNG: keine lesbare Version in der Datei - "
-                     "source.version in product.toml setzen.")
         self.log("  geschrieben: " + out_path)
+
+        # --- Abgleich mit product.toml --------------------------------
+        pruefung = review_mod.sammle(product_id, data, vorher)
+        review_mod.protokolliere(pruefung, self.log)
+        if not pruefung["befunde"]:
+            self.log("  Abgleich mit product.toml: nichts zu bemerken.")
+
+        if self.review_hook is None:
+            return
+        geaendert = self.review_hook(pruefung)
+        if geaendert is None:          # verworfen
+            raise Uebersprungen()
+        if geaendert:
+            self.log("  in product.toml uebernommen:")
+            review_mod.uebernehmen(product_id, geaendert, self.log)
 
     def step_sync(self, products=None):
         """Laeuft je Durchgang nur einmal, das Repository ist gemeinsam."""
@@ -371,6 +404,9 @@ class Runner:
                         continue
                     getattr(self, "step_" + step)(product_id)
                 ok.append(product_id)
+            except Uebersprungen:
+                self.log("Verworfen - weiter mit dem naechsten Produkt.")
+                failed.append(product_id)
             except Stopped:
                 self.log("Abgebrochen.")
                 failed.append(product_id)
@@ -457,6 +493,137 @@ def run_cli(args):
                     properties=properties, stop_on_error=stop_on_error)
     _ok, failed = runner.run(products, steps)
     return 1 if failed else 0
+
+
+# =====================================================================
+# Das Fenster nach dem Analysieren
+# =====================================================================
+
+def zeige_review(parent, pruefung):
+    """
+    Zeigt die aus der Datei gelesenen Angaben zur Bestaetigung.
+
+    Rueckgabe:
+      dict  - die geaenderten Felder (leer, wenn nur bestaetigt wurde)
+      None  - abgebrochen; der laufende Durchgang endet dann
+
+    Laeuft ausschliesslich im Tk-Hauptthread.
+    """
+    import tkinter as tk
+    from tkinter import ttk
+
+    fenster = tk.Toplevel(parent)
+    fenster.title("Analyse: " + pruefung["produkt"])
+    fenster.transient(parent)
+    fenster.geometry("780x620")
+    fenster.minsize(640, 480)
+
+    ergebnis = {"wert": None}
+    ist_neu = pruefung["neu_angelegt"]
+
+    rahmen = ttk.Frame(fenster, padding=12)
+    rahmen.pack(fill="both", expand=True)
+
+    ttk.Label(
+        rahmen,
+        text=("Neues Produkt " if ist_neu else "Vorhandenes Produkt ")
+             + pruefung["produkt"],
+        font=("TkDefaultFont", 11, "bold"),
+    ).pack(anchor="w")
+    ttk.Label(
+        rahmen, wraplength=730, foreground="#555",
+        text=("Die Angaben stammen aus der Installerdatei. Was hier bestätigt "
+              "wird, landet in product.toml." if ist_neu else
+              "Links steht, was bisher in product.toml eingetragen ist, rechts "
+              "der Wert, mit dem gebaut wird. Abweichungen sind hervorgehoben."),
+    ).pack(anchor="w", pady=(2, 10))
+
+    # --- Die Felder ---------------------------------------------------
+    tabelle = ttk.LabelFrame(rahmen, text="Angaben", padding=8)
+    tabelle.pack(fill="x")
+    tabelle.columnconfigure(2, weight=1)
+
+    if not ist_neu:
+        ttk.Label(tabelle, text="bisher", foreground="#777").grid(
+            row=0, column=1, sticky="w", padx=(0, 10))
+        ttk.Label(tabelle, text="wird gebaut mit", foreground="#777").grid(
+            row=0, column=2, sticky="w")
+
+    eingaben = {}
+    typen = review_mod.bekannte_typen()
+    for zeile, feld in enumerate(pruefung["felder"], start=1):
+        ttk.Label(tabelle, text=feld["beschriftung"] + ":").grid(
+            row=zeile, column=0, sticky="w", pady=3, padx=(0, 10))
+        if not ist_neu:
+            abweichung = str(feld["bisher"]) != str(feld["vorschlag"])
+            ttk.Label(
+                tabelle, text=feld["bisher"] or "-", width=24,
+                foreground="#b06000" if abweichung else "#777",
+            ).grid(row=zeile, column=1, sticky="w", padx=(0, 10))
+        variable = tk.StringVar(value=feld["vorschlag"])
+        if feld["schluessel"] == "type" and typen:
+            widget = ttk.Combobox(tabelle, textvariable=variable, values=typen)
+        else:
+            widget = ttk.Entry(tabelle, textvariable=variable)
+        widget.grid(row=zeile, column=2, sticky="ew", pady=3)
+        eingaben[feld["schluessel"]] = variable
+
+    if pruefung["features"]:
+        ttk.Label(rahmen, foreground="#555", wraplength=730,
+                  text="Features in der Datei: "
+                       + ", ".join(pruefung["features"])).pack(
+            anchor="w", pady=(8, 0))
+
+    # --- Die Befunde --------------------------------------------------
+    befunde = ttk.LabelFrame(rahmen, text="Befunde", padding=8)
+    befunde.pack(fill="both", expand=True, pady=(10, 10))
+    text = tk.Text(befunde, height=8, wrap="word", relief="flat",
+                   background=fenster.cget("background"))
+    text.pack(fill="both", expand=True)
+    text.tag_configure(review_mod.FEHLER, foreground="#b00000")
+    text.tag_configure(review_mod.WARNUNG, foreground="#b06000")
+    text.tag_configure(review_mod.HINWEIS, foreground="#333333")
+    if pruefung["befunde"]:
+        for befund in pruefung["befunde"]:
+            text.insert("end", review_mod.STUFEN_TEXT[befund["stufe"]] + ": "
+                        + befund["text"] + "\n\n", befund["stufe"])
+    else:
+        text.insert("end", "Nichts zu bemerken.", review_mod.HINWEIS)
+    text.configure(state="disabled")
+
+    # --- Die Schaltflaechen -------------------------------------------
+    def uebernehmen():
+        geaendert = {}
+        for feld in pruefung["felder"]:
+            neu = eingaben[feld["schluessel"]].get().strip()
+            if neu != str(feld["bisher"]):
+                geaendert[feld["schluessel"]] = neu
+        ergebnis["wert"] = geaendert
+        fenster.destroy()
+
+    def abbrechen():
+        ergebnis["wert"] = None
+        fenster.destroy()
+
+    knoepfe = ttk.Frame(rahmen)
+    knoepfe.pack(fill="x")
+    # Nicht "Abbrechen": das wäre zweideutig, wenn mehrere Produkte
+    # ausgewählt sind. Verworfen wird genau dieses eine.
+    ttk.Button(knoepfe, text="Dieses Produkt überspringen",
+               command=abbrechen).pack(side="right")
+    ttk.Button(knoepfe, text="Übernehmen und weiter",
+               command=uebernehmen).pack(side="right", padx=(0, 8))
+    if review_mod.hat_fehler(pruefung):
+        ttk.Label(knoepfe, foreground="#b00000",
+                  text="Mit diesen Befunden wird der Bau fehlschlagen.").pack(
+            side="left")
+
+    # Das Schliesskreuz zaehlt als Abbruch - sonst haengt der
+    # Arbeitsthread, der auf die Antwort wartet.
+    fenster.protocol("WM_DELETE_WINDOW", abbrechen)
+    fenster.grab_set()
+    fenster.wait_window()
+    return ergebnis["wert"]
 
 
 # =====================================================================
@@ -646,6 +813,18 @@ def run_gui():
     def emit(line):
         messages.put(str(line))
 
+    def review_anfrage(pruefung):
+        """
+        Wird im Arbeitsthread aufgerufen und blockiert dort, bis der
+        Benutzer das Fenster geschlossen hat. Das Fenster selbst baut
+        drain() im Hauptthread - Tk ist nicht threadsicher.
+        """
+        ereignis = threading.Event()
+        kasten = {"wert": None}
+        messages.put(("review", pruefung, ereignis, kasten))
+        ereignis.wait()
+        return kasten["wert"]
+
     def drain():
         """
         Laeuft ausschliesslich im Tk-Hauptthread. Arbeitsthreads schieben
@@ -661,6 +840,15 @@ def run_gui():
                 if line[0] == "done":
                     busy(False, line[1])
                     refresh_tree()
+                elif line[0] == "review":
+                    # Der Arbeitsthread wartet auf das Ereignis. Das
+                    # Fenster darf nur hier entstehen, deshalb der Umweg
+                    # ueber die Queue.
+                    _kennung, pruefung, ereignis, kasten = line
+                    try:
+                        kasten["wert"] = zeige_review(root, pruefung)
+                    finally:
+                        ereignis.set()
                 continue
             lowered = line.lower()
             tag = ""
@@ -753,7 +941,8 @@ def run_gui():
             return
 
         runner = Runner(log=emit, bump=bump_var.get(),
-                        properties=prop_var.get(), stop_on_error=stop_var.get())
+                        properties=prop_var.get(), stop_on_error=stop_var.get(),
+                        review_hook=review_anfrage)
         state["runner"] = runner
         busy(True, "Läuft: " + ", ".join(STEP_LABELS[s] for s in steps))
 
@@ -897,6 +1086,19 @@ def run_gui():
                         emit("Noch auszufuellen in product.toml:")
                         for zeile in offen:
                             emit("  " + zeile)
+                    # Wenn newproduct.py die Datei schon analysiert hat,
+                    # gleich zur Bestaetigung vorlegen - das ist der
+                    # Moment, in dem die Angaben zur Hand sind.
+                    daten = review_mod.lade_probe(produkt)
+                    if daten:
+                        emit("")
+                        pruefung = review_mod.sammle(produkt, daten,
+                                                     neu_angelegt=True)
+                        review_mod.protokolliere(pruefung, emit)
+                        geaendert = review_anfrage(pruefung)
+                        if geaendert:
+                            emit("in product.toml uebernommen:")
+                            review_mod.uebernehmen(produkt, geaendert, emit)
                 except Exception as exc:  # noqa: BLE001
                     emit("FEHLER: " + str(exc))
                 messages.put(("done", "Bereit."))

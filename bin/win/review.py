@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+"""
+review.py - vergleicht das Ergebnis der Analyse mit dem, was in
+product.toml steht, und benennt die Folgen.
+
+Bewusst ohne jede Oberflaeche: die Auswertung wird von der grafischen
+Ansicht UND vom kopflosen Betrieb benutzt. Ein Fenster gibt es nur in
+opsi_panel.py; im --cli-Betrieb landen dieselben Befunde im Protokoll.
+Sonst haette man eine Pruefung, die nur beim Klicken greift.
+
+Beim Aktualisieren aendert sich meist mehr als die Version. Interessant
+sind die Aenderungen mit Folgen:
+
+  * Installertyp gewechselt  -> source.type muss angepasst werden
+  * Feature entfallen        -> addLocal verweist ins Leere
+  * ProductCode geaendert    -> kein In-Place-Upgrade
+  * ProductName geaendert    -> detect.displayName greift womoeglich nicht
+"""
+
+import io
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    tomllib = None
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# Stufen, nach Dringlichkeit
+FEHLER = "fehler"
+WARNUNG = "warnung"
+HINWEIS = "hinweis"
+
+
+class ReviewError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------
+# Lesen
+# ---------------------------------------------------------------------
+
+def produkt_pfad(product_id):
+    return os.path.join(ROOT, "products", product_id)
+
+
+def lade_toml(product_id):
+    pfad = os.path.join(produkt_pfad(product_id), "product.toml")
+    if not os.path.isfile(pfad) or tomllib is None:
+        return {}
+    try:
+        with open(pfad, "rb") as handle:
+            return tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def lade_probe(product_id):
+    """Die aktuelle probe.json - vor einem erneuten Analysieren aufrufen."""
+    pfad = os.path.join(produkt_pfad(product_id), "probe.json")
+    if not os.path.isfile(pfad):
+        return {}
+    try:
+        with open(pfad, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return {}
+
+
+# ---------------------------------------------------------------------
+# Auswertung
+# ---------------------------------------------------------------------
+
+def _muster_passt(muster, name):
+    """
+    Prueft, ob detect.displayName noch auf den Namen passt.
+
+    Die Zerlegung des Musters kommt aus generate.py - dieselbe Funktion,
+    die beim Bauen $DetectNeedle$ und $DetectMatchMode$ setzt. Nur so
+    prueft dies wirklich das, was auf dem Client geschieht; eine zweite,
+    eigene Auslegung waere ein Fehler, der erst auf dem Client auffiele.
+    """
+    if not muster or not name:
+        return True
+    pfad = os.path.join(ROOT, "bin", "build")
+    if pfad not in sys.path:
+        sys.path.insert(0, pfad)
+    try:
+        import generate
+        kern, modus = generate.split_display_name(muster)
+    except Exception:  # noqa: BLE001 - ohne Bauwerkzeug keine Aussage
+        return True
+    kern, name = kern.lower(), name.lower()
+    if not kern:
+        return True
+    if modus == "contains":
+        return kern in name
+    if modus == "prefix":
+        return name.startswith(kern)
+    return name == kern
+
+
+def sammle(product_id, neu, alt=None, neu_angelegt=None):
+    """
+    Stellt die Angaben zusammen, die der Benutzer bestaetigen soll.
+
+    neu  - Ergebnis der frischen Analyse (probe.json)
+    alt  - die vorherige probe.json, falls es eine gab
+
+    Rueckgabe:
+      {
+        "produkt": <id>,
+        "neu_angelegt": bool,
+        "felder": [ {schluessel, sektion, beschriftung, bisher, vorschlag}, ... ],
+        "befunde": [ {stufe, text}, ... ],
+        "features": [ namen ],
+      }
+    """
+    alt = alt or {}
+    cfg = lade_toml(product_id)
+    product = cfg.get("product", {})
+    source = cfg.get("source", {})
+    detect = cfg.get("detect", {})
+    install = cfg.get("install", {})
+
+    # Beim Anlegen eines Produkts steht die product.toml schon, sie
+    # enthaelt aber nur Platzhalter - dann ist der Vergleich mit
+    # "bisher" wertlos und der Aufrufer sagt es ausdruecklich.
+    ist_neu = (not bool(cfg)) if neu_angelegt is None else bool(neu_angelegt)
+    features = [f["name"] for f in neu.get("features", [])]
+
+    # --- Felder, die der Benutzer bestaetigen oder aendern kann -------
+    felder = [
+        {"schluessel": "name", "sektion": "product", "beschriftung": "Anzeigename",
+         "bisher": product.get("name", ""),
+         "vorschlag": product.get("name", "") or neu.get("product_name", "")},
+        {"schluessel": "description", "sektion": "product",
+         "beschriftung": "Beschreibung",
+         "bisher": product.get("description", ""),
+         "vorschlag": product.get("description", "")},
+        {"schluessel": "type", "sektion": "source", "beschriftung": "Installertyp",
+         "bisher": source.get("type", ""),
+         "vorschlag": source.get("type", "") or neu.get("detected_type", "")},
+        {"schluessel": "version", "sektion": "source",
+         "beschriftung": "Version (leer = aus der Datei)",
+         "bisher": source.get("version", ""),
+         "vorschlag": source.get("version", "")},
+        {"schluessel": "displayName", "sektion": "detect",
+         "beschriftung": "Erkennungsmuster",
+         "bisher": detect.get("displayName", ""),
+         "vorschlag": detect.get("displayName", "")},
+    ]
+
+    befunde = []
+
+    def melde(stufe, text):
+        befunde.append({"stufe": stufe, "text": text})
+
+    # --- Version ------------------------------------------------------
+    alte_version = alt.get("version", "")
+    neue_version = neu.get("version", "")
+    if alte_version and neue_version and alte_version != neue_version:
+        melde(HINWEIS, "Version: {0}  ->  {1}".format(alte_version, neue_version))
+    elif alte_version and alte_version == neue_version:
+        melde(HINWEIS, "Version unveraendert ({0}). Wenn sich der Inhalt "
+                       "geaendert hat, die Paketversion erhoehen.".format(neue_version))
+
+    if not neu.get("version_trusted", True) and not source.get("version"):
+        melde(FEHLER, "Die aus der Datei gelesene Version ist nicht verwendbar: "
+                      + (neu.get("version_note") or "")
+                      + " Bitte die echte Version im Feld Version eintragen.")
+    elif neu.get("version_note"):
+        melde(HINWEIS, neu["version_note"])
+
+    # --- Installertyp -------------------------------------------------
+    erkannt = neu.get("detected_type", "")
+    gesetzt = source.get("type", "")
+    if erkannt and gesetzt and erkannt != gesetzt:
+        melde(WARNUNG, "Installertyp: eingetragen ist '{0}', erkannt wurde '{1}'. "
+                       "Hat der Hersteller gewechselt? Dann den Typ anpassen, sonst "
+                       "schlaegt die stille Installation fehl.".format(gesetzt, erkannt))
+    if not erkannt and not gesetzt:
+        melde(WARNUNG, "Der Installertyp konnte nicht erkannt werden und ist auch "
+                       "nicht eingetragen. Bitte setzen.")
+
+    # --- Features -----------------------------------------------------
+    gewuenscht = install.get("addLocal", [])
+    if gewuenscht and features:
+        fehlend = [f for f in gewuenscht if f not in features]
+        if fehlend:
+            melde(FEHLER,
+                  "In install.addLocal stehen Features, die es in dieser Datei "
+                  "nicht gibt: " + ", ".join(fehlend)
+                  + ". Vorhanden sind: " + ", ".join(features)
+                  + ". Ein ADDLOCAL mit unbekanntem Feature endet auf dem Client "
+                    "in einem schwer deutbaren Fehler.")
+    alte_features = [f["name"] for f in alt.get("features", [])]
+    if alte_features and features:
+        entfallen = [f for f in alte_features if f not in features]
+        neue = [f for f in features if f not in alte_features]
+        if entfallen:
+            melde(WARNUNG, "Features entfallen: " + ", ".join(entfallen))
+        if neue:
+            melde(HINWEIS, "Features neu hinzugekommen: " + ", ".join(neue))
+
+    # --- MSI-ProductCode ----------------------------------------------
+    alt_code = alt.get("product_code", "")
+    neu_code = neu.get("product_code", "")
+    if alt_code and neu_code and alt_code != neu_code:
+        melde(HINWEIS, "Der MSI-ProductCode hat sich geaendert. Das ist bei einem "
+                       "groesseren Versionssprung normal, bedeutet aber: kein "
+                       "In-Place-Upgrade, die Vorversion wird zuerst entfernt.")
+
+    # --- Erkennungsmuster ---------------------------------------------
+    # Nur bei einer MSI vergleichbar: dort ist ARPDISPLAYNAME bzw.
+    # ProductName genau der Name, den Windows in die Uninstall-Registry
+    # schreibt - also das, wonach detect.displayName sucht. Bei einer EXE
+    # stammt ProductName aus der Versionsressource und hat mit dem
+    # Registrierungseintrag nichts zu tun (Firefox nennt sich dort
+    # "Firefox", in der Registry aber "Mozilla Firefox (x64 de)"). Ein
+    # Vergleich waere dort ein zuverlaessiger Fehlalarm.
+    aus_msi = bool(neu.get("product_code"))
+    muster = detect.get("displayName", "")
+    name_neu = (neu.get("arp_display_name") or neu.get("product_name") or "") \
+        if aus_msi else ""
+    if muster and name_neu and not _muster_passt(muster, name_neu):
+        melde(WARNUNG, "Das Erkennungsmuster '{0}' passt nicht mehr zum Namen in "
+                       "der Datei ('{1}'). Ohne Treffer meldet das Paket nach der "
+                       "Installation einen Fehler.".format(muster, name_neu))
+
+    return {
+        "produkt": product_id,
+        "neu_angelegt": ist_neu,
+        "felder": felder,
+        "befunde": befunde,
+        "features": features,
+    }
+
+
+def hat_fehler(review):
+    return any(b["stufe"] == FEHLER for b in review.get("befunde", []))
+
+
+def braucht_installer(product_id):
+    """
+    Ob dieser Pakettyp ueberhaupt eine Installerdatei hat. Die Antwort
+    steht in derselben Tabelle wie die Silent-Schalter; ein unbekannter
+    Typ gilt als "braucht einen", damit ein Tippfehler nicht still zum
+    Ueberspringen fuehrt.
+    """
+    typ = lade_toml(product_id).get("source", {}).get("type", "")
+    pfad = os.path.join(ROOT, "bin", "build")
+    if pfad not in sys.path:
+        sys.path.insert(0, pfad)
+    try:
+        import generate
+        return generate.INSTALLER_TYPES.get(typ, {}).get("needs_installer", True)
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def bekannte_typen():
+    """
+    Die gueltigen Installertypen - gelesen aus der Tabelle in
+    generate.py, damit ein neuer Typ auch hier ohne Zutun erscheint.
+    Die Tabelle bleibt die einzige Quelle; steht das Bauwerkzeug nicht
+    zur Verfuegung, ist die Auswahl eben leer und das Feld frei
+    beschreibbar.
+    """
+    pfad = os.path.join(ROOT, "bin", "build")
+    if pfad not in sys.path:
+        sys.path.insert(0, pfad)
+    try:
+        import generate
+        return sorted(generate.INSTALLER_TYPES)
+    except Exception:  # noqa: BLE001 - eine Auswahlliste ist kein Grund zum Abbruch
+        return []
+
+
+# ---------------------------------------------------------------------
+# Zurueckschreiben
+# ---------------------------------------------------------------------
+
+def setze_wert(pfad, sektion, schluessel, wert):
+    """
+    Aendert einen einzelnen Wert in einer TOML-Datei, zeilenweise.
+
+    Bewusst nicht ueber ein TOML-Modul: die Standardbibliothek kann TOML
+    nur lesen, und ein Neuschreiben wuerde saemtliche Kommentare
+    verlieren - gerade die erklaerenden, die den Dateien ihren Wert
+    geben. Deshalb wird genau die eine Zeile ersetzt, alles andere
+    bleibt Zeichen fuer Zeichen erhalten.
+
+    Mehrzeilige Werte (\"\"\"...\"\"\") werden nicht angefasst.
+    """
+    zeilen = io.open(pfad, encoding="utf-8").read().splitlines()
+    ziel = "[" + sektion + "]"
+    in_sektion = False
+    letzte_zeile_der_sektion = -1
+    schluessel_muster = re.compile(r"^\s*" + re.escape(schluessel) + r"\s*=")
+
+    neuer_text = '{0} = "{1}"'.format(schluessel, str(wert).replace("\\", "\\\\")
+                                      .replace('"', '\\"'))
+
+    for index, zeile in enumerate(zeilen):
+        gestutzt = zeile.strip()
+        if gestutzt.startswith("[") and gestutzt.endswith("]"):
+            if in_sektion:
+                break
+            in_sektion = (gestutzt == ziel)
+            continue
+        if not in_sektion:
+            continue
+        letzte_zeile_der_sektion = index
+        if schluessel_muster.match(zeile):
+            if '"""' in zeile:
+                raise ReviewError(
+                    "Der Wert {0}.{1} ist mehrzeilig und wird hier nicht "
+                    "geaendert - bitte von Hand in product.toml.".format(
+                        sektion, schluessel))
+            # Einrueckung, Spaltenausrichtung und einen etwaigen Kommentar
+            # am Zeilenende erhalten - die Dateien sind durchgehend
+            # ausgerichtet, das soll eine Aenderung nicht zerstoeren.
+            kopf = re.match(r"^\s*" + re.escape(schluessel) + r"\s*=\s*",
+                            zeile).group(0)
+            kommentar = ""
+            if "#" in zeile:
+                vor, _, nach = zeile.partition("#")
+                if vor.count('"') % 2 == 0:
+                    kommentar = "   #" + nach
+            zeilen[index] = kopf + neuer_text.split("=", 1)[1].strip() + kommentar
+            io.open(pfad, "w", encoding="utf-8", newline="\n").write(
+                "\n".join(zeilen) + "\n")
+            return True
+
+    if letzte_zeile_der_sektion >= 0:
+        zeilen.insert(letzte_zeile_der_sektion + 1, neuer_text)
+        io.open(pfad, "w", encoding="utf-8", newline="\n").write(
+            "\n".join(zeilen) + "\n")
+        return True
+    return False
+
+
+def uebernehmen(product_id, werte, log=print):
+    """
+    Schreibt die bestaetigten Felder zurueck. werte ist ein Dictionary
+    schluessel -> neuer Wert, wie es sammle() in "felder" beschreibt.
+    """
+    pfad = os.path.join(produkt_pfad(product_id), "product.toml")
+    sektionen = {"name": "product", "description": "product",
+                 "type": "source", "version": "source",
+                 "displayName": "detect"}
+    geaendert = 0
+    vorher = lade_toml(product_id)
+    for schluessel, wert in werte.items():
+        sektion = sektionen.get(schluessel)
+        if not sektion:
+            continue
+        bisher = vorher.get(sektion, {}).get(schluessel, "")
+        if str(bisher) == str(wert):
+            continue
+        if setze_wert(pfad, sektion, schluessel, wert):
+            log("  {0}.{1}: {2!r} -> {3!r}".format(sektion, schluessel, bisher, wert))
+            geaendert += 1
+    return geaendert
+
+
+# ---------------------------------------------------------------------
+# Ausgabe fuer den kopflosen Betrieb
+# ---------------------------------------------------------------------
+
+STUFEN_TEXT = {FEHLER: "FEHLER ", WARNUNG: "WARNUNG", HINWEIS: "Hinweis"}
+
+
+def protokolliere(review, log=print):
+    """Schreibt die Befunde ins Protokoll - fuer --cli und das Panel."""
+    for befund in review.get("befunde", []):
+        log("  " + STUFEN_TEXT[befund["stufe"]] + ": " + befund["text"])

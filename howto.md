@@ -273,11 +273,34 @@ python bin\win\probe.py notepadplusplus
 ```
 
 Das schreibt `products/notepadplusplus/probe.json` mit Version, — bei MSI — ProductCode
-und Feature-Liste. Achten Sie auf Warnungen:
+und Feature-Liste.
 
-- *„source.type ist 'inno', erkannt wurde 'nsis'"* → in `product.toml` korrigieren
-- *„keine lesbare Version"* → `source.version` in `product.toml` von Hand setzen
-- *„Die Datei ist ein selbstentpackender Rahmen"* → siehe unten
+**Danach erscheint ein Fenster mit den gelesenen Angaben.** Es zeigt Anzeigename,
+Beschreibung, Installertyp, Version und Erkennungsmuster. Alle fünf Felder lassen sich
+hier bearbeiten; *Übernehmen und weiter* schreibt Änderungen zurück in `product.toml`
+(Kommentare und Ausrichtung der Datei bleiben erhalten). Wer nichts ändert, bestätigt
+nur — dann wird nichts geschrieben.
+
+Bei einem Produkt, das es schon gibt, steht links der bisherige Wert aus `product.toml`
+und rechts der Wert, mit dem gebaut wird; Abweichungen sind orange hervorgehoben.
+
+Darunter stehen die **Befunde**. Interessant sind nicht Versionssprünge, sondern die
+Änderungen mit Folgen:
+
+| Befund | Bedeutung |
+|---|---|
+| Installertyp gewechselt | der Hersteller hat den Installer getauscht — `source.type` anpassen, sonst schlägt die stille Installation fehl |
+| Features entfallen | `install.addLocal` verweist ins Leere — **der Bau bricht ab** |
+| MSI-ProductCode geändert | kein In-Place-Upgrade, die Vorversion wird zuerst entfernt |
+| Erkennungsmuster passt nicht | `detect.displayName` findet den Eintrag nicht mehr — das Paket meldet nach der Installation einen Fehler |
+| Version nicht verwendbar | selbstentpackender Rahmen, siehe unten |
+
+*Dieses Produkt überspringen* verwirft nur dieses eine Produkt; sind mehrere ausgewählt,
+läuft es mit dem nächsten weiter.
+
+Im kopflosen Betrieb (`--cli`) erscheint kein Fenster — dort dürfte nichts auf eine
+Eingabe warten. Dieselben Befunde landen aber im Protokoll, und die harten Fälle
+(unbekanntes Feature, unbrauchbare Version) brechen ohnehin den Bau ab.
 
 **Der Sonderfall selbstentpackender Installer.** Manche EXE-Installer sind nur eine Hülle
 um den eigentlichen Setup — der Firefox-Installer etwa ist ein 7-Zip-Archiv, das sich
@@ -341,7 +364,10 @@ Ergebnis: FEHLGESCHLAGEN - <Grund>
 Das ist der Alltagsfall und geht in drei Schritten.
 
 1. Neue Datei nach `products/<id>/files/` legen — **mit demselben Namen wie bisher**
-2. *Analysieren* — liest die neue Version aus und aktualisiert `probe.json`
+2. *Analysieren* — liest die neue Version aus und aktualisiert `probe.json`. Das Fenster
+   danach zeigt, was sich gegenüber der Vorversion geändert hat (siehe 3.4); hier sehen
+   Sie unmittelbar, ob der Hersteller den Installertyp gewechselt oder Features umbenannt
+   hat
 3. *Alles ausführen* — mit gesetztem Haken *Paketversion erhöhen*, falls sich die
    Programmversion nicht geändert hat, wohl aber das Paket
 
@@ -471,6 +497,7 @@ anfasst.
 | `Es fehlt .../probe.json` | Produkt wurde noch nie analysiert | *Analysieren* drücken |
 | `WARNUNG: source.type ist 'x', erkannt wurde 'y'` | Hersteller hat den Installertyp gewechselt | `source.type` in `product.toml` |
 | `Unbekannter source.type` | Tippfehler | erlaubte Werte stehen in der Meldung |
+| `install.addLocal nennt Features, die es in dieser Datei nicht gibt` | Hersteller hat Features umbenannt oder entfernt | die vorhandenen Namen stehen in der Meldung; `install.addLocal` in `product.toml` anpassen |
 | `Die aus der Datei gelesene Version ist nicht verwendbar` | selbstentpackender Installer, meldet die Version der Huelle | `source.version` setzen, siehe 3.4 |
 | Produkt wird nach dem ersten Mal immer uebersprungen | Paketversion passt nicht zur `DisplayVersion` auf dem Client | Log nennt den richtigen Wert fuer `source.version` |
 | SSH-Fehler sofort, ohne Passwortfrage | Public Key nicht auf dem Server | *Public Key anzeigen* |
