@@ -574,8 +574,13 @@ def zeige_review(parent, pruefung):
     fenster = tk.Toplevel(parent)
     fenster.title("Analyse: " + pruefung["produkt"])
     fenster.transient(parent)
-    fenster.geometry("780x620")
-    fenster.minsize(640, 480)
+    # Grosszuegig, aber nicht groesser als der Bildschirm: bei 1920x1080
+    # sind 960x900 bequem, auf einem kleineren Schirm wird zurueckgesetzt,
+    # damit das Fenster nicht ueber den Rand hinausragt.
+    breite = min(960, fenster.winfo_screenwidth() - 80)
+    hoehe = min(900, fenster.winfo_screenheight() - 120)
+    fenster.geometry("{0}x{1}".format(breite, hoehe))
+    fenster.minsize(700, 560)
 
     ergebnis = {"wert": None}
     ist_neu = pruefung["neu_angelegt"]
@@ -590,12 +595,49 @@ def zeige_review(parent, pruefung):
         font=("TkDefaultFont", 11, "bold"),
     ).pack(anchor="w")
     ttk.Label(
-        rahmen, wraplength=730, foreground="#555",
+        rahmen, wraplength=900, foreground="#555",
         text=("Die Angaben stammen aus der Installerdatei. Was hier bestätigt "
               "wird, landet in product.toml." if ist_neu else
               "Links steht, was bisher in product.toml eingetragen ist, rechts "
               "der Wert, mit dem gebaut wird. Abweichungen sind hervorgehoben."),
     ).pack(anchor="w", pady=(2, 10))
+
+    # --- Die Schaltflaechen -------------------------------------------
+    # Bewusst als Erstes gepackt, mit side="bottom": pack vergibt den
+    # Platz in der Reihenfolge der Aufrufe, und was zuletzt kommt, faellt
+    # bei zu geringer Fensterhoehe heraus. Die Knoepfe sind das Letzte,
+    # was fehlen darf - ohne sie laesst sich das Fenster nur noch ueber
+    # das Schliesskreuz beantworten.
+    def uebernehmen():
+        geaendert = {}
+        for feld in pruefung["felder"]:
+            neu = eingaben[feld["schluessel"]].get().strip()
+            if neu != str(feld["bisher"]):
+                geaendert[feld["schluessel"]] = neu
+        if dep_liste is not None:
+            gewaehlt = [dep_liste.get(i) for i in dep_liste.curselection()]
+            if gewaehlt != list(pruefung["dependency"]):
+                geaendert["dependency"] = gewaehlt
+        ergebnis["wert"] = geaendert
+        fenster.destroy()
+
+    def abbrechen():
+        ergebnis["wert"] = None
+        fenster.destroy()
+
+    knoepfe = ttk.Frame(rahmen)
+    knoepfe.pack(side="bottom", fill="x", pady=(10, 0))
+    # Nicht "Abbrechen": das waere zweideutig, wenn mehrere Produkte
+    # ausgewaehlt sind. Verworfen wird genau dieses eine.
+    ttk.Button(knoepfe, text="Dieses Produkt überspringen",
+               command=abbrechen).pack(side="right")
+    ttk.Button(knoepfe, text="Übernehmen und weiter",
+               command=uebernehmen).pack(side="right", padx=(0, 8))
+    if review_mod.hat_fehler(pruefung):
+        ttk.Label(knoepfe, foreground="#b00000", wraplength=520,
+                  text="Mit diesen Befunden wird der Bau fehlschlagen.").pack(
+            side="left")
+    ttk.Separator(rahmen, orient="horizontal").pack(side="bottom", fill="x")
 
     # --- Die Felder ---------------------------------------------------
     tabelle = ttk.LabelFrame(rahmen, text="Angaben", padding=8)
@@ -628,7 +670,7 @@ def zeige_review(parent, pruefung):
         eingaben[feld["schluessel"]] = variable
 
     if pruefung["features"]:
-        ttk.Label(rahmen, foreground="#555", wraplength=730,
+        ttk.Label(rahmen, foreground="#555", wraplength=900,
                   text="Features in der Datei: "
                        + ", ".join(pruefung["features"])).pack(
             anchor="w", pady=(8, 0))
@@ -639,7 +681,7 @@ def zeige_review(parent, pruefung):
     dep_liste = None
 
     if pruefung["dependency_einfach"]:
-        ttk.Label(abh, foreground="#555", wraplength=700,
+        ttk.Label(abh, foreground="#555", wraplength=880,
                   text="Produkte, die vorher installiert sein müssen. opsi sorgt "
                        "selbst für die Reihenfolge und holt Fehlendes nach. "
                        "Mehrfachauswahl mit Strg oder Umschalt; nichts ausgewählt "
@@ -663,7 +705,7 @@ def zeige_review(parent, pruefung):
         verwaist = [z for z in pruefung["dependency"]
                     if z not in pruefung["dependency_auswahl"]]
         if verwaist:
-            ttk.Label(abh, foreground="#b00000", wraplength=700,
+            ttk.Label(abh, foreground="#b00000", wraplength=880,
                       text="Eingetragen, aber nicht im Repository: "
                            + ", ".join(verwaist)
                            + ". Beim Übernehmen geht dieser Eintrag verloren.").pack(
@@ -680,7 +722,7 @@ def zeige_review(parent, pruefung):
                           k + "=" + str(v) for k, v in sorted(dep.items())
                           if k != "requiredProduct") + ")").grid(
                 row=zeile, column=0, columnspan=2, sticky="w")
-        ttk.Label(abh, foreground="#b06000", wraplength=700,
+        ttk.Label(abh, foreground="#b06000", wraplength=880,
                   text="Diese Abhängigkeiten weichen von der einfachen Form ab "
                        "und werden hier nicht verändert — bitte in product.toml "
                        "bearbeiten.").grid(
@@ -702,37 +744,6 @@ def zeige_review(parent, pruefung):
     else:
         text.insert("end", "Nichts zu bemerken.", review_mod.HINWEIS)
     text.configure(state="disabled")
-
-    # --- Die Schaltflaechen -------------------------------------------
-    def uebernehmen():
-        geaendert = {}
-        for feld in pruefung["felder"]:
-            neu = eingaben[feld["schluessel"]].get().strip()
-            if neu != str(feld["bisher"]):
-                geaendert[feld["schluessel"]] = neu
-        if dep_liste is not None:
-            gewaehlt = [dep_liste.get(i) for i in dep_liste.curselection()]
-            if gewaehlt != list(pruefung["dependency"]):
-                geaendert["dependency"] = gewaehlt
-        ergebnis["wert"] = geaendert
-        fenster.destroy()
-
-    def abbrechen():
-        ergebnis["wert"] = None
-        fenster.destroy()
-
-    knoepfe = ttk.Frame(rahmen)
-    knoepfe.pack(fill="x")
-    # Nicht "Abbrechen": das wäre zweideutig, wenn mehrere Produkte
-    # ausgewählt sind. Verworfen wird genau dieses eine.
-    ttk.Button(knoepfe, text="Dieses Produkt überspringen",
-               command=abbrechen).pack(side="right")
-    ttk.Button(knoepfe, text="Übernehmen und weiter",
-               command=uebernehmen).pack(side="right", padx=(0, 8))
-    if review_mod.hat_fehler(pruefung):
-        ttk.Label(knoepfe, foreground="#b00000",
-                  text="Mit diesen Befunden wird der Bau fehlschlagen.").pack(
-            side="left")
 
     # Das Schliesskreuz zaehlt als Abbruch - sonst haengt der
     # Arbeitsthread, der auf die Antwort wartet.
