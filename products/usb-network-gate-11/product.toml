@@ -1,0 +1,53 @@
+# =====================================================================
+# usb-network-gate-11 - erzeugt von bin/win/newproduct.py
+# ---------------------------------------------------------------------
+# Die mit TODO markierten Stellen muessen Sie noch ausfuellen.
+# Alles andere stammt aus der Analyse der Installerdatei.
+# =====================================================================
+
+[product]
+id              = "usb-network-gate-11"
+name            = "USB Network Gate"
+description     = ""            # TODO: kurze Beschreibung
+advice          = "Maschineninstallation fuer alle Benutzer."
+priority        = 0
+licenseRequired = false
+min_os_build    = "19045"
+
+[package]
+version = 1
+
+[source]
+installer = "files/usb-network-gate-11-x64.exe"
+type      = "inno"   # von probe.py erkannt
+version   = ""   # leer = Wert aus probe.json (Usb Network Gate 11.0.2772)
+transform = ""
+url       = "https://cdn.electronic.us/products/usb-over-ethernet/windows/download/usb_network_gate.exe"
+
+[detect]
+displayName    = ""   # TODO: so, wie das Programm in
+                      # Apps & Features steht, mit * am Ende.
+                      # Aus einer EXE nicht ableitbar - einmal
+                      # von Hand installieren und nachsehen.
+msiProductCode = ""   # leer = Wert aus probe.json
+exePath        = ""   # optional: Rueckfallebene, z.B.
+                      # "%ProgramFiles64Dir%\\Programm\\app.exe"
+
+[install]
+msiProperties     = []
+addLocal          = []
+args              = ""
+exitCodesOk       = [0, 3010, 1641]
+blockingProcesses = []   # TODO: Programme, die vorher nicht
+                         # laufen duerfen, z.B. ["app.exe"]
+minSpaceMB        = 200   # geschaetzt
+
+[post]
+icon_name        = ""   # optional: Desktop-Verknuepfung
+icon_target      = ""
+icon_working_dir = ""
+
+[cleanup]
+paths    = []   # TODO: Reste, die der Deinstaller stehen laesst
+registry = []
+

@@ -1,0 +1,17 @@
+{
+  "declared_type": "inno",
+  "detected_type": "inno",
+  "features": [],
+  "installer": "usb-network-gate-11-x64.exe",
+  "internal_name": "",
+  "original_filename": "",
+  "probed_at": "2026-09-01T20:39:32",
+  "product_code": "",
+  "product_name": "USB Network Gate",
+  "size": 9784248,
+  "version": "11.0.2772",
+  "version_note": "Die Versionsangabe wurde aus einem laengeren Text herausgeloest: 'Usb Network Gate 11.0.2772'",
+  "version_override": "",
+  "version_source": "ProductVersion",
+  "version_trusted": true
+}
