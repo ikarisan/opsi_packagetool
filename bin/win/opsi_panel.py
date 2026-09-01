@@ -306,9 +306,13 @@ class Runner:
         self.log("--- " + STEP_LABELS["probe"] + ": " + product_id)
         # Ein reines Dateipaket hat keinen Installer, aus dem sich etwas
         # lesen liesse. Das ist kein Fehler, sondern die Bauart - also
-        # ueberspringen statt scheitern.
+        # nicht analysieren, aber sehr wohl das Bestaetigungsfenster
+        # zeigen: gerade dort werden Beschreibung und Abhaengigkeit
+        # gepflegt, und ein Dateipaket ist der haeufigste Fall fuer eine
+        # Abhaengigkeit ueberhaupt.
         if not review_mod.braucht_installer(product_id):
-            self.log("  Kein Installer in diesem Pakettyp - nichts zu analysieren.")
+            self.log("  Kein Installer in diesem Pakettyp - nichts auszulesen.")
+            self.pruefung_vorlegen(product_id, {}, {})
             return
         # Den bisherigen Stand sichern, bevor probe.json ueberschrieben
         # wird - erst der Vergleich beider Staende zeigt, was sich
@@ -323,7 +327,17 @@ class Runner:
             self.log("  Features: " + ", ".join(f["name"] for f in data["features"]))
         self.log("  geschrieben: " + out_path)
 
-        # --- Abgleich mit product.toml --------------------------------
+        self.pruefung_vorlegen(product_id, data, vorher)
+
+    def pruefung_vorlegen(self, product_id, data, vorher):
+        """
+        Abgleich mit product.toml, dann dem Benutzer vorlegen.
+
+        Eigene Methode, weil zwei Wege hierher fuehren: der normale nach
+        dem Auslesen einer Installerdatei, und der eines Dateipakets, bei
+        dem es nichts auszulesen gibt. Beide sollen dasselbe Fenster
+        sehen.
+        """
         pruefung = review_mod.sammle(product_id, data, vorher)
         review_mod.protokolliere(pruefung, self.log)
         if not pruefung["befunde"]:
@@ -336,6 +350,11 @@ class Runner:
             raise Uebersprungen()
         if geaendert:
             self.log("  in product.toml uebernommen:")
+            # Die Abhaengigkeit ist ein Tabellenblock, kein Einzelwert -
+            # sie wird getrennt geschrieben.
+            if "dependency" in geaendert:
+                review_mod.setze_dependency(
+                    product_id, geaendert.pop("dependency"), self.log)
             review_mod.uebernehmen(product_id, geaendert, self.log)
 
     def step_sync(self, products=None):
@@ -614,6 +633,41 @@ def zeige_review(parent, pruefung):
                        + ", ".join(pruefung["features"])).pack(
             anchor="w", pady=(8, 0))
 
+    # --- Abhaengigkeit ------------------------------------------------
+    KEINE = "(keine)"
+    abh = ttk.LabelFrame(rahmen, text="Abhängigkeit", padding=8)
+    abh.pack(fill="x", pady=(10, 0))
+    abh.columnconfigure(1, weight=1)
+    dep_var = tk.StringVar(value=pruefung["dependency"] or KEINE)
+
+    if pruefung["dependency_einfach"]:
+        ttk.Label(abh, text="Setzt voraus:").grid(row=0, column=0, sticky="w",
+                                                  padx=(0, 10))
+        ttk.Combobox(abh, textvariable=dep_var, state="readonly",
+                     values=[KEINE] + pruefung["dependency_auswahl"]).grid(
+            row=0, column=1, sticky="ew")
+        ttk.Label(abh, foreground="#555", wraplength=700,
+                  text="Wird das ausgewählte Produkt gebraucht, sorgt opsi selbst "
+                       "dafür, dass es vorher installiert ist.").grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
+    else:
+        # Mehrere Abhaengigkeiten oder abweichende Felder lassen sich
+        # mit einem Auswahlfeld nicht abbilden, ohne beim Speichern
+        # etwas zu verlieren. Also anzeigen, nicht anfassen.
+        dep_var = None
+        for zeile, dep in enumerate(review_mod.lade_dependencies(
+                pruefung["produkt"])):
+            ttk.Label(abh, text="• " + (dep.get("requiredProduct") or "?")
+                      + "   (" + ", ".join(
+                          k + "=" + str(v) for k, v in sorted(dep.items())
+                          if k != "requiredProduct") + ")").grid(
+                row=zeile, column=0, columnspan=2, sticky="w")
+        ttk.Label(abh, foreground="#b06000", wraplength=700,
+                  text="Diese Abhängigkeiten weichen von der einfachen Form ab "
+                       "und werden hier nicht verändert — bitte in product.toml "
+                       "bearbeiten.").grid(
+            row=99, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
     # --- Die Befunde --------------------------------------------------
     befunde = ttk.LabelFrame(rahmen, text="Befunde", padding=8)
     befunde.pack(fill="both", expand=True, pady=(10, 10))
@@ -638,6 +692,11 @@ def zeige_review(parent, pruefung):
             neu = eingaben[feld["schluessel"]].get().strip()
             if neu != str(feld["bisher"]):
                 geaendert[feld["schluessel"]] = neu
+        if dep_var is not None:
+            gewaehlt = dep_var.get()
+            gewaehlt = "" if gewaehlt == KEINE else gewaehlt
+            if gewaehlt != pruefung["dependency"]:
+                geaendert["dependency"] = gewaehlt
         ergebnis["wert"] = geaendert
         fenster.destroy()
 

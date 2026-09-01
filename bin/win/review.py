@@ -157,6 +157,9 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
          "vorschlag": detect.get("displayName", "")},
     ]
 
+    # --- Abhaengigkeit ------------------------------------------------
+    dep_einfach, dep_ziel = dependency_einfach(product_id)
+
     befunde = []
 
     def melde(stufe, text):
@@ -240,11 +243,131 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
         "felder": felder,
         "befunde": befunde,
         "features": features,
+        # Abhaengigkeit: nur der Alltagsfall ist hier bearbeitbar.
+        "dependency": dep_ziel,
+        "dependency_einfach": dep_einfach,
+        "dependency_auswahl": andere_produkte(product_id),
     }
 
 
 def hat_fehler(review):
     return any(b["stufe"] == FEHLER for b in review.get("befunde", []))
+
+
+# Die Vorgabewerte einer einfachen Abhaengigkeit: "muss vorher da sein".
+# Alles andere gilt als Handarbeit und wird von der Oberflaeche nicht
+# angefasst - siehe dependency_einfach().
+DEP_VORGABE = {"action": "setup", "requiredStatus": "installed",
+               "requirementType": "before"}
+
+
+def lade_dependencies(product_id):
+    return lade_toml(product_id).get("dependency", [])
+
+
+def dependency_einfach(product_id):
+    """
+    Ob die Abhaengigkeiten dieses Produkts von der Oberflaeche bearbeitet
+    werden duerfen.
+
+    Erlaubt ist genau der Alltagsfall: keine oder eine Abhaengigkeit mit
+    den Vorgabewerten. Sobald jemand mehrere angelegt oder von den
+    Vorgaben abgewichen ist (requiredAction, requirementType = "after",
+    action = "uninstall"), waere ein Auswahlfeld eine Verkuerzung, die
+    beim Speichern etwas verloere. Dann bleibt die Bearbeitung in
+    product.toml.
+
+    Rueckgabe: (einfach, aktuelles_ziel_oder_leer)
+    """
+    deps = lade_dependencies(product_id)
+    if not deps:
+        return True, ""
+    if len(deps) > 1:
+        return False, ""
+    dep = deps[0]
+    if dep.get("requiredAction"):
+        return False, ""
+    for schluessel, vorgabe in DEP_VORGABE.items():
+        if dep.get(schluessel, vorgabe) != vorgabe:
+            return False, ""
+    return True, (dep.get("requiredProduct") or "").strip()
+
+
+def andere_produkte(product_id):
+    """Alle anderen Produkte des Repositorys, als Auswahl."""
+    basis = os.path.join(ROOT, "products")
+    if not os.path.isdir(basis):
+        return []
+    return sorted(
+        name for name in os.listdir(basis)
+        if name != product_id
+        and os.path.isfile(os.path.join(basis, name, "product.toml")))
+
+
+DEP_MARKE = "# Voraussetzung fuer dieses Paket."
+
+
+def setze_dependency(product_id, ziel, log=print):
+    """
+    Legt genau eine [[dependency]] an, ersetzt die vorhandene oder
+    entfernt sie (ziel = "").
+
+    Zeilenweise wie setze_wert(), aus demselben Grund: die Kommentare in
+    product.toml sollen erhalten bleiben. Ein Tabellenblock reicht
+    allerdings ueber mehrere Zeilen, deshalb der eigene Weg.
+    """
+    pfad = os.path.join(produkt_pfad(product_id), "product.toml")
+    zeilen = io.open(pfad, encoding="utf-8").read().splitlines()
+
+    # --- vorhandenen Block samt zugehoeriger Kommentare entfernen -----
+    start = None
+    for index, zeile in enumerate(zeilen):
+        if zeile.strip() == "[[dependency]]":
+            start = index
+            break
+
+    if start is not None:
+        ende = start + 1
+        while ende < len(zeilen) and not zeilen[ende].lstrip().startswith("["):
+            ende += 1
+        # Leerzeilen davor mitnehmen, damit keine Luecke bleibt
+        while ende > start + 1 and not zeilen[ende - 1].strip():
+            ende -= 1
+        # Kommentarzeilen unmittelbar oberhalb gehoeren zum Block
+        while start > 0 and zeilen[start - 1].lstrip().startswith("#"):
+            start -= 1
+        rest = zeilen[ende:]
+        while rest and not rest[0].strip():
+            rest.pop(0)
+        zeilen = zeilen[:start] + rest
+
+    # --- neuen Block einfuegen ----------------------------------------
+    if ziel:
+        block = [
+            DEP_MARKE,
+            "# requiredProduct steht ohne Praefix da, genau wie id - das",
+            "# Praefix aus framework.toml kommt beim Bauen dazu.",
+            "[[dependency]]",
+            'requiredProduct = "' + ziel + '"',
+            'action          = "setup"',
+            'requiredStatus  = "installed"',
+            'requirementType = "before"',
+            "",
+        ]
+        # Vor [package] einsortieren, sonst ans Ende. [package] steht in
+        # allen Vorlagen direkt hinter [product] und ist damit eine
+        # verlaessliche Marke.
+        ziel_index = len(zeilen)
+        for index, zeile in enumerate(zeilen):
+            if zeile.strip() == "[package]":
+                ziel_index = index
+                break
+        zeilen = zeilen[:ziel_index] + block + zeilen[ziel_index:]
+
+    io.open(pfad, "w", encoding="utf-8", newline="\n").write(
+        "\n".join(zeilen).rstrip("\n") + "\n")
+    log("  Abhaengigkeit: " + (ziel if ziel else "entfernt"))
+    return True
 
 
 def braucht_installer(product_id):

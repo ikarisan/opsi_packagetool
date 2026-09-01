@@ -461,6 +461,16 @@ requirementType = "before"
 Damit sorgt **opsi selbst** für die Reihenfolge: wird dieses Paket auf `setup` gesetzt,
 installiert opsi vorher Notepad++, falls es fehlt. Sie müssen im Skript nichts prüfen.
 
+Den Alltagsfall müssen Sie nicht von Hand tippen: **im Fenster nach *Analysieren* gibt es
+ein Auswahlfeld *Setzt voraus*** mit allen anderen Produkten des Repositorys. Was Sie dort
+wählen, landet als genau dieser Block in `product.toml`; *(keine)* entfernt ihn wieder.
+
+Das Auswahlfeld deckt bewusst nur den einfachen Fall ab. Hat ein Produkt **mehrere**
+Abhängigkeiten oder weicht es von den Vorgabewerten ab (`requiredAction`,
+`requirementType = "after"`), zeigt das Fenster sie nur an und rührt sie nicht an — ein
+einzelnes Auswahlfeld würde beim Speichern sonst etwas verlieren. Diese Fälle bleiben
+Handarbeit in `product.toml`.
+
 Die vier Felder:
 
 | Feld | Bedeutung |
