@@ -70,3 +70,14 @@ type = "bool"
 name = "debug_logging"
 description = "Ausfuehrliches Protokoll (LogLevel 7). Nur zur Fehlersuche einschalten."
 default = false
+
+[[property]]
+type = "bool"
+name = "copy_to_local"
+description = """Installerdateien vor der Installation in ein lokales, temporaeres Verzeichnis kopieren und von dort ausfuehren.
+Normalerweise laeuft die Installation direkt von der Depot-Freigabe. Einschalten, wenn ein Installer damit Probleme hat:
+manche verlieren beim Starten von Kindprozessen die Netzwerkanmeldung, andere kommen mit UNC-Pfaden nicht zurecht,
+und bei langen Installationen kann die Verbindung zum Depot abreissen.
+Kostet dafuer Zeit und Plattenplatz - die Dateien werden bei jedem Lauf kopiert und danach wieder entfernt.
+Im opsi-setup-detector heisst diese Option "Installiere von lokalem, temporaeren Verzeichnis"."""
+default = false

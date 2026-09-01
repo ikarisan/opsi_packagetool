@@ -10,15 +10,38 @@
 ;
 ; Einen neuen Installertyp aufnehmen heisst deshalb: einen Eintrag in
 ; INSTALLER_TYPES ergaenzen. An dieser Datei ist nichts zu tun.
+;
+; Sonderfall "files": Pakete, die keinen Installer aufrufen, sondern nur
+; Dateien ausrollen. Fuer sie ist das Kopieren der payload die
+; Installation.
 ; =====================================================================
 
 [Sub_ofw_install]
 Message "Installiere " + $ProductName$ + " " + $ProductVersion$ + " ..."
 
+if $InstallerType$ = "files"
+	comment "Paket ohne Installer - es werden ausschliesslich Dateien ausgerollt."
+	Sub_ofw_copy_payload
+else
+	Sub_ofw_run_installer
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_run_installer
+; ---------------------------------------------------------------------
+[Sub_ofw_run_installer]
 if $InstallCmdPrefix$ = ""
 	Set $OfwFailMsg$ = "Im Paket fehlt der Installeraufruf ($InstallCmdPrefix$ ist leer). Das Paket wurde fehlerhaft gebaut - bitte neu bauen."
 	Sub_ofw_fail
 else
+	; Auf Wunsch zuerst alles in ein lokales, temporaeres Verzeichnis
+	; kopieren und von dort installieren.
+	if $PropCopyToLocal$ = "true"
+		Sub_ofw_copy_to_local
+	endif
+endif
+
+if ($OfwFailed$ = "false") and not($InstallCmdPrefix$ = "")
 	; Komponentenauswahl fuer Inno-Setups aus der Feature-Liste bilden
 	Set $ComponentsArg$ = ""
 	if not($EffectiveFeatures$ = "")
@@ -27,6 +50,14 @@ else
 
 	Set $InstallCommandLine$ = $InstallCmdPrefix$
 	Sub_ofw_append_runtime_args
+
+	; Erst jetzt, nachdem alle Bestandteile zusammengesetzt sind, wird
+	; der Pfad auf die lokale Kopie umgebogen. Beide Seiten des Ersatzes
+	; werden beim Set gleich aufgeloest, deshalb passen sie zusammen.
+	if $CopiedToLocal$ = "true"
+		Set $InstallCommandLine$ = stringReplace($InstallCommandLine$, "%ScriptPath%\files\", $LocalFilesDir$ + "\")
+		comment "Installation laeuft aus dem lokalen Verzeichnis."
+	endif
 
 	comment "Installertyp: " + $InstallerType$
 	comment "Aufruf      : " + $InstallCommandLine$

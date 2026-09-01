@@ -54,6 +54,23 @@ if RegKeyExists($MarkerKey$, "64bit")
 	Set $FoundIsOpsiManaged$ = "true"
 endif
 
+; --- 5. Pakete ohne Installer ----------------------------------------
+; Ausgerollte Dateien hinterlassen keinen Uninstall-Eintrag. Fuer sie
+; ist der opsi-Marker die einzige Quelle - er enthaelt die Version, die
+; zuletzt ausgerollt wurde. Bewusst nur fuer den Typ "files": bei einem
+; richtigen Installer wuerde der Marker sonst eine Installation
+; vortaeuschen, die jemand von Hand entfernt hat.
+if ($FoundAny$ = "false") and ($InstallerType$ = "files")
+	if $FoundIsOpsiManaged$ = "true"
+		Set $FoundVersion$     = GetRegistryStringValue64("[" + $MarkerKey$ + "] ProductVersion")
+		Set $FoundDisplayName$ = $ProductName$
+		Set $FoundSource$      = "opsi-Marker " + $MarkerKey$
+		if not($FoundVersion$ = "")
+			Set $FoundAny$ = "true"
+		endif
+	endif
+endif
+
 ; --- Ergebnis protokollieren ----------------------------------------
 if $FoundAny$ = "true"
 	comment "Gefunden : " + $FoundDisplayName$ + "  Version: " + $FoundVersion$
@@ -225,6 +242,40 @@ set "InstalledBy"    = "fremd (von opsi uebernommen)"
 ; =====================================================================
 [Sub_ofw_verify_install]
 Message "Pruefe das Ergebnis der Installation ..."
+
+; Bei Paketen ohne Installer wird geprueft, ob wirklich jede Datei am
+; Ziel liegt. Der Kopiervorgang meldet keinen Exitcode, deshalb ist das
+; hier die einzige Kontrolle - und sie ist die wichtigere.
+if $InstallerType$ = "files"
+	Sub_ofw_verify_payload
+else
+	Sub_ofw_verify_by_detect
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_verify_payload
+; ---------------------------------------------------------------------
+[Sub_ofw_verify_payload]
+Set $PayloadMissing$ = ""
+Set $OfwList$ = splitString($PayloadFiles$, "|")
+for %ofwfile% in $OfwList$ do Sub_ofw_verify_one_file
+if $PayloadMissing$ = ""
+	comment "Verifikation erfolgreich: alle " + count($OfwList$) + " Dateien liegen am Ziel."
+else
+	Set $OfwFailMsg$ = "Nach dem Ausrollen fehlen Dateien am Ziel, zuletzt: " + $PayloadMissing$ + ". Zielpfad und Schreibrechte pruefen."
+	Sub_ofw_fail
+endif
+
+[Sub_ofw_verify_one_file]
+if not(FileExists("%ofwfile%"))
+	LogError "ofw: fehlt am Ziel: %ofwfile%"
+	Set $PayloadMissing$ = "%ofwfile%"
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_verify_by_detect
+; ---------------------------------------------------------------------
+[Sub_ofw_verify_by_detect]
 Set $FoundAny$           = "false"
 Set $FoundVersion$       = ""
 Set $FoundDisplayName$   = ""
@@ -254,6 +305,35 @@ endif
 ; =====================================================================
 [Sub_ofw_verify_removed]
 Message "Pruefe das Ergebnis der Deinstallation ..."
+
+; Bei Paketen ohne Installer waere die Erkennung hier irrefuehrend: sie
+; stuetzt sich auf den opsi-Marker, und der wird erst nach dieser
+; Pruefung entfernt. Geprueft wird deshalb, ob die ausgerollten Dateien
+; wirklich weg sind.
+if $InstallerType$ = "files"
+	Sub_ofw_verify_payload_removed
+else
+	Sub_ofw_verify_removed_by_detect
+endif
+
+[Sub_ofw_verify_payload_removed]
+Set $PayloadMissing$ = ""
+Set $OfwList$ = splitString($PayloadFiles$, "|")
+for %ofwfile% in $OfwList$ do Sub_ofw_check_one_removed
+if $PayloadMissing$ = ""
+	comment "Verifikation erfolgreich: die ausgerollten Dateien sind entfernt."
+else
+	Set $OfwFailMsg$ = "Nach der Deinstallation liegen noch Dateien am Ziel, zuletzt: " + $PayloadMissing$ + "."
+	Sub_ofw_fail
+endif
+
+[Sub_ofw_check_one_removed]
+if FileExists("%ofwfile%")
+	LogError "ofw: liegt noch am Ziel: %ofwfile%"
+	Set $PayloadMissing$ = "%ofwfile%"
+endif
+
+[Sub_ofw_verify_removed_by_detect]
 Set $FoundAny$     = "false"
 Set $FoundVersion$ = ""
 Set $FoundMsiCode$ = ""

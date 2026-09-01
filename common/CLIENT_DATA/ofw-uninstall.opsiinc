@@ -11,8 +11,17 @@ Message "Entferne vorhandene Installation ..."
 Set $OfwTmp$   = "unhandled"
 Set $ExitCode$ = "0"
 
+; --- 0. Paket ohne Installer: die ausgerollten Dateien entfernen -----
+; Nur die Dateien, die dieses Paket abgelegt hat - die Liste entsteht
+; beim Bauen. Das Zielverzeichnis bleibt bestehen, denn dort koennen
+; auch fremde Dateien liegen (etwa weitere Plugins).
+if $InstallerType$ = "files"
+	Sub_ofw_remove_payload
+	Set $OfwTmp$ = "handled"
+endif
+
 ; --- 1. produktspezifischer Override aus product.toml ----------------
-if not($UninstallCommand$ = "")
+if ($OfwTmp$ = "unhandled") and not($UninstallCommand$ = "")
 	comment "Deinstallation ueber uninstall.command aus product.toml"
 	WinBatch_ofw_uninstall_custom
 	Set $ExitCode$ = getLastExitCode
@@ -82,6 +91,36 @@ if $ExitStatus$ = "fatal"
 		Set $ExitStatus$ = "ok"
 	endif
 endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_remove_payload
+; Entfernt genau die Dateien, die dieses Paket ausgerollt hat.
+; $PayloadFiles$ entsteht beim Bauen und enthaelt die vollstaendigen
+; Zielpfade, getrennt durch |.
+;
+; Bewusst dateiweise und nicht ueber das Verzeichnis: bei einem Ziel wie
+; ...\Notepad++\plugins wuerde ein Verzeichnisloeschen auch fremde
+; Plugins mitnehmen.
+; ---------------------------------------------------------------------
+[Sub_ofw_remove_payload]
+if $PayloadFiles$ = ""
+	comment "Keine ausgerollten Dateien vermerkt - nichts zu entfernen."
+else
+	comment "Entferne die ausgerollten Dateien ..."
+	Set $OfwList$ = splitString($PayloadFiles$, "|")
+	for %ofwfile% in $OfwList$ do Sub_ofw_remove_one_file
+endif
+
+[Sub_ofw_remove_one_file]
+if FileExists("%ofwfile%")
+	comment "  entferne %ofwfile%"
+	Files_ofw_remove_one_file /64Bit
+else
+	comment "  %ofwfile% ist bereits weg"
+endif
+
+[Files_ofw_remove_one_file]
+delete -f "%ofwfile%"
 
 ; ---------------------------------------------------------------------
 ; Sub_ofw_cleanup

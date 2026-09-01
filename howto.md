@@ -204,7 +204,7 @@ Installieren Sie das Programm einmal von Hand auf einer Test-VM und schauen Sie 
 Ein `*` am Ende bedeutet „beginnt mit" — das ist fast immer die richtige Wahl, weil
 Hersteller die Version in den Namen schreiben (`Notepad++ (64-bit x64)`).
 
-**`source.type`** — `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic`.
+**`source.type`** — `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` · `files`.
 Wenn Sie es nicht wissen: irgendetwas eintragen und Schritt 3.4 ausführen. `probe.py`
 erkennt den Typ am Binary und sagt Ihnen, wenn er nicht passt.
 
@@ -304,7 +304,84 @@ FEHLER: probe.json passt nicht zur vorliegenden Installerdatei.
 
 ---
 
-## 5. Was liegt auf dem Server?
+## 5. Pakete, die nur Dateien ausrollen
+
+Nicht jedes Paket installiert ein Programm. Konfigurationsdateien, Plugins oder Vorlagen
+sollen oft nur an eine bestimmte Stelle im Dateisystem kopiert werden. Dafür gibt es
+`source.type = "files"`.
+
+```toml
+[product]
+id      = "notepadplusplus-extensions"
+name    = "Notepad++ Erweiterungen"
+
+[source]
+type    = "files"
+version = "2026.09"
+
+[[payload]]
+from = "plugins"
+to   = "%ProgramFiles64Dir%\Notepad++\plugins"
+
+[[payload]]
+from = "config"
+to   = "%ProgramData%\Notepad++"
+```
+
+Die Dateien liegen unter `products/<id>/payload/plugins/` und `.../payload/config/`. Es gibt
+**keine** `[source] installer` — der Build lehnt sie für diesen Typ sogar ausdrücklich ab.
+
+Drei Dinge sind anders als bei einem Installerpaket:
+
+**Die Version pflegen Sie selbst.** Es gibt keine Datei, aus der sie sich lesen ließe. Sie
+ist das, was opsi vergleicht — erhöhen Sie sie bei **jeder** inhaltlichen Änderung, sonst
+rollt das Paket nicht neu aus. Bewährt hat sich das Datum: `2026.09`.
+
+**Erkannt wird über den opsi-Marker.** Ausgerollte Dateien hinterlassen keinen Eintrag in
+der Uninstall-Registry. Stattdessen dient der Marker unter
+`HKLM\SOFTWARE\opsi.org\products\<id>` als Nachweis; dort steht die zuletzt ausgerollte
+Version. `detect.displayName` und die übrigen Erkennungsfelder bleiben leer.
+
+**Die Deinstallation entfernt genau die eigenen Dateien.** Beim Bauen entsteht eine Liste
+aller abgelegten Zielpfade, die mit ins Paket wandert. Entfernt wird exakt diese Liste —
+das Zielverzeichnis bleibt bestehen. Das ist wichtig, wenn Sie in ein gemeinsam genutztes
+Verzeichnis wie `Notepad++\plugins` kopieren: ein Löschen des ganzen Verzeichnisses würde
+fremde Plugins mitnehmen.
+
+Nach der Installation wird geprüft, ob **jede** Datei am Ziel liegt. Fehlt eine, endet das
+Paket mit `failed` und nennt sie im Log. Ein Kopiervorgang liefert keinen Exitcode — diese
+Prüfung ist deshalb die einzige Kontrolle, und dafür die gründlichere.
+
+> Ein Datei-Paket setzt nichts voraus. Wenn die Dateien nur zusammen mit einem Programm
+> sinnvoll sind, tragen Sie in `product.toml` eine Abhängigkeit ein, damit opsi die
+> Reihenfolge kennt.
+
+---
+
+## 6. Installation von einem lokalen Verzeichnis
+
+Standardmäßig läuft die Installation direkt von der Depot-Freigabe — so ist opsi gedacht.
+Manche Installer kommen damit nicht zurecht: sie verlieren beim Starten von Kindprozessen
+die Netzwerkanmeldung, stolpern über UNC-Pfade, oder die Verbindung reißt bei einer langen
+Installation ab.
+
+Für diese Fälle gibt es die Property **`copy_to_local`**. Ist sie gesetzt, kopiert das
+Paket die Installerdateien zuerst nach `c:\opsi.org	mp\<produkt>iles`, installiert von
+dort und räumt anschließend wieder auf — auch dann, wenn die Installation fehlgeschlagen
+ist. Im opsi-setup-detector heißt dieselbe Option *„Installiere von lokalem, temporären
+Verzeichnis"*.
+
+Vorgabe ist `false`, weil das Kopieren bei jedem Lauf Zeit und Plattenplatz kostet — bei
+Firefox wären das 70 MB. Einschalten also gezielt pro Produkt oder pro Client, wenn ein
+Installer Probleme macht.
+
+Vor dem Kopieren wird geprüft, ob genug Platz frei ist; die benötigte Größe steht im Paket
+und stammt aus der tatsächlichen Dateigröße. Reicht der Platz nicht, bricht das Paket ab,
+bevor irgendetwas kopiert wurde.
+
+---
+
+## 7. Was liegt auf dem Server?
 
 *Serverstand abrufen* fragt über SSH ab, welche Produkte mit Ihrem Präfix auf dem Depot
 liegen — mit Version und Datum. Bewusst ein eigener Knopf: der Abruf braucht eine
@@ -334,7 +411,7 @@ anfasst.
 
 ---
 
-## 6. Wenn etwas schiefgeht
+## 8. Wenn etwas schiefgeht
 
 | Symptom | Ursache | Wo nachschauen |
 |---|---|---|
@@ -367,7 +444,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 
 ---
 
-## 7. Referenz
+## 9. Referenz
 
 ### 6.1 `product.toml`
 
@@ -377,7 +454,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `product.min_os_build` | kleinste Windows-Buildnummer, z. B. `19045`. Leer = keine Prüfung |
 | `package.version` | Paketversion; erhöht sich mit `--bump` bzw. dem Haken im Panel |
 | `source.installer` | Pfad zur Datei, relativ zum Produktverzeichnis |
-| `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` |
+| `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` · `files` (nur Dateien ausrollen) |
 | `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json` |
 | `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
 | `source.url` | Download-Adresse für *Von URL laden*. Leer = Datei wird von Hand abgelegt |
@@ -388,6 +465,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `install.addLocal` | Vorgabe-Featureset (`ADDLOCAL`) |
 | `install.args` | zusätzliche Kommandozeilenargumente |
 | `install.command` | vollständige Kommandozeile bei `type = "generic"` |
+| `[[payload]]` `from` / `to` | Quell-Unterverzeichnis unter `payload/` und Zielpfad auf dem Client; beliebig oft |
 | `install.exitCodesOk` | Exitcodes, die als Erfolg gelten |
 | `install.blockingProcesses` | Programme, die vorher nicht laufen dürfen (`.exe` optional) |
 | `install.minSpaceMB` | geforderter freier Speicher |
@@ -413,6 +491,7 @@ Diese sind in allen Produkten vorhanden und pro Client oder Gruppe einstellbar.
 | `kill_running_processes` | `false` | blockierende Programme beenden statt abzubrechen |
 | `reboot_policy` | `suppress` | `suppress` · `allow` · `strict` |
 | `debug_logging` | `false` | ausführliches Protokoll |
+| `copy_to_local` | `false` | Installerdateien erst lokal kopieren, dann von dort installieren |
 
 ### 6.3 Kommandozeile
 

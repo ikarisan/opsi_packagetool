@@ -10,13 +10,10 @@
 Message "Nachbereitung ..."
 
 ; --- 1. Zusatzdateien ausrollen (z.B. policies.json, Vorlagen) -------
-if not($PayloadTarget$ = "")
-	if directoryExists("%ScriptPath%\payload")
-		comment "Kopiere Zusatzdateien nach " + $PayloadTarget$
-		Files_ofw_payload /64Bit
-	else
-		LogWarning "ofw: payload_target ist gesetzt, aber im Paket gibt es kein Verzeichnis payload."
-	endif
+; Beim Typ "files" ist das bereits die Installation gewesen und hier
+; nichts mehr zu tun.
+if not($InstallerType$ = "files")
+	Sub_ofw_copy_payload
 endif
 
 ; --- 2. Auto-Update des Herstellers abschalten -----------------------
@@ -41,6 +38,37 @@ endif
 
 ; --- 4. produktspezifische Nachbereitung -----------------------------
 Sub_ofw_product_post
+
+; ---------------------------------------------------------------------
+; Sub_ofw_copy_payload
+; Rollt die Dateien aus payload/ aus. $PayloadPairs$ enthaelt die Paare
+; "quell-unterverzeichnis>>zielpfad", getrennt durch |, erzeugt beim
+; Bauen aus den [[payload]]-Eintraegen in product.toml.
+; ---------------------------------------------------------------------
+[Sub_ofw_copy_payload]
+if $PayloadPairs$ = ""
+	comment "Keine Dateien zum Ausrollen konfiguriert."
+else
+	if not(directoryExists("%ScriptPath%\payload"))
+		Set $OfwFailMsg$ = "Im Paket fehlt das Verzeichnis payload, obwohl Dateien ausgerollt werden sollen."
+		Sub_ofw_fail
+	else
+		Set $OfwList$ = splitString($PayloadPairs$, "|")
+		for %ofwpair% in $OfwList$ do Sub_ofw_copy_one_pair
+	endif
+endif
+
+[Sub_ofw_copy_one_pair]
+Set $OfwList2$    = splitString("%ofwpair%", ">>")
+Set $PayloadFrom$ = takeString(0, $OfwList2$)
+Set $PayloadTo$   = takeString(1, $OfwList2$)
+if $PayloadFrom$ = ""
+	Set $PayloadFrom$ = "%ScriptPath%\payload"
+else
+	Set $PayloadFrom$ = "%ScriptPath%\payload\" + $PayloadFrom$
+endif
+comment "  " + $PayloadFrom$ + "  ->  " + $PayloadTo$
+Files_ofw_payload /64Bit
 
 ; ---------------------------------------------------------------------
 ; Sub_ofw_disable_autoupdate
@@ -68,7 +96,7 @@ Set $OfwList2$ = powershellCall('Get-ScheduledTask -TaskName "%ofwtask%" -ErrorA
 ; ---------------------------------------------------------------------
 
 [Files_ofw_payload]
-copy -s "%ScriptPath%\payload\*.*" "$PayloadTarget$"
+copy -s "$PayloadFrom$\*.*" "$PayloadTo$"
 
 [LinkFolder_ofw_desktop_icon]
 set_basefolder common_desktopdirectory
