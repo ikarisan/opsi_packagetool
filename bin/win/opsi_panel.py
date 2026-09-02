@@ -209,6 +209,7 @@ def product_status(product_id):
     info = {
         "id": product_id, "type": "?", "version": "-", "package": "-",
         "installer": "fehlt", "probe": "fehlt", "dist": "-",
+        "braucht_installer": True,
     }
 
     try:
@@ -221,15 +222,24 @@ def product_status(product_id):
     source = cfg.get("source", {})
     info["type"] = source.get("type", "?")
     info["package"] = str(cfg.get("package", {}).get("version", "-"))
+    info["braucht_installer"] = review_mod.braucht_installer(product_id)
+
+    if not info["braucht_installer"]:
+        # Typen wie "files" arbeiten ohne Installerdatei und ohne
+        # probe.json. Diese Felder sind dort nicht fehlerhaft, sondern
+        # schlicht nicht anwendbar.
+        info["installer"] = "-"
+        info["probe"] = "-"
+        info["version"] = source.get("version") or "-"
 
     rel = source.get("installer", "")
     path = os.path.join(directory, rel.replace("/", os.sep)) if rel else ""
     size = os.path.getsize(path) if path and os.path.isfile(path) else 0
-    if size:
+    if info["braucht_installer"] and size:
         info["installer"] = "{0:.1f} MB".format(size / 1048576)
 
     probe_path = os.path.join(directory, "probe.json")
-    if os.path.isfile(probe_path):
+    if info["braucht_installer"] and os.path.isfile(probe_path):
         import json
         try:
             with open(probe_path, encoding="utf-8") as handle:
@@ -863,9 +873,9 @@ def run_gui():
                 info["server_date"] = ""
 
             tag = ""
-            if info["installer"] == "fehlt":
+            if info["braucht_installer"] and info["installer"] == "fehlt":
                 tag = "missing"
-            elif info["probe"] != "aktuell":
+            elif info["braucht_installer"] and info["probe"] != "aktuell":
                 tag = "stale"
             elif eintrag and info["version"] not in ("", "-"):
                 # Nur die Produktversion vergleichen, nicht die Paketversion:
