@@ -830,6 +830,17 @@ def run_gui():
 
     tree.bind("<<TreeviewSelect>>", lambda _e: aktualisiere_schaltflaechen())
 
+    def waehle_alle_zeilen(_event=None):
+        """Markiert alle sichtbaren Zeilen im Paketbaum (Strg+A)."""
+        alle = tree.get_children("")
+        if alle:
+            tree.selection_set(alle)
+        aktualisiere_schaltflaechen()
+        return "break"
+
+    tree.bind("<Control-a>", waehle_alle_zeilen)
+    tree.bind("<Control-A>", waehle_alle_zeilen)
+
     def refresh_tree():
         selected = set(tree.selection())
         tree.delete(*tree.get_children())
