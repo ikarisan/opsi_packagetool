@@ -27,11 +27,31 @@ bin/win/config.toml
 # makedirs selbst an, und list_products() liefert eine leere Liste, wenn es
 # fehlt. Ein frischer Klon ist also arbeitsfaehig, nur eben ohne Produkte.
 #
-# ACHTUNG: damit liegen product.toml und handgeschriebene Payload-Dateien
-# wie firefox/payload/policies.json ausserhalb jeder Versionierung. Sie
-# brauchen dafuer eine eigene Sicherung.
+# Versioniert werden genau zwei Dateien je Produkt: product.toml und
+# probe.json. Sie sind klein, sie sind Text, und sie beschreiben das
+# Produkt vollstaendig - sie gehen sonst bei einem Plattenschaden
+# verloren.
+#
+# Alles andere bleibt draussen: Installer unter files/ und der Payload,
+# also die grossen, wiederbeschaffbaren Binaerdateien.
+#
+# Zur Schreibweise: ein ausgeschlossenes VERZEICHNIS betritt git gar
+# nicht erst, eine Ausnahme darin bliebe wirkungslos. Deshalb wird
+# jeweils nur der Inhalt ausgeschlossen und das Verzeichnis selbst
+# wieder freigegeben.
 /products/*
 !/products/.gitkeep
+!/products/*/
+/products/*/*
+!/products/*/product.toml
+!/products/*/probe.json
+
+# Ausnahme: handgeschrieben und nicht wiederbeschaffbar - die
+# Firefox-Unternehmensrichtlinie (DisableAppUpdate, DisableTelemetry,
+# Homepage). Wer weitere solche Dateien anlegt, traegt sie hier ein.
+!/products/*/payload/
+/products/*/payload/*
+!/products/*/payload/policies.json
 
 # Python
 __pycache__/

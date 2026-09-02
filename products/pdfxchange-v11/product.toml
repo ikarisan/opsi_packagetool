@@ -1,0 +1,52 @@
+# =====================================================================
+# pdfxchange-v11 - erzeugt von bin/win/newproduct.py
+# ---------------------------------------------------------------------
+# Die mit TODO markierten Stellen muessen Sie noch ausfuellen.
+# Alles andere stammt aus der Analyse der Installerdatei.
+# =====================================================================
+
+[product]
+id              = "pdfxchange-v11"
+name            = "PDF-XChange Editor"
+description     = "PDF-Viewer und Editor als Alternative zum AdobeAcrobat"
+advice          = "Maschineninstallation fuer alle Benutzer."
+priority        = 0
+licenseRequired = false
+min_os_build    = "19045"
+
+[package]
+version = 1
+
+[source]
+installer = "files/pdfxchange-v11-x64.msi"
+type      = "msi"   # von probe.py erkannt
+version   = ""   # leer = Wert aus probe.json (11.0.1.0)
+transform = ""
+url       = ""   # optional: Adresse fuer "Von URL laden"
+
+[detect]
+displayName    = "PDF-XChange Editor*"   # aus der MSI abgeleitet
+msiProductCode = ""   # leer = Wert aus probe.json
+exePath        = ""   # optional: Rueckfallebene, z.B.
+                      # "%ProgramFiles64Dir%\\Programm\\app.exe"
+
+[install]
+msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]
+# In der MSI vorhandene Features: F_Viewer, F_EmlConverter, F_Plugins, F_BookmarksPlugin, F_BoxPlugin, F_DBPlugin, F_GDPlugin, F_MDPlugin, F_ODPlugin, F_PDFAPlugin, F_OptimizerPlugin, F_ReadOutLoudPlugin, F_SPPlugin, F_Plugin_SP, F_3DPlugin, F_ColorPlugin, F_CSVPlugin, F_SanitizePlugin, F_OCRPlugin, F_OFCPlugin, F_IdentifyFormsPlugin, F_FileOpenPlugin, F_AIPlugin, F_EOCRAPlugin, F_AzureRMSPlugin, F_BrowserPlugins, F_IEPlugin, F_VLangs, F_Lite, F_Langs_Lite, F_ShellExt, F_Updater, F_KeyInstaller, F_BrowserExts, F_ChromeExt, F_EdgeExt
+# Leere Liste bedeutet: der Standardumfang des Installers.
+addLocal          = []
+args              = ""
+exitCodesOk       = [0, 3010, 1641]
+blockingProcesses = []   # TODO: Programme, die vorher nicht
+                         # laufen duerfen, z.B. ["app.exe"]
+minSpaceMB        = 1150   # geschaetzt
+
+[post]
+icon_name        = ""   # optional: Desktop-Verknuepfung
+icon_target      = ""
+icon_working_dir = ""
+
+[cleanup]
+paths    = []   # TODO: Reste, die der Deinstaller stehen laesst
+registry = []
+

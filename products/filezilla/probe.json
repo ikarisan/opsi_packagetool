@@ -1,0 +1,17 @@
+{
+  "declared_type": "nsis",
+  "detected_type": "nsis",
+  "features": [],
+  "installer": "filezilla-x64.exe",
+  "internal_name": "",
+  "original_filename": "FileZilla_3.71.1_win32-setup.exe",
+  "probed_at": "2026-09-02T14:41:17",
+  "product_code": "",
+  "product_name": "FileZilla",
+  "size": 12732184,
+  "version": "3.71.1",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "ProductVersion",
+  "version_trusted": true
+}

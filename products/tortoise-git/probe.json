@@ -1,0 +1,79 @@
+{
+  "arp_display_name": "",
+  "declared_type": "msi",
+  "detected_type": "msi",
+  "features": [
+    {
+      "level": "1",
+      "name": "F_OVL",
+      "title": "Tortoise Overlay handler"
+    },
+    {
+      "level": "1",
+      "name": "DefaultFeature",
+      "title": "TortoiseGit"
+    },
+    {
+      "level": "1",
+      "name": "F_OVL32",
+      "title": "Tortoise Overlay handler"
+    },
+    {
+      "level": "1",
+      "name": "F_TSHELL32",
+      "title": "32-bit TortoiseGit Shell-Extension"
+    },
+    {
+      "level": "1",
+      "name": "F_HELPFILES",
+      "title": "Help/manual files"
+    },
+    {
+      "level": "1",
+      "name": "MoreIcons",
+      "title": "Additional icon sets"
+    },
+    {
+      "level": "1",
+      "name": "CrashReporter",
+      "title": "Crash Reporter"
+    },
+    {
+      "level": "1",
+      "name": "UDiffAssoc",
+      "title": "Register diff/patch files"
+    },
+    {
+      "level": "1",
+      "name": "DictionaryENGB",
+      "title": "English (GB) dictionary"
+    },
+    {
+      "level": "1",
+      "name": "DictionaryENUS",
+      "title": "English (US) dictionary"
+    },
+    {
+      "level": "1",
+      "name": "SSHPlink",
+      "title": "SSH Plink"
+    },
+    {
+      "level": "1",
+      "name": "SSHOpenSSH",
+      "title": "SSH OpenSSH"
+    }
+  ],
+  "installer": "tortoise-git-x64.msi",
+  "manufacturer": "TortoiseGit",
+  "probed_at": "2026-09-02T14:41:26",
+  "product_code": "{8707B9CA-B2A7-4320-A26E-113278F773EC}",
+  "product_name": "TortoiseGit 2.19.1.0 (64 bit)",
+  "size": 19222528,
+  "upgrade_code": "{F46D0E11-F71A-48A0-8A7B-FD8669B5080C}",
+  "version": "2.19.1.0",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "MSI ProductVersion",
+  "version_trusted": true
+}

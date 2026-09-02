@@ -1,0 +1,39 @@
+{
+  "arp_display_name": "",
+  "declared_type": "msi",
+  "detected_type": "msi",
+  "features": [
+    {
+      "level": "1",
+      "name": "FilesFeature",
+      "title": "Install PuTTY files"
+    },
+    {
+      "level": "2",
+      "name": "DesktopFeature",
+      "title": "Add shortcut to PuTTY on the Desktop"
+    },
+    {
+      "level": "1",
+      "name": "PathFeature",
+      "title": "Put install directory on the PATH for command prompts"
+    },
+    {
+      "level": "1",
+      "name": "PPKFeature",
+      "title": "Associate .PPK files with PuTTYgen and Pageant"
+    }
+  ],
+  "installer": "putty-x64.msi",
+  "manufacturer": "Simon Tatham",
+  "probed_at": "2026-09-02T14:41:24",
+  "product_code": "{3B0346D3-155D-43E5-9561-B9BE51CF2EB6}",
+  "product_name": "PuTTY release 0.85 (64-bit)",
+  "size": 3846144,
+  "upgrade_code": "{C9EAA861-2B72-4FAF-9FEE-EEB1AD5FD15E}",
+  "version": "0.85.0.0",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "MSI ProductVersion",
+  "version_trusted": true
+}

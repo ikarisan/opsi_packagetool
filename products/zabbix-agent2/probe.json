@@ -1,0 +1,39 @@
+{
+  "arp_display_name": "",
+  "declared_type": "msi",
+  "detected_type": "msi",
+  "features": [
+    {
+      "level": "10",
+      "name": "AgentProgram",
+      "title": "Agent daemon"
+    },
+    {
+      "level": "1",
+      "name": "MSIPackageFeature",
+      "title": "Zabbix Agent 2 (64-bit)"
+    },
+    {
+      "level": "20",
+      "name": "SenderProgram",
+      "title": "Zabbix sender"
+    },
+    {
+      "level": "30",
+      "name": "GetProgram",
+      "title": "Zabbix get"
+    }
+  ],
+  "installer": "zabbix-agent2-x64.msi",
+  "manufacturer": "Zabbix SIA",
+  "probed_at": "2026-09-02T14:41:29",
+  "product_code": "{4B72BD34-F377-4DCD-A4D0-7A77A6AB63A9}",
+  "product_name": "Zabbix Agent 2 (64-bit)",
+  "size": 18313216,
+  "upgrade_code": "{3B47322E-1899-47A6-BD5D-D06FA0AC0EDD}",
+  "version": "7.4.14.2400",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "MSI ProductVersion",
+  "version_trusted": true
+}

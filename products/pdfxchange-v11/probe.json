@@ -1,0 +1,199 @@
+{
+  "arp_display_name": "",
+  "declared_type": "msi",
+  "detected_type": "msi",
+  "features": [
+    {
+      "level": "1",
+      "name": "F_Viewer",
+      "title": "PDF-XChange Editor"
+    },
+    {
+      "level": "1",
+      "name": "F_EmlConverter",
+      "title": "EML Converter"
+    },
+    {
+      "level": "1",
+      "name": "F_Plugins",
+      "title": "Plugins"
+    },
+    {
+      "level": "1",
+      "name": "F_BookmarksPlugin",
+      "title": "Bookmarks Plugin"
+    },
+    {
+      "level": "1",
+      "name": "F_BoxPlugin",
+      "title": "Box.com Plugin"
+    },
+    {
+      "level": "1",
+      "name": "F_DBPlugin",
+      "title": "DropBox"
+    },
+    {
+      "level": "1",
+      "name": "F_GDPlugin",
+      "title": "GoogleDrive"
+    },
+    {
+      "level": "1",
+      "name": "F_MDPlugin",
+      "title": "Markdown files to PDF"
+    },
+    {
+      "level": "1",
+      "name": "F_ODPlugin",
+      "title": "OneDrive"
+    },
+    {
+      "level": "1",
+      "name": "F_PDFAPlugin",
+      "title": "PDF/A Converter"
+    },
+    {
+      "level": "1",
+      "name": "F_OptimizerPlugin",
+      "title": "PDF Optimizer"
+    },
+    {
+      "level": "1",
+      "name": "F_ReadOutLoudPlugin",
+      "title": "Read-out-Loud"
+    },
+    {
+      "level": "1",
+      "name": "F_SPPlugin",
+      "title": "SharePoint"
+    },
+    {
+      "level": "1",
+      "name": "F_Plugin_SP",
+      "title": "Spell Checker"
+    },
+    {
+      "level": "1",
+      "name": "F_3DPlugin",
+      "title": "3D Plugin"
+    },
+    {
+      "level": "1",
+      "name": "F_ColorPlugin",
+      "title": "Color Converter"
+    },
+    {
+      "level": "1",
+      "name": "F_CSVPlugin",
+      "title": "CSV files to PDF"
+    },
+    {
+      "level": "1",
+      "name": "F_SanitizePlugin",
+      "title": "Sanitize Plugin"
+    },
+    {
+      "level": "1",
+      "name": "F_OCRPlugin",
+      "title": "OCR Plugin"
+    },
+    {
+      "level": "1",
+      "name": "F_OFCPlugin",
+      "title": "Convert to MS Office"
+    },
+    {
+      "level": "1",
+      "name": "F_IdentifyFormsPlugin",
+      "title": "Detect Form Fields plugin"
+    },
+    {
+      "level": "1",
+      "name": "F_FileOpenPlugin",
+      "title": "FileOpen plugin"
+    },
+    {
+      "level": "1",
+      "name": "F_AIPlugin",
+      "title": "AI Assistant Plugin"
+    },
+    {
+      "level": "1",
+      "name": "F_EOCRAPlugin",
+      "title": "Enhanced OCR Plugin"
+    },
+    {
+      "level": "1",
+      "name": "F_AzureRMSPlugin",
+      "title": "Azure RMS plugin"
+    },
+    {
+      "level": "1",
+      "name": "F_BrowserPlugins",
+      "title": "Browsers Plugins"
+    },
+    {
+      "level": "1",
+      "name": "F_IEPlugin",
+      "title": "IE Plugin"
+    },
+    {
+      "level": "1",
+      "name": "F_VLangs",
+      "title": "Languages"
+    },
+    {
+      "level": "1",
+      "name": "F_Lite",
+      "title": "PDF-XChange Printer Lite"
+    },
+    {
+      "level": "1",
+      "name": "F_Langs_Lite",
+      "title": "Languages Files"
+    },
+    {
+      "level": "1",
+      "name": "F_ShellExt",
+      "title": "Shell Extensions"
+    },
+    {
+      "level": "1",
+      "name": "F_Updater",
+      "title": "PDF-XChange Updater"
+    },
+    {
+      "level": "1",
+      "name": "F_KeyInstaller",
+      "title": "PDF-XChange Key Installer (XCVault)"
+    },
+    {
+      "level": "1",
+      "name": "F_BrowserExts",
+      "title": "Web Browser Extensions"
+    },
+    {
+      "level": "1",
+      "name": "F_ChromeExt",
+      "title": "Chrome Extension"
+    },
+    {
+      "level": "1",
+      "name": "F_EdgeExt",
+      "title": "Edge Extension"
+    }
+  ],
+  "installer": "pdfxchange-v11-x64.msi",
+  "manufacturer": "PDF-XChange Co Ltd.",
+  "probed_at": "2026-09-01T20:48:49",
+  "product_code": "{340F4AED-0783-456F-9866-15D423184B3D}",
+  "product_name": "PDF-XChange Editor",
+  "size": 394338304,
+  "upgrade_code": "{793A5AF1-EB05-4381-A503-31ACE7C6B9C4}",
+  "version": "11.0.1.0",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "MSI ProductVersion",
+  "version_trusted": true
+}

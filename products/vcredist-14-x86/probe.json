@@ -1,0 +1,17 @@
+{
+  "declared_type": "generic",
+  "detected_type": "generic",
+  "features": [],
+  "installer": "vcredist-14-x86-x64.exe",
+  "internal_name": "setup",
+  "original_filename": "VC_redist.x86.exe",
+  "probed_at": "2026-09-02T14:41:29",
+  "product_code": "",
+  "product_name": "Microsoft Visual C++ v14 Redistributable (x86) - 14.51.36247",
+  "size": 6941536,
+  "version": "14.51.36247.0",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "ProductVersion",
+  "version_trusted": true
+}
