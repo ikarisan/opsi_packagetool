@@ -1,0 +1,4 @@
+Platzhalter, damit build/ auch im frischen Klon vorhanden ist.
+
+Der Inhalt entsteht beim Bauen (bin/build/generate.py) und wird nicht
+versioniert.

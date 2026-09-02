@@ -233,6 +233,9 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
         zeilen.append("# In der MSI vorhandene Features: " + ", ".join(features))
         zeilen.append("# Leere Liste bedeutet: der Standardumfang des Installers.")
     zeilen.append("addLocal          = []")
+    if typ == "generic":
+        zeilen.append('command           = ""   # TODO: volle Kommandozeile, z.B.')
+        zeilen.append('                         # "\\"%ScriptPath%\\\\files\\\\setup.exe\\" /quiet /norestart"')
     zeilen.append('args              = ""')
     zeilen.append("exitCodesOk       = [0, 3010, 1641]")
     zeilen.append('blockingProcesses = []   # TODO: Programme, die vorher nicht')

@@ -209,6 +209,7 @@ def product_status(product_id):
     info = {
         "id": product_id, "type": "?", "version": "-", "package": "-",
         "installer": "fehlt", "probe": "fehlt", "dist": "-",
+        "braucht_installer": True,
     }
 
     try:
@@ -221,15 +222,24 @@ def product_status(product_id):
     source = cfg.get("source", {})
     info["type"] = source.get("type", "?")
     info["package"] = str(cfg.get("package", {}).get("version", "-"))
+    info["braucht_installer"] = review_mod.braucht_installer(product_id)
+
+    if not info["braucht_installer"]:
+        # Typen wie "files" arbeiten ohne Installerdatei und ohne
+        # probe.json. Diese Felder sind dort nicht fehlerhaft, sondern
+        # schlicht nicht anwendbar.
+        info["installer"] = "-"
+        info["probe"] = "-"
+        info["version"] = source.get("version") or "-"
 
     rel = source.get("installer", "")
     path = os.path.join(directory, rel.replace("/", os.sep)) if rel else ""
     size = os.path.getsize(path) if path and os.path.isfile(path) else 0
-    if size:
+    if info["braucht_installer"] and size:
         info["installer"] = "{0:.1f} MB".format(size / 1048576)
 
     probe_path = os.path.join(directory, "probe.json")
-    if os.path.isfile(probe_path):
+    if info["braucht_installer"] and os.path.isfile(probe_path):
         import json
         try:
             with open(probe_path, encoding="utf-8") as handle:
@@ -383,12 +393,19 @@ class Runner:
         self.log("--- " + STEP_LABELS["publish"] + ": " + product_id)
         depot = " -d " + server.depot if server.depot else ""
         command = (
-            'cd {remote} && PKG="$(ls -1t build/{pid}/*.opsi 2>/dev/null | head -n 1)" && '
+            'cd {remote} && '
+            'PKG="$(ls -1t build/{pid}/*.opsi 2>/dev/null | head -n 1)" && '
             'if [ -z "$PKG" ]; then echo "Kein Paket gefunden - erst Build ausfuehren."; '
-            'exit 1; fi && opsi-package-manager -i "$PKG" -p {mode}{depot}'
+            'exit 1; fi && '
+            'TMP="/tmp/$(basename "$PKG")" && '
+            'cp -f "$PKG" "$TMP" && chmod 0644 "$TMP" && '
+            'opsi-package-manager -i "$TMP" -p {mode}{depot}; '
+            'RC=$?; rm -f "$TMP"; exit $RC'
         ).format(remote=server.remote, pid=product_id,
                  mode=self.properties, depot=depot)
-        server.ssh(command, log=self.log)
+        # Einige Versionen von opsi-package-manager initialisieren
+        # curses auch im Batch-Betrieb und brauchen daher ein TTY.
+        server.ssh(command, log=self.log, tty=True)
 
     def step_retrieve(self, product_id):
         self.check_stop()
@@ -830,6 +847,17 @@ def run_gui():
 
     tree.bind("<<TreeviewSelect>>", lambda _e: aktualisiere_schaltflaechen())
 
+    def waehle_alle_zeilen(_event=None):
+        """Markiert alle sichtbaren Zeilen im Paketbaum (Strg+A)."""
+        alle = tree.get_children("")
+        if alle:
+            tree.selection_set(alle)
+        aktualisiere_schaltflaechen()
+        return "break"
+
+    tree.bind("<Control-a>", waehle_alle_zeilen)
+    tree.bind("<Control-A>", waehle_alle_zeilen)
+
     def refresh_tree():
         selected = set(tree.selection())
         tree.delete(*tree.get_children())
@@ -852,9 +880,9 @@ def run_gui():
                 info["server_date"] = ""
 
             tag = ""
-            if info["installer"] == "fehlt":
+            if info["braucht_installer"] and info["installer"] == "fehlt":
                 tag = "missing"
-            elif info["probe"] != "aktuell":
+            elif info["braucht_installer"] and info["probe"] != "aktuell":
                 tag = "stale"
             elif eintrag and info["version"] not in ("", "-"):
                 # Nur die Produktversion vergleichen, nicht die Paketversion:
@@ -951,9 +979,42 @@ def run_gui():
     # --- Protokoll ---------------------------------------------------
     log_frame = ttk.LabelFrame(root, text="Protokoll", padding=(6, 4))
     log_frame.pack(fill="both", expand=True, padx=10, pady=(0, 8))
-    log_widget = scrolledtext.ScrolledText(log_frame, wrap="none", height=16,
-                                           font=("Consolas", 9))
-    log_widget.pack(fill="both", expand=True)
+    log_box = ttk.Frame(log_frame)
+    log_box.pack(fill="both", expand=True)
+
+    log_y = ttk.Scrollbar(log_box, orient="vertical")
+    log_x = ttk.Scrollbar(log_box, orient="horizontal")
+    log_widget = tk.Text(log_box, wrap="none", height=16,
+                         font=("Consolas", 9),
+                         yscrollcommand=log_y.set,
+                         xscrollcommand=log_x.set)
+    log_y.configure(command=log_widget.yview)
+    log_x.configure(command=log_widget.xview)
+
+    log_y.pack(side="right", fill="y")
+    log_x.pack(side="bottom", fill="x")
+    log_widget.pack(side="left", fill="both", expand=True)
+
+    umbruch_var = tk.BooleanVar(value=False)
+
+    def setze_log_umbruch():
+        if umbruch_var.get():
+            log_widget.configure(wrap="word")
+            if log_x.winfo_manager():
+                log_x.pack_forget()
+        else:
+            log_widget.configure(wrap="none")
+            if not log_x.winfo_manager():
+                log_x.pack(side="bottom", fill="x")
+
+    umbruch = ttk.Checkbutton(
+        log_frame,
+        text="Zeilen umbrechen",
+        variable=umbruch_var,
+        command=setze_log_umbruch,
+    )
+    umbruch.pack(anchor="e", pady=(4, 0))
+
     log_widget.tag_configure("warn", foreground="#b06000")
     log_widget.tag_configure("error", foreground="#a00000")
     log_widget.tag_configure("head", foreground="#00468c")
@@ -1364,19 +1425,44 @@ def run_gui():
     mit_hinweis(liste_neu, "Liest die lokalen Produktverzeichnisse neu ein. "
                            "Ohne Serververbindung.")
 
-    # Einzelschritte, nach Ort gruppiert
+    # Einzelschritte im festen Workflow-Raster:
+    # sechs Spalten von links nach rechts (fetch -> ... -> retrieve),
+    # zwei Zeilen nach Ort (Rechner/Server). Dadurch bleibt die
+    # Reihenfolge lesbar, ohne dass zwei Schritte untereinander liegen.
     state["step_buttons"] = {}
-    for zeile, (gruppe, steps) in enumerate(STEP_GROUPS):
+    gruppen_zeile = {gruppe: index for index, (gruppe, _s) in enumerate(STEP_GROUPS)}
+    schritt_zeile = {}
+    for gruppe, steps in STEP_GROUPS:
+        for step in steps:
+            schritt_zeile[step] = gruppen_zeile[gruppe]
+
+    for zeile, (gruppe, _steps) in enumerate(STEP_GROUPS):
         ttk.Label(schritte, text=gruppe).grid(
             row=zeile, column=0, sticky="w", padx=(0, 10), pady=2)
-        leiste = ttk.Frame(schritte)
-        leiste.grid(row=zeile, column=1, sticky="w", pady=2)
-        for step in steps:
-            knopf = ttk.Button(leiste, text=STEP_LABELS[step],
-                               command=lambda s=step: start([s]))
-            knopf.pack(side="left", padx=3)
-            mit_hinweis(knopf, STEP_HINTS[step])
-            state["step_buttons"][step] = knopf
+
+    # Die Gruppenbeschriftung bekommt eine feste Breite, damit die
+    # sechs Workflow-Spalten in beiden Zeilen sauber deckungsgleich
+    # beginnen.
+    schritte.columnconfigure(0, minsize=160)
+
+    for spalte in range(1, len(ALL_STEPS) + 1):
+        # Gleiche Breite ueber alle Schrittspalten, auch wenn einzelne
+        # Zellen absichtlich leer bleiben.
+        schritte.columnconfigure(spalte, weight=1, uniform="ablauf", minsize=145)
+
+    for spalte, step in enumerate(ALL_STEPS, start=1):
+        zeile = schritt_zeile.get(step)
+        if zeile is None:
+            continue
+        knopf = ttk.Button(
+            schritte,
+            text=STEP_LABELS[step],
+            command=lambda s=step: start([s]),
+            width=18,
+        )
+        knopf.grid(row=zeile, column=spalte, sticky="ew", padx=4, pady=3)
+        mit_hinweis(knopf, STEP_HINTS[step])
+        state["step_buttons"][step] = knopf
 
     # Ganzer Ablauf
     alles = ttk.Button(actions, text="Alles ausführen",
@@ -1426,6 +1512,22 @@ def run_gui():
         except Exception as exc:  # noqa: BLE001
             proxy_var.set("Proxy: nicht ermittelbar (" + str(exc) + ")")
 
+    def stelle_startgeometrie_sicher():
+        """
+        Stellt sicher, dass beim ersten Anzeigen genug Hoehe fuer die
+        Statuszeile vorhanden ist. Auf manchen Systemen liegt die
+        tatsaechliche Mindesthoehe nach DPI-/Font-Skalierung minimal
+        ueber der festen Startgeometrie.
+        """
+        root.update_idletasks()
+        req_breite = root.winfo_reqwidth()
+        req_hoehe = root.winfo_reqheight()
+        breite = max(root.winfo_width(), req_breite, 900)
+        hoehe = max(root.winfo_height(), req_hoehe, 600)
+        root.geometry("{0}x{1}".format(breite, hoehe))
+        root.minsize(max(900, req_breite), max(600, req_hoehe))
+
+    stelle_startgeometrie_sicher()
     refresh_tree()
     probe_environment()
     emit("opsi-Paketbau bereit.")

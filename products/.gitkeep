@@ -1,0 +1,8 @@
+Platzhalter, damit products/ auch im frischen Klon vorhanden ist.
+
+Der Inhalt ist nicht versioniert: welche Programme ausgerollt werden,
+haengt am jeweiligen opsi-Server und gehoert nicht zum Framework.
+
+Ein neues Produkt legt man im Panel ueber "Neues Paket anlegen" an, oder
+von Hand als products/<id>/product.toml. Der zugehoerige Installer kommt
+nach products/<id>/files/.
