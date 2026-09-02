@@ -1,13 +1,37 @@
 # Generierte Build-Verzeichnisse
-/build/
-/dist/
+#
+# Nicht "/build/", sondern "/build/*": ein ausgeschlossenes Verzeichnis
+# betritt git gar nicht erst, dann liesse sich auch die .gitkeep darin
+# nicht mehr aufnehmen. So bleibt das Verzeichnis im Repository und nur
+# sein Inhalt draussen.
+/build/*
+!/build/.gitkeep
+/dist/*
+!/dist/.gitkeep
 
 # Lokale Konfiguration (enthaelt ggf. Proxy-Passwort und Serverdaten)
 bin/win/config.toml
 
-# Installerdateien werden nicht versioniert (zu gross, lizenzbehaftet)
-products/*/files/*
-!products/*/files/.gitkeep
+# Produkte
+# ---------------------------------------------------------------------
+# Dieses Repository haelt das FRAMEWORK fest, nicht den Warenbestand.
+#
+# products/ ist dynamisch und haengt am jeweiligen opsi-Server: welche
+# Programme dort ausgerollt werden, wechselt staendig und hat mit dem
+# Stand des Frameworks nichts zu tun. Waere es versioniert, bestuende die
+# Historie ueberwiegend aus "Produkt X aufgenommen" und aus Rauschen wie
+# den Zeitstempeln in probe.json - der eigentliche Verlauf des Frameworks
+# ginge darin unter.
+#
+# Die Werkzeuge kommen ohne das Verzeichnis aus: newproduct.py legt es per
+# makedirs selbst an, und list_products() liefert eine leere Liste, wenn es
+# fehlt. Ein frischer Klon ist also arbeitsfaehig, nur eben ohne Produkte.
+#
+# ACHTUNG: damit liegen product.toml und handgeschriebene Payload-Dateien
+# wie firefox/payload/policies.json ausserhalb jeder Versionierung. Sie
+# brauchen dafuer eine eigene Sicherung.
+/products/*
+!/products/.gitkeep
 
 # Python
 __pycache__/
