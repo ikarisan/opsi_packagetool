@@ -972,9 +972,42 @@ def run_gui():
     # --- Protokoll ---------------------------------------------------
     log_frame = ttk.LabelFrame(root, text="Protokoll", padding=(6, 4))
     log_frame.pack(fill="both", expand=True, padx=10, pady=(0, 8))
-    log_widget = scrolledtext.ScrolledText(log_frame, wrap="none", height=16,
-                                           font=("Consolas", 9))
-    log_widget.pack(fill="both", expand=True)
+    log_box = ttk.Frame(log_frame)
+    log_box.pack(fill="both", expand=True)
+
+    log_y = ttk.Scrollbar(log_box, orient="vertical")
+    log_x = ttk.Scrollbar(log_box, orient="horizontal")
+    log_widget = tk.Text(log_box, wrap="none", height=16,
+                         font=("Consolas", 9),
+                         yscrollcommand=log_y.set,
+                         xscrollcommand=log_x.set)
+    log_y.configure(command=log_widget.yview)
+    log_x.configure(command=log_widget.xview)
+
+    log_y.pack(side="right", fill="y")
+    log_x.pack(side="bottom", fill="x")
+    log_widget.pack(side="left", fill="both", expand=True)
+
+    umbruch_var = tk.BooleanVar(value=False)
+
+    def setze_log_umbruch():
+        if umbruch_var.get():
+            log_widget.configure(wrap="word")
+            if log_x.winfo_manager():
+                log_x.pack_forget()
+        else:
+            log_widget.configure(wrap="none")
+            if not log_x.winfo_manager():
+                log_x.pack(side="bottom", fill="x")
+
+    umbruch = ttk.Checkbutton(
+        log_frame,
+        text="Zeilen umbrechen",
+        variable=umbruch_var,
+        command=setze_log_umbruch,
+    )
+    umbruch.pack(anchor="e", pady=(4, 0))
+
     log_widget.tag_configure("warn", foreground="#b06000")
     log_widget.tag_configure("error", foreground="#a00000")
     log_widget.tag_configure("head", foreground="#00468c")
@@ -1385,19 +1418,44 @@ def run_gui():
     mit_hinweis(liste_neu, "Liest die lokalen Produktverzeichnisse neu ein. "
                            "Ohne Serververbindung.")
 
-    # Einzelschritte, nach Ort gruppiert
+    # Einzelschritte im festen Workflow-Raster:
+    # sechs Spalten von links nach rechts (fetch -> ... -> retrieve),
+    # zwei Zeilen nach Ort (Rechner/Server). Dadurch bleibt die
+    # Reihenfolge lesbar, ohne dass zwei Schritte untereinander liegen.
     state["step_buttons"] = {}
-    for zeile, (gruppe, steps) in enumerate(STEP_GROUPS):
+    gruppen_zeile = {gruppe: index for index, (gruppe, _s) in enumerate(STEP_GROUPS)}
+    schritt_zeile = {}
+    for gruppe, steps in STEP_GROUPS:
+        for step in steps:
+            schritt_zeile[step] = gruppen_zeile[gruppe]
+
+    for zeile, (gruppe, _steps) in enumerate(STEP_GROUPS):
         ttk.Label(schritte, text=gruppe).grid(
             row=zeile, column=0, sticky="w", padx=(0, 10), pady=2)
-        leiste = ttk.Frame(schritte)
-        leiste.grid(row=zeile, column=1, sticky="w", pady=2)
-        for step in steps:
-            knopf = ttk.Button(leiste, text=STEP_LABELS[step],
-                               command=lambda s=step: start([s]))
-            knopf.pack(side="left", padx=3)
-            mit_hinweis(knopf, STEP_HINTS[step])
-            state["step_buttons"][step] = knopf
+
+    # Die Gruppenbeschriftung bekommt eine feste Breite, damit die
+    # sechs Workflow-Spalten in beiden Zeilen sauber deckungsgleich
+    # beginnen.
+    schritte.columnconfigure(0, minsize=160)
+
+    for spalte in range(1, len(ALL_STEPS) + 1):
+        # Gleiche Breite ueber alle Schrittspalten, auch wenn einzelne
+        # Zellen absichtlich leer bleiben.
+        schritte.columnconfigure(spalte, weight=1, uniform="ablauf", minsize=145)
+
+    for spalte, step in enumerate(ALL_STEPS, start=1):
+        zeile = schritt_zeile.get(step)
+        if zeile is None:
+            continue
+        knopf = ttk.Button(
+            schritte,
+            text=STEP_LABELS[step],
+            command=lambda s=step: start([s]),
+            width=18,
+        )
+        knopf.grid(row=zeile, column=spalte, sticky="ew", padx=4, pady=3)
+        mit_hinweis(knopf, STEP_HINTS[step])
+        state["step_buttons"][step] = knopf
 
     # Ganzer Ablauf
     alles = ttk.Button(actions, text="Alles ausführen",
@@ -1447,6 +1505,22 @@ def run_gui():
         except Exception as exc:  # noqa: BLE001
             proxy_var.set("Proxy: nicht ermittelbar (" + str(exc) + ")")
 
+    def stelle_startgeometrie_sicher():
+        """
+        Stellt sicher, dass beim ersten Anzeigen genug Hoehe fuer die
+        Statuszeile vorhanden ist. Auf manchen Systemen liegt die
+        tatsaechliche Mindesthoehe nach DPI-/Font-Skalierung minimal
+        ueber der festen Startgeometrie.
+        """
+        root.update_idletasks()
+        req_breite = root.winfo_reqwidth()
+        req_hoehe = root.winfo_reqheight()
+        breite = max(root.winfo_width(), req_breite, 900)
+        hoehe = max(root.winfo_height(), req_hoehe, 600)
+        root.geometry("{0}x{1}".format(breite, hoehe))
+        root.minsize(max(900, req_breite), max(600, req_hoehe))
+
+    stelle_startgeometrie_sicher()
     refresh_tree()
     probe_environment()
     emit("opsi-Paketbau bereit.")
