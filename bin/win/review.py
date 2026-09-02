@@ -157,6 +157,18 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
          "vorschlag": detect.get("displayName", "")},
     ]
 
+    # Bei generic gibt es keinen festen Schalter-Satz. Der komplette
+    # Aufruf steht in [install] command und muss deshalb im Fenster
+    # bearbeitbar sein.
+    typ_effektiv = source.get("type", "") or neu.get("detected_type", "")
+    if typ_effektiv == "generic":
+        felder.append(
+            {"schluessel": "command", "sektion": "install",
+             "beschriftung": "Installationsbefehl (generic)",
+             "bisher": install.get("command", ""),
+             "vorschlag": install.get("command", "")}
+        )
+
     # --- Abhaengigkeit ------------------------------------------------
     dep_einfach, dep_ziel = dependency_einfach(product_id)
 
@@ -191,6 +203,12 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     if not erkannt and not gesetzt:
         melde(WARNUNG, "Der Installertyp konnte nicht erkannt werden und ist auch "
                        "nicht eingetragen. Bitte setzen.")
+
+    # Bei generic ist [install] command Pflicht, weil es keinen
+    # vordefinierten Schalter-Satz gibt.
+    if typ_effektiv == "generic" and not str(install.get("command", "")).strip():
+        melde(FEHLER, "Bei source.type = 'generic' fehlt [install] command. "
+              "Ohne diesen Aufruf kann das Paket nicht gebaut werden.")
 
     # --- Features -----------------------------------------------------
     gewuenscht = install.get("addLocal", [])
@@ -521,7 +539,7 @@ def uebernehmen(product_id, werte, log=print):
     pfad = os.path.join(produkt_pfad(product_id), "product.toml")
     sektionen = {"name": "product", "description": "product",
                  "type": "source", "version": "source",
-                 "displayName": "detect"}
+                 "displayName": "detect", "command": "install"}
     geaendert = 0
     vorher = lade_toml(product_id)
     for schluessel, wert in werte.items():
