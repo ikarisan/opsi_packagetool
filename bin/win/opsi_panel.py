@@ -872,8 +872,17 @@ def run_gui():
             gesehen.add(opsi_id)
 
             if eintrag:
-                info["server"] = "{0}-{1}".format(eintrag.get("version", "?"),
-                                                  eintrag.get("package_version", "?"))
+                # "?" bedeutet: das Produkt liegt auf dem Depot, seine
+                # Version war aber nicht lesbar. Frueher stand hier "-",
+                # also dasselbe wie bei "gar nicht gefunden" - der
+                # Unterschied ging damit verloren. Der Grund steht im
+                # Protokoll von "Serverstand abrufen".
+                version = eintrag.get("version") or ""
+                paket = eintrag.get("package_version") or ""
+                if version or paket:
+                    info["server"] = "{0}-{1}".format(version, paket)
+                else:
+                    info["server"] = "?"
                 info["server_date"] = format_zeit(eintrag.get("mtime", 0))
             else:
                 info["server"] = "-" if abgefragt else ""
@@ -1362,10 +1371,27 @@ def run_gui():
                 state["server"] = {p["id"]: p for p in produkte}
                 state["server_abgefragt"] = True
                 emit("{0} Produkt(e) auf dem Depot gefunden.".format(len(produkte)))
+                ohne_version = 0
                 for p in produkte:
-                    emit("  {0:<32} {1}-{2}   {3}".format(
-                        p["id"], p.get("version", "?"), p.get("package_version", "?"),
-                        format_zeit(p.get("mtime", 0))))
+                    version = p.get("version") or ""
+                    paket = p.get("package_version") or ""
+                    stand = "{0}-{1}".format(version, paket) if version or paket else "?"
+                    emit("  {0:<32} {1:<16} {2}".format(
+                        p["id"], stand, format_zeit(p.get("mtime", 0))))
+                    if p.get("problem"):
+                        ohne_version += 1
+                        emit("      ^ " + p["problem"])
+                if ohne_version:
+                    emit("")
+                    emit("WARNUNG: Bei {0} Produkt(en) konnte die Version nicht "
+                         "gelesen werden - die Spalte 'Version Server' zeigt "
+                         "deshalb '?'. Der Grund steht jeweils darunter."
+                         .format(ohne_version))
+                    emit("Bei 'Zugriff verweigert': das Depot gehoert opsiconfd "
+                         "bzw. pcpatch. Der SSH-Benutzer darf das Verzeichnis "
+                         "meist auflisten, die control.toml darin aber nicht "
+                         "lesen. Abhilfe ueber Gruppenmitgliedschaft oder eine "
+                         "Leseberechtigung auf OPSI/.")
                 if not prefix:
                     emit("Hinweis: in framework.toml ist kein Praefix gesetzt - "
                          "die Liste enthaelt deshalb auch opsis eigene Produkte.")
