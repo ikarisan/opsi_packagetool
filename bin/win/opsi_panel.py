@@ -393,12 +393,19 @@ class Runner:
         self.log("--- " + STEP_LABELS["publish"] + ": " + product_id)
         depot = " -d " + server.depot if server.depot else ""
         command = (
-            'cd {remote} && PKG="$(ls -1t build/{pid}/*.opsi 2>/dev/null | head -n 1)" && '
+            'cd {remote} && '
+            'PKG="$(ls -1t build/{pid}/*.opsi 2>/dev/null | head -n 1)" && '
             'if [ -z "$PKG" ]; then echo "Kein Paket gefunden - erst Build ausfuehren."; '
-            'exit 1; fi && opsi-package-manager -i "$PKG" -p {mode}{depot}'
+            'exit 1; fi && '
+            'TMP="/tmp/$(basename "$PKG")" && '
+            'cp -f "$PKG" "$TMP" && chmod 0644 "$TMP" && '
+            'opsi-package-manager -i "$TMP" -p {mode}{depot}; '
+            'RC=$?; rm -f "$TMP"; exit $RC'
         ).format(remote=server.remote, pid=product_id,
                  mode=self.properties, depot=depot)
-        server.ssh(command, log=self.log)
+        # Einige Versionen von opsi-package-manager initialisieren
+        # curses auch im Batch-Betrieb und brauchen daher ein TTY.
+        server.ssh(command, log=self.log, tty=True)
 
     def step_retrieve(self, product_id):
         self.check_stop()

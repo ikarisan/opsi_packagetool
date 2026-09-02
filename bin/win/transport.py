@@ -17,6 +17,7 @@ Passworteingabe warten und die Aktion scheinbar haengen.
 import json
 import os
 import posixpath
+import re
 import shutil
 import subprocess
 import sys
@@ -53,6 +54,33 @@ class TransportError(Exception):
 # Der gerade laufende Unterprozess, damit die Oberflaeche ihn abbrechen
 # kann. Es laeuft immer hoechstens einer.
 CURRENT = None
+
+
+# ANSI-/VT100-Sequenzen (Farben, Cursorbewegung, Bildschirmmodi) aus
+# TTY-Ausgaben entfernen, damit Panel-Logs lesbar bleiben.
+ANSI_ESCAPE_RE = re.compile(
+    r"\x1B(?:"
+    r"\[[0-?]*[ -/]*[@-~]|"          # CSI
+    r"\][^\x07\x1B]*(?:\x07|\x1B\\)|"  # OSC
+    r"[PX^_].*?\x1B\\|"             # DCS/PM/APC/SOS
+    r"[\(\)][0-2A-B]|"               # Zeichensatz-Umschaltung, z.B. ESC(B
+    r"[@-Z\\-_]"                     # 2-Zeichen-Sequenzen
+    r")"
+)
+
+
+def sanitize_terminal_text(text):
+    """Entfernt ANSI-Sequenzen und nicht druckbare Steuerzeichen."""
+    if not text:
+        return ""
+    cleaned = ANSI_ESCAPE_RE.sub("", text)
+    # Falls Escape-Sequenzen zeilenweise zerlegt wurden, koennen nackte
+    # ISO-2022-Reste wie "(B" im Text stehen bleiben.
+    for artifact in ("(B", ")B", "(0", ")0"):
+        cleaned = cleaned.replace(artifact, "")
+    # C0-Steuerzeichen entfernen; Tab behalten, weil es in Textausgaben
+    # gelegentlich zur Ausrichtung genutzt wird.
+    return "".join(ch for ch in cleaned if ch == "\t" or ord(ch) >= 32)
 
 
 def cancel_current():
@@ -93,6 +121,7 @@ def run(cmd, log=print, cwd=None, check=True):
     try:
         for line in proc.stdout:
             line = line.rstrip("\n")
+            line = sanitize_terminal_text(line)
             collected.append(line)
             log(line)
         proc.wait()
@@ -216,8 +245,13 @@ class Server:
 
     # --- SSH ---------------------------------------------------------
 
-    def ssh_base(self):
+    def ssh_base(self, tty=False):
         cmd = ["ssh"]
+        if tty:
+            # Einige Werkzeuge (u.a. opsi-package-manager in bestimmten
+            # Versionen) initialisieren curses auch im Batch-Betrieb und
+            # brauchen dafuer zwingend ein TTY.
+            cmd.append("-tt")
         if self.family_flag:
             cmd.append(self.family_flag)
         cmd.extend(SSH_OPTIONS)
@@ -235,8 +269,8 @@ class Server:
             cmd.extend(["-i", self.identity])
         return cmd
 
-    def ssh(self, remote_command, log=print, check=True):
-        return run(self.ssh_base() + [remote_command], log=log, check=check)
+    def ssh(self, remote_command, log=print, check=True, tty=False):
+        return run(self.ssh_base(tty=tty) + [remote_command], log=log, check=check)
 
     def keygen_hint(self, path=None):
         """
