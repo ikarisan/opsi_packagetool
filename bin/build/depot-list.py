@@ -279,16 +279,11 @@ def read_control(product_dir):
     unlesbare Datei sah damit aus wie eine fehlende, und die Oberflaeche
     zeigte beides als Strich an.
     """
-    toml_paths = (
-        os.path.join(product_dir, "OPSI", "control.toml"),
-        os.path.join(product_dir, "OPSI", "OPSI7control"),
-    )
+    toml_path = os.path.join(product_dir, "OPSI", "control.toml")
     legacy_path = os.path.join(product_dir, "OPSI", "control")
 
-    for toml_path in toml_paths:
-        roh, problem = lies_datei(toml_path)
-        if roh is None:
-            continue
+    roh, problem = lies_datei(toml_path)
+    if roh is not None:
         try:
             data = tomllib.loads(roh.decode("utf-8", "replace"))
             return {
@@ -299,8 +294,7 @@ def read_control(product_dir):
                 "problem": "",
             }
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
-            problem = os.path.basename(toml_path) + " ist syntaktisch fehlerhaft: " + str(exc)
-            break
+            problem = "OPSI/control.toml ist syntaktisch fehlerhaft: " + str(exc)
 
     roh2, problem2 = lies_datei(legacy_path)
     if roh2 is not None:
@@ -313,7 +307,7 @@ def read_control(product_dir):
 
     ergebnis = dict(LEER)
     ergebnis["problem"] = problem or problem2 or (
-        "Weder OPSI/control.toml noch OPSI7control noch OPSI/control vorhanden in "
+        "Weder OPSI/control.toml noch OPSI/control vorhanden in "
         + os.path.join(product_dir, "OPSI"))
     return ergebnis
 
