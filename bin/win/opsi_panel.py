@@ -1654,6 +1654,56 @@ def run_gui():
         except Exception as exc:  # noqa: BLE001
             proxy_var.set("Proxy: nicht ermittelbar (" + str(exc) + ")")
 
+    def gleiche_werkzeuge_ab():
+        """
+        Bringt die Skripte auf dem Server beim Start auf den aktuellen
+        Stand - bin/, common/, framework.toml, aber keine Produkte.
+
+        Warum ueberhaupt: "Paket bauen" und "Serverstand abrufen" fuehren
+        Skripte aus diesem Repository auf dem Server aus. Liegt dort eine
+        aeltere Fassung, laeuft sie stillschweigend - kein Fehler, nur
+        ein falsches Ergebnis. Die Werkzeuge sind rund 1 MB gegenueber
+        1,2 GB unter products/, der Abgleich kostet also nichts.
+
+        Gemeldet wird nur, wenn tatsaechlich etwas uebertragen wurde.
+        Ohne Serververbindung bleibt es still: das Panel soll auch ohne
+        Server uneingeschraenkt benutzbar sein, und der Verbindungstest
+        ist ein eigener Knopf.
+        """
+        def work():
+            try:
+                runner = Runner(log=lambda _zeile: None)
+                server = runner.server()
+                lokal = transport.tool_manifest()
+                entfernt = server.read_tool_manifest()
+                neu, geaendert, entfallen = transport.manifest_unterschied(
+                    lokal, entfernt)
+                if not (neu or geaendert or entfallen):
+                    return
+
+                # Erst uebertragen, dann melden. Andernfalls stuende bei
+                # einem Abbruch eine Meldung im Protokoll ueber etwas,
+                # das gar nicht stattgefunden hat.
+                server.sync_tools(log=lambda _zeile: None, manifest=lokal)
+
+                emit("")
+                if not entfernt:
+                    emit("--- Server-Werkzeuge erstmalig uebertragen "
+                         "({0} Dateien)".format(len(lokal)))
+                else:
+                    emit("--- Server-Werkzeuge aktualisiert")
+                    for pfad in geaendert:
+                        emit("    geaendert: " + pfad)
+                    for pfad in neu:
+                        emit("    neu      : " + pfad)
+                    for pfad in entfallen:
+                        emit("    entfaellt: " + pfad)
+                emit("")
+            except Exception:  # noqa: BLE001 - ohne Server bleibt es still
+                return
+
+        threading.Thread(target=work, daemon=True).start()
+
     def stelle_startgeometrie_sicher():
         """
         Stellt sicher, dass beim ersten Anzeigen genug Hoehe fuer die
@@ -1672,6 +1722,7 @@ def run_gui():
     stelle_startgeometrie_sicher()
     refresh_tree()
     probe_environment()
+    gleiche_werkzeuge_ab()
     emit("opsi-Paketbau bereit.")
     emit("Produkte oben auswählen (Mehrfachauswahl mit Strg), dann einen "
          "Schritt oder 'Alles ausführen'.")

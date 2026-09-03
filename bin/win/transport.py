@@ -14,6 +14,7 @@ kein TTY, ohne diese Optionen wuerde ssh unsichtbar auf eine
 Passworteingabe warten und die Aktion scheinbar haengen.
 """
 
+import hashlib
 import json
 import os
 import posixpath
@@ -34,6 +35,76 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 ROOT_EXCLUDES = ("build", "dist")
 ANY_EXCLUDES = (".git", "__pycache__", ".vscode", ".pytest_cache")
 EXCLUDES = ROOT_EXCLUDES + ANY_EXCLUDES
+
+# --- Werkzeuge auf dem Server ----------------------------------------
+#
+# Was der Server ausfuehrt oder beim Bauen einliest - ohne die Produkte.
+# Rund 1 MB in gut 20 Dateien, gegenueber 1,2 GB unter products/.
+# Deshalb laesst sich das bei jedem Start abgleichen, waehrend das
+# vollstaendige Hochladen ein bewusster Schritt bleibt.
+TOOL_PATHS = ("bin", "common", "framework.toml")
+
+# Merkzettel im Wurzelverzeichnis auf dem Server: welche Fassung der
+# Werkzeuge dort zuletzt abgelegt wurde. Er gehoert dem Server und liegt
+# nicht im Repository - deshalb nimmt ihn der rsync-Lauf von --delete
+# ausdruecklich aus.
+TOOL_STAMP = ".ofw-tools.json"
+
+
+def _tool_relevant(relpfad):
+    """Ob eine Datei zu den Werkzeugen zaehlt."""
+    teile = relpfad.replace("\\", "/").split("/")
+    if any(teil in ANY_EXCLUDES for teil in teile):
+        return False
+    if teile[-1].endswith(".pyc"):
+        return False
+    # Die lokalen Zugangsdaten bleiben lokal - sie gehen den Server
+    # nichts an und wuerden den Vergleich bei jeder Aenderung ausloesen.
+    if teile[-1] == "config.toml" and "win" in teile:
+        return False
+    return True
+
+
+def tool_manifest(root=None):
+    """
+    Fingerabdruck der Werkzeuge: {relativer Pfad: sha256}.
+
+    Dient dem Vergleich mit dem, was auf dem Server liegt. Ueber den
+    Inhalt statt ueber Zeitstempel, weil ein Auschecken aus git die
+    Zeitstempel neu setzt und sonst bei jedem Start etwas uebertragen
+    wuerde, obwohl sich nichts geaendert hat.
+    """
+    basis = root or ROOT
+    manifest = {}
+    for eintrag in TOOL_PATHS:
+        pfad = os.path.join(basis, eintrag)
+        if os.path.isfile(pfad):
+            with open(pfad, "rb") as handle:
+                manifest[eintrag] = hashlib.sha256(handle.read()).hexdigest()
+            continue
+        for wurzel, verzeichnisse, namen in os.walk(pfad):
+            verzeichnisse[:] = [v for v in verzeichnisse if v not in ANY_EXCLUDES]
+            for name in namen:
+                voll = os.path.join(wurzel, name)
+                rel = os.path.relpath(voll, basis).replace(os.sep, "/")
+                if not _tool_relevant(rel):
+                    continue
+                with open(voll, "rb") as handle:
+                    manifest[rel] = hashlib.sha256(handle.read()).hexdigest()
+    return manifest
+
+
+def manifest_unterschied(lokal, entfernt):
+    """
+    Rueckgabe: (neu, geaendert, entfallen) - jeweils sortierte Pfadlisten.
+    Ein leeres entfernt-Manifest bedeutet "dort ist noch nichts".
+    """
+    neu = sorted(p for p in lokal if p not in entfernt)
+    geaendert = sorted(p for p in lokal
+                       if p in entfernt and lokal[p] != entfernt[p])
+    entfallen = sorted(p for p in entfernt if p not in lokal)
+    return neu, geaendert, entfallen
+
 
 SSH_OPTIONS = (
     "-o", "BatchMode=yes",
@@ -416,9 +487,109 @@ class Server:
         vollstaendig uebertragen wuerde. rsync gleicht ohnehin nur
         Unterschiede ab und bekommt deshalb das ganze Repository.
         """
+        manifest = tool_manifest()
         if self.mode == "rsync":
-            return self._sync_up_rsync(log)
-        return self._sync_up_scp(log, products)
+            self._sync_up_rsync(log)
+        else:
+            self._sync_up_scp(log, products)
+        # Ein vollstaendiges Hochladen erneuert auch die Werkzeuge. Ohne
+        # das Nachziehen des Merkzettels wuerde der naechste Start sie
+        # ein zweites Mal uebertragen und faelschlich melden, es habe
+        # sich etwas geaendert.
+        self.write_tool_manifest(manifest, log=log)
+        return True
+
+    # --- Werkzeugabgleich --------------------------------------------
+
+    def read_tool_manifest(self, log=None):
+        """
+        Liest den Merkzettel vom Server. Ein leeres Ergebnis heisst "dort
+        ist noch nichts oder nichts Lesbares" - dann wird uebertragen.
+        """
+        ruhig = log or (lambda _zeile: None)
+        code, ausgabe = self.ssh(
+            "cat {0}/{1} 2>/dev/null".format(self.remote, TOOL_STAMP),
+            log=ruhig, check=False)
+        if code != 0:
+            return {}
+        # Eine Anmeldemeldung des Servers (motd) wuerde sonst stoeren -
+        # deshalb gezielt die JSON-Zeile suchen.
+        for zeile in reversed(ausgabe.splitlines()):
+            zeile = zeile.strip()
+            if zeile.startswith("{") and zeile.endswith("}"):
+                try:
+                    daten = json.loads(zeile)
+                except ValueError:
+                    continue
+                if isinstance(daten, dict):
+                    return daten
+        return {}
+
+    def write_tool_manifest(self, manifest, log=None):
+        """
+        Schreibt den Merkzettel auf den Server.
+
+        Der Inhalt geht ueber die Standardeingabe, nicht als Teil der
+        Kommandozeile. Dort waeren rund 3 KB zwar noch zulaessig, aber
+        die Grenze waechst mit jeder neuen Werkzeugdatei naeher heran -
+        und Anfuehrungszeichen in einem Dateinamen wuerden das Kommando
+        zerlegen. Dasselbe Vorgehen wie beim Spiegeln des SSH-Schluessels.
+        """
+        ruhig = log or (lambda _zeile: None)
+        text = json.dumps(manifest, sort_keys=True)
+        befehl = self.ssh_base() + [
+            'mkdir -p "{0}" && cat > "{0}/{1}"'.format(self.remote, TOOL_STAMP)]
+        ruhig("$ " + " ".join(befehl))
+        ergebnis = subprocess.run(
+            befehl, input=text.encode("utf-8"), capture_output=True,
+            timeout=60, creationflags=NO_WINDOW)
+        if ergebnis.returncode != 0:
+            raise TransportError(
+                "Der Merkzettel liess sich nicht auf dem Server ablegen:\n  "
+                + ergebnis.stderr.decode("utf-8", "replace").strip()
+            )
+
+    def sync_tools(self, log=print, manifest=None):
+        """
+        Uebertraegt nur die Werkzeuge - bin/, common/, framework.toml.
+
+        Bewusst immer ueber tar+scp, auch wenn rsync verfuegbar waere:
+        bei rund 1 MB bringt der Delta-Abgleich nichts, und ein einziger
+        Weg ist einer weniger, der schiefgehen kann.
+
+        Der Merkzettel wird erst NACH dem Entpacken geschrieben. Bricht
+        die Uebertragung ab, bleibt er auf dem alten Stand, und der
+        naechste Start versucht es erneut - er darf nie behaupten, etwas
+        liege dort, was gar nicht angekommen ist.
+        """
+        manifest = manifest if manifest is not None else tool_manifest()
+        temp_dir = tempfile.mkdtemp(prefix="opsi-tools-")
+        archive = os.path.join(temp_dir, "tools.tar.gz")
+
+        def skip(info):
+            return info if _tool_relevant(info.name) else None
+
+        try:
+            with tarfile.open(archive, "w:gz", compresslevel=1) as tar:
+                for eintrag in TOOL_PATHS:
+                    pfad = os.path.join(ROOT, eintrag)
+                    if os.path.exists(pfad):
+                        tar.add(pfad, arcname=eintrag, filter=skip)
+
+            run(self.ssh_base() + ["mkdir -p " + self.remote], log=log)
+            scp = self.scp_base()
+            scp.extend([archive,
+                        "{0}:{1}/tools.tar.gz".format(self.target, self.remote)])
+            run(scp, log=log)
+            run(self.ssh_base() + [
+                "cd {0} && tar xzf tools.tar.gz && rm -f tools.tar.gz".format(
+                    self.remote)
+            ], log=log)
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+        self.write_tool_manifest(manifest, log=log)
+        return True
 
     def _wsl_identity(self, log):
         """
@@ -468,7 +639,11 @@ class Server:
         if not source.endswith("/"):
             source += "/"
         identity = self._wsl_identity(log)
-        cmd = ["wsl", "-e", "rsync", "-az", "--delete"]
+        cmd = ["wsl", "-e", "rsync", "-az", "--delete",
+               # Der Merkzettel gehoert dem Server und liegt nicht im
+               # Repository - ohne diese Ausnahme wuerde --delete ihn
+               # bei jedem Hochladen entfernen.
+               "--exclude", "/" + TOOL_STAMP]
         for name in ROOT_EXCLUDES:
             # fuehrender Schraegstrich verankert das Muster an der Wurzel
             cmd.extend(["--exclude", "/" + name + "/"])

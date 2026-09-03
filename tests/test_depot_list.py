@@ -131,3 +131,83 @@ class ServerCleanupCommandTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+TRANSPORT_PATH = os.path.join(os.path.dirname(__file__), '..', 'bin', 'win', 'transport.py')
+TRANSPORT_SPEC = importlib.util.spec_from_file_location('transport', TRANSPORT_PATH)
+TRANSPORT = importlib.util.module_from_spec(TRANSPORT_SPEC)
+TRANSPORT_SPEC.loader.exec_module(TRANSPORT)
+
+
+class WerkzeugAbgleichTest(unittest.TestCase):
+    """
+    Der Abgleich der Server-Skripte beim Start. Er entscheidet daran, ob
+    sich der Fingerabdruck unterscheidet - deshalb muss "nichts geaendert"
+    verlaesslich leer bleiben, sonst meldet das Panel bei jedem Start
+    etwas.
+    """
+
+    def _baue(self, wurzel):
+        os.makedirs(os.path.join(wurzel, 'bin', 'build'))
+        os.makedirs(os.path.join(wurzel, 'bin', 'win'))
+        os.makedirs(os.path.join(wurzel, 'bin', 'win', '__pycache__'))
+        os.makedirs(os.path.join(wurzel, 'common'))
+        os.makedirs(os.path.join(wurzel, 'products', 'firefox'))
+        for pfad, inhalt in (
+            (('bin', 'build', 'generate.py'), 'print(1)\n'),
+            (('bin', 'win', 'transport.py'), 'print(2)\n'),
+            (('bin', 'win', 'config.toml'), 'geheim = "x"\n'),
+            (('bin', 'win', '__pycache__', 'x.pyc'), 'egal'),
+            (('common', 'setup.opsiscript'), '[Actions]\n'),
+            (('framework.toml',), 'prefix = "intern_"\n'),
+            (('products', 'firefox', 'product.toml'), 'id = "firefox"\n'),
+        ):
+            with open(os.path.join(wurzel, *pfad), 'w', encoding='utf-8') as h:
+                h.write(inhalt)
+
+    def test_manifest_nimmt_nur_werkzeuge(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._baue(tmpdir)
+            m = TRANSPORT.tool_manifest(tmpdir)
+
+        self.assertIn('bin/build/generate.py', m)
+        self.assertIn('common/setup.opsiscript', m)
+        self.assertIn('framework.toml', m)
+        # Produkte gehen den Abgleich nichts an - sonst wuerde bei jedem
+        # neuen Paket "etwas aktualisiert" gemeldet.
+        self.assertNotIn('products/firefox/product.toml', m)
+        # Die lokalen Zugangsdaten bleiben lokal.
+        self.assertNotIn('bin/win/config.toml', m)
+        self.assertFalse([p for p in m if '__pycache__' in p])
+
+    def test_gleicher_stand_meldet_nichts(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._baue(tmpdir)
+            m = TRANSPORT.tool_manifest(tmpdir)
+
+        neu, geaendert, entfallen = TRANSPORT.manifest_unterschied(m, dict(m))
+        self.assertEqual((neu, geaendert, entfallen), ([], [], []))
+
+    def test_erkennt_aenderung_neu_und_entfallen(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._baue(tmpdir)
+            lokal = TRANSPORT.tool_manifest(tmpdir)
+
+        entfernt = dict(lokal)
+        entfernt['bin/build/generate.py'] = '0' * 64        # geaendert
+        entfernt['bin/build/veraltet.py'] = '1' * 64        # nur dort
+        del entfernt['framework.toml']                       # nur hier
+
+        neu, geaendert, entfallen = TRANSPORT.manifest_unterschied(lokal, entfernt)
+        self.assertEqual(neu, ['framework.toml'])
+        self.assertEqual(geaendert, ['bin/build/generate.py'])
+        self.assertEqual(entfallen, ['bin/build/veraltet.py'])
+
+    def test_leeres_gegenueber_bedeutet_alles_neu(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._baue(tmpdir)
+            lokal = TRANSPORT.tool_manifest(tmpdir)
+
+        neu, geaendert, entfallen = TRANSPORT.manifest_unterschied(lokal, {})
+        self.assertEqual(sorted(neu), sorted(lokal))
+        self.assertEqual((geaendert, entfallen), ([], []))
