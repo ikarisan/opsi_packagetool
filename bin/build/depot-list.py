@@ -25,11 +25,110 @@ Aufruf:  python3 bin/build/depot-list.py <depot-pfad> [praefix]
 import getpass
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tomllib
 
 
 LEER = {"version": "", "package_version": "", "name": "", "description": ""}
+
+
+def parse_opsi_cli_package_list(payload):
+    """Normalisiert die JSON-Ausgabe von `opsi-cli package list`.
+
+    Die CLI liefert meist ein Liste von Produktobjekten mit Feldern wie
+    `id`, `version`, `packageVersion`, `name` und `description`. Wir machen
+    daraus das gleiche Schema wie beim Dateisystem-Parser, damit die GUI
+    denselben Codepfad nutzen kann.
+    """
+    if payload is None:
+        return []
+
+    if isinstance(payload, dict):
+        payload = payload.get("products") or payload.get("data") or payload.get("items") or []
+    if not isinstance(payload, list):
+        return []
+
+    produkte = []
+    for eintrag in payload:
+        if not isinstance(eintrag, dict):
+            continue
+        product_id = (
+            eintrag.get("id")
+            or eintrag.get("productId")
+            or eintrag.get("product_id")
+            or ""
+        )
+        version = (
+            eintrag.get("version")
+            or eintrag.get("productVersion")
+            or eintrag.get("product_version")
+            or ""
+        )
+        package_version = (
+            eintrag.get("packageVersion")
+            or eintrag.get("package_version")
+            or eintrag.get("packageVersion")
+            or ""
+        )
+        name = eintrag.get("name") or eintrag.get("productName") or ""
+        description = eintrag.get("description") or ""
+
+        obj = {
+            "id": str(product_id),
+            "version": str(version),
+            "package_version": str(package_version),
+            "name": str(name),
+            "description": str(description),
+            "problem": "",
+        }
+        if not obj["id"]:
+            continue
+        produkte.append(obj)
+    return produkte
+
+
+def read_opsi_cli_package_list(prefix=""):
+    """Fragt den aktiven OPSI-Server per cli ab und gibt Produkte im
+    selben Format wie die Dateisystem-Variante zurueck.
+    """
+    cli = shutil.which("opsi-cli")
+    if not cli:
+        return [], "opsi-cli nicht gefunden"
+
+    try:
+        proc = subprocess.run(
+            [cli, "--output-format", "json", "package", "list"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        return [], "opsi-cli konnte nicht gestartet werden: " + str(exc)
+
+    ausgabe = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode != 0:
+        return [], (ausgabe.strip() or "opsi-cli package list war nicht erfolgreich")
+
+    try:
+        daten = json.loads(ausgabe)
+    except ValueError:
+        for zeile in reversed(ausgabe.splitlines()):
+            zeile = zeile.strip()
+            if zeile.startswith("[") or zeile.startswith("{"):
+                try:
+                    daten = json.loads(zeile)
+                    break
+                except ValueError:
+                    continue
+        else:
+            return [], "opsi-cli package list gab kein JSON zurueck"
+
+    produkte = parse_opsi_cli_package_list(daten)
+    if prefix:
+        produkte = [p for p in produkte if str(p["id"]).startswith(prefix)]
+    return produkte, ""
 
 
 def lies_datei(pfad):
@@ -84,9 +183,9 @@ def parse_legacy(rohtext):
 
 def read_control(product_dir):
     """
-    Liest Version und Paketversion aus OPSI/control.toml, ersatzweise aus
-    dem Altformat OPSI/control - damit auch Pakete auftauchen, die nicht
-    mit diesem Framework gebaut wurden.
+    Liest Version und Paketversion aus der aktuellen TOML-Control-Datei,
+    ersatzweise aus dem Altformat OPSI/control - damit auch Pakete
+    auftauchen, die nicht mit diesem Framework gebaut wurden.
 
     Zusaetzlich zu den Werten wird "problem" gefuellt: der Grund, warum
     nichts gelesen werden konnte. Fruehere Fassungen haben Fehler
@@ -94,11 +193,16 @@ def read_control(product_dir):
     unlesbare Datei sah damit aus wie eine fehlende, und die Oberflaeche
     zeigte beides als Strich an.
     """
-    toml_path = os.path.join(product_dir, "OPSI", "control.toml")
+    toml_paths = (
+        os.path.join(product_dir, "OPSI", "control.toml"),
+        os.path.join(product_dir, "OPSI", "OPSI7control"),
+    )
     legacy_path = os.path.join(product_dir, "OPSI", "control")
 
-    roh, problem = lies_datei(toml_path)
-    if roh is not None:
+    for toml_path in toml_paths:
+        roh, problem = lies_datei(toml_path)
+        if roh is None:
+            continue
         try:
             data = tomllib.loads(roh.decode("utf-8", "replace"))
             return {
@@ -109,7 +213,8 @@ def read_control(product_dir):
                 "problem": "",
             }
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
-            problem = "OPSI/control.toml ist syntaktisch fehlerhaft: " + str(exc)
+            problem = os.path.basename(toml_path) + " ist syntaktisch fehlerhaft: " + str(exc)
+            break
 
     roh2, problem2 = lies_datei(legacy_path)
     if roh2 is not None:
@@ -122,7 +227,7 @@ def read_control(product_dir):
 
     ergebnis = dict(LEER)
     ergebnis["problem"] = problem or problem2 or (
-        "Weder OPSI/control.toml noch OPSI/control vorhanden in "
+        "Weder OPSI/control.toml noch OPSI7control noch OPSI/control vorhanden in "
         + os.path.join(product_dir, "OPSI"))
     return ergebnis
 
@@ -134,55 +239,32 @@ def main(argv):
     depot = argv[1]
     prefix = argv[2] if len(argv) > 2 else ""
 
-    # Auch das Auflisten kann an Rechten scheitern - und os.path.isdir()
-    # meldet ein nicht betretbares Verzeichnis als nicht vorhanden.
-    # Deshalb der echte Versuch statt einer Vorabpruefung.
-    try:
-        namen = sorted(os.listdir(depot))
-    except FileNotFoundError:
+    produkte, problem = read_opsi_cli_package_list(prefix)
+    if produkte:
         print(json.dumps({
-            "error": "Das Depot-Verzeichnis gibt es nicht: " + depot
-                     + "\nPfad in framework.toml unter [depot] path pruefen.",
-            "products": [],
+            "depot": depot,
+            "prefix": prefix,
+            "user": getpass.getuser(),
+            "products": produkte,
         }))
-        return 1
-    except PermissionError:
-        print(json.dumps({
-            "error": "Das Depot-Verzeichnis " + depot + " darf der Benutzer "
-                     + getpass.getuser() + " nicht lesen (Zugriff verweigert).",
-            "products": [],
-        }))
-        return 1
-    except OSError as exc:
-        print(json.dumps({
-            "error": "Das Depot-Verzeichnis " + depot + " ist nicht lesbar: "
-                     + str(exc),
-            "products": [],
-        }))
-        return 1
+        return 0
 
-    produkte = []
-    for name in namen:
-        if prefix and not name.startswith(prefix):
-            continue
-        pfad = os.path.join(depot, name)
-        if not os.path.isdir(pfad):
-            continue
-        eintrag = {"id": name}
-        eintrag.update(read_control(pfad))
-        try:
-            eintrag["mtime"] = int(os.path.getmtime(pfad))
-        except OSError:
-            eintrag["mtime"] = 0
-        produkte.append(eintrag)
+    if problem:
+        print(json.dumps({
+            "error": "Versionen konnten nicht via opsi-cli ermittelt werden: " + problem
+                     + "\nDer Server liefert keine Depot-Metadaten im lokalen Build-Layout "
+                     + "(kein /var/lib/opsi/depot/<produkt>/OPSI/).",
+            "products": [],
+        }))
+        return 1
 
     print(json.dumps({
-        "depot": depot,
-        "prefix": prefix,
-        "user": getpass.getuser(),
-        "products": produkte,
+        "error": "Versionen konnten nicht via opsi-cli ermittelt werden. "
+                 "Auf diesem Server ist kein produktives Depot-Layout mit "
+                 "OPSI/control.toml vorhanden.",
+        "products": [],
     }))
-    return 0
+    return 1
 
 
 if __name__ == "__main__":

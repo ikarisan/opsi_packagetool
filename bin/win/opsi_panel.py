@@ -52,7 +52,7 @@ for _strom in (sys.stdout, sys.stderr):
     except (AttributeError, OSError):
         pass
 
-ALL_STEPS = ("fetch", "probe", "sync", "build", "publish", "retrieve")
+ALL_STEPS = ("fetch", "probe", "sync", "build", "publish", "retrieve", "cleanup")
 DEFAULT_STEPS = ("fetch", "probe", "sync", "build", "retrieve")
 
 # Beschriftungen der Schritte. Die Schluessel (fetch, probe, ...) sind
@@ -69,6 +69,7 @@ STEP_LABELS = {
     "build": "Paket bauen",
     "publish": "Auf Depot einspielen",
     "retrieve": "Paket abholen",
+    "cleanup": "Server-Ordner bereinigen",
 }
 
 # Laengere Erklaerung, erscheint beim Ueberfahren in der Statuszeile.
@@ -84,6 +85,8 @@ STEP_HINTS = {
     "publish": "Spielt das gebaute Paket mit opsi-package-manager auf dem "
                "Depot ein.",
     "retrieve": "Holt .opsi, .opsi.md5 und .opsi.zsync vom Server nach dist/.",
+    "cleanup": "Entfernt nur Build-Artefakte auf dem Server, aber nicht den "
+               "produktiven Source-Checkout unter products/.",
 }
 
 # Die Schritte, gruppiert danach, WESSEN Dateien betroffen sind.
@@ -94,7 +97,7 @@ STEP_HINTS = {
 # fassen lokal dagegen nichts an, die laufen vollstaendig auf dem Server.
 STEP_GROUPS = (
     ("Auf diesem Rechner:", ("fetch", "probe", "sync", "retrieve")),
-    ("Auf dem Server:", ("build", "publish")),
+    ("Auf dem Server:", ("build", "publish", "cleanup")),
 )
 
 
@@ -140,6 +143,33 @@ def product_prefix():
 def depot_path():
     return (load_framework().get("depot", {}).get("path")
             or "/var/lib/opsi/depot").strip()
+
+
+def server_cleanup_command(product_id, remote_root):
+    """
+    Entfernt nur Server-Artefakte, nie den Source-Checkout in products/.
+
+    Sicheres Verhalten:
+      - build/<pid> wird geloescht
+      - Paketdateien in dist/ mit dem Produktpraefix werden geloescht
+      - products/<pid> bleibt vollstaendig intakt
+    """
+    remote_root = (remote_root or "").strip().rstrip("/")
+    if not remote_root:
+        raise ValueError("remote_root darf nicht leer sein")
+
+    product_prefix_value = product_prefix()
+    build_dir = remote_root + "/build/" + product_id
+    dist_prefix = remote_root + "/dist/" + product_prefix_value + product_id + "_"
+    escaped_build = build_dir.replace('"', '\\"')
+    escaped_prefix = dist_prefix.replace('"', '\\"')
+    return (
+        'set -e; '
+        'rm -rf -- "{build_dir}"; '
+        'for path in "{dist_prefix}"*; do '
+        '[ -e "$path" ] && rm -rf -- "$path"; '
+        'done'.format(build_dir=escaped_build, dist_prefix=escaped_prefix)
+    )
 
 
 def format_zeit(zeitstempel):
@@ -415,6 +445,13 @@ class Runner:
         self.log("--- " + STEP_LABELS["retrieve"] + ": " + product_id + " -> " + dest)
         server.fetch_packages(product_id, dest, log=self.log)
 
+    def step_cleanup(self, product_id):
+        self.check_stop()
+        server = self.server()
+        self.log("--- " + STEP_LABELS["cleanup"] + ": " + product_id)
+        command = server_cleanup_command(product_id, server.remote)
+        server.ssh(command, log=self.log)
+
     # --- Ablauf ------------------------------------------------------
 
     def run(self, products, steps):
@@ -559,6 +596,8 @@ def run_cli(args):
     if publish and "publish" not in steps:
         steps.append("publish")
 
+    # cleanup ist bewusst kein Default-Schritt: es entfernt nur temporaere
+    # Server-Artefakte und bleibt damit eine explizite, sichere Option.
     unknown = [s for s in steps if s not in ALL_STEPS]
     if unknown:
         sys.stderr.write("Unbekannte Schritte: " + ", ".join(unknown) + "\n")
@@ -1445,6 +1484,17 @@ def run_gui():
     mit_hinweis(serverstand,
                 "Fragt ueber SSH ab, welche Produkte auf dem Depot liegen, "
                 "mit Version und Datum. Setzt ein vorheriges Hochladen voraus.")
+    cleanup_button = ttk.Button(
+        buttons,
+        text="Server-Ordner bereinigen",
+        command=lambda: start(["cleanup"]),
+    )
+    cleanup_button.pack(side="left", padx=3)
+    mit_hinweis(
+        cleanup_button,
+        "Entfernt nur Build- und Dist-Artefakte auf dem Server, aber nicht "
+        "den produktiven Source-Checkout unter products/."
+    )
     liste_neu = ttk.Button(buttons, text="Liste neu lesen",
                            command=lambda: refresh_tree())
     liste_neu.pack(side="left", padx=3)
