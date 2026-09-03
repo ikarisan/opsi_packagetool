@@ -52,7 +52,7 @@ for _strom in (sys.stdout, sys.stderr):
     except (AttributeError, OSError):
         pass
 
-ALL_STEPS = ("fetch", "probe", "sync", "build", "publish", "retrieve", "cleanup")
+ALL_STEPS = ("fetch", "probe", "sync", "build", "publish", "retrieve")
 DEFAULT_STEPS = ("fetch", "probe", "sync", "build", "retrieve")
 
 # Beschriftungen der Schritte. Die Schluessel (fetch, probe, ...) sind
@@ -69,7 +69,6 @@ STEP_LABELS = {
     "build": "Paket bauen",
     "publish": "Auf Depot einspielen",
     "retrieve": "Paket abholen",
-    "cleanup": "Server-Ordner bereinigen",
 }
 
 # Laengere Erklaerung, erscheint beim Ueberfahren in der Statuszeile.
@@ -85,8 +84,6 @@ STEP_HINTS = {
     "publish": "Spielt das gebaute Paket mit opsi-package-manager auf dem "
                "Depot ein.",
     "retrieve": "Holt .opsi, .opsi.md5 und .opsi.zsync vom Server nach dist/.",
-    "cleanup": "Entfernt nur Build-Artefakte auf dem Server, aber nicht den "
-               "produktiven Source-Checkout unter products/.",
 }
 
 # Die Schritte, gruppiert danach, WESSEN Dateien betroffen sind.
@@ -97,7 +94,7 @@ STEP_HINTS = {
 # fassen lokal dagegen nichts an, die laufen vollstaendig auf dem Server.
 STEP_GROUPS = (
     ("Auf diesem Rechner:", ("fetch", "probe", "sync", "retrieve")),
-    ("Auf dem Server:", ("build", "publish", "cleanup")),
+    ("Auf dem Server:", ("build", "publish")),
 )
 
 
@@ -145,6 +142,25 @@ def depot_path():
             or "/var/lib/opsi/depot").strip()
 
 
+def display_step_label(step):
+    """Hilfsfunktion fuer GUI-Labels: cleanup ist ein direkter Button,
+    nicht Teil des normalen Workflow-Rasters."""
+    if step == "cleanup":
+        return "Server-Ordner bereinigen"
+    return STEP_LABELS[step]
+
+
+def display_step_hint(step):
+    """Hilfsfunktion fuer GUI-Tooltips: cleanup ist als eigener Button
+    bewusst nicht im normalem Schritt-Set vorhanden."""
+    if step == "cleanup":
+        return (
+            "Entfernt nur Build- und Dist-Artefakte auf dem Server, aber "
+            "nicht den produktiven Source-Checkout unter products/."
+        )
+    return STEP_HINTS[step]
+
+
 def server_cleanup_command(product_id, remote_root):
     """
     Entfernt nur Server-Artefakte, nie den Source-Checkout in products/.
@@ -164,11 +180,10 @@ def server_cleanup_command(product_id, remote_root):
     escaped_build = build_dir.replace('"', '\\"')
     escaped_prefix = dist_prefix.replace('"', '\\"')
     return (
-        'set -e; '
         'rm -rf -- "{build_dir}"; '
         'for path in "{dist_prefix}"*; do '
-        '[ -e "$path" ] && rm -rf -- "$path"; '
-        'done'.format(build_dir=escaped_build, dist_prefix=escaped_prefix)
+        'if [ -e "$path" ]; then rm -rf -- "$path"; fi; '
+        'done; true'.format(build_dir=escaped_build, dist_prefix=escaped_prefix)
     )
 
 
@@ -180,6 +195,52 @@ def format_zeit(zeitstempel):
         return time.strftime("%d.%m.%Y %H:%M", time.localtime(float(zeitstempel)))
     except (ValueError, OSError):
         return ""
+
+
+def normalize_product_version(version):
+    """Entfernt Paket-Revisionssuffixe wie '-1' oder '-3' aus einer
+    Produktversion, damit '8.9.8-1' und '8.9.8' als dieselbe Version
+    gelten."""
+    text = str(version or "").strip()
+    if not text:
+        return ""
+    return re.sub(r"-\d+$", "", text)
+
+
+def compare_versions(left, right):
+    """Vergleicht Produktversionen ohne Paketrevisionssuffixe.
+
+    Rueckgabe: -1, 0, 1 analog zu Python-Comparison.
+    """
+    left_text = normalize_product_version(left)
+    right_text = normalize_product_version(right)
+    if not left_text and not right_text:
+        return 0
+    if not left_text:
+        return -1
+    if not right_text:
+        return 1
+    if left_text == right_text:
+        return 0
+
+    def key(text):
+        parts = []
+        for part in re.split(r"[._-]", str(text)):
+            if not part:
+                continue
+            if part.isdigit():
+                parts.append((0, int(part)))
+            else:
+                parts.append((1, part.lower()))
+        return tuple(parts)
+
+    left_key = key(left_text)
+    right_key = key(right_text)
+    if left_key < right_key:
+        return -1
+    if left_key > right_key:
+        return 1
+    return 0
 
 
 def sortier_schluessel(spalte, wert):
@@ -197,7 +258,6 @@ def sortier_schluessel(spalte, wert):
     wert = (wert or "").strip()
 
     if spalte == "server_date":
-        # "01.09.2026 20:47" -> (2026, 9, 1, 20, 47); leer sortiert zuerst
         try:
             datum, _, uhrzeit = wert.partition(" ")
             tag, monat, jahr = (int(t) for t in datum.split("."))
@@ -207,16 +267,16 @@ def sortier_schluessel(spalte, wert):
             return (0, 0, 0, 0, 0)
 
     if spalte == "installer":
-        # "1.9 MB" -> 1.9; "fehlt" sortiert vor allen Groessen
         try:
             return float(wert.split()[0].replace(",", "."))
         except (ValueError, IndexError):
             return -1.0
 
     if spalte in ("version", "server"):
-        # "26.8.0.3-1" -> (26, 8, 0, 3, 1). Fehlende Angaben ("-", "")
-        # ergeben ein leeres Tupel und stehen damit ganz vorn.
-        return tuple(int(t) for t in re.findall(r"\d+", wert))
+        norm = normalize_product_version(wert)
+        if not norm:
+            return ()
+        return tuple(int(t) for t in re.findall(r"\d+", norm))
 
     return wert.lower()
 
@@ -448,7 +508,7 @@ class Runner:
     def step_cleanup(self, product_id):
         self.check_stop()
         server = self.server()
-        self.log("--- " + STEP_LABELS["cleanup"] + ": " + product_id)
+        self.log("--- " + display_step_label("cleanup") + ": " + product_id)
         command = server_cleanup_command(product_id, server.remote)
         server.ssh(command, log=self.log)
 
@@ -459,7 +519,7 @@ class Runner:
         Fuehrt steps fuer jedes Produkt aus.
         Rueckgabe: (erfolgreiche, fehlgeschlagene)
         """
-        steps = [s for s in ALL_STEPS if s in steps]
+        steps = [s for s in steps if s in ALL_STEPS or s == "cleanup"]
         if not products:
             self.log("Kein Produkt ausgewaehlt.")
             return [], []
@@ -470,7 +530,7 @@ class Runner:
         self._synced = False
         started = time.time()
         self.log("=" * 67)
-        self.log("Schritte: " + ", ".join(STEP_LABELS[s] for s in steps))
+        self.log("Schritte: " + ", ".join(display_step_label(s) for s in steps))
         self.log("Produkte: " + ", ".join(products))
         self.log("=" * 67)
 
@@ -598,10 +658,11 @@ def run_cli(args):
 
     # cleanup ist bewusst kein Default-Schritt: es entfernt nur temporaere
     # Server-Artefakte und bleibt damit eine explizite, sichere Option.
-    unknown = [s for s in steps if s not in ALL_STEPS]
+    allowed = set(ALL_STEPS) | {"cleanup"}
+    unknown = [s for s in steps if s not in allowed]
     if unknown:
         sys.stderr.write("Unbekannte Schritte: " + ", ".join(unknown) + "\n")
-        sys.stderr.write("Zulaessig: " + ", ".join(ALL_STEPS) + "\n")
+        sys.stderr.write("Zulaessig: " + ", ".join(sorted(allowed)) + "\n")
         return 2
 
     runner = Runner(log=lambda line: print(line, flush=True), bump=bump,
@@ -821,8 +882,8 @@ def run_gui():
     messages = queue.Queue()
     root = tk.Tk()
     root.title("opsi-Paketbau")
-    root.geometry("1080x760")
-    root.minsize(900, 600)
+    root.geometry("1280x800")
+    root.minsize(1280, 800)
 
     state = {
         "worker": None,
@@ -882,7 +943,7 @@ def run_gui():
     tree.tag_configure("stale", foreground="#b06000")
     tree.tag_configure("missing", foreground="#a00000")
     tree.tag_configure("nur_server", foreground="#606060")
-    tree.tag_configure("abweichend", foreground="#00468c")
+    tree.tag_configure("abweichend", foreground="#d97706")
 
     tree.bind("<<TreeviewSelect>>", lambda _e: aktualisiere_schaltflaechen())
 
@@ -933,10 +994,15 @@ def run_gui():
             elif info["braucht_installer"] and info["probe"] != "aktuell":
                 tag = "stale"
             elif eintrag and info["version"] not in ("", "-"):
-                # Nur die Produktversion vergleichen, nicht die Paketversion:
-                # ein reiner Paketwechsel ist kein Grund fuer eine Warnfarbe.
-                if eintrag.get("version") != info["version"]:
-                    tag = "abweichend"
+                server_version = str(eintrag.get("version") or "")
+                local_version = str(info["version"] or "")
+                if server_version and local_version:
+                    # Paketrevisionen wie "8.9.8-2" gelten als dieselbe
+                    # Produktversion wie "8.9.8". Nur ein aelterer
+                    # Produktstand auf dem Server wird als abweichend
+                    # markiert.
+                    if compare_versions(server_version, local_version) < 0:
+                        tag = "abweichend"
 
             tree.insert("", "end", iid=product_id, text=product_id,
                         values=tuple(info[name] for name in columns),
@@ -1219,7 +1285,7 @@ def run_gui():
                         properties=prop_var.get(), stop_on_error=stop_var.get(),
                         review_hook=review_anfrage)
         state["runner"] = runner
-        busy(True, "Läuft: " + ", ".join(STEP_LABELS[s] for s in steps))
+        busy(True, "Läuft: " + ", ".join(display_step_label(s) for s in steps))
 
         def work():
             try:
@@ -1537,7 +1603,7 @@ def run_gui():
             width=18,
         )
         knopf.grid(row=zeile, column=spalte, sticky="ew", padx=4, pady=3)
-        mit_hinweis(knopf, STEP_HINTS[step])
+        mit_hinweis(knopf, display_step_hint(step))
         state["step_buttons"][step] = knopf
 
     # Ganzer Ablauf
@@ -1601,7 +1667,7 @@ def run_gui():
         breite = max(root.winfo_width(), req_breite, 900)
         hoehe = max(root.winfo_height(), req_hoehe, 600)
         root.geometry("{0}x{1}".format(breite, hoehe))
-        root.minsize(max(900, req_breite), max(600, req_hoehe))
+        root.minsize(max(1024, req_breite), max(800, req_hoehe))
 
     stelle_startgeometrie_sicher()
     refresh_tree()

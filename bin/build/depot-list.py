@@ -22,9 +22,11 @@ Warum das Dateisystem und nicht opsi-package-manager -l:
 Aufruf:  python3 bin/build/depot-list.py <depot-pfad> [praefix]
 """
 
+import datetime as dt
 import getpass
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +34,78 @@ import tomllib
 
 
 LEER = {"version": "", "package_version": "", "name": "", "description": ""}
+
+
+def fill_package_times(produkte, depot_path):
+    """Fuellt fehlende mtime-Felder aus dem Depot-Verzeichnis nach.
+
+    Die CLI liefert je nach Serverversion zuweilen keinen Zeitstempel; auf
+    dem Depot ist das Verzeichnis selbst aber der naechstliegende Wert.
+    """
+    if not depot_path or not isinstance(produkte, list):
+        return produkte
+
+    with os.scandir(depot_path) as entries:
+        dir_names = {entry.name for entry in entries if entry.is_dir()}
+
+    for produkt in produkte:
+        if not isinstance(produkt, dict):
+            continue
+        if produkt.get("mtime") not in (None, "", 0):
+            continue
+        product_id = str(produkt.get("id") or "").strip()
+        if not product_id:
+            continue
+        candidate = os.path.join(depot_path, product_id)
+        if os.path.isdir(candidate):
+            try:
+                produkt["mtime"] = int(os.path.getmtime(candidate))
+            except OSError:
+                pass
+        elif product_id in dir_names:
+            try:
+                produkt["mtime"] = int(os.path.getmtime(os.path.join(depot_path, product_id)))
+            except OSError:
+                pass
+    return produkte
+
+
+def parse_maybe_epoch(value):
+    """Versucht ein CLI-Datum/Unix-Timestamp in Sekunden umzuwandeln."""
+    if value is None or value == "":
+        return 0
+    if isinstance(value, (int, float)):
+        return int(value)
+    if not isinstance(value, str):
+        return 0
+    text = value.strip()
+    if not text:
+        return 0
+    try:
+        return int(float(text))
+    except ValueError:
+        pass
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = dt.datetime.fromisoformat(text)
+        if parsed.tzinfo is not None:
+            return int(parsed.timestamp())
+        return int(parsed.replace(tzinfo=dt.timezone.utc).timestamp())
+    except ValueError:
+        pass
+    for format_string in (
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S.%f",
+        "%Y-%m-%d %H:%M:%S.%f",
+        "%Y-%m-%d",
+    ):
+        try:
+            return int(dt.datetime.strptime(text, format_string).timestamp())
+        except ValueError:
+            continue
+    return 0
 
 
 def parse_opsi_cli_package_list(payload):
@@ -74,6 +148,15 @@ def parse_opsi_cli_package_list(payload):
         )
         name = eintrag.get("name") or eintrag.get("productName") or ""
         description = eintrag.get("description") or ""
+        mtime = parse_maybe_epoch(
+            eintrag.get("mtime")
+            or eintrag.get("modified")
+            or eintrag.get("created")
+            or eintrag.get("created_at")
+            or eintrag.get("creationTime")
+            or eintrag.get("lastModified")
+            or 0
+        )
 
         obj = {
             "id": str(product_id),
@@ -81,6 +164,7 @@ def parse_opsi_cli_package_list(payload):
             "package_version": str(package_version),
             "name": str(name),
             "description": str(description),
+            "mtime": int(mtime),
             "problem": "",
         }
         if not obj["id"]:
@@ -128,6 +212,8 @@ def read_opsi_cli_package_list(prefix=""):
     produkte = parse_opsi_cli_package_list(daten)
     if prefix:
         produkte = [p for p in produkte if str(p["id"]).startswith(prefix)]
+    if produkte:
+        produkte = fill_package_times(produkte, "/var/lib/opsi/depot")
     return produkte, ""
 
 
@@ -240,6 +326,7 @@ def main(argv):
     prefix = argv[2] if len(argv) > 2 else ""
 
     produkte, problem = read_opsi_cli_package_list(prefix)
+    produkte = fill_package_times(produkte, depot)
     if produkte:
         print(json.dumps({
             "depot": depot,
