@@ -45,6 +45,11 @@ bin/win/config.toml
 /products/*/*
 !/products/*/product.toml
 !/products/*/probe.json
+# Windows-Updates: haelt Pruefsumme, Groesse und Signaturstatus der
+# .msu fest. Die Datei selbst ist zu gross fuer git - damit ist das
+# hier das Einzige, was spaeter noch belegt, WELCHE Datei einmal
+# eingespielt wurde. Schreibt bin/win/msuimport.py.
+!/products/*/version.json
 
 # Ausnahme: handgeschrieben und nicht wiederbeschaffbar - die
 # Firefox-Unternehmensrichtlinie (DisableAppUpdate, DisableTelemetry,

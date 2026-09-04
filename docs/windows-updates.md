@@ -256,6 +256,17 @@ Es gibt drei Quellen. Sie werden in dieser Reihenfolge befragt:
 | 2 | `readme.md` | neben der `.msu` | Titel mit Buildnummer, KB, Erscheinungsdatum, SHA256, Größe, Signaturstatus |
 | 3 | `manifest.json` | zentral, ein Lauf des Fetchers | dasselbe, plus gepflegter Produktname und `productId` |
 
+Bei einem **bereits angelegten** Produkt kommen die Felder aus dem Produkt selbst: aus
+seiner `product.toml` und der `version.json`, die beim Übernehmen daneben abgelegt wird.
+Sie können also ein Produkt öffnen, ohne eine Datei zu wählen, und sehen seinen Stand.
+
+Fügen Sie dann eine neue `.msu` hinzu, gewinnen deren Angaben — schließlich bringt ein
+neues Update eine neue Version und Buildnummer mit. Was Sie von Hand eingetippt haben,
+bleibt dagegen stehen. Die neu hinzugefügte Datei wird zugleich zum **Ziel**; sonst
+beschrieben Version und Buildnummer das neue Update, während das Ziel noch auf das alte
+zeigte. Genau dieser Widerspruch wird zusätzlich geprüft: nennt die Begleitdatei der
+Zieldatei einen anderen Build als das Formular, bleibt *Übernehmen* gesperrt.
+
 Die `readme.md`, die der Fetcher zu jedem Update ablegt, reicht allein aus. Ihr Titel
 trägt die Buildnummer:
 
@@ -291,10 +302,30 @@ Abbruchgrund.
 
 ### version.json
 
-Diese Datei erzeugt heute niemand; die Auswertung ist bereits eingebaut, damit der Fetcher
-sie später einfach neben die `.msu` legen kann. Der Vorteil gegenüber der `readme.md` ist
-nicht der Inhalt, sondern die Haltbarkeit: eine Markdown-Tabelle auszuwerten geht so lange
-gut, wie ihre Spalten gleich bleiben.
+Der Vorteil gegenüber der `readme.md` ist nicht der Inhalt, sondern die Haltbarkeit: eine
+Markdown-Tabelle auszuwerten geht so lange gut, wie ihre Spalten gleich bleiben.
+
+Diese Datei entsteht an zwei Stellen. Der Fetcher kann sie neben die `.msu` legen — das
+Format unten ist genau dafür da. Und beim Übernehmen wird sie **im Produktverzeichnis**
+geschrieben, normalisiert und unabhängig davon, aus welcher Quelle die Angaben kamen:
+
+```
+products/win11-25h2-cumulative/
+    product.toml
+    probe.json
+    version.json      <- hier, neben der product.toml
+    files/
+        windows11.0-kb5121003-x64.msu
+```
+
+Bewusst **nicht** in `files/`: dieses Verzeichnis wandert bei `type = "msu"` vollständig
+ins Paket (`copy_source_dir`) und damit auf jeden Client. Metadaten haben dort nichts
+verloren.
+
+Diese Datei wird **versioniert** — als dritte neben `product.toml` und `probe.json`. Der
+Grund: die `.msu` selbst ist für git zu groß, und damit ist die `version.json` das
+Einzige, was später noch belegt, *welche* Datei einmal eingespielt wurde. Prüfsumme,
+Größe und Signaturstatus stehen sonst nirgends.
 
 ```json
 {

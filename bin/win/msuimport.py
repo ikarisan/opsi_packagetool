@@ -284,6 +284,103 @@ def lies_readme(ordner, dateiname):
     return info
 
 
+def schreibe_version_json(produkt_dir, werte, eintraege):
+    """
+    Legt im Produktverzeichnis eine version.json ab - normalisiert, egal
+    aus welcher Quelle die Angaben kamen.
+
+    Bewusst NICHT in files/: dieses Verzeichnis wandert bei source.type =
+    "msu" vollstaendig ins Paket (copy_source_dir) und damit auf jeden
+    Client. Metadaten haben dort nichts verloren; sie gehoeren neben die
+    product.toml, wo auch sonst das Wissen ueber das Produkt steht.
+
+    Vorhandene Eintraege zu Dateien, die weiterhin dabei sind, bleiben
+    erhalten. Sonst gingen Pruefsumme und Groesse verloren, sobald ein
+    Produkt ein zweites Mal geoeffnet wird - dort ist die Datei ja
+    "liegt bereits im Produkt" und bringt nichts Neues mit.
+    """
+    pfad = os.path.join(produkt_dir, "version.json")
+    vorher = {}
+    if os.path.isfile(pfad):
+        try:
+            with io.open(pfad, encoding="utf-8-sig") as handle:
+                alt = json.load(handle)
+            for datei in (alt.get("files") or []):
+                if isinstance(datei, dict) and datei.get("name"):
+                    vorher[str(datei["name"]).lower()] = datei
+        except (ValueError, OSError):
+            pass
+
+    dateien = []
+    for eintrag in eintraege:
+        alt = vorher.get(eintrag["name"].lower(), {})
+        satz = {"name": eintrag["name"], "target": bool(eintrag.get("ziel"))}
+        for feld, quelle in (("sha256", "sha256"), ("size", "groesse"),
+                             ("signature", "signatur")):
+            wert = eintrag.get(quelle) or alt.get(feld)
+            if wert not in ("", None):
+                satz[feld] = wert
+        dateien.append(satz)
+
+    inhalt = {
+        "kb": werte.get("kb", ""),
+        "releaseDate": str(werte.get("version", "")).replace(".", "-"),
+        "targetBuild": werte.get("build", ""),
+        "name": werte.get("name", ""),
+        "description": werte.get("beschreibung", ""),
+        "productId": werte.get("produkt_id", ""),
+        "files": dateien,
+    }
+    with io.open(pfad, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(inhalt, indent=2, ensure_ascii=False) + "\n")
+    return pfad
+
+
+def bekanntes_produkt(produkt_id, wurzel=None):
+    """
+    Was ein bereits angelegtes Produkt ueber sich weiss.
+
+    Erste Quelle ist die product.toml - sie ist das, was tatsaechlich
+    gebaut wird, und damit die Wahrheit. Die version.json daneben
+    ergaenzt nur, was dort keinen Platz hat: Pruefsummen, Groessen,
+    Signaturstatus.
+    """
+    wurzel = wurzel or ROOT
+    produkt_dir = os.path.join(wurzel, "products", produkt_id)
+    info = {"version": "", "build": "", "name": "", "beschreibung": "",
+            "kb": "", "dateien": {}}
+
+    toml_pfad = os.path.join(produkt_dir, "product.toml")
+    if os.path.isfile(toml_pfad):
+        try:
+            import tomllib
+            with open(toml_pfad, "rb") as handle:
+                cfg = tomllib.load(handle)
+            info["version"] = str(cfg.get("source", {}).get("version", ""))
+            info["build"] = str(cfg.get("detect", {}).get("targetBuild", ""))
+            info["name"] = str(cfg.get("product", {}).get("name", ""))
+            info["beschreibung"] = str(cfg.get("product", {}).get("description", ""))
+        except Exception:  # noqa: BLE001 - eine kaputte Datei blockiert hier nichts
+            pass
+
+    json_pfad = os.path.join(produkt_dir, "version.json")
+    if os.path.isfile(json_pfad):
+        try:
+            with io.open(json_pfad, encoding="utf-8-sig") as handle:
+                daten = json.load(handle)
+            info["kb"] = str(daten.get("kb") or "")
+            if not info["version"]:
+                info["version"] = datum_als_version(daten.get("releaseDate"))
+            if not info["build"]:
+                info["build"] = str(daten.get("targetBuild") or "")
+            for datei in daten.get("files") or []:
+                if isinstance(datei, dict) and datei.get("name"):
+                    info["dateien"][str(datei["name"]).lower()] = datei
+        except (ValueError, OSError):
+            pass
+    return info
+
+
 def begleitinfo(pfad):
     """
     Was neben einer .msu ueber sie bekannt ist, in der Reihenfolge des
@@ -367,8 +464,17 @@ def vorschlag(dateien, index):
     return werte
 
 
-def pruefe(werte, dateien, ziel):
-    """Liste von Klartextfehlern; leer bedeutet: kann uebernommen werden."""
+def pruefe(werte, dateien, ziel, ziel_build=""):
+    """
+    Liste von Klartextfehlern; leer bedeutet: kann uebernommen werden.
+
+    ziel_build ist die Buildnummer, welche die Begleitdatei der als Ziel
+    markierten Datei nennt - falls es eine gibt. Weicht sie von der
+    eingetragenen ab, beschreiben Formular und Datei verschiedene
+    Updates. Das faellt sonst nirgends auf: gebaut wuerde die eine
+    Datei, nachgewiesen die Buildnummer der anderen, und jeder Client
+    meldete nach dem Neustart einen Fehlschlag.
+    """
     fehler = []
     if not dateien:
         fehler.append("Es ist keine Datei ausgewaehlt.")
@@ -402,6 +508,14 @@ def pruefe(werte, dateien, ziel):
         fehler.append(
             "Die Ziel-Buildnummer '" + build + "' hat nicht die Form "
             "<Build>.<Revision>, z. B. 26200.8655." + hinweis
+        )
+
+    if ziel_build and build and ziel_build != build:
+        fehler.append(
+            "Die als Ziel markierte Datei (" + str(ziel) + ") gehoert laut "
+            "ihrer Begleitdatei zu Build " + ziel_build + ", eingetragen ist "
+            "aber " + build + ". Entweder ist die falsche Datei als Ziel "
+            "markiert oder die Buildnummer stimmt nicht."
         )
 
     pid = str(werte.get("produkt_id", "")).strip()
@@ -684,6 +798,12 @@ def uebernehmen(produkt_id, eintraege, werte, log=print):
         log("  product.toml angelegt.")
     else:
         aktualisiere_toml(toml_pfad, vorlage_werte, log)
+
+    # Die Angaben beim Produkt behalten, statt sie am Quellort zu lassen.
+    # Beim naechsten Oeffnen sind sie damit wieder da - und aenderbar.
+    schreibe_version_json(produkt_dir, dict(werte, kb=werte.get("kb", "")),
+                          eintraege)
+    log("  version.json geschrieben (Pruefsummen, Groessen, Signaturstatus).")
 
     log("")
     log("Uebernommen: " + produkt_id + "  Version " + werte["version"]

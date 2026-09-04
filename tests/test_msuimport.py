@@ -269,3 +269,97 @@ class VersionJsonSignaturTest(unittest.TestCase):
             info = MSU.wissen_ueber(msu, {})
 
         self.assertEqual(info['signatur'], 'Valid / Microsoft')
+
+
+class ZielUndBuildTest(unittest.TestCase):
+    """
+    Formular und Zieldatei muessen dasselbe Update beschreiben. Sonst
+    wuerde die eine Datei gebaut und die Buildnummer der anderen
+    nachgewiesen - jeder Client meldete nach dem Neustart einen
+    Fehlschlag, und im Paket sieht alles richtig aus.
+    """
+
+    BASIS = {'produkt_id': 'win11-25h2-cumulative', 'version': '2026.06.09',
+             'build': '26200.8655'}
+
+    def test_passender_build_geht_durch(self):
+        self.assertEqual(
+            MSU.pruefe(self.BASIS, ['/pfad/' + MSU_NAME], MSU_NAME,
+                       ziel_build='26200.8655'), [])
+
+    def test_abweichender_build_wird_gemeldet(self):
+        fehler = MSU.pruefe(self.BASIS, ['/pfad/' + MSU_NAME], MSU_NAME,
+                            ziel_build='26200.9168')
+
+        self.assertEqual(len(fehler), 1)
+        self.assertIn('26200.9168', fehler[0])
+        self.assertIn('26200.8655', fehler[0])
+
+    def test_ohne_bekannten_build_wird_nicht_gemeckert(self):
+        """Ohne Begleitdatei gibt es nichts zu vergleichen."""
+        self.assertEqual(
+            MSU.pruefe(self.BASIS, ['/pfad/' + MSU_NAME], MSU_NAME,
+                       ziel_build=''), [])
+
+
+class VersionJsonSchreibenTest(unittest.TestCase):
+    """
+    Nach dem Uebernehmen muss das Produkt selbst wissen, was es ist -
+    sonst steht beim naechsten Oeffnen wieder "Es fehlt die Version".
+    """
+
+    def _uebernehmen(self, wurzel, quelle):
+        # Echte Pruefsumme: der Kopiervorgang verifiziert sie, und ein
+        # erfundener Wert wuerde hier - zu Recht - abbrechen.
+        eintraege = [{'quelle': quelle, 'name': MSU_NAME, 'ziel': True,
+                      'sha256': MSU.sha256(quelle),
+                      'groesse': os.path.getsize(quelle),
+                      'signatur': 'Valid / Microsoft'}]
+        werte = {'produkt_id': 'testprodukt', 'version': '2026.06.09',
+                 'build': '26200.8655', 'name': 'Testprodukt',
+                 'beschreibung': 'Beschreibung', 'kb': 'KB5094126'}
+        alte_wurzel = MSU.ROOT
+        MSU.ROOT = wurzel
+        try:
+            MSU.uebernehmen('testprodukt', eintraege, werte, log=lambda _t: None)
+        finally:
+            MSU.ROOT = alte_wurzel
+
+    def test_version_json_wird_neben_die_product_toml_gelegt(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            quelle = _ordner(tmpdir)
+            wurzel = os.path.join(tmpdir, 'repo')
+            os.makedirs(os.path.join(wurzel, 'products'))
+            self._uebernehmen(wurzel, quelle)
+            produkt_dir = os.path.join(wurzel, 'products', 'testprodukt')
+
+            self.assertTrue(os.path.isfile(
+                os.path.join(produkt_dir, 'version.json')))
+            # NICHT in files/ - das Verzeichnis wandert vollstaendig ins
+            # Paket und damit auf jeden Client.
+            self.assertFalse(os.path.isfile(
+                os.path.join(produkt_dir, 'files', 'version.json')))
+
+            with io.open(os.path.join(produkt_dir, 'version.json'),
+                         encoding='utf-8') as handle:
+                daten = json.load(handle)
+
+        self.assertEqual(daten['targetBuild'], '26200.8655')
+        self.assertEqual(daten['releaseDate'], '2026-06-09')
+        self.assertEqual(len(daten['files'][0]['sha256']), 64)
+        self.assertEqual(daten['files'][0]['signature'], 'Valid / Microsoft')
+        self.assertTrue(daten['files'][0]['target'])
+
+    def test_produkt_kennt_sich_danach_wieder(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            quelle = _ordner(tmpdir)
+            wurzel = os.path.join(tmpdir, 'repo')
+            os.makedirs(os.path.join(wurzel, 'products'))
+            self._uebernehmen(wurzel, quelle)
+            bekannt = MSU.bekanntes_produkt('testprodukt', wurzel=wurzel)
+
+        self.assertEqual(bekannt['version'], '2026.06.09')
+        self.assertEqual(bekannt['build'], '26200.8655')
+        self.assertEqual(bekannt['name'], 'Testprodukt')
+        self.assertEqual(
+            len(bekannt['dateien'][MSU_NAME.lower()]['sha256']), 64)

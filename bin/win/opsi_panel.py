@@ -1578,6 +1578,7 @@ def run_gui():
                     "quelle": pfad,
                     "sha256": info.get("sha256", ""),
                     "groesse": info.get("groesse"),
+                    "signatur": info.get("signatur", ""),
                     "herkunft": info.get("herkunft") or "von Hand gewählt",
                 }
                 signatur = str(info.get("signatur", ""))
@@ -1588,15 +1589,30 @@ def run_gui():
                          "Sperrliste nicht abgefragt werden konnte. Wenn Sie "
                          "sicher sein wollen, pruefen Sie die Datei einmal auf "
                          "einem angebundenen Rechner.")
+                dateien[name]["build"] = info.get("build", "")
                 neu_dazu.append(name)
-            if neu_dazu and not ziel_name["wert"]:
-                # Die groesste Datei ist bei einem Kumulativupdate das
-                # Ziel; die Checkpoints sind kleiner.
-                ziel_name["wert"] = max(
-                    dateien, key=lambda n: os.path.getsize(dateien[n]["quelle"])
-                    if dateien[n]["quelle"] else 0)
+            if neu_dazu:
+                # Eine gerade hinzugefuegte Datei ist das, was ausgerollt
+                # werden soll - auch dann, wenn im Produkt schon eine
+                # aeltere als Ziel stand. Sonst beschrieben Version und
+                # Buildnummer das neue Update, das Ziel zeigte aber noch
+                # auf das alte.
+                #
+                # Unter mehreren neuen gewinnt die hoechste Buildnummer;
+                # ist keine bekannt, die groesste Datei. Checkpoints sind
+                # aelter und kleiner als ihr Ziel.
+                ziel_name["wert"] = max(neu_dazu, key=rang_als_ziel)
             uebernehme_vorschlag()
             zeichne_liste()
+
+        def rang_als_ziel(name):
+            eintrag = dateien[name]
+            teile = [int(t) for t in re.findall(r"\d+", eintrag.get("build", ""))]
+            try:
+                groesse = os.path.getsize(eintrag["quelle"]) if eintrag["quelle"] else 0
+            except OSError:
+                groesse = 0
+            return (teile, groesse)
 
         def hinzufuegen():
             pfade = filedialog.askopenfilenames(
@@ -1669,16 +1685,40 @@ def run_gui():
                            wraplength=700, justify="left")
         befund.grid(row=9, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
+        # Woher der Wert im Feld gerade stammt. Gebraucht wird das fuer
+        # genau eine Unterscheidung: eine Vorbelegung darf von einer
+        # neu hinzugefuegten Datei ueberschrieben werden - schliesslich
+        # bringt ein neues Update eine neue Version und Buildnummer mit -,
+        # eine Eingabe von Hand dagegen nie.
+        feld_quelle = {"version": "", "build": "", "name": ""}
+        stille_setzung = {"aktiv": False}
+
+        def setze(var, feld, wert, quelle):
+            stille_setzung["aktiv"] = True
+            try:
+                var.set(wert)
+                feld_quelle[feld] = quelle
+            finally:
+                stille_setzung["aktiv"] = False
+
+        def darf_ueberschreiben(feld):
+            return feld_quelle.get(feld) in ("", "produkt")
+
         def uebernehme_vorschlag():
-            """Aus dem Manifest ausfuellen, was noch leer ist - nie ueberschreiben."""
+            """
+            Aus den Begleitdateien ausfuellen. Leere Felder immer, aus dem
+            Produkt vorbelegte auch - nur von Hand Eingetipptes bleibt.
+            """
             pfade = [e["quelle"] for e in dateien.values() if e["quelle"]]
             vorgabe = msuimport_mod.vorschlag(pfade, manifest)
-            if not version_var.get().strip() and vorgabe["version"]:
-                version_var.set(vorgabe["version"])
-            if not build_var.get().strip() and vorgabe["build"]:
-                build_var.set(vorgabe["build"])
-            if not name_var.get().strip() and vorgabe["name"]:
-                name_var.set(vorgabe["name"])
+            for feld, var, wert in (
+                    ("version", version_var, vorgabe["version"]),
+                    ("build", build_var, vorgabe["build"]),
+                    ("name", name_var, vorgabe["name"])):
+                if not wert:
+                    continue
+                if not var.get().strip() or darf_ueberschreiben(feld):
+                    setze(var, feld, wert, vorgabe["quellen"].get(feld, "datei"))
             if not produkt_var.get().strip() and vorgabe["produkt_id"]:
                 produkt_var.set(vorgabe["produkt_id"])
 
@@ -1693,14 +1733,22 @@ def run_gui():
 
         def pruefe_eingaben(*_e):
             pfade = [e["quelle"] or n for n, e in dateien.items()]
-            fehler = msuimport_mod.pruefe(aktuelle_werte(), pfade,
-                                          ziel_name["wert"])
+            fehler = msuimport_mod.pruefe(
+                aktuelle_werte(), pfade, ziel_name["wert"],
+                dateien.get(ziel_name["wert"], {}).get("build", ""))
             befund_var.set("\n".join("• " + f for f in fehler))
             uebernehmen_knopf.configure(
                 state="disabled" if fehler else "normal")
 
-        for var in (version_var, build_var, produkt_var):
-            var.trace_add("write", lambda *_a: pruefe_eingaben())
+        def bei_eingabe(feld):
+            if not stille_setzung["aktiv"] and feld:
+                feld_quelle[feld] = "benutzer"
+            pruefe_eingaben()
+
+        for feld, var in (("version", version_var), ("build", build_var),
+                          ("name", name_var), ("", produkt_var)):
+            var.trace_add("write",
+                          lambda *_a, _f=feld: bei_eingabe(_f))
 
         # --- Knopfleiste ----------------------------------------------
         knopfleiste = ttk.Frame(rahmen)
@@ -1710,7 +1758,8 @@ def run_gui():
             werte = aktuelle_werte()
             eintraege = [{"quelle": e["quelle"], "name": n,
                           "ziel": n == ziel_name["wert"],
-                          "sha256": e["sha256"], "groesse": e.get("groesse")}
+                          "sha256": e["sha256"], "groesse": e.get("groesse"),
+                          "signatur": e.get("signatur", "")}
                          for n, e in sorted(dateien.items())]
             produkt = werte["produkt_id"]
             dialog.destroy()
@@ -1738,26 +1787,49 @@ def run_gui():
 
         # Vorhandene Dateien des gewaehlten Produkts als Ausgangszustand.
         def lade_vorhandene(*_e):
+            """
+            Ausgangszustand beim Wechsel des Produkts: seine Dateien und
+            das, was es ueber sich weiss.
+
+            Das Vorbelegen ist keine Bequemlichkeit. Ohne es steht beim
+            Oeffnen eines vorhandenen Produkts "Es fehlt die Version"
+            und "Es fehlt die Ziel-Buildnummer" - obwohl beides in der
+            product.toml des Produkts steht.
+            """
             produkt = produkt_var.get().strip().lower()
-            files_dir = os.path.join(ROOT, "products", produkt, "files")
+            produkt_dir = os.path.join(ROOT, "products", produkt)
+            files_dir = os.path.join(produkt_dir, "files")
             dateien.clear()
             ziel_name["wert"] = ""
+            bekannt = (msuimport_mod.bekanntes_produkt(produkt)
+                       if produkt else {"dateien": {}})
+
             if produkt and os.path.isdir(files_dir):
                 for name in sorted(os.listdir(files_dir)):
                     if not name.lower().endswith(".msu"):
                         continue
+                    # Pruefsumme und Groesse aus der version.json des
+                    # Produkts, damit sie beim Neuschreiben nicht
+                    # verlorengehen. Kopiert wird nichts - die Datei
+                    # liegt ja schon am Platz.
+                    gemerkt = bekannt["dateien"].get(name.lower(), {})
                     dateien[name] = {
-                        # Kein erneutes Kopieren und keine Pruefsumme:
-                        # die Datei ist bereits am Platz und wurde beim
-                        # Uebernehmen geprueft.
                         "quelle": os.path.join(files_dir, name),
-                        "sha256": "",
+                        "sha256": gemerkt.get("sha256", ""),
                         "groesse": None,
+                        "signatur": gemerkt.get("signature", ""),
                         "herkunft": "liegt bereits im Produkt",
                     }
                 aktueller = lade_installer_name(produkt)
                 if aktueller in dateien:
                     ziel_name["wert"] = aktueller
+
+            for feld, var, wert in (("version", version_var, bekannt.get("version")),
+                                    ("build", build_var, bekannt.get("build")),
+                                    ("name", name_var, bekannt.get("name"))):
+                if feld_quelle.get(feld) == "benutzer":
+                    continue
+                setze(var, feld, wert or "", "produkt" if wert else "")
             zeichne_liste()
 
         produkt_box.bind("<<ComboboxSelected>>", lade_vorhandene)
