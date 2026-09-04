@@ -359,7 +359,22 @@ wsl -d Ubuntu-24.04 -u claude -e bash -lc 'sudo apt-get remove -y openssh-server
 
 Umgesetzt: Framework, Build-Werkzeuge, Panel, Referenzprodukte 7-Zip, KeePassXC, Firefox.
 
-Vorgesehen und im Plan beschrieben, aber noch nicht gebaut: Edge, Defender-Signaturen,
-Treiber- und BIOS-Updates, Windows-11-Updates. Alle vier sind zusätzliche `source.type`-
-Zweige im selben Framework; Preflight, Erkennung, Exitcode-Bewertung, Verifikation und
-Build bleiben unverändert.
+**Windows-11-Kumulativupdates** (`source.type = "msu"`) sind gebaut, aber noch nicht auf
+echter Hardware gelaufen. Sie sind der erste Typ, der zwei Dinge braucht, die das
+Framework vorher nicht kannte:
+
+* eine Erkennung, die **nicht** über die Uninstall-Registry geht, sondern über die
+  Windows-Buildnummer (`detect_mode = "osbuild"`) — ein Update steht in keinem
+  Uninstall-Schlüssel;
+* einen **zweistufigen Ablauf**: ein Kumulativupdate wirkt erst nach dem Neustart, also
+  läuft das Skript danach ein zweites Mal und weist nach, dass es angekommen ist.
+
+Wer daran arbeitet, sollte zuerst [docs/windows-updates.md](docs/windows-updates.md)
+lesen — dort steht, warum DISM und nicht `wusa`, warum `LCUVer` und nicht `UBR`, und was
+der erste Lauf auf echter Hardware noch klären muss.
+
+Der Installertyp `delldup` für Dell-BIOS-Updates steht ebenfalls, ein BIOS-Produkt gibt es
+noch nicht — siehe [docs/dell-bios.md](docs/dell-bios.md).
+
+Vorgesehen, aber noch nicht gebaut: Edge, Defender-Signaturen, Treiberupdates. Alle drei
+sind zusätzliche Produkte im selben Framework, zwei davon ohne eine Zeile neuen Code.

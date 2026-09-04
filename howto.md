@@ -522,7 +522,113 @@ bevor irgendetwas kopiert wurde.
 
 ---
 
-## 7. Was liegt auf dem Server?
+## 7. Windows-Updates einspielen
+
+Kumulative Updates für Windows 11 gehen einen eigenen Weg — nicht über *Neues Paket
+anlegen*, sondern über **Produkt → Windows-Update übernehmen**.
+
+Die ausführliche Begründung steht in [docs/windows-updates.md](docs/windows-updates.md).
+Hier nur, was Sie im Monatsrhythmus tun.
+
+### 7.1 Die Monatsroutine
+
+**Erstens**, auf dem Rechner mit Internetzugang laden:
+
+```bash
+.\Get-Win11OfflineUpdates.ps1 -Os 25h2
+```
+
+**Zweitens**, im Panel *Produkt → Windows-Update übernehmen*:
+
+1. Produkt wählen (oder einen neuen Namen eintippen). Bei einem vorhandenen Produkt sind
+   Version und Ziel-Buildnummer sofort ausgefüllt — sie kommen aus dessen `product.toml`.
+2. *Hinzufügen* → die neue `.msu` wählen. Sie wird automatisch zum **Ziel**, und Version,
+   Buildnummer und Name springen auf die Werte des neuen Updates.
+3. *Übernehmen*.
+
+Bei 5 GB dauert das einige Minuten — kopieren, SHA256 prüfen, `product.toml` schreiben,
+analysieren. Der Fortschritt steht im Protokollfenster.
+
+**Drittens**, wie bei jedem Produkt: *Hochladen* → *Paket bauen*, mit *Paketversion
+erhöhen*.
+
+### 7.2 Was das Fenster von Ihnen will
+
+Drei Felder. Normalerweise füllen sie sich von selbst — aus einer `version.json` oder
+`readme.md` neben der `.msu`, aus der zentralen `manifest.json` des Ladewerkzeugs, oder
+bei einem vorhandenen Produkt aus diesem selbst.
+
+| Feld | Beispiel | Wozu |
+|---|---|---|
+| Version | `2026.06.09` | das Erscheinungsdatum. Das ist es, was opsi zwischen zwei Ausgaben vergleicht — die Datei selbst trägt keine Version |
+| Ziel-Buildnummer | `26200.8655` | daran entscheidet der Client, ob das Update nötig ist, und daran weist er nach dem Neustart nach, dass es ankam |
+| Anzeigename | | wie das Produkt in opsi heißen soll |
+
+*Übernehmen* bleibt gesperrt, solange etwas fehlt oder die Form nicht stimmt; der Grund
+steht darunter im Klartext. Die Buildnummer finden Sie im Titel des Updates in Klammern
+und im Changelog als „OS Builds 26200.8655 and …". Die Angabe aus der Registry
+(`10.0.26200.8655`) muss ohne das führende `10.0.` eingetragen werden.
+
+Damit die zentrale `manifest.json` gefunden wird, tragen Sie sie in `bin/win/config.toml`
+ein:
+
+```toml
+[updates]
+manifest = "X:/.../win11-offline-updater/Downloads/manifest.json"
+```
+
+Nötig ist das nicht — die `readme.md` neben der Datei reicht.
+
+### 7.3 Mehrere Dateien in einem Produkt
+
+Das ist der Normalfall, nicht die Ausnahme. Seit Windows 11 24H2 kann ein Kumulativupdate
+ein Vorgänger-Update voraussetzen („Checkpoint"). DISM löst das selbst auf — es sucht sich
+die nötigen Vorgänger aus dem Verzeichnis der Zieldatei.
+
+Deshalb: **die Dateiliste im Fenster ist der Zielzustand** von `products/<id>/files/`,
+nicht nur eine Liste von Zugängen. Was Sie dort entfernen, wird auch entfernt. Das ist
+Absicht — eine übriggebliebene `.msu` vom Vormonat würde DISM sonst als
+Checkpoint-Kandidaten heranziehen.
+
+Genau eine Datei ist das **Ziel** (Spalte *Ziel*, Knopf *Als Ziel markieren*). Die
+anderen gelten als Checkpoints.
+
+### 7.4 Was auf dem Client passiert
+
+Anders als bei jedem anderen Paket läuft das Skript **zweimal**:
+
+```
+Lauf 1  Buildnummer vergleichen -> DISM /Online /Add-Package -> Neustart
+Lauf 2  (nach dem Neustart, von selbst) Buildnummer nachprüfen
+```
+
+Der Grund: ein Kumulativupdate wirkt erst nach dem Neustart. Bis dahin meldet Windows
+unverändert den alten Build — eine Prüfung im selben Lauf würde jede erfolgreiche
+Installation als Fehlschlag ausweisen.
+
+Zwei Properties, die Sie kennen sollten:
+
+| Property | Wirkung |
+|---|---|
+| `reboot_policy` | bei `suppress` unterbleibt der Neustart. Dann ist der Client **nicht** gepatcht, bis jemand ihn startet — das Log sagt das deutlich |
+| `copy_to_local` | steht bei Update-Produkten auf `true` und sollte dort bleiben (siehe Abschnitt 6) |
+
+Dazu kommt in `product.toml` die Liste `install.rebootBlockingProcesses`. Läuft einer
+dieser Prozesse, wird **nie** automatisch neu gestartet — unabhängig von `reboot_policy`.
+Nicht zu verwechseln mit `install.blockingProcesses`: die verhindert die Installation,
+diese hier nur den Neustart danach.
+
+### 7.5 Deinstallieren geht nicht
+
+*Deinstallieren* schlägt bei einem Update-Produkt mit Begründung fehl. Das ist Absicht:
+ein Kumulativupdate lässt sich nur über `DISM /Online /Remove-Package` und den Paketnamen
+aus `DISM /Online /Get-Packages` zurückziehen, und der Client ist danach nicht mehr auf
+dem aktuellen Patchstand. Diese Entscheidung soll jemand bewusst treffen, statt sie einem
+Knopf zu überlassen.
+
+---
+
+## 8. Was liegt auf dem Server?
 
 *Serverstand abrufen* fragt über SSH ab, welche Produkte mit Ihrem Präfix auf dem Depot
 liegen — mit Version und Datum. Bewusst ein eigener Knopf: der Abruf braucht eine
@@ -552,7 +658,7 @@ anfasst.
 
 ---
 
-## 8. Wenn etwas schiefgeht
+## 9. Wenn etwas schiefgeht
 
 | Symptom | Ursache | Wo nachschauen |
 |---|---|---|
@@ -586,9 +692,9 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 
 ---
 
-## 9. Referenz
+## 10. Referenz
 
-### 6.1 product.toml
+### 10.1 product.toml
 
 | Feld | Bedeutung |
 |---|---|
@@ -597,13 +703,14 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `product.icon` | Bild, das **während der Installation** im opsi-Fenster erscheint. PNG, BMP oder JPG, empfohlen 160×160, relativ zum Produktverzeichnis. Leer = keines. Nicht zu verwechseln mit `post.icon_name` — das ist die Desktop-Verknüpfung |
 | `package.version` | Paketversion; erhöht sich mit `--bump` bzw. dem Haken im Panel |
 | `source.installer` | Pfad zur Datei, relativ zum Produktverzeichnis |
-| `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` · `files` (nur Dateien ausrollen) · `delldup` (Dell-BIOS, siehe [docs/dell-bios.md](docs/dell-bios.md)) |
+| `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` · `files` (nur Dateien ausrollen) · `msu` (Windows-Update, siehe [docs/windows-updates.md](docs/windows-updates.md)) · `delldup` (Dell-BIOS, siehe [docs/dell-bios.md](docs/dell-bios.md)) |
 | `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json` |
 | `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
 | `source.url` | Download-Adresse für *Von URL laden*. Leer = Datei wird von Hand abgelegt |
 | `detect.displayName` | Suchmuster für die Uninstall-Registry, `*` am Anfang/Ende erlaubt |
 | `detect.msiProductCode` | übersteuert den Code aus `probe.json` |
 | `detect.exePath` | Rückfallebene, wenn kein Registry-Eintrag existiert |
+| `detect.targetBuild` | nur bei `type = "msu"`: Windows-Buildnummer, die das Update hinterlässt, z. B. `26200.8655`. Ersetzt dort die Registry-Erkennung — ein Update steht in keinem Uninstall-Schlüssel |
 | `install.msiProperties` | zusätzliche MSI-Eigenschaften, z. B. `ALLUSERS=1` |
 | `install.addLocal` | Vorgabe-Featureset (`ADDLOCAL`) |
 | `install.args` | zusätzliche Kommandozeilenargumente |
@@ -611,7 +718,8 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `[[dependency]]` | Abhängigkeit von einem anderen Produkt; Felder `requiredProduct` (ohne Präfix), `action`, `requiredStatus` **oder** `requiredAction`, `requirementType`. Beliebig oft |
 | `[[payload]]` `from` / `to` | Quell-Unterverzeichnis unter `payload/` und Zielpfad auf dem Client; beliebig oft |
 | `install.exitCodesOk` | Exitcodes, die als Erfolg gelten |
-| `install.blockingProcesses` | Programme, die vorher nicht laufen dürfen (`.exe` optional) |
+| `install.blockingProcesses` | Programme, die vorher nicht laufen dürfen (`.exe` optional) — sie verhindern die **Installation** |
+| `install.rebootBlockingProcesses` | Programme, bei denen **nie** automatisch neu gestartet wird. Sticht jede `reboot_policy`. Nicht zu verwechseln mit der Zeile darüber: diese hier verhindert nur den **Neustart**, nicht die Installation |
 | `install.minSpaceMB` | geforderter freier Speicher |
 | `uninstall.command` | eigene Deinstallation statt der automatisch ermittelten |
 | `post.services` / `post.tasks` | Dienste und geplante Aufgaben, die abgeschaltet werden |
@@ -622,7 +730,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `[property_defaults]` | ändert den Vorgabewert einer Standard-Property für dieses Produkt |
 | `[[property]]` | zusätzliche, produkteigene Property |
 
-### 6.2 Properties in jedem Paket
+### 10.2 Properties in jedem Paket
 
 Diese sind in allen Produkten vorhanden und pro Client oder Gruppe einstellbar.
 
@@ -637,7 +745,7 @@ Diese sind in allen Produkten vorhanden und pro Client oder Gruppe einstellbar.
 | `debug_logging` | `false` | ausführliches Protokoll |
 | `copy_to_local` | `false` | Installerdateien erst lokal kopieren, dann von dort installieren |
 
-### 6.3 Kommandozeile
+### 10.3 Kommandozeile
 
 ```bash
 python bin\win\probe.py [produkt ...]
@@ -645,6 +753,14 @@ python bin\win\probe.py [produkt ...]
 
 ```bash
 python bin\win\fetch.py [produkt ...]
+```
+
+```bash
+python bin\win\msuimport.py --list
+```
+
+```bash
+python bin\win\msuimport.py --produkt win11-25h2-cumulative D:\updates\lcu.msu
 ```
 
 ```bash
