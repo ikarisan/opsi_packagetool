@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import fetch as fetch_mod          # noqa: E402
 import ofwhttp                     # noqa: E402
+import msuimport as msuimport_mod  # noqa: E402
 import newproduct as newproduct_mod  # noqa: E402
 import probe as probe_mod          # noqa: E402
 import review as review_mod        # noqa: E402
@@ -291,6 +292,29 @@ def list_products():
         return []
     return sorted(name for name in os.listdir(base)
                   if os.path.isfile(os.path.join(base, name, "product.toml")))
+
+
+def lade_source(product_id):
+    """
+    Der [source]-Abschnitt eines Produkts, oder ein leerer.
+    Eine kaputte product.toml ist hier kein Abbruchgrund - der Aufrufer
+    will nur wissen, um was fuer ein Produkt es sich handelt.
+    """
+    pfad = os.path.join(ROOT, "products", product_id, "product.toml")
+    try:
+        with open(pfad, "rb") as handle:
+            return tomllib.load(handle).get("source", {}) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def lade_source_typ(product_id):
+    return str(lade_source(product_id).get("type", ""))
+
+
+def lade_installer_name(product_id):
+    """Dateiname aus [source] installer, ohne Verzeichnis."""
+    return os.path.basename(str(lade_source(product_id).get("installer", "")))
 
 
 def product_status(product_id):
@@ -1222,6 +1246,8 @@ def run_gui():
             if knopf is cancel_button:
                 continue
             knopf.configure(state="disabled" if flag else "normal")
+        for menue, eintrag in state.get("menue_eintraege", []):
+            menue.entryconfigure(eintrag, state="disabled" if flag else "normal")
         cancel_button.configure(state="normal" if flag else "disabled")
         if flag:
             progress.start(12)
@@ -1456,6 +1482,288 @@ def run_gui():
         dialog.bind("<Return>", lambda _e: anlegen())
         dialog.bind("<Escape>", lambda _e: dialog.destroy())
 
+    def do_windows_update():
+        """
+        Uebernimmt Windows-Update-Dateien (.msu) in ein Produkt.
+
+        Die Dateiliste im Fenster beschreibt den ZIELZUSTAND von
+        products/<id>/files/, nicht nur Zugaenge. Das ist wichtiger, als
+        es klingt: eine uebriggebliebene .msu vom Vormonat wuerde DISM
+        als Checkpoint-Kandidaten heranziehen. Wer eine Zeile entfernt,
+        entfernt die Datei.
+        """
+        dialog = tk.Toplevel(root)
+        dialog.title("Windows-Update übernehmen")
+        dialog.transient(root)
+        dialog.geometry("760x560")
+        rahmen = ttk.Frame(dialog, padding=(14, 12))
+        rahmen.pack(fill="both", expand=True)
+        rahmen.columnconfigure(1, weight=1)
+
+        try:
+            manifest = msuimport_mod.manifest_index(
+                msuimport_mod.manifest_pfad())
+        except Exception as exc:  # noqa: BLE001 - ohne Manifest geht es auch
+            manifest = {}
+            emit("Hinweis: manifest.json nicht lesbar (" + str(exc)
+                 + "). Die Felder muessen von Hand gefuellt werden.")
+
+        # --- Zielprodukt ---------------------------------------------
+        ttk.Label(rahmen, text="Produkt:").grid(row=0, column=0, sticky="w", pady=4)
+        vorhandene = [p for p in list_products()
+                      if lade_source_typ(p) == "msu"]
+        produkt_var = tk.StringVar(value=(vorhandene[0] if vorhandene else ""))
+        produkt_box = ttk.Combobox(rahmen, textvariable=produkt_var,
+                                   values=vorhandene, width=42)
+        produkt_box.grid(row=0, column=1, sticky="we", pady=4)
+        ttk.Label(rahmen, foreground="#555555",
+                  text="Vorhandenes Produkt waehlen oder einen neuen Namen "
+                       "eintippen.").grid(row=1, column=1, sticky="w")
+
+        # --- Dateien --------------------------------------------------
+        ttk.Separator(rahmen, orient="horizontal").grid(
+            row=2, column=0, columnspan=2, sticky="we", pady=(12, 8))
+        ttk.Label(rahmen, text="Dateien in diesem Paket:").grid(
+            row=3, column=0, columnspan=2, sticky="w")
+        ttk.Label(rahmen, foreground="#555555",
+                  text="Genau eine Datei ist das Ziel. Weitere gelten als "
+                       "Checkpoint-Updates; DISM sucht sich daraus aus, was "
+                       "der Client noch braucht.").grid(
+            row=4, column=0, columnspan=2, sticky="w", pady=(0, 4))
+
+        liste = ttk.Treeview(rahmen, columns=("ziel", "groesse", "herkunft"),
+                             selectmode="browse", height=6)
+        liste.heading("#0", text="Datei")
+        liste.heading("ziel", text="Ziel")
+        liste.heading("groesse", text="Größe")
+        liste.heading("herkunft", text="Herkunft")
+        liste.column("#0", width=290, anchor="w")
+        liste.column("ziel", width=45, anchor="center")
+        liste.column("groesse", width=90, anchor="e")
+        liste.column("herkunft", width=190, anchor="w")
+        liste.grid(row=5, column=0, columnspan=2, sticky="nsew")
+        rahmen.rowconfigure(5, weight=1)
+
+        # name -> {"quelle", "sha256"}; "ziel" steht separat, weil es
+        # immer genau einen gibt.
+        dateien = {}
+        ziel_name = {"wert": ""}
+
+        def zeichne_liste():
+            for iid in liste.get_children():
+                liste.delete(iid)
+            for name in sorted(dateien):
+                eintrag = dateien[name]
+                quelle = eintrag["quelle"]
+                try:
+                    groesse = os.path.getsize(quelle) if quelle else 0
+                except OSError:
+                    groesse = 0
+                liste.insert(
+                    "", "end", iid=name, text=name,
+                    values=("X" if name == ziel_name["wert"] else "",
+                            "{0:.2f} GB".format(groesse / 1073741824.0)
+                            if groesse else "-",
+                            eintrag["herkunft"]))
+            pruefe_eingaben()
+
+        def aufnehmen(pfade):
+            neu_dazu = []
+            for pfad in pfade:
+                name = os.path.basename(pfad)
+                # Begleitdatei neben der .msu schlaegt das zentrale
+                # Manifest - sie beschreibt genau diese Datei.
+                info = msuimport_mod.wissen_ueber(pfad, manifest)
+                dateien[name] = {
+                    "quelle": pfad,
+                    "sha256": info.get("sha256", ""),
+                    "groesse": info.get("groesse"),
+                    "herkunft": info.get("herkunft") or "von Hand gewählt",
+                }
+                signatur = str(info.get("signatur", ""))
+                if signatur and "valid" not in signatur.lower():
+                    emit("WARNUNG: " + name + " - die Begleitdatei nennt als "
+                         "Signaturstatus \"" + signatur + "\". Auf einem "
+                         "Rechner ohne Internet heisst das meist nur, dass die "
+                         "Sperrliste nicht abgefragt werden konnte. Wenn Sie "
+                         "sicher sein wollen, pruefen Sie die Datei einmal auf "
+                         "einem angebundenen Rechner.")
+                neu_dazu.append(name)
+            if neu_dazu and not ziel_name["wert"]:
+                # Die groesste Datei ist bei einem Kumulativupdate das
+                # Ziel; die Checkpoints sind kleiner.
+                ziel_name["wert"] = max(
+                    dateien, key=lambda n: os.path.getsize(dateien[n]["quelle"])
+                    if dateien[n]["quelle"] else 0)
+            uebernehme_vorschlag()
+            zeichne_liste()
+
+        def hinzufuegen():
+            pfade = filedialog.askopenfilenames(
+                parent=dialog, title="Windows-Update-Dateien wählen",
+                filetypes=[("Windows-Update", "*.msu"), ("Alle Dateien", "*.*")])
+            if pfade:
+                aufnehmen(list(pfade))
+
+        def entfernen():
+            auswahl = liste.selection()
+            if not auswahl:
+                return
+            name = auswahl[0]
+            dateien.pop(name, None)
+            if ziel_name["wert"] == name:
+                ziel_name["wert"] = ""
+            zeichne_liste()
+
+        def als_ziel():
+            auswahl = liste.selection()
+            if auswahl:
+                ziel_name["wert"] = auswahl[0]
+                uebernehme_vorschlag()
+                zeichne_liste()
+
+        dateiknoepfe = ttk.Frame(rahmen)
+        dateiknoepfe.grid(row=6, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Button(dateiknoepfe, text="Hinzufügen ...",
+                   command=hinzufuegen).pack(side="left", padx=(0, 4))
+        ttk.Button(dateiknoepfe, text="Als Ziel markieren",
+                   command=als_ziel).pack(side="left", padx=4)
+        ttk.Button(dateiknoepfe, text="Entfernen",
+                   command=entfernen).pack(side="left", padx=4)
+
+        # --- Angaben ---------------------------------------------------
+        ttk.Separator(rahmen, orient="horizontal").grid(
+            row=7, column=0, columnspan=2, sticky="we", pady=(12, 8))
+
+        angaben = ttk.Frame(rahmen)
+        angaben.grid(row=8, column=0, columnspan=2, sticky="we")
+        angaben.columnconfigure(1, weight=1)
+
+        version_var = tk.StringVar()
+        build_var = tk.StringVar()
+        name_var = tk.StringVar()
+
+        ttk.Label(angaben, text="Version (Erscheinungsdatum):").grid(
+            row=0, column=0, sticky="w", pady=3)
+        ttk.Entry(angaben, textvariable=version_var, width=20).grid(
+            row=0, column=1, sticky="w", pady=3)
+        ttk.Label(angaben, foreground="#555555",
+                  text="JJJJ.MM.TT, z. B. 2026.06.09").grid(
+            row=0, column=2, sticky="w", padx=(8, 0))
+
+        ttk.Label(angaben, text="Ziel-Buildnummer:").grid(
+            row=1, column=0, sticky="w", pady=3)
+        ttk.Entry(angaben, textvariable=build_var, width=20).grid(
+            row=1, column=1, sticky="w", pady=3)
+        ttk.Label(angaben, foreground="#555555",
+                  text="z. B. 26200.8655 - steht im Titel des Updates in "
+                       "Klammern").grid(row=1, column=2, sticky="w", padx=(8, 0))
+
+        ttk.Label(angaben, text="Anzeigename:").grid(
+            row=2, column=0, sticky="w", pady=3)
+        ttk.Entry(angaben, textvariable=name_var, width=44).grid(
+            row=2, column=1, columnspan=2, sticky="we", pady=3)
+
+        befund_var = tk.StringVar()
+        befund = ttk.Label(rahmen, textvariable=befund_var, foreground="#8a1f1f",
+                           wraplength=700, justify="left")
+        befund.grid(row=9, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        def uebernehme_vorschlag():
+            """Aus dem Manifest ausfuellen, was noch leer ist - nie ueberschreiben."""
+            pfade = [e["quelle"] for e in dateien.values() if e["quelle"]]
+            vorgabe = msuimport_mod.vorschlag(pfade, manifest)
+            if not version_var.get().strip() and vorgabe["version"]:
+                version_var.set(vorgabe["version"])
+            if not build_var.get().strip() and vorgabe["build"]:
+                build_var.set(vorgabe["build"])
+            if not name_var.get().strip() and vorgabe["name"]:
+                name_var.set(vorgabe["name"])
+            if not produkt_var.get().strip() and vorgabe["produkt_id"]:
+                produkt_var.set(vorgabe["produkt_id"])
+
+        def aktuelle_werte():
+            return {
+                "produkt_id": produkt_var.get().strip().lower(),
+                "version": version_var.get().strip(),
+                "build": build_var.get().strip(),
+                "name": name_var.get().strip(),
+                "beschreibung": "",
+            }
+
+        def pruefe_eingaben(*_e):
+            pfade = [e["quelle"] or n for n, e in dateien.items()]
+            fehler = msuimport_mod.pruefe(aktuelle_werte(), pfade,
+                                          ziel_name["wert"])
+            befund_var.set("\n".join("• " + f for f in fehler))
+            uebernehmen_knopf.configure(
+                state="disabled" if fehler else "normal")
+
+        for var in (version_var, build_var, produkt_var):
+            var.trace_add("write", lambda *_a: pruefe_eingaben())
+
+        # --- Knopfleiste ----------------------------------------------
+        knopfleiste = ttk.Frame(rahmen)
+        knopfleiste.grid(row=10, column=0, columnspan=2, sticky="e", pady=(10, 0))
+
+        def uebernehmen():
+            werte = aktuelle_werte()
+            eintraege = [{"quelle": e["quelle"], "name": n,
+                          "ziel": n == ziel_name["wert"],
+                          "sha256": e["sha256"], "groesse": e.get("groesse")}
+                         for n, e in sorted(dateien.items())]
+            produkt = werte["produkt_id"]
+            dialog.destroy()
+
+            def work():
+                emit("")
+                emit("--- Windows-Update übernehmen: " + produkt)
+                try:
+                    msuimport_mod.uebernehmen(produkt, eintraege, werte, emit)
+                    daten = probe_mod.probe_product(produkt)[0]
+                    emit("Analysiert: " + str(daten.get("installer", "")))
+                except Exception as exc:  # noqa: BLE001
+                    emit("FEHLER: " + str(exc))
+                # "done" laesst die Produktliste ohnehin neu einlesen.
+                messages.put(("done", "Bereit."))
+
+            busy(True, "Windows-Update wird übernommen ...")
+            threading.Thread(target=work, daemon=True).start()
+
+        uebernehmen_knopf = ttk.Button(knopfleiste, text="Übernehmen",
+                                       command=uebernehmen, state="disabled")
+        uebernehmen_knopf.pack(side="right", padx=3)
+        ttk.Button(knopfleiste, text="Abbrechen",
+                   command=dialog.destroy).pack(side="right", padx=3)
+
+        # Vorhandene Dateien des gewaehlten Produkts als Ausgangszustand.
+        def lade_vorhandene(*_e):
+            produkt = produkt_var.get().strip().lower()
+            files_dir = os.path.join(ROOT, "products", produkt, "files")
+            dateien.clear()
+            ziel_name["wert"] = ""
+            if produkt and os.path.isdir(files_dir):
+                for name in sorted(os.listdir(files_dir)):
+                    if not name.lower().endswith(".msu"):
+                        continue
+                    dateien[name] = {
+                        # Kein erneutes Kopieren und keine Pruefsumme:
+                        # die Datei ist bereits am Platz und wurde beim
+                        # Uebernehmen geprueft.
+                        "quelle": os.path.join(files_dir, name),
+                        "sha256": "",
+                        "groesse": None,
+                        "herkunft": "liegt bereits im Produkt",
+                    }
+                aktueller = lade_installer_name(produkt)
+                if aktueller in dateien:
+                    ziel_name["wert"] = aktueller
+            zeichne_liste()
+
+        produkt_box.bind("<<ComboboxSelected>>", lade_vorhandene)
+        lade_vorhandene()
+        dialog.bind("<Escape>", lambda _e: dialog.destroy())
+
     def do_serverstand():
         """
         Fragt ab, welche Produkte auf dem Depot liegen. Bewusst ein
@@ -1540,27 +1848,20 @@ def run_gui():
                 "Legt ein neues Produkt an: Installerdatei von einer Adresse "
                 "laden oder eine vorhandene waehlen, analysieren und daraus "
                 "eine vorbefuellte product.toml erzeugen.")
-    ttk.Button(buttons, text="Verbindung testen", command=do_test).pack(
-        side="left", padx=3)
-    ttk.Button(buttons, text="Public Key anzeigen", command=do_pubkey).pack(
-        side="left", padx=3)
+    windows_update = ttk.Button(buttons, text="Windows-Update übernehmen",
+                                command=do_windows_update)
+    windows_update.pack(side="left", padx=3)
+    mit_hinweis(windows_update,
+                "Uebernimmt Windows-Update-Dateien (.msu) in ein Produkt: "
+                "Dateien waehlen, Erscheinungsdatum und Ziel-Buildnummer "
+                "bestaetigen, fertig. Mehrere Dateien sind der Normalfall - "
+                "DISM sucht sich daraus die noetigen Checkpoint-Updates.")
     serverstand = ttk.Button(buttons, text="Serverstand abrufen",
                              command=do_serverstand)
     serverstand.pack(side="left", padx=3)
     mit_hinweis(serverstand,
                 "Fragt ueber SSH ab, welche Produkte auf dem Depot liegen, "
                 "mit Version und Datum. Setzt ein vorheriges Hochladen voraus.")
-    cleanup_button = ttk.Button(
-        buttons,
-        text="Server-Ordner bereinigen",
-        command=lambda: start(["cleanup"]),
-    )
-    cleanup_button.pack(side="left", padx=3)
-    mit_hinweis(
-        cleanup_button,
-        "Entfernt nur Build- und Dist-Artefakte auf dem Server, aber nicht "
-        "den produktiven Source-Checkout unter products/."
-    )
     liste_neu = ttk.Button(buttons, text="Liste neu lesen",
                            command=lambda: refresh_tree())
     liste_neu.pack(side="left", padx=3)
@@ -1622,16 +1923,59 @@ def run_gui():
                 "Depot eingespielt.")
     state["ablauf_buttons"] = [alles, alles_publish]
 
-    protokoll = ttk.Button(actions, text="Protokoll speichern", command=save_log)
-    protokoll.pack(side="right", padx=3)
-    mit_hinweis(protokoll, "Schreibt den Inhalt des Protokollfensters nach "
-                           "dist/panel-log.txt.")
-
     cancel_button = ttk.Button(actions, text="Abbrechen", command=do_cancel,
                                state="disabled")
     cancel_button.pack(side="right", padx=3)
     mit_hinweis(cancel_button, "Beendet den laufenden Unterprozess und bricht "
                                "die Kette ab.")
+
+    # --- Menuezeile ---------------------------------------------------
+    # Was hier steht, steht NICHT zusaetzlich als Schaltflaeche: zwei Orte
+    # fuer dieselbe Sache waeren schlechter als einer. In der Leiste
+    # bleiben die Aktionen des Alltags, ins Menue wandert, was man nach
+    # dem Einrichten kaum noch braucht.
+    menubar = tk.Menu(root)
+
+    menue_datei = tk.Menu(menubar, tearoff=0)
+    menue_datei.add_command(label="Protokoll speichern", command=save_log)
+    menue_datei.add_separator()
+    menue_datei.add_command(label="Beenden", command=root.destroy)
+    menubar.add_cascade(label="Datei", menu=menue_datei)
+
+    menue_produkt = tk.Menu(menubar, tearoff=0)
+    menue_produkt.add_command(label="Neues Paket anlegen ...",
+                              command=do_neues_paket)
+    menue_produkt.add_command(label="Windows-Update übernehmen ...",
+                              command=do_windows_update)
+    menue_produkt.add_separator()
+    menue_produkt.add_command(label="Liste neu lesen",
+                              command=lambda: refresh_tree())
+    menubar.add_cascade(label="Produkt", menu=menue_produkt)
+
+    menue_server = tk.Menu(menubar, tearoff=0)
+    menue_server.add_command(label="Verbindung testen", command=do_test)
+    menue_server.add_command(label="Public Key anzeigen", command=do_pubkey)
+    menue_server.add_command(label="Serverstand abrufen", command=do_serverstand)
+    menue_server.add_separator()
+    menue_server.add_command(label="Server-Ordner bereinigen",
+                             command=lambda: start(["cleanup"]))
+    menubar.add_cascade(label="Server", menu=menue_server)
+
+    root.config(menu=menubar)
+
+    # busy() sperrt Schaltflaechen ueber die Widget-Hierarchie; Menues
+    # haengen nicht darin und muessen einzeln genannt werden. Ohne das
+    # liesse sich waehrend eines laufenden Vorgangs ein zweiter starten.
+    # "Beenden" und "Protokoll speichern" bleiben bedienbar.
+    state["menue_eintraege"] = [
+        (menue_produkt, "Neues Paket anlegen ..."),
+        (menue_produkt, "Windows-Update übernehmen ..."),
+        (menue_produkt, "Liste neu lesen"),
+        (menue_server, "Verbindung testen"),
+        (menue_server, "Public Key anzeigen"),
+        (menue_server, "Serverstand abrufen"),
+        (menue_server, "Server-Ordner bereinigen"),
+    ]
 
     # --- Startzustand ------------------------------------------------
     def probe_environment():

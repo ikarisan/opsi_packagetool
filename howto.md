@@ -126,8 +126,9 @@ Panel starten:
 python bin\win\opsi_panel.py
 ```
 
-*Public Key anzeigen* → Schlüssel kopieren → auf dem Server in `~/.ssh/authorized_keys`
-eintragen. Dann *Verbindung testen*. Es müssen **beide** Zeilen in Ordnung sein:
+Im Menü *Server* → *Public Key anzeigen* → Schlüssel kopieren → auf dem Server in
+`~/.ssh/authorized_keys` eintragen. Dann *Server* → *Verbindung testen*. Es müssen
+**beide** Zeilen in Ordnung sein:
 
 ```
 [1/2] SSH nach opsiadmin@opsi.firma.lan
@@ -213,7 +214,7 @@ Datei herunterladen und nach `products/notepadplusplus/files/` legen.
 wird `npp-x64.exe`. Der Name im Repository bleibt dann über alle Versionen gleich — die
 Version kommt aus der Datei selbst, nicht aus ihrem Namen.
 
-### 3.3 `product.toml` schreiben
+### 3.3 product.toml schreiben
 
 Am einfachsten eine vorhandene kopieren: `products/7zip/product.toml` für MSI,
 `products/firefox/product.toml` für EXE. Dann anpassen:
@@ -562,7 +563,7 @@ anfasst.
 | `install.addLocal nennt Features, die es in dieser Datei nicht gibt` | Hersteller hat Features umbenannt oder entfernt | die vorhandenen Namen stehen in der Meldung; `install.addLocal` in `product.toml` anpassen |
 | `Die aus der Datei gelesene Version ist nicht verwendbar` | selbstentpackender Installer, meldet die Version der Huelle | `source.version` setzen, siehe 3.4 |
 | Produkt wird nach dem ersten Mal immer uebersprungen | Paketversion passt nicht zur `DisplayVersion` auf dem Client | Log nennt den richtigen Wert fuer `source.version` |
-| SSH-Fehler sofort, ohne Passwortfrage | Public Key nicht auf dem Server | *Public Key anzeigen* |
+| SSH-Fehler sofort, ohne Passwortfrage | Public Key nicht auf dem Server | Menü *Server* → *Public Key anzeigen* |
 | Jeder Schritt dauert ~15 s, funktioniert aber | Servername loest auf eine unerreichbare IPv6-Adresse auf | `address_family = "ipv4"` in `config.toml`; der Verbindungstest weist darauf hin |
 | `rsync: connection unexpectedly closed`, Code 255 | Schluesselrechte: WSL sieht Windows-Dateien als 0777 | wird automatisch behoben (`wsl_key_copy`); sonst `transport = "scp"` |
 | `Service address undefined` beim Publish | opsi-Dienst nicht erreichbar bzw. Benutzer nicht angemeldet | auf dem Server `opsi-package-manager` einmal von Hand pruefen |
@@ -576,7 +577,7 @@ anfasst.
 |---|---|---|
 | opsi-Skript | `c:\opsi.org\log\instlog.txt` (Client) | der komplette Ablauf, Entscheidungen, Fehlergrund |
 | Installer | `c:\opsi.org\log\<produkt>.installer.log` (Client) | Rohausgabe von msiexec bzw. dem Setup |
-| Serverausgabe | Panel-Protokoll, *Protokoll speichern* | Build und Publish |
+| Serverausgabe | Panel-Protokoll, Menü *Datei* → *Protokoll speichern* | Build und Publish |
 
 Bei einem Fehlschlag hängt das Paket die letzten 60 Zeilen des Installer-Logs von selbst
 ins opsi-Log. Sie müssen sich in aller Regel **nicht** auf den Client verbinden.
@@ -587,7 +588,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 
 ## 9. Referenz
 
-### 6.1 `product.toml`
+### 6.1 product.toml
 
 | Feld | Bedeutung |
 |---|---|

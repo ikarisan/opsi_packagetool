@@ -1,0 +1,15 @@
+{
+  "declared_type": "msu",
+  "detected_type": "msu",
+  "features": [],
+  "installer": "windows11.0-kb5094126-x64.msu",
+  "kb": "KB5094126",
+  "probed_at": "2026-09-04T17:06:28",
+  "product_code": "",
+  "product_name": "KB5094126",
+  "size": 3032505601,
+  "version": "",
+  "version_note": "Ein Windows-Update-Paket enthaelt keine auslesbare Version. Erwartet wird das Erscheinungsdatum in [source] version, z. B. version = \"2026.06.09\".",
+  "version_override": "2026.06.09",
+  "version_trusted": false
+}
