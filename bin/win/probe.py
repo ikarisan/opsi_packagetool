@@ -306,6 +306,36 @@ MARKERS = (
 )
 
 
+def probe_msu(path):
+    """
+    Ein Windows-Update-Paket traegt keine Versionsressource wie eine EXE
+    und keine Property-Tabelle wie eine MSI. Was sich aus der Datei
+    gewinnen laesst, ist die KB-Nummer aus dem Dateinamen - und das ist
+    nur eine Kennung, keine Version.
+
+    Deshalb bleibt version leer und version_trusted False: die Version
+    muss in product.toml stehen. Beim Typ "msu" ist sie das
+    Erscheinungsdatum des Updates, denn das ist die einzige Angabe, die
+    sich zwischen zwei Ausgaben verlaesslich vergleichen laesst.
+    """
+    treffer = re.search(r"kb(\d{6,8})", os.path.basename(path), re.IGNORECASE)
+    kb = ("KB" + treffer.group(1)) if treffer else ""
+    return {
+        "version": "",
+        "version_trusted": False,
+        "version_note": (
+            "Ein Windows-Update-Paket enthaelt keine auslesbare Version. "
+            "Erwartet wird das Erscheinungsdatum in [source] version, "
+            "z. B. version = \"2026.06.09\"."
+        ),
+        "product_name": kb or "Windows-Update",
+        "kb": kb,
+        "product_code": "",
+        "features": [],
+        "detected_type": "msu",
+    }
+
+
 def detect_type(path):
     """
     Liefert den vermuteten Installertyp oder "" wenn nichts passt.
@@ -314,6 +344,12 @@ def detect_type(path):
     """
     if path.lower().endswith(".msi"):
         return "msi"
+    # Windows-Update-Paket. Der Inhalt wird nicht durchsucht: eine .msu
+    # ist ein CAB-Archiv und kann mehrere Gigabyte gross sein - das
+    # byteweise nach Herstellersignaturen abzusuchen kostete Minuten und
+    # brachte nichts, denn die Endung ist hier bereits eindeutig.
+    if path.lower().endswith(".msu"):
+        return "msu"
     hits = {}
     chunk_size = 1 << 20
     tail = b""
@@ -380,6 +416,8 @@ def probe_product(product_id):
 
     if path.lower().endswith(".msi"):
         data = probe_msi(path)
+    elif path.lower().endswith(".msu"):
+        data = probe_msu(path)
     else:
         data = probe_exe_version(path)
         data["product_code"] = ""

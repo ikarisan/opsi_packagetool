@@ -20,6 +20,19 @@ if $InstallerType$ = "files"
 	Set $OfwTmp$ = "handled"
 endif
 
+; --- 0b. Betriebssystem-Update: wird nicht entfernt ------------------
+; Bewusst ein Fehlschlag und keine stille Zustimmung. Ein
+; Kumulativupdate laesst sich nur ueber DISM /Remove-Package und den
+; Paketnamen aus DISM /Online /Get-Packages zurueckziehen; das ist eine
+; Entscheidung, die jemand treffen muss, und sie laesst den Client
+; ungepatcht zurueck. Wuerde dieses Skript hier "erfolgreich" melden,
+; stuende in opsi "deinstalliert", ohne dass irgendetwas geschehen waere.
+if ($OfwTmp$ = "unhandled") and ($DetectMode$ = "osbuild") and ($UninstallCommand$ = "")
+	Set $OfwFailMsg$ = "Ein Windows-Update wird von diesem Framework nicht deinstalliert. Zurueckziehen liesse es sich nur von Hand: den Paketnamen mit ""DISM /Online /Get-Packages"" ermitteln und mit ""DISM /Online /Remove-Package /PackageName:..."" entfernen. Achtung, der Client ist danach nicht mehr auf dem aktuellen Patchstand."
+	Sub_ofw_fail
+	Set $OfwTmp$ = "handled"
+endif
+
 ; --- 1. produktspezifischer Override aus product.toml ----------------
 if ($OfwTmp$ = "unhandled") and not($UninstallCommand$ = "")
 	comment "Deinstallation ueber uninstall.command aus product.toml"

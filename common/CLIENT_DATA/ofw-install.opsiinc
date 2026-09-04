@@ -76,6 +76,18 @@ if ($OfwFailed$ = "false") and not($InstallCmdPrefix$ = "")
 		comment "Der Installer meldet, dass ein Neustart erforderlich ist."
 		Set $RebootRequired$ = "true"
 	endif
+
+	; Updates, die erst beim naechsten Start wirksam werden. Der
+	; Installer hat sie nur abgelegt; ob sie wirklich ankommen, zeigt
+	; sich erst nach dem Neustart. Deshalb wird hier vermerkt, dass ein
+	; zweiter Durchgang noch etwas nachzupruefen hat - der Merker wird in
+	; Sub_ofw_write_marker geschrieben, bevor Sub_ofw_finish neu startet.
+	if ($OfwFailed$ = "false") and ($DetectMode$ = "osbuild")
+		Set $Stage$        = "awaiting-reboot"
+		Set $StageAttempt$ = "1"
+		Set $RebootRequired$ = "true"
+		comment "Das Update ist abgelegt. Wirksam wird es beim naechsten Start; danach prueft dieses Skript nach."
+	endif
 endif
 
 ; ---------------------------------------------------------------------

@@ -21,7 +21,11 @@ DefVar $DetectDisplayName$
 DefVar $DetectNeedle$
 DefVar $DetectMatchMode$
 DefVar $DetectExePath$
+DefVar $DetectMode$
+DefVar $DetectTargetBuild$
 DefVar $BlockingProcesses$
+DefVar $RebootBlockingProcesses$
+DefVar $RebootStyle$
 DefVar $ProductIcon$
 DefVar $ExitCodesOk$
 DefVar $RebootExitCodes$
@@ -68,6 +72,12 @@ DefVar $LocalFilesDir$
 DefVar $CopiedToLocal$
 DefVar $PayloadMissing$
 DefVar $UninstallSilentArgs$
+; Zweistufiger Ablauf bei Updates, die erst nach dem Neustart wirken:
+; $Stage$ ist das, was im opsi-Marker steht, $StageAttempt$ zaehlt die
+; Neustarts und ist die Bremse gegen eine Schleife.
+DefVar $Stage$
+DefVar $StageAttempt$
+DefVar $RebootBlockedBy$
 
 ; --- Ergebnis der Erkennung -----------------------------------------
 DefVar $FoundAny$

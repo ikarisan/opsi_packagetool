@@ -192,7 +192,11 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
         zeilen.append("                 # installshield oder generic. probe.py")
         zeilen.append("                 # konnte den Typ nicht erkennen.")
 
-    if daten.get("version_trusted", True):
+    if typ == "msu":
+        zeilen.append('version   = ""   # TODO: Erscheinungsdatum des Updates als')
+        zeilen.append("                 # JJJJ.MM.TT, z. B. 2026.06.09. Ein")
+        zeilen.append("                 # Windows-Update traegt keine eigene Version.")
+    elif daten.get("version_trusted", True):
         zeilen.append('version   = ""   # leer = Wert aus probe.json ('
                       + str(daten.get("version", "?")) + ")")
     else:
@@ -212,7 +216,15 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
         zeilen.append('url       = ""   # optional: Adresse fuer "Von URL laden"')
 
     zeilen += ["", "[detect]"]
-    if muster:
+    if typ == "msu":
+        # Ein Windows-Update steht in keinem Uninstall-Schluessel.
+        # Erkannt wird es ueber die Buildnummer, die das Update
+        # hinterlaesst - sie steht im Titel des Updates in Klammern.
+        zeilen.append('targetBuild    = ""   # TODO: Ziel-Buildnummer, z. B.')
+        zeilen.append("                      # 26200.8655. Steht im Titel des")
+        zeilen.append("                      # Updates und in dessen readme.md.")
+        zeilen.append('displayName    = ""   # bei msu nicht benutzt')
+    elif muster:
         zeilen.append("displayName    = " + t(muster)
                       + "   # aus der MSI abgeleitet")
     else:
@@ -220,9 +232,13 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
         zeilen.append("                      # Apps & Features steht, mit * am Ende.")
         zeilen.append("                      # Aus einer EXE nicht ableitbar - einmal")
         zeilen.append("                      # von Hand installieren und nachsehen.")
-    zeilen.append('msiProductCode = ""   # leer = Wert aus probe.json')
-    zeilen.append('exePath        = ""   # optional: Rueckfallebene, z.B.')
-    zeilen.append('                      # "%ProgramFiles64Dir%\\\\Programm\\\\app.exe"')
+    if typ == "msu":
+        zeilen.append('msiProductCode = ""   # bei msu nicht benutzt')
+        zeilen.append('exePath        = ""   # bei msu nicht benutzt')
+    else:
+        zeilen.append('msiProductCode = ""   # leer = Wert aus probe.json')
+        zeilen.append('exePath        = ""   # optional: Rueckfallebene, z.B.')
+        zeilen.append('                      # "%ProgramFiles64Dir%\\\\Programm\\\\app.exe"')
 
     zeilen += ["", "[install]"]
     if ist_msi:
@@ -240,7 +256,20 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
     zeilen.append("exitCodesOk       = [0, 3010, 1641]")
     zeilen.append('blockingProcesses = []   # TODO: Programme, die vorher nicht')
     zeilen.append("                         # laufen duerfen, z.B. [\"app.exe\"]")
-    zeilen.append("minSpaceMB        = {0}   # geschaetzt".format(platz))
+    if typ == "msu":
+        # Zwei verschiedene Listen, absichtlich getrennt: die obere
+        # verhindert die Installation, diese hier nur den Neustart.
+        zeilen.append("rebootBlockingProcesses = []   # TODO: Programme, bei denen")
+        zeilen.append('                               # NIE von allein neu gestartet')
+        zeilen.append('                               # wird, z.B. ["OUTLOOK"]')
+        # Ein Windows-Update braucht neben der lokalen Kopie noch
+        # Arbeitsraum fuer den Komponentenspeicher. Die uebliche
+        # Schaetzung aus der Dateigroesse reicht dafuer nicht.
+        zeilen.append("minSpaceMB        = {0}   # Datei plus Arbeitsraum fuer".format(
+            max(platz * 3, 20000)))
+        zeilen.append("                         # den Komponentenspeicher")
+    else:
+        zeilen.append("minSpaceMB        = {0}   # geschaetzt".format(platz))
 
     zeilen += [
         "",
@@ -286,9 +315,9 @@ def create(product_id, quelle_art, quelle_wert, cfg=None, log=print):
         quelle_wert, endung = aufloesen(quelle_wert, cfg, log)
     else:
         endung = os.path.splitext(quelle_wert)[1].lower()
-    if endung not in (".msi", ".exe"):
+    if endung not in (".msi", ".exe", ".msu"):
         raise NewProductError(
-            "Es werden nur .msi- und .exe-Dateien unterstuetzt, gefunden: "
+            "Es werden nur .msi-, .exe- und .msu-Dateien unterstuetzt, gefunden: "
             + (endung or "keine Endung")
         )
 

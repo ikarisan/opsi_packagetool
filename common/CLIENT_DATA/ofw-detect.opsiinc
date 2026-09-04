@@ -13,8 +13,17 @@ Message "Suche vorhandene Installation ..."
 Set $FoundAny$  = "false"
 Set $FoundSource$ = ""
 
+; --- 0. Erkennung ueber die Windows-Buildnummer ----------------------
+; Ein Kumulativupdate steht in keinem Uninstall-Schluessel. Die
+; Registry-Kaskade unten wuerde nie fuendig, und die Nachverifikation
+; wuerde jede erfolgreiche Installation als Fehlschlag melden. Deshalb
+; ein eigener Weg, der sich das Ergebnis am System selbst ansieht.
+if $DetectMode$ = "osbuild"
+	Sub_ofw_detect_osbuild
+endif
+
 ; --- 1. direkter Treffer ueber den bekannten MSI-ProductCode ---------
-if not($MsiProductCode$ = "")
+if ($FoundAny$ = "false") and not($MsiProductCode$ = "")
 	Set $OfwCurrentKey$ = "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + $MsiProductCode$
 	if RegKeyExists($OfwCurrentKey$, "64bit")
 		Set $FoundAny$      = "true"
@@ -82,6 +91,64 @@ if $FoundAny$ = "true"
 	endif
 else
 	comment "Keine vorhandene Installation gefunden."
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_detect_osbuild
+; Ermittelt den Patchstand von Windows als "<Build>.<Revision>", also
+; z. B. "26200.8655" - dieselbe Skala wie $DetectTargetBuild$ aus
+; product.toml.
+;
+; Warum nicht einfach UBR: dieser Wert kann HOEHER stehen als der
+; tatsaechliche Kernel, wenn eine Updatesequenz abgebrochen ist. Genau
+; das ist der dokumentierte Fall "staged, aber nie installiert"
+; (0x800F0922) - und ausgerechnet der ist der Grund, warum es diese
+; Nachpruefung ueberhaupt gibt. Ein Update wuerde sich sonst selbst
+; bescheinigen, angekommen zu sein.
+;
+; Verlaesslich ist LCUVer: der Wert stammt von dem Kumulativupdate, das
+; zuletzt WIRKLICH durchgelaufen ist. Zur Gegenkontrolle wird die
+; Dateiversion von ntoskrnl.exe protokolliert - weichen die beiden ab,
+; steht das im Log und man muss nicht raten.
+; ---------------------------------------------------------------------
+[Sub_ofw_detect_osbuild]
+Set $FoundVersion$ = ""
+Set $OfwTmp$ = GetRegistryStringValue64("[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion] LCUVer")
+if not($OfwTmp$ = "")
+	; "10.0.26200.8655" -> "26200.8655"
+	Set $OfwList$ = splitString($OfwTmp$, ".")
+	if count($OfwList$) = "4"
+		Set $FoundVersion$ = takeString(2, $OfwList$) + "." + takeString(3, $OfwList$)
+		Set $FoundSource$  = "Registry LCUVer (" + $OfwTmp$ + ")"
+	else
+		LogWarning "ofw: LCUVer hat eine unerwartete Form (" + $OfwTmp$ + ") und wird nicht ausgewertet."
+	endif
+endif
+
+if $FoundVersion$ = ""
+	; Rueckfallebene. UBR ist ein DWORD, deshalb ueber PowerShell und
+	; nicht ueber GetRegistryStringValue64.
+	Set $OfwTmp$ = takeString(0, powershellCall('$k = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"; "$($k.CurrentBuild).$($k.UBR)"'))
+	Set $OfwTmp$ = trim($OfwTmp$)
+	if not($OfwTmp$ = "") and not($OfwTmp$ = ".")
+		Set $FoundVersion$ = $OfwTmp$
+		Set $FoundSource$  = "Registry CurrentBuild + UBR"
+		LogWarning "ofw: LCUVer ist auf diesem Client nicht gesetzt. Der Patchstand wird ersatzweise aus CurrentBuild und UBR gebildet (" + $FoundVersion$ + "). UBR kann nach einer abgebrochenen Updatesequenz zu hoch stehen - im Zweifel die Dateiversion von ntoskrnl.exe unten vergleichen."
+	endif
+endif
+
+; Gegenprobe, rein zur Protokollierung.
+if FileExists("%System%\ntoskrnl.exe")
+	Set $OfwMap$  = getFileInfoMap("%System%\ntoskrnl.exe")
+	Set $OfwTmp2$ = getValue("FileVersion", $OfwMap$)
+	comment "Kernelversion (ntoskrnl.exe): " + $OfwTmp2$
+endif
+
+if $FoundVersion$ = ""
+	LogWarning "ofw: Der Patchstand von Windows liess sich nicht ermitteln. Das Update wird sicherheitshalber eingespielt."
+else
+	Set $FoundAny$         = "true"
+	Set $FoundDisplayName$ = "Windows-Patchstand " + $FoundVersion$
 endif
 
 ; ---------------------------------------------------------------------
@@ -173,10 +240,18 @@ endif
 Set $DoInstall$     = "false"
 Set $DoRemoveFirst$ = "false"
 
-if $FoundAny$ = "false"
+; Betriebssystem-Updates gehen einen eigenen Weg: verglichen wird die
+; Buildnummer, nicht die Produktversion, und der Ablauf hat zwei Stufen.
+if $DetectMode$ = "osbuild"
+	Sub_ofw_decide_by_build
+endif
+
+if ($DetectMode$ = "") and ($FoundAny$ = "false")
 	comment "Entscheidung: Neuinstallation."
 	Set $DoInstall$ = "true"
-else
+endif
+
+if ($DetectMode$ = "") and ($FoundAny$ = "true")
 	if $PropExistingInstall$ = "keep"
 		Set $OfwSkipped$ = "true"
 		Set $SkipReason$ = "existing_install=keep und Version " + $FoundVersion$ + " ist bereits vorhanden"
@@ -192,6 +267,114 @@ else
 	if $PropExistingInstall$ = "version_check"
 		Sub_ofw_decide_by_version
 	endif
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_decide_by_build
+; Entscheidung fuer Betriebssystem-Updates. Zwei Stufen:
+;
+;   Lauf 1  Merker leer          -> Buildnummer vergleichen, ggf.
+;                                   einspielen, danach neu starten
+;   Lauf 2  Merker awaiting-reboot -> nachpruefen, ob es angekommen ist
+;
+; Lauf 2 kommt zustande, weil Sub_ofw_finish bei reboot_style=immediate
+; ExitWindows /ImmediateReboot benutzt: das laesst den ActionRequest
+; stehen, opsi-script nimmt das unterbrochene Skript nach dem Neustart
+; wieder auf.
+; ---------------------------------------------------------------------
+[Sub_ofw_decide_by_build]
+Set $Stage$        = GetRegistryStringValue64("[" + $MarkerKey$ + "] Stage")
+Set $StageAttempt$ = GetRegistryStringValue64("[" + $MarkerKey$ + "] Attempt")
+if $StageAttempt$ = ""
+	Set $StageAttempt$ = "0"
+endif
+
+if $DetectTargetBuild$ = ""
+	Set $OfwFailMsg$ = "Im Paket fehlt die Ziel-Buildnummer. In product.toml gehoert unter [detect] ein Eintrag targetBuild, z. B. targetBuild = ""26200.8655"". Ohne ihn laesst sich weder entscheiden noch nachweisen, ob das Update noetig war."
+	Sub_ofw_fail
+else
+	if $Stage$ = "awaiting-reboot"
+		Sub_ofw_verify_after_reboot
+	else
+		Sub_ofw_decide_first_run
+	endif
+endif
+
+[Sub_ofw_decide_first_run]
+if $FoundVersion$ = ""
+	LogWarning "ofw: Der Patchstand ist unbekannt. Das Update wird eingespielt; DISM entscheidet dann selbst, ob etwas zu tun ist."
+	Set $DoInstall$ = "true"
+else
+	if CompareDotSeparatedNumbers($FoundVersion$, "<", $DetectTargetBuild$)
+		comment "Entscheidung: Client steht auf Build " + $FoundVersion$ + ", das Paket bringt " + $DetectTargetBuild$ + " - Update wird eingespielt."
+		Set $DoInstall$ = "true"
+	else
+		Set $OfwSkipped$ = "true"
+		Set $SkipReason$ = "Client steht bereits auf Build " + $FoundVersion$ + ", das Paket bringt " + $DetectTargetBuild$
+		comment "Entscheidung: nichts zu tun - " + $SkipReason$ + "."
+	endif
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_verify_after_reboot
+; Der Nachweis. Er ist der Grund fuer den ganzen zweistufigen Aufbau:
+; ein Kumulativupdate kann sauber abgelegt werden und beim Anwenden
+; still zurueckrollen (0x800F0922). Ohne diese Pruefung meldete opsi in
+; genau dem Fall "installiert".
+; ---------------------------------------------------------------------
+[Sub_ofw_verify_after_reboot]
+comment "Nachpruefung nach dem Neustart (Versuch " + $StageAttempt$ + ")."
+comment "  erwartet: Build " + $DetectTargetBuild$ + "   vorgefunden: " + $FoundVersion$
+
+Set $OfwTmp2$ = "nein"
+if not($FoundVersion$ = "")
+	if not(CompareDotSeparatedNumbers($FoundVersion$, "<", $DetectTargetBuild$))
+		Set $OfwTmp2$ = "ja"
+	endif
+endif
+
+if $OfwTmp2$ = "ja"
+	comment "Das Update ist angekommen."
+	Set $Stage$      = "done"
+	Set $OfwSkipped$ = "false"
+else
+	Sub_ofw_reboot_still_pending
+	if ($OfwTmp$ = "true") and ($StageAttempt$ = "1")
+		; Windows verteilt die Arbeit gelegentlich auf zwei Startvorgaenge.
+		; Genau einmal wird das zugestanden, danach ist es ein Fehler.
+		LogWarning "ofw: Nach dem Neustart steht Windows weiterhin auf Build " + $FoundVersion$ + ", es ist aber noch ein Neustart offen. Es wird ein zweites Mal neu gestartet."
+		Set $StageAttempt$   = "2"
+		Set $Stage$          = "awaiting-reboot"
+		Set $RebootRequired$ = "true"
+	else
+		Set $OfwFailMsg$ = "Das Update wurde eingespielt und der Rechner neu gestartet, aber Windows steht weiterhin auf Build " + $FoundVersion$ + " statt " + $DetectTargetBuild$ + ". Das Update wurde also abgelegt, aber nicht angewendet. Ursache steht in C:\Windows\Logs\CBS\CBS.log; haeufig sind es fehlende Optional Features, ein deaktivierter HTTP-Dienst oder ein beschaedigter Komponentenspeicher (DISM /Online /Cleanup-Image /RestoreHealth)."
+		Sub_ofw_dump_installer_log
+		Sub_ofw_fail
+	endif
+endif
+
+; Ergebnis in den Merker schreiben. Nicht ueber Sub_ofw_write_marker:
+; das laeuft nur bei $DoInstall$ = "true", und in Lauf 2 wird nichts
+; installiert.
+Registry_ofw_write_stage /64Bit
+
+[Registry_ofw_write_stage]
+openKey [$MarkerKey$]
+set "Stage"   = "$Stage$"
+set "Attempt" = "$StageAttempt$"
+
+; ---------------------------------------------------------------------
+; Sub_ofw_reboot_still_pending
+; Nur die Abfrage, ohne die Politik aus Sub_ofw_check_pending_reboot.
+; Ergebnis in $OfwTmp$.
+; ---------------------------------------------------------------------
+[Sub_ofw_reboot_still_pending]
+Set $OfwTmp$ = "false"
+if RegKeyExists("HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending", "64bit")
+	Set $OfwTmp$ = "true"
+endif
+if RegVarExists("HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager", "PendingFileRenameOperations", "64bit")
+	Set $OfwTmp$ = "true"
 endif
 
 [Sub_ofw_decide_by_version]
@@ -249,7 +432,17 @@ Message "Pruefe das Ergebnis der Installation ..."
 if $InstallerType$ = "files"
 	Sub_ofw_verify_payload
 else
-	Sub_ofw_verify_by_detect
+	if $DetectMode$ = "osbuild"
+		; Hier ist im selben Durchgang nichts nachzuweisen: das Update
+		; ist abgelegt, wirksam wird es beim Neustart, und bis dahin
+		; meldet Windows unveraendert den alten Build. Ein Vergleich
+		; wuerde also jede erfolgreiche Installation als Fehlschlag
+		; ausweisen. Den Nachweis fuehrt Sub_ofw_verify_after_reboot im
+		; zweiten Durchgang.
+		comment "Nachweis erfolgt nach dem Neustart, nicht jetzt."
+	else
+		Sub_ofw_verify_by_detect
+	endif
 endif
 
 ; ---------------------------------------------------------------------

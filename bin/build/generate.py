@@ -41,6 +41,30 @@ import tomllib
 #                Fehler, aber auch kein Vollzug - wird als Warnung
 #                protokolliert.
 #
+# Die folgenden vier Schluessel haben eine Vorgabe und stehen nur bei
+# den Typen, die davon abweichen:
+#
+# needs_installer   ob es ueberhaupt eine Installerdatei gibt (Vorgabe
+#                   ja; "files" rollt nur payload/ aus).
+# copy_source_dir   ob das GANZE products/<id>/files/ ins Paket kommt
+#                   statt nur der einen Installerdatei. Gebraucht fuer
+#                   Windows-Updates: DISM loest die Checkpoint-Kette
+#                   auf, indem es im Verzeichnis der Zieldatei nach den
+#                   noetigen Vorgaengern sucht.
+# detect_mode       wie erkannt wird, ob schon installiert ist. Vorgabe
+#                   leer = die Registry-Kaskade aus ofw-detect. Ein
+#                   Kumulativupdate steht dort nicht - "osbuild"
+#                   vergleicht stattdessen die Windows-Buildnummer.
+# reboot_style      "end"       ExitWindows /Reboot am Skriptende; opsi
+#                               verbucht das Produkt als erledigt.
+#                   "immediate" ExitWindows /ImmediateReboot; der
+#                               ActionRequest bleibt stehen, das Skript
+#                               laeuft nach dem Neustart erneut. Nur so
+#                               laesst sich nachweisen, dass ein erst
+#                               beim Booten wirksames Update ankam.
+# version_required  ob [source] version in product.toml stehen MUSS,
+#                   weil sich aus der Datei keine lesen laesst.
+#
 # WICHTIG - siehe check_no_variables(): der gerenderte Aufruf darf
 # ausschliesslich Konstanten (%ScriptPath%, %opsiLogDir%) und Literale
 # enthalten, niemals opsi-script-Variablen ($...$). opsi-script ersetzt
@@ -119,6 +143,44 @@ INSTALLER_TYPES = {
         "reboot_codes": (2, 6, 14),
         "skip_codes": (3,),
     },
+    # Windows-Update-Paket (.msu) - Kumulativupdates, .NET-Rollups.
+    #
+    # DISM statt wusa.exe, aus drei Gruenden:
+    #
+    #   1. Nur DISM loest die Checkpoint-Kette auf. Seit Windows 11 24H2
+    #      kann ein Kumulativupdat ein Vorgaenger-Update voraussetzen.
+    #      Microsoft dazu in der DISM-Referenz: "call /Add-Package with
+    #      the target cumulative update. The folder from -PackagePath
+    #      will be used to discover and install one or more checkpoints
+    #      as needed." Deshalb copy_source_dir - es muessen alle noetigen
+    #      .msu im selben Verzeichnis liegen.
+    #   2. wusa /quiet ist fuer die Deinstallation abgekuendigt.
+    #   3. /Add-Package nimmt .msu auf einem LAUFENDEN System ab
+    #      Windows 11 21H2. Fuer aeltere Windows waere nur der Weg ueber
+    #      ein Offline-Image geblieben - hier kein Hindernis.
+    #
+    # Kein /Quiet-Aequivalent fuer "bereits installiert": DISM gibt in
+    # dem Fall einen HRESULT zurueck (0x800f081e, CBS_E_NOT_APPLICABLE),
+    # und wie opsi-script den durchreicht, ist unbekannt. Deshalb faellt
+    # dieser Fall eine Stufe frueher, in Sub_ofw_decide_by_build: die
+    # Buildnummer wird VOR dem Aufruf verglichen.
+    #
+    # NOCH ZU KLAEREN, siehe docs/windows-updates.md:
+    #   - welchen Zahlenwert getLastExitCode fuer die DISM-HRESULTs
+    #     liefert (vorzeichenbehaftet oder nicht)
+    #   - ob ein zweiter Neustart noetig sein kann
+    "msu": {
+        "install": 'dism.exe /Online /Add-Package /PackagePath:"{installer}"'
+                   ' /Quiet /NoRestart /LogPath:"{log}"',
+        "runtime_args": ("extra",),
+        "uninstall_args": "",       # ein Kumulativupdate wird nicht entfernt
+        "reboot_codes": (3010,),
+        "skip_codes": (),
+        "copy_source_dir": True,
+        "detect_mode": "osbuild",
+        "reboot_style": "immediate",
+        "version_required": True,
+    },
     # Kein Installer, sondern reines Ausrollen von Dateien aus payload/.
     # Version, Erkennung und Deinstallation laufen ueber den opsi-Marker
     # bzw. die beim Bauen erzeugte Dateiliste - siehe collect_payload().
@@ -137,6 +199,10 @@ for _spec in INSTALLER_TYPES.values():
     # Vorgabe bleibt das genau so; nur wer eigene Codes nennt, weicht ab.
     _spec.setdefault("reboot_codes", (3010, 1641))
     _spec.setdefault("skip_codes", ())
+    _spec.setdefault("copy_source_dir", False)
+    _spec.setdefault("detect_mode", "")
+    _spec.setdefault("reboot_style", "end")
+    _spec.setdefault("version_required", False)
 
 VALID_TYPES = tuple(INSTALLER_TYPES)
 
@@ -631,7 +697,8 @@ def build(root, product_id):
                 installer_type, ", ".join(VALID_TYPES)
             )
         )
-    braucht_installer = INSTALLER_TYPES[installer_type]["needs_installer"]
+    spec = INSTALLER_TYPES[installer_type]
+    braucht_installer = spec["needs_installer"]
 
     # Payload: welche Dateien werden wohin kopiert
     payload_paare, payload_dateien = collect_payload(product_dir, cfg)
@@ -732,7 +799,27 @@ def build(root, product_id):
             )
 
     # --- Version: product.toml uebersteuert probe.json ----------------
-    version = source.get("version") or probe.get("version") or ""
+    # Bei manchen Typen gibt es in der Datei ueberhaupt keine brauchbare
+    # Versionsangabe. Ein Windows-Update traegt keine; das, was opsi
+    # vergleichen soll, ist das Erscheinungsdatum. Fuer diese Typen wird
+    # probe.json als Versionsquelle gar nicht erst befragt, damit nicht
+    # aus Versehen irgendein Rest daraus die Paketversion bestimmt.
+    if spec["version_required"] and not source.get("version"):
+        raise BuildError(
+            'Bei source.type = "' + installer_type + '" traegt die Datei selbst '
+            "keine Version.\n"
+            "Bitte in products/{0}/product.toml eintragen:\n"
+            "    [source]\n"
+            '    version = "2026.06.09"    # Erscheinungsdatum des Updates\n\n'
+            "Die Version ist das, was opsi vergleicht. Das Erscheinungsdatum in "
+            "der Form JJJJ.MM.TT\nsortiert richtig und ist der Ausgabe des "
+            "Herstellers eindeutig zuzuordnen.".format(product_id)
+        )
+
+    if spec["version_required"]:
+        version = source.get("version")
+    else:
+        version = source.get("version") or probe.get("version") or ""
     if not version:
         if not braucht_installer:
             raise BuildError(
@@ -791,7 +878,26 @@ def build(root, product_id):
         shutil.copy2(os.path.join(common, "OPSI", name), target)
         os.chmod(target, 0o755)
 
-    if braucht_installer:
+    if braucht_installer and spec["copy_source_dir"]:
+        # Nicht nur die eine Datei: DISM sucht die noetigen
+        # Checkpoint-Updates im Verzeichnis der Zieldatei. Sie muessen
+        # also mit ins Paket, sonst scheitert ein Client, der die
+        # Zwischenstufe noch nicht hat.
+        quelle = os.path.dirname(installer_path)
+        mitgenommen = []
+        for name in sorted(os.listdir(quelle)):
+            voll = os.path.join(quelle, name)
+            if os.path.isfile(voll):
+                shutil.copy2(voll, os.path.join(client_data, "files", name))
+                mitgenommen.append(name)
+        if len(mitgenommen) > 1:
+            sys.stderr.write(
+                "Hinweis: {0} Dateien aus {1} kommen ins Paket ({2}).\n"
+                "Bei einem Windows-Update ist das gewollt - DISM waehlt daraus die "
+                "noetigen\nCheckpoint-Updates aus. Alles andere gehoert dort nicht "
+                "hin.\n".format(len(mitgenommen), quelle, ", ".join(mitgenommen))
+            )
+    elif braucht_installer:
         shutil.copy2(installer_path, os.path.join(client_data, "files", installer_name))
 
     transform_name = ""
@@ -841,15 +947,19 @@ def build(root, product_id):
     # Platzbedarf fuer die lokale Kopie (Property copy_to_local):
     # tatsaechliche Dateigroesse plus Reserve, aufgerundet auf MB. Wird
     # hier berechnet, damit im opsi-Skript nicht gerechnet werden muss.
+    # Die Reserve war fest 50 MB. Das reicht fuer einen 60-MB-Installer,
+    # nicht aber fuer ein 5 GB grosses Windows-Update, waehrend dessen
+    # Einspielen Windows selbst noch Platz braucht. Deshalb 50 MB oder
+    # 10 Prozent, je nachdem was mehr ist.
     copy_space_mb = ""
     if braucht_installer:
-        groesse = os.path.getsize(installer_path)
-        if transform_name:
-            groesse += os.path.getsize(
-                os.path.join(client_data, "files", transform_name))
-        copy_space_mb = str(groesse // 1048576 + 50)
+        groesse = 0
+        for name in sorted(os.listdir(os.path.join(client_data, "files"))):
+            voll = os.path.join(client_data, "files", name)
+            if os.path.isfile(voll):
+                groesse += os.path.getsize(voll)
+        copy_space_mb = str(groesse // 1048576 + max(50, groesse // 10485760))
 
-    spec = INSTALLER_TYPES[installer_type]
     install_cmd = ""
     if braucht_installer:
         install_cmd = render_install_command(
@@ -886,6 +996,12 @@ def build(root, product_id):
         set_line("DetectNeedle", needle),
         set_line("DetectMatchMode", match_mode),
         set_line("DetectExePath", detect.get("exePath", "")),
+        # Leer = Registry-Kaskade (Uninstall-Schluessel, Programmdatei,
+        # opsi-Marker). "osbuild" = Vergleich der Windows-Buildnummer
+        # gegen DetectTargetBuild; ein Kumulativupdate steht in keinem
+        # Uninstall-Schluessel.
+        set_line("DetectMode", spec["detect_mode"]),
+        set_line("DetectTargetBuild", str(detect.get("targetBuild", ""))),
         "",
         set_line("ExitCodesOk", exit_codes),
         # Aus der Typtabelle, nicht aus product.toml: was ein Exitcode
@@ -893,6 +1009,13 @@ def build(root, product_id):
         set_line("RebootExitCodes", ",".join(str(c) for c in spec["reboot_codes"])),
         set_line("SkipExitCodes", ",".join(str(c) for c in spec["skip_codes"])),
         set_line("BlockingProcesses", processes),
+        # Zweite, unabhaengige Liste: diese Prozesse verhindern nicht die
+        # Installation, sondern ausschliesslich den automatischen
+        # Neustart danach.
+        set_line("RebootBlockingProcesses",
+                 ",".join(normalize_processes(
+                     install.get("rebootBlockingProcesses", [])))),
+        set_line("RebootStyle", spec["reboot_style"]),
         set_line("MinSpaceMB", str(install.get("minSpaceMB", 500))),
         set_line("CopySpaceMB", copy_space_mb),
         set_line("MinOsBuild", str(product.get("min_os_build", ""))),

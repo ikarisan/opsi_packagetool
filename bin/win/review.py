@@ -169,6 +169,18 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
              "vorschlag": install.get("command", "")}
         )
 
+    # Typen, die sich nicht ueber die Registry erkennen lassen, sondern
+    # ueber die Windows-Buildnummer. Der Zielwert ist der Angelpunkt der
+    # Nachpruefung und gehoert deshalb ins Fenster - ein Zahlendreher
+    # faellt sonst erst auf dem Client auf, und zwar nach dem Neustart.
+    if typ_spec(typ_effektiv).get("detect_mode") == "osbuild":
+        felder.append(
+            {"schluessel": "targetBuild", "sektion": "detect",
+             "beschriftung": "Ziel-Buildnummer (z. B. 26200.8655)",
+             "bisher": str(detect.get("targetBuild", "")),
+             "vorschlag": str(detect.get("targetBuild", ""))}
+        )
+
     # --- Abhaengigkeit ------------------------------------------------
     dep_einfach, dep_ziel = dependency_einfach(product_id)
 
@@ -186,11 +198,19 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
         melde(HINWEIS, "Version unveraendert ({0}). Wenn sich der Inhalt "
                        "geaendert hat, die Paketversion erhoehen.".format(neue_version))
 
-    if not neu.get("version_trusted", True) and not source.get("version"):
+    # Bei manchen Typen traegt die Datei grundsaetzlich keine Version -
+    # ein Windows-Update etwa. Dort ist das kein Befund ueber DIESE
+    # Datei, sondern die Bauart, und die Meldung waere jedes Mal
+    # dieselbe. Verlangt wird trotzdem ein Wert, nur mit passendem Text.
+    if typ_spec(typ_effektiv).get("version_required") and not source.get("version"):
+        melde(FEHLER, "Bei source.type = '{0}' traegt die Datei keine Version. "
+                      "Bitte im Feld Version das Erscheinungsdatum eintragen, "
+                      "z. B. 2026.06.09.".format(typ_effektiv))
+    elif not neu.get("version_trusted", True) and not source.get("version"):
         melde(FEHLER, "Die aus der Datei gelesene Version ist nicht verwendbar: "
                       + (neu.get("version_note") or "")
                       + " Bitte die echte Version im Feld Version eintragen.")
-    elif neu.get("version_note"):
+    elif neu.get("version_note") and not typ_spec(typ_effektiv).get("version_required"):
         melde(HINWEIS, neu["version_note"])
 
     # --- Installertyp -------------------------------------------------
@@ -203,6 +223,21 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     if not erkannt and not gesetzt:
         melde(WARNUNG, "Der Installertyp konnte nicht erkannt werden und ist auch "
                        "nicht eingetragen. Bitte setzen.")
+
+    # Ziel-Buildnummer: ohne sie kann der Client weder entscheiden noch
+    # nachweisen. Die Form wird mitgeprueft, weil ein Wert wie
+    # "10.0.26200.8655" oder "26200" sich erst auf dem Client als falsch
+    # zeigen wuerde - und dann als Fehlschlag nach dem Neustart.
+    if typ_spec(typ_effektiv).get("detect_mode") == "osbuild":
+        ziel = str(detect.get("targetBuild", "")).strip()
+        if not ziel:
+            melde(FEHLER, "Es fehlt die Ziel-Buildnummer. Sie steht im Titel des "
+                          "Updates in Klammern, z. B. '(26200.8655)'.")
+        elif not re.fullmatch(r"\d{5}\.\d+", ziel):
+            melde(FEHLER, "Die Ziel-Buildnummer '{0}' hat nicht die erwartete Form "
+                          "<Build>.<Revision>, z. B. 26200.8655. Die Angabe "
+                          "'10.0.26200.8655' aus der Registry muss ohne das "
+                          "fuehrende '10.0.' eingetragen werden.".format(ziel))
 
     # Bei generic ist [install] command Pflicht, weil es keinen
     # vordefinierten Schalter-Satz gibt.
@@ -400,6 +435,23 @@ def setze_dependencies(product_id, ziele, log=print):
     return True
 
 
+def typ_spec(typ):
+    """
+    Der Eintrag eines Installertyps aus der Tabelle in generate.py -
+    die einzige Quelle fuer alles, was ein Typ ueber sich weiss.
+    Unbekannter Typ oder nicht erreichbares Bauwerkzeug: leerer Eintrag,
+    damit hier nichts abbricht.
+    """
+    pfad = os.path.join(ROOT, "bin", "build")
+    if pfad not in sys.path:
+        sys.path.insert(0, pfad)
+    try:
+        import generate
+        return generate.INSTALLER_TYPES.get(typ, {})
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def braucht_installer(product_id):
     """
     Ob dieser Pakettyp ueberhaupt eine Installerdatei hat. Die Antwort
@@ -408,14 +460,7 @@ def braucht_installer(product_id):
     Ueberspringen fuehrt.
     """
     typ = lade_toml(product_id).get("source", {}).get("type", "")
-    pfad = os.path.join(ROOT, "bin", "build")
-    if pfad not in sys.path:
-        sys.path.insert(0, pfad)
-    try:
-        import generate
-        return generate.INSTALLER_TYPES.get(typ, {}).get("needs_installer", True)
-    except Exception:  # noqa: BLE001
-        return True
+    return typ_spec(typ).get("needs_installer", True)
 
 
 def bekannte_typen():
@@ -539,7 +584,8 @@ def uebernehmen(product_id, werte, log=print):
     pfad = os.path.join(produkt_pfad(product_id), "product.toml")
     sektionen = {"name": "product", "description": "product",
                  "type": "source", "version": "source",
-                 "displayName": "detect", "command": "install"}
+                 "displayName": "detect", "command": "install",
+                 "targetBuild": "detect"}
     geaendert = 0
     vorher = lade_toml(product_id)
     for schluessel, wert in werte.items():

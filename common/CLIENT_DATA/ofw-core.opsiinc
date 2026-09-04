@@ -55,6 +55,22 @@ Set $MsiLogFile$    = "%opsiLogDir%\" + $ProductId$ + ".installer.log"
 Set $LocalFilesDir$ = "%opsiTmpDir%\" + $ProductId$ + "\files"
 Set $CopiedToLocal$ = "false"
 
+; Stufe eines zweistufigen Updates. Wird hier schon gelesen und nicht
+; erst in Sub_ofw_decide_by_build, weil der Preflight sie braucht: nach
+; dem Neustart wird nichts mehr installiert, und dann darf die
+; Platzforderung fuer das Einspielen den Nachweis nicht scheitern lassen
+; - ausgerechnet der Platz ist danach ja belegt.
+Set $Stage$          = ""
+Set $StageAttempt$   = "0"
+Set $RebootBlockedBy$ = ""
+if $DetectMode$ = "osbuild"
+	Set $Stage$ = GetRegistryStringValue64("[" + $MarkerKey$ + "] Stage")
+	Set $OfwTmp$ = GetRegistryStringValue64("[" + $MarkerKey$ + "] Attempt")
+	if not($OfwTmp$ = "")
+		Set $StageAttempt$ = $OfwTmp$
+	endif
+endif
+
 Set $TransformPath$ = ""
 Set $TransformArg$  = ""
 if not($MsiTransform$ = "")
@@ -79,7 +95,12 @@ comment "Produkt      : " + $ProductId$ + "  (" + $ProductName$ + ")"
 comment "Soll-Version : " + $ProductVersion$
 comment "Installer    : " + $InstallerFile$ + "   Typ: " + $InstallerType$
 comment "Features     : " + $EffectiveFeatures$
-comment "Erkennung    : " + $DetectDisplayName$ + "   (Modus: " + $DetectMatchMode$ + ")"
+if $DetectMode$ = "osbuild"
+	comment "Erkennung    : Windows-Buildnummer, Ziel " + $DetectTargetBuild$
+	comment "Stufe        : " + $Stage$ + "   (Versuch " + $StageAttempt$ + ")"
+else
+	comment "Erkennung    : " + $DetectDisplayName$ + "   (Modus: " + $DetectMatchMode$ + ")"
+endif
 comment "Property existing_install = " + $PropExistingInstall$
 comment "Property copy_to_local    = " + $PropCopyToLocal$
 comment "==================================================================="
@@ -133,7 +154,10 @@ if ($OfwFailed$ = "false") and not($MinOsBuild$ = "")
 endif
 
 ; --- freier Plattenplatz ---
-if ($OfwFailed$ = "false") and not($MinSpaceMB$ = "")
+; Nicht im zweiten Durchgang: dort wird nichts mehr installiert,
+; sondern nur nachgeprueft. Der Platz, der jetzt fehlt, ist genau der,
+; den das Update im ersten Durchgang belegt hat.
+if ($OfwFailed$ = "false") and not($MinSpaceMB$ = "") and not($Stage$ = "awaiting-reboot")
 	if not(HasMinimumSpace("%SystemDrive%", $MinSpaceMB$ + " MB"))
 		Set $OfwFailMsg$ = "Zu wenig freier Speicher auf %SystemDrive% - benoetigt werden " + $MinSpaceMB$ + " MB."
 		Sub_ofw_fail
@@ -214,11 +238,18 @@ if RegVarExists("HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Man
 	Set $OfwTmp$ = "true"
 endif
 if $OfwTmp$ = "true"
-	if $PropRebootPolicy$ = "strict"
-		Set $OfwFailMsg$ = "Es steht ein Windows-Neustart aus. Bei reboot_policy=strict wird deshalb nicht installiert. Client neu starten und erneut ausfuehren."
-		Sub_ofw_fail
+	if $Stage$ = "awaiting-reboot"
+		; Der ausstehende Neustart stammt vom eigenen Update aus dem
+		; ersten Durchgang. Ihn jetzt zum Abbruchgrund zu machen hiesse,
+		; die eigene Nachpruefung zu verhindern.
+		comment "Es steht ein Neustart aus - erwartet, er gehoert zu diesem Update."
 	else
-		LogWarning "ofw: Es steht bereits ein Windows-Neustart aus. Die Installation laeuft trotzdem (reboot_policy=" + $PropRebootPolicy$ + ")."
+		if $PropRebootPolicy$ = "strict"
+			Set $OfwFailMsg$ = "Es steht ein Windows-Neustart aus. Bei reboot_policy=strict wird deshalb nicht installiert. Client neu starten und erneut ausfuehren."
+			Sub_ofw_fail
+		else
+			LogWarning "ofw: Es steht bereits ein Windows-Neustart aus. Die Installation laeuft trotzdem (reboot_policy=" + $PropRebootPolicy$ + ")."
+		endif
 	endif
 endif
 
@@ -423,6 +454,30 @@ if $InstallerType$ = "delldup"
 		Set $OfwTmp$ = "9 - die Pruefsumme der DUP-Hilfsprogramme stimmt nicht. Die Datei ist beschaedigt oder manipuliert - neu herunterladen."
 	endif
 endif
+; DISM beim Windows-Update. Die kleinen Zahlen sind Win32-Fehlercodes,
+; alles Grosse ist ein HRESULT (0x800F....), das DISM unveraendert
+; durchreicht. Welche Dezimaldarstellung davon bei getLastExitCode
+; ankommt, ist noch nicht gemessen - deshalb wird der Rohwert hier
+; ausgegeben und die Deutung nach dem ersten echten Lauf ergaenzt.
+; Siehe docs/windows-updates.md.
+if $InstallerType$ = "msu"
+	if $ExitCode$ = "2"
+		Set $OfwTmp$ = "2 - Datei nicht gefunden. Der Pfad zur .msu stimmt nicht; bei copy_to_local die lokale Kopie pruefen."
+	endif
+	if $ExitCode$ = "50"
+		Set $OfwTmp$ = "50 - DISM kann dieses System nicht bedienen. Tritt auf, wenn /Online in einer Umgebung laeuft, die das nicht zulaesst (z. B. WinPE)."
+	endif
+	if $ExitCode$ = "87"
+		Set $OfwTmp$ = "87 - ungueltige Kommandozeile. Das ist ein Fehler im Paket, nicht am Client: den erzeugten Aufruf oben im Log pruefen."
+	endif
+	if $ExitCode$ = "1726"
+		Set $OfwTmp$ = "1726 - der Remoteprozeduraufruf ist fehlgeschlagen. Meist laeuft parallel eine andere Wartung (Windows Update, TrustedInstaller). Spaeter erneut versuchen."
+	endif
+	if $ExitCode$ = "3017"
+		Set $OfwTmp$ = "3017 - der vorige Vorgang ist noch nicht abgeschlossen. Der Client braucht zuerst einen Neustart."
+	endif
+	Set $OfwTmp$ = $OfwTmp$ + " (Einzelheiten in C:\Windows\Logs\CBS\CBS.log und im DISM-Log unter %opsiLogDir%)"
+endif
 Set $OfwFailMsg$ = "Installer meldete Exitcode " + $ExitCode$ + ": " + $OfwTmp$
 
 ; ---------------------------------------------------------------------
@@ -447,7 +502,10 @@ endif
 ; Fremdinstallation.
 ; ---------------------------------------------------------------------
 [Sub_ofw_write_marker]
-if $DoInstall$ = "true"
+; Auch dann schreiben, wenn in diesem Durchgang nichts installiert
+; wurde, sondern nur nachgeprueft ($Stage$ = "done"): sonst bliebe im
+; Marker die Version des vorigen Updates stehen.
+if ($DoInstall$ = "true") or ($Stage$ = "done")
 	Registry_ofw_write_marker /64Bit
 endif
 
@@ -458,6 +516,10 @@ set "ProductName"    = "$ProductName$"
 set "InstallerType"  = "$InstallerType$"
 set "Features"       = "$EffectiveFeatures$"
 set "InstalledBy"    = "opsi"
+; Nur bei zweistufigen Updates gefuellt; sonst leer.
+set "Stage"          = "$Stage$"
+set "Attempt"        = "$StageAttempt$"
+set "TargetBuild"    = "$DetectTargetBuild$"
 
 [Sub_ofw_remove_marker]
 Registry_ofw_remove_marker /64Bit
@@ -484,10 +546,61 @@ endif
 comment "-------------------------------------------------------------------"
 
 if $RebootRequired$ = "true"
-	if $PropRebootPolicy$ = "suppress"
-		LogWarning "ofw: Ein Neustart ist erforderlich, wird aber wegen reboot_policy=suppress nicht ausgeloest."
+	Sub_ofw_check_reboot_blockers
+	if not($RebootBlockedBy$ = "")
+		LogWarning "ofw: Ein Neustart ist erforderlich, unterbleibt aber, weil " + $RebootBlockedBy$ + " laeuft. Der Neustart muss von Hand oder zu einem anderen Zeitpunkt erfolgen."
+		Sub_ofw_warn_unfinished
 	else
-		comment "Neustart wird angefordert (reboot_policy=" + $PropRebootPolicy$ + ")."
-		ExitWindows /Reboot
+		if $PropRebootPolicy$ = "suppress"
+			LogWarning "ofw: Ein Neustart ist erforderlich, wird aber wegen reboot_policy=suppress nicht ausgeloest."
+			Sub_ofw_warn_unfinished
+		else
+			comment "Neustart wird angefordert (reboot_policy=" + $PropRebootPolicy$ + ")."
+			if $RebootStyle$ = "immediate"
+				; Bricht das Skript ab und laesst den ActionRequest stehen.
+				; opsi-script nimmt es nach dem Neustart wieder auf - genau
+				; das ist der zweite Durchgang, der nachprueft.
+				comment "Der Neustart erfolgt sofort; nach dem Hochfahren prueft dieses Skript nach."
+				ExitWindows /ImmediateReboot
+			else
+				ExitWindows /Reboot
+			endif
+		endif
+	endif
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_warn_unfinished
+; Ein abgelegtes, aber nicht angewendetes Betriebssystem-Update ist
+; kein harmloser Zwischenzustand: der Rechner ist bis zum Neustart NICHT
+; gepatcht, und andere Pakete mit reboot_policy=strict verweigern
+; solange die Arbeit. Das gehoert im Log deutlich vermerkt.
+; ---------------------------------------------------------------------
+[Sub_ofw_warn_unfinished]
+if $Stage$ = "awaiting-reboot"
+	LogWarning "ofw: ACHTUNG - das Update ist abgelegt, aber noch nicht angewendet. Bis zum naechsten Neustart ist dieser Client NICHT auf Build " + $DetectTargetBuild$ + ". Die Nachpruefung holt das Skript beim naechsten Lauf nach."
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_check_reboot_blockers
+; Zweite, unabhaengige Prozessliste. $BlockingProcesses$ heisst
+; "installiere gar nicht erst"; diese hier heisst nur "starte nicht von
+; allein neu". Sie sticht jede reboot_policy - ein unangekuendigter
+; Neustart waehrend eines offenen Dokuments kostet Arbeit, nicht nur
+; Zeit.
+; ---------------------------------------------------------------------
+[Sub_ofw_check_reboot_blockers]
+Set $RebootBlockedBy$ = ""
+if not($RebootBlockingProcesses$ = "")
+	Set $OfwList$ = splitString($RebootBlockingProcesses$, ",")
+	for %ofwproc% in $OfwList$ do Sub_ofw_check_one_reboot_blocker
+endif
+
+[Sub_ofw_check_one_reboot_blocker]
+if $RebootBlockedBy$ = ""
+	Set $OfwTmp$ = takeString(0, powershellCall('@(Get-Process -Name "%ofwproc%" -ErrorAction SilentlyContinue).Count'))
+	Set $OfwTmp$ = trim($OfwTmp$)
+	if not($OfwTmp$ = "0")
+		Set $RebootBlockedBy$ = "%ofwproc%"
 	endif
 endif
