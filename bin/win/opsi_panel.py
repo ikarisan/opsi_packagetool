@@ -1692,6 +1692,7 @@ def run_gui():
         # eine Eingabe von Hand dagegen nie.
         feld_quelle = {"version": "", "build": "", "name": ""}
         stille_setzung = {"aktiv": False}
+        nebenwerte = {"kb": "", "beschreibung": ""}
 
         def setze(var, feld, wert, quelle):
             stille_setzung["aktiv"] = True
@@ -1711,6 +1712,12 @@ def run_gui():
             """
             pfade = [e["quelle"] for e in dateien.values() if e["quelle"]]
             vorgabe = msuimport_mod.vorschlag(pfade, manifest)
+            for pfad in pfade:
+                info = msuimport_mod.wissen_ueber(pfad, manifest)
+                for feld, schluessel in (("kb", "kb"),
+                                         ("beschreibung", "beschreibung")):
+                    if not nebenwerte[feld] and info.get(schluessel):
+                        nebenwerte[feld] = info[schluessel]
             for feld, var, wert in (
                     ("version", version_var, vorgabe["version"]),
                     ("build", build_var, vorgabe["build"]),
@@ -1723,12 +1730,17 @@ def run_gui():
                 produkt_var.set(vorgabe["produkt_id"])
 
         def aktuelle_werte():
+            # kb und beschreibung haben kein Eingabefeld - sie werden
+            # nicht bearbeitet, sondern nur weitergereicht. Ohne sie
+            # blieben in der version.json des Produkts zwei Felder leer,
+            # die die Quelle sehr wohl kennt.
             return {
                 "produkt_id": produkt_var.get().strip().lower(),
                 "version": version_var.get().strip(),
                 "build": build_var.get().strip(),
                 "name": name_var.get().strip(),
-                "beschreibung": "",
+                "kb": nebenwerte["kb"],
+                "beschreibung": nebenwerte["beschreibung"],
             }
 
         def pruefe_eingaben(*_e):
@@ -1816,6 +1828,11 @@ def run_gui():
                     dateien[name] = {
                         "quelle": os.path.join(files_dir, name),
                         "sha256": gemerkt.get("sha256", ""),
+                        # Die gemerkte Groesse NICHT uebernehmen: sie
+                        # wuerde gegen die Datei geprueft, die schon am
+                        # Platz liegt, und ein Fehler daran waere ohnehin
+                        # nicht mehr behebbar. Fehlt sie, traegt sie
+                        # msuimport aus der Datei selbst nach.
                         "groesse": None,
                         "signatur": gemerkt.get("signature", ""),
                         "herkunft": "liegt bereits im Produkt",
@@ -1823,6 +1840,9 @@ def run_gui():
                 aktueller = lade_installer_name(produkt)
                 if aktueller in dateien:
                     ziel_name["wert"] = aktueller
+
+            nebenwerte["kb"] = bekannt.get("kb", "") or ""
+            nebenwerte["beschreibung"] = bekannt.get("beschreibung", "") or ""
 
             for feld, var, wert in (("version", version_var, bekannt.get("version")),
                                     ("build", build_var, bekannt.get("build")),

@@ -324,8 +324,23 @@ verloren.
 
 Diese Datei wird **versioniert** — als dritte neben `product.toml` und `probe.json`. Der
 Grund: die `.msu` selbst ist für git zu groß, und damit ist die `version.json` das
-Einzige, was später noch belegt, *welche* Datei einmal eingespielt wurde. Prüfsumme,
-Größe und Signaturstatus stehen sonst nirgends.
+Einzige, was später noch belegt, *welche* Datei einmal eingespielt wurde.
+
+Damit das auch dann trägt, wenn die `.msu` längst im Produkt liegt und keine Begleitdatei
+mehr daneben steht, werden fehlende Angaben nachgetragen:
+
+| Feld | Woher, wenn es niemand mitbringt |
+|---|---|
+| `files[].sha256` | **wird berechnet.** Rund 13 Sekunden für 5 GB, und nur einmal — danach steht der Wert in der Datei |
+| `files[].size` | aus der Datei |
+| `kb` | aus dem Dateinamen der Zieldatei (`windows11.0-kb5121003-x64.msu` → `KB5121003`) |
+| `files[].signature` | **bleibt leer** |
+| `description` | bleibt leer |
+
+Der Signaturstatus wird bewusst *nicht* nachgerechnet. Er ist eine Aussage über den
+Moment des Herunterladens auf einem Rechner **mit** Internetzugang. Ihn hier erneut zu
+prüfen, wo keine Sperrliste erreichbar ist, ersetzte einen aussagekräftigen Wert durch
+`UnknownError` — und damit eine Information durch ihr Gegenteil.
 
 ```json
 {

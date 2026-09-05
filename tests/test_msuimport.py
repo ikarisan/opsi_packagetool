@@ -363,3 +363,72 @@ class VersionJsonSchreibenTest(unittest.TestCase):
         self.assertEqual(bekannt['name'], 'Testprodukt')
         self.assertEqual(
             len(bekannt['dateien'][MSU_NAME.lower()]['sha256']), 64)
+
+
+class NachtragenTest(unittest.TestCase):
+    """
+    Liegt die .msu schon im Produkt, steht keine Begleitdatei mehr
+    daneben. Ohne Nachrechnen bliebe in der version.json nur der
+    Dateiname - und damit waere sie kein Beleg mehr dafuer, WELCHE
+    Datei eingespielt wurde. Genau dafuer gibt es sie aber, denn die
+    .msu selbst ist zu gross fuer git.
+    """
+
+    def _produkt_mit_datei(self, wurzel):
+        files_dir = os.path.join(wurzel, 'products', 'testprodukt', 'files')
+        os.makedirs(files_dir)
+        with io.open(os.path.join(files_dir, MSU_NAME), 'w') as handle:
+            handle.write('schon im Produkt')
+        return files_dir
+
+    def _uebernehmen_ohne_quelle(self, wurzel):
+        eintraege = [{'quelle': '', 'name': MSU_NAME, 'ziel': True,
+                      'sha256': '', 'groesse': None, 'signatur': ''}]
+        werte = {'produkt_id': 'testprodukt', 'version': '2026.06.09',
+                 'build': '26200.8655', 'name': 'Testprodukt',
+                 'beschreibung': 'Beschreibung', 'kb': 'KB5094126'}
+        alte_wurzel = MSU.ROOT
+        MSU.ROOT = wurzel
+        try:
+            MSU.uebernehmen('testprodukt', eintraege, werte, log=lambda _t: None)
+        finally:
+            MSU.ROOT = alte_wurzel
+
+    def test_pruefsumme_und_groesse_werden_nachgerechnet(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            files_dir = self._produkt_mit_datei(tmpdir)
+            erwartet = MSU.sha256(os.path.join(files_dir, MSU_NAME))
+            self._uebernehmen_ohne_quelle(tmpdir)
+            with io.open(os.path.join(tmpdir, 'products', 'testprodukt',
+                                      'version.json'), encoding='utf-8') as h:
+                daten = json.load(h)
+
+        datei = daten['files'][0]
+        self.assertEqual(datei['sha256'], erwartet)
+        self.assertEqual(datei['size'], len('schon im Produkt'))
+
+    def test_kb_und_beschreibung_landen_in_der_version_json(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._produkt_mit_datei(tmpdir)
+            self._uebernehmen_ohne_quelle(tmpdir)
+            with io.open(os.path.join(tmpdir, 'products', 'testprodukt',
+                                      'version.json'), encoding='utf-8') as h:
+                daten = json.load(h)
+
+        self.assertEqual(daten['kb'], 'KB5094126')
+        self.assertEqual(daten['description'], 'Beschreibung')
+
+    def test_zweiter_lauf_behaelt_die_werte(self):
+        """
+        Beim zweiten Uebernehmen darf nichts verlorengehen - auch dann
+        nicht, wenn die Datei nur noch "liegt bereits im Produkt" ist.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            files_dir = self._produkt_mit_datei(tmpdir)
+            erwartet = MSU.sha256(os.path.join(files_dir, MSU_NAME))
+            self._uebernehmen_ohne_quelle(tmpdir)
+            self._uebernehmen_ohne_quelle(tmpdir)
+            bekannt = MSU.bekanntes_produkt('testprodukt', wurzel=tmpdir)
+
+        self.assertEqual(bekannt['dateien'][MSU_NAME.lower()]['sha256'], erwartet)
+        self.assertEqual(bekannt['kb'], 'KB5094126')

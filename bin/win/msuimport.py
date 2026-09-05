@@ -322,8 +322,19 @@ def schreibe_version_json(produkt_dir, werte, eintraege):
                 satz[feld] = wert
         dateien.append(satz)
 
+    # Die KB-Nummer steht im Dateinamen der Zieldatei. Sie von dort zu
+    # nehmen ist kein Raten - sie IST die Kennung des Updates. Damit
+    # bleibt das Feld auch dann gefuellt, wenn die Datei laengst im
+    # Produkt liegt und keine Begleitdatei mehr daneben steht.
+    kb = werte.get("kb", "")
+    if not kb:
+        for eintrag in eintraege:
+            if eintrag.get("ziel"):
+                kb = kb_aus_dateiname(eintrag["name"])
+                break
+
     inhalt = {
-        "kb": werte.get("kb", ""),
+        "kb": kb,
         "releaseDate": str(werte.get("version", "")).replace(".", "-"),
         "targetBuild": werte.get("build", ""),
         "name": werte.get("name", ""),
@@ -373,6 +384,8 @@ def bekanntes_produkt(produkt_id, wurzel=None):
                 info["version"] = datum_als_version(daten.get("releaseDate"))
             if not info["build"]:
                 info["build"] = str(daten.get("targetBuild") or "")
+            if not info["beschreibung"]:
+                info["beschreibung"] = str(daten.get("description") or "")
             for datei in daten.get("files") or []:
                 if isinstance(datei, dict) and datei.get("name"):
                     info["dateien"][str(datei["name"]).lower()] = datei
@@ -765,6 +778,30 @@ def uebernehmen(produkt_id, eintraege, werte, log=print):
         if os.path.abspath(quelle) == os.path.abspath(ziel_pfad):
             continue
         kopiere(quelle, ziel_pfad, eintrag.get("sha256"), log)
+
+    # Groesse und Pruefsumme nachtragen, wo sie niemand kennt.
+    #
+    # Der Fall tritt auf, sobald ein Produkt ein zweites Mal uebernommen
+    # wird: die .msu liegt dann in files/, und dort steht keine
+    # Begleitdatei mehr daneben. Ohne dieses Nachrechnen bliebe in der
+    # version.json nur der Dateiname stehen - und damit waere sie kein
+    # Beleg mehr dafuer, WELCHE Datei einmal eingespielt wurde. Genau das
+    # ist aber ihr Zweck, denn die .msu selbst ist zu gross fuer git.
+    #
+    # Es kostet einmalig etwa eine halbe Minute je 5 GB. Beim naechsten
+    # Mal steht der Wert in der version.json und wird von dort gereicht.
+    for eintrag in eintraege:
+        ziel_pfad = os.path.join(files_dir, eintrag["name"])
+        if not os.path.isfile(ziel_pfad):
+            continue
+        if not eintrag.get("groesse"):
+            eintrag["groesse"] = os.path.getsize(ziel_pfad)
+        if not eintrag.get("sha256"):
+            log("  Berechne SHA256 von " + eintrag["name"] + " ({0:.2f} GB) - "
+                "das dauert einen Moment ...".format(
+                    eintrag["groesse"] / 1073741824.0))
+            eintrag["sha256"] = sha256(ziel_pfad)
+            log("    " + eintrag["sha256"])
 
     ziel_datei = ""
     for eintrag in eintraege:

@@ -1,5 +1,5 @@
 {
-  "kb": "",
+  "kb": "KB5121003",
   "releaseDate": "2026-08-11",
   "targetBuild": "26200.9168",
   "name": "Cumulative Update for Windows 11, version 25H2 for x64-based Systems",
@@ -8,7 +8,9 @@
   "files": [
     {
       "name": "windows11.0-kb5121003-x64.msu",
-      "target": true
+      "target": true,
+      "sha256": "EE85559D909C6B45FBF0A1A31466E48F1E825C01C39BC52CE934424703B95EA0",
+      "size": 5103847049
     }
   ]
 }
