@@ -32,6 +32,15 @@ except ModuleNotFoundError:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# Wo das Bauwerkzeug liegt. Bewusst aus __file__ abgeleitet und nicht
+# aus ROOT: ROOT zeigt auf das Repository, mit dem gearbeitet wird, und
+# laesst sich umbiegen - etwa in Tests, die mit einem Wegwerfverzeichnis
+# voller Beispielprodukte arbeiten. Der eigene Code liegt dagegen fest
+# relativ zu dieser Datei. Beides in einen Topf zu werfen hiess, dass
+# ein umgebogenes ROOT still die Typtabelle unauffindbar macht.
+BUILD_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build")
+
 # Stufen, nach Dringlichkeit
 FEHLER = "fehler"
 WARNUNG = "warnung"
@@ -88,7 +97,7 @@ def _muster_passt(muster, name):
     """
     if not muster or not name:
         return True
-    pfad = os.path.join(ROOT, "bin", "build")
+    pfad = BUILD_DIR
     if pfad not in sys.path:
         sys.path.insert(0, pfad)
     try:
@@ -490,7 +499,7 @@ def typ_spec(typ):
     Unbekannter Typ oder nicht erreichbares Bauwerkzeug: leerer Eintrag,
     damit hier nichts abbricht.
     """
-    pfad = os.path.join(ROOT, "bin", "build")
+    pfad = BUILD_DIR
     if pfad not in sys.path:
         sys.path.insert(0, pfad)
     try:
@@ -509,7 +518,7 @@ def typen_mit(schluessel, wert):
     dort muss vor dem Oeffnen feststehen, bei welchen Typen ein Feld zu
     sehen ist, nicht erst beim Rendern.
     """
-    pfad = os.path.join(ROOT, "bin", "build")
+    pfad = BUILD_DIR
     if pfad not in sys.path:
         sys.path.insert(0, pfad)
     try:
@@ -539,7 +548,7 @@ def bekannte_typen():
     zur Verfuegung, ist die Auswahl eben leer und das Feld frei
     beschreibbar.
     """
-    pfad = os.path.join(ROOT, "bin", "build")
+    pfad = BUILD_DIR
     if pfad not in sys.path:
         sys.path.insert(0, pfad)
     try:
