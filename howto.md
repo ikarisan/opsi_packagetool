@@ -658,7 +658,66 @@ anfasst.
 
 ---
 
-## 9. Wenn etwas schiefgeht
+## 9. Ein Produkt vom Server entfernen
+
+*Server → Produkt auf dem Server löschen …* — bewusst im Menü und nicht in der
+Knopfleiste. Es ist das Einzige im Panel, das etwas unwiederbringlich entfernt.
+
+Betroffen ist **nur der Server**. Auf Ihrem Rechner bleibt alles liegen; das Verzeichnis
+unter `products/` löschen Sie dort selbst, wenn Sie es nicht mehr brauchen.
+
+Der Ablauf hat zwei Gänge. Zuerst sieht das Panel nach, was auf dem Server liegt, und legt
+es Ihnen vor — mit Pfaden und Größen:
+
+| | |
+|---|---|
+| Quelle auf dem Server | `<remote>/products/<id>/` |
+| Bauverzeichnis | `<remote>/build/<id>/` |
+| Paketdateien | `<remote>/dist/<präfix><id>_*` |
+| auf dem Depot | `/var/lib/opsi/depot/<präfix><id>/` |
+
+Beides ist einzeln abwählbar. Der Unterschied ist wichtiger, als er aussieht: die
+Serverdateien holen Sie mit *Hochladen* und *Paket bauen* jederzeit zurück — **den
+Depot-Eintrag nicht.**
+
+### Warum das Panel sich manchmal weigert
+
+Vor dem Löschen wird gezählt, wie viele Clients das Produkt installiert haben. Sind es
+welche, bleibt *Löschen* gesperrt.
+
+Der Grund ist kein Formalismus. `opsi-package-manager -r` nimmt das Produkt vom Depot,
+lässt aber die Datensätze der Clients stehen. Danach melden diese Rechner das Produkt
+weiterhin als installiert — aber Sie können es nicht mehr auf `uninstall` setzen, denn das
+Produkt gibt es nicht mehr. Die Software bleibt liegen, und opsi hat kein Mittel mehr, sie
+zu entfernen.
+
+Der saubere Weg ist deshalb: erst auf allen Clients `uninstall` setzen, durchlaufen
+lassen, dann löschen. Wollen Sie es trotzdem, gibt es ein Häkchen dafür — es heißt „Das
+ist mir bewusst".
+
+Dieselbe Sperre greift, wenn sich die Zahl **nicht ermitteln** ließ, etwa weil der
+opsi-Dienst nicht erreichbar ist. „Konnte nicht nachsehen" ist nicht dasselbe wie „niemand
+hat es", und nur die zweite Aussage erlaubt bedenkenloses Löschen.
+
+Nur die Serverdateien zu entfernen ist von dieser Sperre nicht betroffen — dort steht
+nichts auf dem Spiel, was sich nicht wiederherstellen ließe.
+
+### Was mit den Datensätzen geschieht
+
+Sie bleiben. Es wird `opsi-package-manager -r` benutzt, **nicht** `--purge`. Damit weiß
+opsi weiterhin, welcher Rechner das Produkt einmal bekommen hat — das ist nachvollziehbar
+und später noch zu gebrauchen. Wer die Datenbank wirklich leerräumen will, tut das von
+Hand auf dem Server.
+
+### Abgrenzung zu *Server-Ordner bereinigen*
+
+*Bereinigen* entfernt nur `build/` und `dist/` und lässt `products/` sowie das Depot in
+Ruhe. Es ist zum Platzschaffen da, nicht zum Aufräumen — und braucht deshalb keine
+Rückfrage.
+
+---
+
+## 10. Wenn etwas schiefgeht
 
 | Symptom | Ursache | Wo nachschauen |
 |---|---|---|
@@ -692,9 +751,9 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 
 ---
 
-## 10. Referenz
+## 11. Referenz
 
-### 10.1 product.toml
+### 11.1 product.toml
 
 | Feld | Bedeutung |
 |---|---|
@@ -731,7 +790,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `[property_defaults]` | ändert den Vorgabewert einer Standard-Property für dieses Produkt |
 | `[[property]]` | zusätzliche, produkteigene Property |
 
-### 10.2 Properties in jedem Paket
+### 11.2 Properties in jedem Paket
 
 Diese sind in allen Produkten vorhanden und pro Client oder Gruppe einstellbar.
 
@@ -746,7 +805,7 @@ Diese sind in allen Produkten vorhanden und pro Client oder Gruppe einstellbar.
 | `debug_logging` | `false` | ausführliches Protokoll |
 | `copy_to_local` | `false` | Installerdateien erst lokal kopieren, dann von dort installieren |
 
-### 10.3 Kommandozeile
+### 11.3 Kommandozeile
 
 ```bash
 python bin\win\probe.py [produkt ...]

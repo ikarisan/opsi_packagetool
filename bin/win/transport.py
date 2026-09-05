@@ -759,6 +759,69 @@ class Server:
             "Die Antwort des Servers war nicht lesbar:\n" + ausgabe.strip()[:500]
         )
 
+    # --- Produkte entfernen -------------------------------------------
+
+    def _produkt_entfernen_aufruf(self, modus, depot_path, prefix, produkte,
+                                  teile=(), force=False):
+        schalter = " ".join('"' + t + '"' for t in produkte)
+        for teil in teile:
+            schalter += " --" + teil
+        if force:
+            schalter += " --force"
+        return ('cd {0} && python3 bin/build/product-remove.py {1} "{0}" '
+                '"{2}" "{3}" {4}').format(
+            self.remote, modus, depot_path, prefix, schalter)
+
+    def _entfernen_antwort(self, ausgabe, code):
+        """Die JSON-Zeile aus der Serverantwort - motd-fest wie sonst auch."""
+        for zeile in reversed(ausgabe.splitlines()):
+            zeile = zeile.strip()
+            if zeile.startswith("{") and zeile.endswith("}"):
+                try:
+                    return json.loads(zeile)
+                except ValueError:
+                    continue
+        if code != 0 and ("No such file" in ausgabe or "can't open file" in ausgabe):
+            raise TransportError(
+                "Auf dem Server gibt es bin/build/product-remove.py noch "
+                "nicht.\nEinmal 'Hochladen' ausfuehren, dann erneut "
+                "versuchen."
+            )
+        raise TransportError(
+            "Die Antwort des Servers war nicht lesbar:\n" + ausgabe.strip()[:500]
+        )
+
+    def product_inventory(self, depot_path, prefix, produkte, log=print):
+        """
+        Was auf dem Server zu diesen Produkten liegt, samt Zahl der
+        Clients, die sie installiert haben. Aendert nichts.
+        """
+        befehl = self._produkt_entfernen_aufruf(
+            "--inventory", depot_path, prefix, produkte)
+        code, ausgabe = self.ssh(befehl, log=lambda _z: None, check=False)
+        daten = self._entfernen_antwort(ausgabe, code)
+        if daten.get("error"):
+            raise TransportError(daten["error"])
+        return daten.get("produkte", [])
+
+    def product_remove(self, depot_path, prefix, produkte, teile,
+                       force=False, log=print):
+        """
+        Entfernt die Produkte. "teile" waehlt aus: "depot", "files".
+
+        Ohne force verweigert der Server den Dienst, solange Clients das
+        Produkt installiert haben - das ist dort begruendet, nicht hier.
+        """
+        befehl = self._produkt_entfernen_aufruf(
+            "--remove", depot_path, prefix, produkte, teile, force)
+        code, ausgabe = self.ssh(befehl, log=lambda _z: None, check=False)
+        daten = self._entfernen_antwort(ausgabe, code)
+        for zeile in daten.get("protokoll", []):
+            log("  " + zeile)
+        if daten.get("error"):
+            raise TransportError(daten["error"])
+        return daten
+
     # --- Uebertragung zurueck ----------------------------------------
 
     def fetch_packages(self, product_id, dest_dir, log=print):
