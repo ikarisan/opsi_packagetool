@@ -1,0 +1,24 @@
+{
+  "arp_display_name": "",
+  "declared_type": "msi",
+  "detected_type": "msi",
+  "features": [
+    {
+      "level": "1",
+      "name": "Complete",
+      "title": "Complete"
+    }
+  ],
+  "installer": "win11-ms-edge-enterprise-x64.msi",
+  "manufacturer": "Microsoft Corporation",
+  "probed_at": "2026-09-05T13:37:25",
+  "product_code": "{C21066D7-B43A-39B2-94E5-69B0FDCB13D5}",
+  "product_name": "Microsoft Edge",
+  "size": 258985984,
+  "upgrade_code": "{883C2625-37F7-357F-A0F4-DFAF391B2B9C}",
+  "version": "152.0.4191.62",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "MSI ProductVersion",
+  "version_trusted": true
+}

@@ -157,29 +157,39 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
          "vorschlag": detect.get("displayName", "")},
     ]
 
-    # Bei generic gibt es keinen festen Schalter-Satz. Der komplette
-    # Aufruf steht in [install] command und muss deshalb im Fenster
-    # bearbeitbar sein.
     typ_effektiv = source.get("type", "") or neu.get("detected_type", "")
-    if typ_effektiv == "generic":
-        felder.append(
-            {"schluessel": "command", "sektion": "install",
-             "beschriftung": "Installationsbefehl (generic)",
-             "bisher": install.get("command", ""),
-             "vorschlag": install.get("command", "")}
-        )
+
+    # Typabhaengige Felder. Sie stehen IMMER in der Liste, auch wenn der
+    # Typ gerade ein anderer ist - "nur_bei_typ" sagt der Oberflaeche,
+    # wann sie zu sehen sind.
+    #
+    # Der Grund ist ein Fehler, der genau hier steckte: die Feldliste
+    # entsteht, bevor das Fenster aufgeht. Wer den Installertyp im
+    # Fenster erst auf "generic" setzt, bekam das Feld fuer den
+    # Installationsbefehl nicht zu sehen - es haette schon vorher da
+    # sein muessen. Der Bau brach danach ab ("muss [install] command
+    # gesetzt sein"), und das Feld erschien erst beim naechsten
+    # Analysieren. Bei probe.py-Ergebnissen ohne erkannten Typ ist das
+    # der Normalfall, nicht die Ausnahme.
+    felder.append(
+        {"schluessel": "command", "sektion": "install",
+         "beschriftung": "Installationsbefehl (generic)",
+         "bisher": install.get("command", ""),
+         "vorschlag": install.get("command", ""),
+         "nur_bei_typ": ("generic",)}
+    )
 
     # Typen, die sich nicht ueber die Registry erkennen lassen, sondern
     # ueber die Windows-Buildnummer. Der Zielwert ist der Angelpunkt der
-    # Nachpruefung und gehoert deshalb ins Fenster - ein Zahlendreher
-    # faellt sonst erst auf dem Client auf, und zwar nach dem Neustart.
-    if typ_spec(typ_effektiv).get("detect_mode") == "osbuild":
-        felder.append(
-            {"schluessel": "targetBuild", "sektion": "detect",
-             "beschriftung": "Ziel-Buildnummer (z. B. 26200.8655)",
-             "bisher": str(detect.get("targetBuild", "")),
-             "vorschlag": str(detect.get("targetBuild", ""))}
-        )
+    # Nachpruefung - ein Zahlendreher faellt sonst erst auf dem Client
+    # auf, und zwar nach dem Neustart.
+    felder.append(
+        {"schluessel": "targetBuild", "sektion": "detect",
+         "beschriftung": "Ziel-Buildnummer (z. B. 26200.8655)",
+         "bisher": str(detect.get("targetBuild", "")),
+         "vorschlag": str(detect.get("targetBuild", "")),
+         "nur_bei_typ": typen_mit("detect_mode", "osbuild")}
+    )
 
     # --- Abhaengigkeit ------------------------------------------------
     dep_einfach, dep_ziel = dependency_einfach(product_id)
@@ -397,7 +407,8 @@ def setze_dependencies(product_id, ziele, log=print):
     allerdings ueber mehrere Zeilen, deshalb der eigene Weg.
     """
     pfad = os.path.join(produkt_pfad(product_id), "product.toml")
-    zeilen = io.open(pfad, encoding="utf-8").read().splitlines()
+    with io.open(pfad, encoding="utf-8") as handle:
+        zeilen = handle.read().splitlines()
 
     while True:
         zeilen, gefunden = _entferne_einen_dependency_block(zeilen)
@@ -429,8 +440,8 @@ def setze_dependencies(product_id, ziele, log=print):
                 break
         zeilen = zeilen[:ziel_index] + block + zeilen[ziel_index:]
 
-    io.open(pfad, "w", encoding="utf-8", newline="\n").write(
-        "\n".join(zeilen).rstrip("\n") + "\n")
+    with io.open(pfad, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(zeilen).rstrip("\n") + "\n")
     log("  Abhaengigkeiten: " + (", ".join(ziele) if ziele else "keine"))
     return True
 
@@ -450,6 +461,26 @@ def typ_spec(typ):
         return generate.INSTALLER_TYPES.get(typ, {})
     except Exception:  # noqa: BLE001
         return {}
+
+
+def typen_mit(schluessel, wert):
+    """
+    Alle Installertypen, bei denen ein Tabelleneintrag einen bestimmten
+    Wert hat - z. B. alle mit detect_mode == "osbuild".
+
+    Gebraucht fuer die typabhaengigen Felder im Bestaetigungsfenster:
+    dort muss vor dem Oeffnen feststehen, bei welchen Typen ein Feld zu
+    sehen ist, nicht erst beim Rendern.
+    """
+    pfad = os.path.join(ROOT, "bin", "build")
+    if pfad not in sys.path:
+        sys.path.insert(0, pfad)
+    try:
+        import generate
+        return tuple(sorted(name for name, spec in generate.INSTALLER_TYPES.items()
+                            if spec.get(schluessel) == wert))
+    except Exception:  # noqa: BLE001
+        return ()
 
 
 def braucht_installer(product_id):
@@ -520,7 +551,8 @@ def setze_wert(pfad, sektion, schluessel, wert):
 
     Mehrzeilige Werte (\"\"\"...\"\"\") werden nicht angefasst.
     """
-    zeilen = io.open(pfad, encoding="utf-8").read().splitlines()
+    with io.open(pfad, encoding="utf-8") as handle:
+        zeilen = handle.read().splitlines()
     ziel = "[" + sektion + "]"
     in_sektion = False
     letzte_zeile_der_sektion = -1
@@ -552,26 +584,42 @@ def setze_wert(pfad, sektion, schluessel, wert):
                             zeile).group(0)
             rumpf = kopf + neuer_text.split("=", 1)[1].strip()
             kommentar = ""
+            todo_weg = False
             if "#" in zeile:
                 vor, _, nach = zeile.partition("#")
                 # Ein '#' innerhalb des Werts ist kein Kommentar. Steht
                 # eine ungerade Zahl Anfuehrungszeichen davor, sind wir
                 # mitten in einer Zeichenkette.
-                if vor.count('"') % 2 == 0 and not _todo_erledigt(nach, wert):
-                    # Den Kommentar in seiner Spalte belassen, solange
-                    # der neue Wert dort noch hineinpasst - auch die
-                    # Kommentare sind in diesen Dateien ausgerichtet.
-                    luecke = max(len(vor) - len(rumpf), 3)
-                    kommentar = " " * luecke + "#" + nach
+                if vor.count('"') % 2 == 0:
+                    if _todo_erledigt(nach, wert):
+                        todo_weg = True
+                    else:
+                        # Den Kommentar in seiner Spalte belassen, solange
+                        # der neue Wert dort noch hineinpasst - auch die
+                        # Kommentare sind in diesen Dateien ausgerichtet.
+                        luecke = max(len(vor) - len(rumpf), 3)
+                        kommentar = " " * luecke + "#" + nach
             zeilen[index] = rumpf + kommentar
-            io.open(pfad, "w", encoding="utf-8", newline="\n").write(
-                "\n".join(zeilen) + "\n")
+            if todo_weg:
+                # Ein Merkposten von newproduct.py geht ueber mehrere
+                # Zeilen: der erste steht hinter dem Wert, die Fortsetzung
+                # in eigenen Kommentarzeilen darunter. Nur den Kopf zu
+                # entfernen liesse den Rumpf stehen - und der behauptet
+                # dann etwas, das nicht mehr stimmt, etwa "probe.py
+                # konnte den Typ nicht erkennen" hinter einem gesetzten
+                # Typ.
+                while (index + 1 < len(zeilen)
+                       and zeilen[index + 1].strip().startswith("#")
+                       and not zeilen[index + 1].lstrip().startswith("# ---")):
+                    del zeilen[index + 1]
+            with io.open(pfad, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("\n".join(zeilen) + "\n")
             return True
 
     if letzte_zeile_der_sektion >= 0:
         zeilen.insert(letzte_zeile_der_sektion + 1, neuer_text)
-        io.open(pfad, "w", encoding="utf-8", newline="\n").write(
-            "\n".join(zeilen) + "\n")
+        with io.open(pfad, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("\n".join(zeilen) + "\n")
         return True
     return False
 

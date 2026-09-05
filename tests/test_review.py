@@ -1,0 +1,159 @@
+"""
+Tests fuer bin/win/review.py - das Bestaetigungsfenster nach dem
+Analysieren.
+
+Zwei Dinge stehen im Mittelpunkt, beide aus einem echten Fehlschlag
+entstanden:
+
+  * Die typabhaengigen Felder. Die Feldliste entsteht, BEVOR das Fenster
+    aufgeht. Wer den Installertyp erst dort auf "generic" setzt, bekam
+    das Feld fuer den Installationsbefehl nicht zu sehen - und der Bau
+    brach danach ab mit "muss [install] command gesetzt sein".
+  * Die Merkposten von newproduct.py. Sie gehen ueber mehrere Zeilen;
+    nur die erste zu entfernen liess einen Rumpf stehen, der etwas
+    behauptete, das nicht mehr stimmte.
+"""
+
+import importlib.util
+import io
+import os
+import tempfile
+import unittest
+
+
+MODULE_PATH = os.path.join(os.path.dirname(__file__), '..', 'bin', 'win',
+                           'review.py')
+SPEC = importlib.util.spec_from_file_location('review', MODULE_PATH)
+REVIEW = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(REVIEW)
+
+
+class TypenMitTest(unittest.TestCase):
+    def test_findet_die_typen_mit_buildnummern_erkennung(self):
+        self.assertEqual(REVIEW.typen_mit('detect_mode', 'osbuild'), ('msu',))
+
+    def test_unbekannte_eigenschaft_liefert_nichts(self):
+        self.assertEqual(REVIEW.typen_mit('gibtesnicht', 'egal'), ())
+
+
+class TypabhaengigeFelderTest(unittest.TestCase):
+    """
+    Die Felder muessen IMMER in der Liste stehen, samt "nur_bei_typ" -
+    sonst kann die Oberflaeche sie nicht einblenden, wenn der Typ im
+    Fenster gewechselt wird.
+    """
+
+    def _felder(self, product_id):
+        pruefung = REVIEW.sammle(product_id, REVIEW.lade_probe(product_id))
+        return {f['schluessel']: f for f in pruefung['felder']}
+
+    def test_command_steht_auch_bei_einem_msi_produkt_bereit(self):
+        felder = self._felder('7zip')
+
+        self.assertIn('command', felder)
+        self.assertEqual(felder['command']['nur_bei_typ'], ('generic',))
+
+    def test_targetbuild_steht_auch_bei_einem_msi_produkt_bereit(self):
+        felder = self._felder('7zip')
+
+        self.assertIn('targetBuild', felder)
+        self.assertEqual(felder['targetBuild']['nur_bei_typ'], ('msu',))
+
+    def test_uebrige_felder_haben_keine_typbindung(self):
+        felder = self._felder('7zip')
+
+        for schluessel in ('name', 'description', 'type', 'version',
+                           'displayName'):
+            self.assertFalse(felder[schluessel].get('nur_bei_typ'),
+                             schluessel + ' sollte immer sichtbar sein')
+
+
+TOML_MIT_TODO = '''\
+[product]
+id = "beispiel"
+
+[source]
+installer = "files/setup.exe"
+type      = ""   # TODO: msi, advancedmsi, inno, nsis,
+                 # installshield oder generic. probe.py
+                 # konnte den Typ nicht erkennen.
+version   = ""   # leer = Wert aus probe.json (1.2.3)
+
+[detect]
+displayName = ""
+'''
+
+
+class MerkpostenTest(unittest.TestCase):
+    def _schreibe(self, tmpdir, inhalt=TOML_MIT_TODO):
+        pfad = os.path.join(tmpdir, 'product.toml')
+        with io.open(pfad, 'w', encoding='utf-8') as handle:
+            handle.write(inhalt)
+        return pfad
+
+    def test_merkposten_verschwindet_vollstaendig(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = self._schreibe(tmpdir)
+            REVIEW.setze_wert(pfad, 'source', 'type', 'generic')
+            with io.open(pfad, encoding='utf-8') as handle:
+                text = handle.read()
+
+        self.assertIn('type      = "generic"', text)
+        # Weder der Kopf des Merkpostens noch seine Fortsetzung:
+        self.assertNotIn('TODO', text)
+        self.assertNotIn('konnte den Typ nicht erkennen', text)
+        self.assertNotIn('installshield oder generic', text)
+
+    def test_erklaerender_kommentar_bleibt_stehen(self):
+        """
+        '# leer = Wert aus probe.json' beschreibt auch mit gesetztem Wert
+        noch, was ein leeres Feld bedeutet - der gehoert nicht weg.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = self._schreibe(tmpdir)
+            REVIEW.setze_wert(pfad, 'source', 'version', '1.2.3')
+            with io.open(pfad, encoding='utf-8') as handle:
+                text = handle.read()
+
+        self.assertIn('leer = Wert aus probe.json', text)
+
+    def test_leerer_wert_laesst_den_merkposten_stehen(self):
+        """Dort ist er ja weiterhin zutreffend."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = self._schreibe(tmpdir)
+            REVIEW.setze_wert(pfad, 'source', 'type', '')
+            with io.open(pfad, encoding='utf-8') as handle:
+                text = handle.read()
+
+        self.assertIn('TODO', text)
+        self.assertIn('konnte den Typ nicht erkennen', text)
+
+    def test_naechster_abschnitt_bleibt_unberuehrt(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = self._schreibe(tmpdir)
+            REVIEW.setze_wert(pfad, 'source', 'type', 'generic')
+            with io.open(pfad, encoding='utf-8') as handle:
+                text = handle.read()
+
+        self.assertIn('[detect]', text)
+        self.assertIn('displayName = ""', text)
+        self.assertIn('version   = ""', text)
+
+    def test_fehlender_schluessel_wird_eingefuegt(self):
+        """
+        Wer den Typ nachtraeglich auf generic setzt, hat noch gar kein
+        [install] command in der Datei - es muss angelegt werden.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = self._schreibe(
+                tmpdir, TOML_MIT_TODO + '\n[install]\nargs = ""\n')
+            self.assertTrue(
+                REVIEW.setze_wert(pfad, 'install', 'command', 'setup.exe /q'))
+            with io.open(pfad, encoding='utf-8') as handle:
+                text = handle.read()
+
+        self.assertIn('command = "setup.exe /q"', text)
+
+
+if __name__ == '__main__':
+    unittest.main()

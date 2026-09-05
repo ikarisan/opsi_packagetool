@@ -751,7 +751,14 @@ def zeige_review(parent, pruefung):
     # das Schliesskreuz beantworten.
     def uebernehmen():
         geaendert = {}
+        aktueller_typ = (eingaben["type"].get().strip()
+                         if "type" in eingaben else "")
         for feld in pruefung["felder"]:
+            # Ausgeblendete typabhaengige Felder nicht schreiben: wer den
+            # Typ waehrend der Bearbeitung wechselt, soll den Rest des
+            # vorigen Typs nicht in der product.toml wiederfinden.
+            if feld.get("nur_bei_typ") and aktueller_typ not in feld["nur_bei_typ"]:
+                continue
             neu = eingaben[feld["schluessel"]].get().strip()
             if neu != str(feld["bisher"]):
                 geaendert[feld["schluessel"]] = neu
@@ -793,22 +800,54 @@ def zeige_review(parent, pruefung):
 
     eingaben = {}
     typen = review_mod.bekannte_typen()
+    # Widgets typabhaengiger Felder, um sie beim Wechsel des
+    # Installertyps ein- und auszublenden.
+    typ_abhaengig = []
+    typ_variable = {"wert": None}
     for zeile, feld in enumerate(pruefung["felder"], start=1):
-        ttk.Label(tabelle, text=feld["beschriftung"] + ":").grid(
-            row=zeile, column=0, sticky="w", pady=3, padx=(0, 10))
+        beschriftung = ttk.Label(tabelle, text=feld["beschriftung"] + ":")
+        beschriftung.grid(row=zeile, column=0, sticky="w", pady=3, padx=(0, 10))
         if not ist_neu:
             abweichung = str(feld["bisher"]) != str(feld["vorschlag"])
-            ttk.Label(
+            bisher_label = ttk.Label(
                 tabelle, text=feld["bisher"] or "-", width=24,
                 foreground="#b06000" if abweichung else "#777",
-            ).grid(row=zeile, column=1, sticky="w", padx=(0, 10))
+            )
+            bisher_label.grid(row=zeile, column=1, sticky="w", padx=(0, 10))
+        else:
+            bisher_label = None
         variable = tk.StringVar(value=feld["vorschlag"])
         if feld["schluessel"] == "type" and typen:
             widget = ttk.Combobox(tabelle, textvariable=variable, values=typen)
+            typ_variable["wert"] = variable
         else:
             widget = ttk.Entry(tabelle, textvariable=variable)
         widget.grid(row=zeile, column=2, sticky="ew", pady=3)
         eingaben[feld["schluessel"]] = variable
+        if feld.get("nur_bei_typ"):
+            typ_abhaengig.append(
+                (feld, [w for w in (beschriftung, bisher_label, widget) if w]))
+
+    def zeige_typabhaengige(*_e):
+        """
+        Blendet die Felder ein, die nur zu einem bestimmten Installertyp
+        gehoeren. Muss auf Aenderungen reagieren: wer den Typ hier erst
+        auf 'generic' setzt, braucht das Feld fuer den
+        Installationsbefehl sofort und nicht erst beim naechsten
+        Analysieren.
+        """
+        aktuell = typ_variable["wert"].get().strip() if typ_variable["wert"] else ""
+        for feld, widgets in typ_abhaengig:
+            sichtbar = aktuell in feld["nur_bei_typ"]
+            for widget in widgets:
+                if sichtbar:
+                    widget.grid()
+                else:
+                    widget.grid_remove()
+
+    if typ_variable["wert"] is not None:
+        typ_variable["wert"].trace_add("write", zeige_typabhaengige)
+    zeige_typabhaengige()
 
     if pruefung["features"]:
         ttk.Label(rahmen, foreground="#555", wraplength=900,

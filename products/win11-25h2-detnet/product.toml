@@ -1,0 +1,58 @@
+# =====================================================================
+# .NET Framework Update (Windows 11 25H2)
+# ---------------------------------------------------------------------
+# Angelegt von bin/win/msuimport.py. Beim naechsten Update erneut
+# uebernehmen: dann werden installer, version und targetBuild
+# ausgetauscht, alles andere bleibt so, wie Sie es eingestellt haben.
+#
+# Warum dieses Paket anders funktioniert als die uebrigen:
+# docs/windows-updates.md
+# =====================================================================
+
+[product]
+id              = "win11-25h2-detnet"
+name            = ".NET Framework Update (Windows 11 25H2)"
+description     = "August 11, 2026-KB5120708 Cumulative Update for .NET Framework 3.5 and 4.8.1 for Windows 11, version 25H2 and Microsoft server operating system 24H2"
+advice          = """Spielt das Update offline per DISM ein.
+Es wirkt erst nach einem Neustart - bis dahin ist der Client NICHT gepatcht.
+Nach dem Neustart laeuft dieses Paket noch einmal und prueft die Buildnummer nach."""
+priority        = 0
+licenseRequired = false
+min_os_build    = "26200"
+
+[package]
+version = 1
+
+[source]
+type      = "msu"
+installer = "files/windows11.0-kb5120708-x64-ndp481.msu"
+# Erscheinungsdatum des Updates. Das ist es, was opsi zwischen zwei
+# Ausgaben vergleicht - die Datei selbst traegt keine Version.
+version   = "2026.08.11"
+
+[detect]
+# Buildnummer, die das Update hinterlaesst. Der Client vergleicht sie
+# vorher (ist das Update noetig?) und nachher (ist es angekommen?).
+targetBuild = "26200.9168"
+
+[install]
+exitCodesOk       = [0]
+# Nichts hindert ein Betriebssystem-Update am Einspielen.
+blockingProcesses = []
+# Diese Programme verhindern NICHT die Installation, sondern nur den
+# automatischen Neustart danach.
+rebootBlockingProcesses = ["OUTLOOK", "WINWORD", "EXCEL"]
+# Datei plus Arbeitsraum fuer den Komponentenspeicher von Windows.
+minSpaceMB        = 20000
+
+[property_defaults]
+# Von einer Netzwerkfreigabe schlaegt das Einspielen auf Clients ohne
+# KB5079391 mit 0x800F0922 fehl. Unabhaengig davon ist eine mehrere
+# Gigabyte grosse Installation ueber SMB keine gute Idee.
+copy_to_local = "true"
+# Ohne Neustart bleibt das Update wirkungslos.
+reboot_policy = "allow"
+
+[cleanup]
+paths    = []
+registry = []
