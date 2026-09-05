@@ -1,0 +1,17 @@
+{
+  "declared_type": "selfextract",
+  "detected_type": "",
+  "features": [],
+  "installer": "win11-defender-signatures-x64.exe",
+  "internal_name": "mpam-fe.exe",
+  "original_filename": "mpam-fe.exe",
+  "probed_at": "2026-09-05T16:04:00",
+  "product_code": "",
+  "product_name": "Microsoft Malware Protection",
+  "size": 212728232,
+  "version": "1.459.63.0",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "ProductVersion",
+  "version_trusted": true
+}

@@ -34,6 +34,7 @@ displayName    = ""   # TODO: so, wie das Programm in
 msiProductCode = ""   # leer = Wert aus probe.json
 exePath        = ""   # optional: Rueckfallebene, z.B.
                       # "%ProgramFiles64Dir%\\Programm\\app.exe"
+versionCommand = "(Get-MpComputerStatus).AMProductVersion"
 
 [install]
 msiProperties     = []

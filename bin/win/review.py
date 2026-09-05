@@ -322,12 +322,38 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
             melde(HINWEIS, "Features neu hinzugekommen: " + ", ".join(neue))
 
     # --- MSI-ProductCode ----------------------------------------------
+    # Der ProductCode wechselt bei vielen Herstellern mit JEDER Ausgabe -
+    # Microsoft Edge etwa. Das allein sagt deshalb wenig. Aussagekraeftig
+    # ist der UpgradeCode: er ist die Identitaet der Produktlinie und
+    # bleibt ueber Versionen hinweg gleich.
+    #
+    # Die fruehere Fassung dieser Meldung endete auf "die Vorversion wird
+    # zuerst entfernt" - im Passiv, ohne zu sagen wer und wann. Sie liest
+    # sich wie eine Aufforderung, vorher von Hand zu deinstallieren.
+    # Gemeint war und ist: das Paket macht das selbst, auf dem Client,
+    # im selben Lauf (setup.opsiscript ruft Sub_ofw_uninstall_existing
+    # vor Sub_ofw_install).
     alt_code = alt.get("product_code", "")
     neu_code = neu.get("product_code", "")
+    alt_upgrade = alt.get("upgrade_code", "")
+    neu_upgrade = neu.get("upgrade_code", "")
     if alt_code and neu_code and alt_code != neu_code:
-        melde(HINWEIS, "Der MSI-ProductCode hat sich geaendert. Das ist bei einem "
-                       "groesseren Versionssprung normal, bedeutet aber: kein "
-                       "In-Place-Upgrade, die Vorversion wird zuerst entfernt.")
+        if alt_upgrade and neu_upgrade and alt_upgrade != neu_upgrade:
+            melde(WARNUNG,
+                  "ProductCode UND UpgradeCode haben sich geaendert. Damit hat "
+                  "der Hersteller die Produktidentitaet gewechselt - Windows "
+                  "sieht die neue Fassung nicht mehr als Nachfolger der alten. "
+                  "Bitte pruefen, ob detect.displayName noch passt und ob sich "
+                  "die Vorversion ueberhaupt sauber entfernen laesst.")
+        else:
+            zusatz = (" Der UpgradeCode ist unveraendert, es ist also dieselbe "
+                      "Produktlinie." if alt_upgrade and neu_upgrade else "")
+            melde(HINWEIS,
+                  "Der MSI-ProductCode hat sich geaendert - bei einem "
+                  "Versionssprung normal." + zusatz + " Windows kann deshalb "
+                  "nicht an Ort und Stelle aktualisieren. Das Paket entfernt "
+                  "die Vorversion selbst, bevor es installiert, und zwar auf "
+                  "dem Client im selben Lauf. Von Hand ist nichts zu tun.")
 
     # --- Erkennungsmuster ---------------------------------------------
     # Nur bei einer MSI vergleichbar: dort ist ARPDISPLAYNAME bzw.

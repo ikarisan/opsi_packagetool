@@ -259,5 +259,82 @@ class ErkennungsbefundTest(ProduktKulisse):
         self.assertIn('versionCommand', felder)
 
 
+
+MSI_MIT_CODE = '''\
+[product]
+id   = "beispiel"
+name = "Beispiel"
+
+[source]
+installer = "files/setup.msi"
+type      = "msi"
+
+[detect]
+displayName = "Beispiel*"
+'''
+
+
+class ProductCodeBefundTest(ProduktKulisse):
+    """
+    Ein gewechselter ProductCode allein sagt wenig - bei Microsoft Edge
+    etwa aendert er sich mit jeder Ausgabe. Aussagekraeftig ist der
+    UpgradeCode: er ist die Identitaet der Produktlinie.
+    """
+
+    UP = '{883C2625-37F7-357F-A0F4-DFAF391B2B9C}'
+
+    def _befund(self, alt_upgrade, neu_upgrade):
+        self.lege_an('beispiel', MSI_MIT_CODE)
+        alt = {'version': '152.0.4191.62', 'product_code': '{AAA}',
+               'upgrade_code': alt_upgrade}
+        neu = {'version': '152.0.4191.66', 'product_code': '{BBB}',
+               'upgrade_code': neu_upgrade, 'features': [],
+               'version_trusted': True}
+        pruefung = REVIEW.sammle('beispiel', neu, alt)
+        return [b for b in pruefung['befunde'] if 'Code' in b['text']]
+
+    def test_gleiche_produktlinie_ist_nur_ein_hinweis(self):
+        befunde = self._befund(self.UP, self.UP)
+
+        self.assertEqual(len(befunde), 1)
+        self.assertEqual(befunde[0]['stufe'], REVIEW.HINWEIS)
+        self.assertIn('UpgradeCode ist unveraendert', befunde[0]['text'])
+
+    def test_hinweis_sagt_dass_nichts_von_hand_zu_tun_ist(self):
+        """
+        Die frueher Fassung endete auf "die Vorversion wird zuerst
+        entfernt" - im Passiv, ohne zu sagen wer. Das las sich wie eine
+        Aufforderung, vorher von Hand zu deinstallieren.
+        """
+        befunde = self._befund(self.UP, self.UP)
+
+        self.assertIn('Von Hand ist nichts zu tun', befunde[0]['text'])
+        self.assertIn('im selben Lauf', befunde[0]['text'])
+
+    def test_gewechselte_produktidentitaet_ist_eine_warnung(self):
+        befunde = self._befund(self.UP, '{99999999-0000-0000-0000-000000000000}')
+
+        self.assertEqual(len(befunde), 1)
+        self.assertEqual(befunde[0]['stufe'], REVIEW.WARNUNG)
+        self.assertIn('Produktidentitaet', befunde[0]['text'])
+
+    def test_ohne_upgrade_code_bleibt_es_beim_hinweis(self):
+        """Aeltere probe.json kennen das Feld nicht."""
+        befunde = self._befund('', '')
+
+        self.assertEqual(len(befunde), 1)
+        self.assertEqual(befunde[0]['stufe'], REVIEW.HINWEIS)
+        self.assertNotIn('UpgradeCode', befunde[0]['text'])
+
+    def test_unveraenderter_product_code_meldet_nichts(self):
+        self.lege_an('beispiel', MSI_MIT_CODE)
+        gleich = {'version': '1.0', 'product_code': '{AAA}',
+                  'upgrade_code': self.UP}
+        pruefung = REVIEW.sammle('beispiel', dict(gleich, features=[],
+                                                  version_trusted=True), gleich)
+
+        self.assertFalse([b for b in pruefung['befunde'] if 'Code' in b['text']])
+
+
 if __name__ == '__main__':
     unittest.main()

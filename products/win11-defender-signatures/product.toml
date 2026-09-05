@@ -1,0 +1,56 @@
+# =====================================================================
+# win11-defender-signatures - erzeugt von bin/win/newproduct.py
+# ---------------------------------------------------------------------
+# Die mit TODO markierten Stellen muessen Sie noch ausfuellen.
+# Alles andere stammt aus der Analyse der Installerdatei.
+# =====================================================================
+# HINWEIS: Der Installertyp konnte nicht erkannt werden - source.type von Hand setzen.
+
+[product]
+id              = "win11-defender-signatures"
+name            = "Microsoft Defender Antivirus"
+description     = "Virensignatur für den Microsoft Defender Antivirus"
+icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
+advice          = "Maschineninstallation fuer alle Benutzer."
+priority        = 0
+licenseRequired = false
+min_os_build    = "19045"
+
+[package]
+version = 1
+
+[source]
+installer = "files/win11-defender-signatures-x64.exe"
+type      = "selfextract"
+version   = ""   # leer = Wert aus probe.json (1.459.61.0)
+transform = ""
+url       = "https://go.microsoft.com/fwlink/?LinkID=121721&arch=x64"
+
+[detect]
+displayName    = ""   # TODO: so, wie das Programm in
+                      # Apps & Features steht, mit * am Ende.
+                      # Aus einer EXE nicht ableitbar - einmal
+                      # von Hand installieren und nachsehen.
+msiProductCode = ""   # leer = Wert aus probe.json
+exePath        = ""   # optional: Rueckfallebene, z.B.
+                      # "%ProgramFiles64Dir%\\Programm\\app.exe"
+versionCommand = "(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows Defender\\Signature Updates').AVSignatureVersion"
+
+[install]
+msiProperties     = []
+addLocal          = []
+args              = ""
+exitCodesOk       = [0, 3010, 1641]
+blockingProcesses = []   # TODO: Programme, die vorher nicht
+                         # laufen duerfen, z.B. ["app.exe"]
+minSpaceMB        = 650   # geschaetzt
+
+[post]
+icon_name        = ""   # optional: Desktop-Verknuepfung
+icon_target      = ""
+icon_working_dir = ""
+
+[cleanup]
+paths    = []   # TODO: Reste, die der Deinstaller stehen laesst
+registry = []
+
