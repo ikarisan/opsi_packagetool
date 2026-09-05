@@ -21,9 +21,7 @@ version = 1
 
 [source]
 installer = "files/win11.defender-platform-x64.exe"
-type      = "generic"
-                 # installshield oder generic. probe.py
-                 # konnte den Typ nicht erkennen.
+type      = "selfextract"
 version   = ""   # leer = Wert aus probe.json (4.18.26080.3)
 transform = ""
 url       = ""   # optional: Adresse fuer "Von URL laden"
@@ -36,6 +34,7 @@ displayName    = ""   # TODO: so, wie das Programm in
 msiProductCode = ""   # leer = Wert aus probe.json
 exePath        = ""   # optional: Rueckfallebene, z.B.
                       # "%ProgramFiles64Dir%\\Programm\\app.exe"
+versionCommand = "(Get-MpComputerStatus).AMProductVersion"
 
 [install]
 msiProperties     = []

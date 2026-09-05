@@ -22,6 +22,14 @@ if $DetectMode$ = "osbuild"
 	Sub_ofw_detect_osbuild
 endif
 
+; --- 0b. Erkennung ueber einen Versionsbefehl ------------------------
+; Fuer Produkte, die keinen Uninstall-Eintrag hinterlassen, deren
+; Version sich aber abfragen laesst - Defender-Signaturen etwa. Der
+; Befehl kommt aus detect.versionCommand in product.toml.
+if ($FoundAny$ = "false") and not($DetectVersionCommand$ = "")
+	Sub_ofw_detect_by_command
+endif
+
 ; --- 1. direkter Treffer ueber den bekannten MSI-ProductCode ---------
 if ($FoundAny$ = "false") and not($MsiProductCode$ = "")
 	Set $OfwCurrentKey$ = "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + $MsiProductCode$
@@ -91,6 +99,38 @@ if $FoundAny$ = "true"
 	endif
 else
 	comment "Keine vorhandene Installation gefunden."
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_detect_by_command
+; Fragt die installierte Version ueber eine PowerShell-Zeile ab.
+;
+; Gedacht fuer Produkte, die keinen Uninstall-Eintrag hinterlassen. Die
+; Registry-Kaskade findet dort nichts, und die Nachverifikation wuerde
+; jede erfolgreiche Installation als Fehlschlag ausweisen - dasselbe
+; Problem wie bei den Windows-Updates, nur ohne feste Buildnummer.
+;
+; Beispiele:
+;   Defender-Signaturen
+;     (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Signature Updates').AVSignatureVersion
+;   Defender-Plattform - steht in keinem Registry-Wert, nur im Pfad
+;     (Get-MpComputerStatus).AMProductVersion
+;
+; Gibt der Befehl nichts zurueck, gilt das Produkt als nicht vorhanden.
+; Ein Fehler ist das nicht: genau so sieht ein Client aus, auf dem noch
+; nie installiert wurde.
+; ---------------------------------------------------------------------
+[Sub_ofw_detect_by_command]
+comment "Erkennung ueber Versionsbefehl: " + $DetectVersionCommand$
+Set $OfwTmp$ = takeString(0, powershellCall($DetectVersionCommand$))
+Set $OfwTmp$ = trim($OfwTmp$)
+if $OfwTmp$ = ""
+	comment "Der Versionsbefehl liefert nichts - das Produkt gilt als nicht vorhanden."
+else
+	Set $FoundVersion$     = $OfwTmp$
+	Set $FoundDisplayName$ = $ProductName$
+	Set $FoundSource$      = "Versionsbefehl (detect.versionCommand)"
+	Set $FoundAny$         = "true"
 endif
 
 ; ---------------------------------------------------------------------

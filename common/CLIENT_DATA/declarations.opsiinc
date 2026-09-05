@@ -23,6 +23,7 @@ DefVar $DetectMatchMode$
 DefVar $DetectExePath$
 DefVar $DetectMode$
 DefVar $DetectTargetBuild$
+DefVar $DetectVersionCommand$
 DefVar $BlockingProcesses$
 DefVar $RebootBlockingProcesses$
 DefVar $RebootStyle$

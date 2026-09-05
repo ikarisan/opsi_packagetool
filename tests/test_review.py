@@ -155,5 +155,34 @@ class MerkpostenTest(unittest.TestCase):
         self.assertIn('command = "setup.exe /q"', text)
 
 
+
+class ErkennungsbefundTest(unittest.TestCase):
+    """
+    Ein Produkt ohne jeden Erkennungsweg baut zwar, geht aber auf jedem
+    Client auf failed. Das soll vor dem Ausrollen auffallen, nicht
+    danach - und dann bei allen gleichzeitig.
+    """
+
+    def _befunde(self, product_id):
+        pruefung = REVIEW.sammle(product_id, REVIEW.lade_probe(product_id))
+        return [b['text'] for b in pruefung['befunde'] if b['stufe'] == REVIEW.FEHLER]
+
+    def test_produkt_mit_versionsbefehl_wird_nicht_bemaengelt(self):
+        fehler = self._befunde('win11-defender-signatures')
+
+        self.assertFalse([f for f in fehler if 'erkennen' in f], fehler)
+
+    def test_produkt_mit_erkennungsmuster_wird_nicht_bemaengelt(self):
+        fehler = self._befunde('7zip')
+
+        self.assertFalse([f for f in fehler if 'erkennen' in f], fehler)
+
+    def test_versionsbefehl_steht_immer_im_fenster(self):
+        pruefung = REVIEW.sammle('7zip', REVIEW.lade_probe('7zip'))
+        felder = {f['schluessel'] for f in pruefung['felder']}
+
+        self.assertIn('versionCommand', felder)
+
+
 if __name__ == '__main__':
     unittest.main()

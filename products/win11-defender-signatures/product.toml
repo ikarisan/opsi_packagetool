@@ -21,9 +21,7 @@ version = 1
 
 [source]
 installer = "files/win11-defender-signatures-x64.exe"
-type      = "generic"
-                 # installshield oder generic. probe.py
-                 # konnte den Typ nicht erkennen.
+type      = "selfextract"
 version   = ""   # leer = Wert aus probe.json (1.459.61.0)
 transform = ""
 url       = "https://go.microsoft.com/fwlink/?LinkID=121721&arch=x64"
@@ -36,6 +34,7 @@ displayName    = ""   # TODO: so, wie das Programm in
 msiProductCode = ""   # leer = Wert aus probe.json
 exePath        = ""   # optional: Rueckfallebene, z.B.
                       # "%ProgramFiles64Dir%\\Programm\\app.exe"
+versionCommand = "(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows Defender\\Signature Updates').AVSignatureVersion"
 
 [install]
 msiProperties     = []

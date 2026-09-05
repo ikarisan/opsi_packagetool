@@ -114,6 +114,22 @@ INSTALLER_TYPES = {
         "runtime_args": (),
         "uninstall_args": "",
     },
+    # Eine EXE, die von sich aus still laeuft und keine Schalter nimmt:
+    # Defender-Signaturen (mpam-fe.exe), die Defender-Plattform, manche
+    # Treiberpakete. Aufgerufen wird schlicht die Datei.
+    #
+    # Warum nicht "generic": dort ist [install] command Pflicht, und der
+    # Eintrag waere jedes Mal derselbe - nur der Dateiname aendert sich.
+    # Ein eigener Typ nimmt die Pflicht weg und macht in der Auswahl
+    # sichtbar, dass es diesen Fall gibt.
+    #
+    # Der Name meint NICHT "selbstentpackend" - das sind Inno- und
+    # NSIS-Installer auch. Gemeint ist: laeuft ohne Zutun still durch.
+    "selfextract": {
+        "install": '"{installer}"',
+        "runtime_args": ("extra",),
+        "uninstall_args": "",
+    },
     # Dell Update Package (DUP) - BIOS/UEFI-Firmware fuer Dell-Geraete.
     #
     # Anders als bei einem Programminstaller flasht die EXE nicht selbst:
@@ -960,6 +976,26 @@ def build(root, product_id):
                 groesse += os.path.getsize(voll)
         copy_space_mb = str(groesse // 1048576 + max(50, groesse // 10485760))
 
+    # detect.versionCommand: eine PowerShell-Zeile, die die installierte
+    # Version ausgibt.
+    #
+    # Der Wert landet als $DetectVersionCommand$ in product.opsiinc und
+    # wird von dort an powershellCall gereicht. opsi-script ersetzt
+    # Variablen in einem Durchgang - stuende im Befehl selbst etwas der
+    # Form $Name$, bliebe es unersetzt stehen oder wuerde durch eine
+    # Frameworkvariable ersetzt. Beides waere still falsch, deshalb der
+    # Abbruch. PowerShell-Schreibweisen ohne abschliessendes Dollar
+    # ($_, $k, $($x.y)) sind unproblematisch und bleiben erlaubt.
+    version_command = str(detect.get("versionCommand", "")).strip()
+    if version_command and re.search(r"\$\w+\$", version_command):
+        raise BuildError(
+            "detect.versionCommand enthaelt etwas der Form $Name$:\n"
+            "    " + version_command + "\n"
+            "opsi-script wuerde das als eigene Variable lesen. Den Befehl "
+            "ohne diese\nSchreibweise formulieren - $_ und $($x.y) sind "
+            "in Ordnung."
+        )
+
     install_cmd = ""
     if braucht_installer:
         install_cmd = render_install_command(
@@ -1002,6 +1038,10 @@ def build(root, product_id):
         # Uninstall-Schluessel.
         set_line("DetectMode", spec["detect_mode"]),
         set_line("DetectTargetBuild", str(detect.get("targetBuild", ""))),
+        # PowerShell-Zeile, die die installierte Version ausgibt. Fuer
+        # Produkte, die keinen Uninstall-Eintrag hinterlassen - etwa
+        # Defender-Signaturen. Leer = die Registry-Kaskade entscheidet.
+        set_line("DetectVersionCommand", version_command),
         "",
         set_line("ExitCodesOk", exit_codes),
         # Aus der Typtabelle, nicht aus product.toml: was ein Exitcode

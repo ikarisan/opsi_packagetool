@@ -155,6 +155,14 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
          "beschriftung": "Erkennungsmuster",
          "bisher": detect.get("displayName", ""),
          "vorschlag": detect.get("displayName", "")},
+        # Alternative zum Erkennungsmuster, nicht typgebunden: manche
+        # Produkte hinterlassen keinen Uninstall-Eintrag, ihre Version
+        # laesst sich aber abfragen. Steht immer im Fenster, damit
+        # sichtbar ist, dass es diesen Weg gibt.
+        {"schluessel": "versionCommand", "sektion": "detect",
+         "beschriftung": "Versionsbefehl (statt Erkennungsmuster)",
+         "bisher": detect.get("versionCommand", ""),
+         "vorschlag": detect.get("versionCommand", "")},
     ]
 
     typ_effektiv = source.get("type", "") or neu.get("detected_type", "")
@@ -248,6 +256,35 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
                           "<Build>.<Revision>, z. B. 26200.8655. Die Angabe "
                           "'10.0.26200.8655' aus der Registry muss ohne das "
                           "fuehrende '10.0.' eingetragen werden.".format(ziel))
+
+    # Ohne jede Erkennung baut das Paket zwar, scheitert aber auf jedem
+    # Client - die Nachverifikation findet nichts und meldet "Der
+    # Installer meldete Erfolg, aber das Produkt ist danach nicht
+    # auffindbar". Das faellt sonst erst nach dem Ausrollen auf, und
+    # dann bei allen gleichzeitig.
+    typ_daten = typ_spec(typ_effektiv)
+    if (not typ_daten.get("detect_mode")
+            and not str(detect.get("displayName", "")).strip()
+            and not str(detect.get("versionCommand", "")).strip()
+            and not str(detect.get("msiProductCode", "")).strip()
+            and not neu.get("product_code")
+            and not str(detect.get("exePath", "")).strip()
+            and typ_effektiv != "files"):
+        melde(FEHLER,
+              "Es ist kein Weg angegeben, die Installation zu erkennen: weder "
+              "Erkennungsmuster noch Versionsbefehl noch Programmdatei. Das "
+              "Paket laesst sich bauen, meldet aber auf jedem Client "
+              "'Produkt ist danach nicht auffindbar' und geht auf failed. "
+              "Programme ohne Uninstall-Eintrag - Defender-Updates etwa - "
+              "brauchen den Versionsbefehl.")
+
+    if str(detect.get("versionCommand", "")).strip() and re.search(
+            r"\$\w+\$", str(detect.get("versionCommand", ""))):
+        melde(FEHLER,
+              "Der Versionsbefehl enthaelt etwas der Form $Name$. opsi-script "
+              "wuerde das als eigene Variable lesen; der Bau bricht deshalb "
+              "ab. PowerShell-Schreibweisen ohne abschliessendes Dollar "
+              "($_, $($x.y)) sind in Ordnung.")
 
     # Bei generic ist [install] command Pflicht, weil es keinen
     # vordefinierten Schalter-Satz gibt.
@@ -570,7 +607,12 @@ def setze_wert(pfad, sektion, schluessel, wert):
             continue
         if not in_sektion:
             continue
-        letzte_zeile_der_sektion = index
+        # Leerzeilen nicht mitzaehlen: ein fehlender Schluessel wird ans
+        # Ende der Sektion gehaengt, und der gehoert zu den Eintraegen -
+        # nicht hinter die Leerzeile, die den Abstand zur naechsten
+        # Sektion haelt.
+        if zeile.strip():
+            letzte_zeile_der_sektion = index
         if schluessel_muster.match(zeile):
             if '"""' in zeile:
                 raise ReviewError(
@@ -633,7 +675,7 @@ def uebernehmen(product_id, werte, log=print):
     sektionen = {"name": "product", "description": "product",
                  "type": "source", "version": "source",
                  "displayName": "detect", "command": "install",
-                 "targetBuild": "detect"}
+                 "targetBuild": "detect", "versionCommand": "detect"}
     geaendert = 0
     vorher = lade_toml(product_id)
     for schluessel, wert in werte.items():

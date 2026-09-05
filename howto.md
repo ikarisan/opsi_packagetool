@@ -703,13 +703,14 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `product.icon` | Bild, das **während der Installation** im opsi-Fenster erscheint. PNG, BMP oder JPG, empfohlen 160×160, relativ zum Produktverzeichnis. Leer = keines. Nicht zu verwechseln mit `post.icon_name` — das ist die Desktop-Verknüpfung |
 | `package.version` | Paketversion; erhöht sich mit `--bump` bzw. dem Haken im Panel |
 | `source.installer` | Pfad zur Datei, relativ zum Produktverzeichnis |
-| `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` · `files` (nur Dateien ausrollen) · `msu` (Windows-Update, siehe [docs/windows-updates.md](docs/windows-updates.md)) · `delldup` (Dell-BIOS, siehe [docs/dell-bios.md](docs/dell-bios.md)) |
+| `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` (eigene Kommandozeile) · `selfextract` (EXE, die von sich aus still laeuft) · `files` (nur Dateien ausrollen) · `msu` (Windows-Update, siehe [docs/windows-updates.md](docs/windows-updates.md)) · `delldup` (Dell-BIOS, siehe [docs/dell-bios.md](docs/dell-bios.md)) |
 | `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json` |
 | `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
 | `source.url` | Download-Adresse für *Von URL laden*. Leer = Datei wird von Hand abgelegt |
 | `detect.displayName` | Suchmuster für die Uninstall-Registry, `*` am Anfang/Ende erlaubt |
 | `detect.msiProductCode` | übersteuert den Code aus `probe.json` |
 | `detect.exePath` | Rückfallebene, wenn kein Registry-Eintrag existiert |
+| `detect.versionCommand` | PowerShell-Zeile, die die installierte Version ausgibt. Für Programme **ohne** Uninstall-Eintrag — Defender-Updates etwa. Wird vor der Registry-Kaskade befragt. Darf nichts der Form `$Name$` enthalten, das läse opsi-script als eigene Variable |
 | `detect.targetBuild` | nur bei `type = "msu"`: Windows-Buildnummer, die das Update hinterlässt, z. B. `26200.8655`. Ersetzt dort die Registry-Erkennung — ein Update steht in keinem Uninstall-Schlüssel |
 | `install.msiProperties` | zusätzliche MSI-Eigenschaften, z. B. `ALLUSERS=1` |
 | `install.addLocal` | Vorgabe-Featureset (`ADDLOCAL`) |

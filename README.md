@@ -373,8 +373,26 @@ Wer daran arbeitet, sollte zuerst [docs/windows-updates.md](docs/windows-updates
 lesen — dort steht, warum DISM und nicht `wusa`, warum `LCUVer` und nicht `UBR`, und was
 der erste Lauf auf echter Hardware noch klären muss.
 
+**Defender-Updates** (Signaturen und Plattform) haben denselben Punkt an anderer Stelle
+sichtbar gemacht: sie hinterlassen ebenfalls keinen Uninstall-Eintrag, ihre Version lässt
+sich aber abfragen. Dafür gibt es `detect.versionCommand` — eine PowerShell-Zeile in
+`product.toml`, die die installierte Version ausgibt. Sie wird vor der Registry-Kaskade
+befragt:
+
+```toml
+[detect]
+versionCommand = "(Get-MpComputerStatus).AMProductVersion"
+```
+
+Ein Verzicht auf die Nachprüfung wäre bei Virensignaturen die teuerste Abkürzung: schlägt
+das Update still fehl, meldete opsi `installed`, und niemand merkt, dass die Signaturen
+alt sind.
+
+Dazu der Typ **`selfextract`** für EXE-Dateien, die von sich aus still durchlaufen und
+keine Schalter nehmen. Er nimmt die Pflicht zu `[install] command` weg, die `generic`
+mitbringt — bei solchen Updatern wäre dieser Eintrag ohnehin jedes Mal derselbe.
+
 Der Installertyp `delldup` für Dell-BIOS-Updates steht ebenfalls, ein BIOS-Produkt gibt es
 noch nicht — siehe [docs/dell-bios.md](docs/dell-bios.md).
 
-Vorgesehen, aber noch nicht gebaut: Edge, Defender-Signaturen, Treiberupdates. Alle drei
-sind zusätzliche Produkte im selben Framework, zwei davon ohne eine Zeile neuen Code.
+Vorgesehen, aber noch nicht gebaut: Treiberupdates.
