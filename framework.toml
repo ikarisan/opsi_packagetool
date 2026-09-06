@@ -11,7 +11,7 @@
 name = "opsi-Paketbau"
 # Offizielle Version des opsi-Paketbau-Frameworks. Bei einer Veroeffentlichung
 # erhoehen; der Info-Dialog ergaenzt automatisch den aktuellen Git-Stand.
-version = "1.0.0"
+version = "1.1.0"
 
 [products]
 # Praefix, das allen Produkt-IDs in opsi vorangestellt wird.
