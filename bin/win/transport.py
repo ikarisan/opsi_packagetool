@@ -20,6 +20,7 @@ import os
 import posixpath
 import re
 import shutil
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -763,14 +764,16 @@ class Server:
 
     def _produkt_entfernen_aufruf(self, modus, depot_path, prefix, produkte,
                                   teile=(), force=False):
-        schalter = " ".join('"' + t + '"' for t in produkte)
+        schalter = " ".join(shlex.quote(product_id) for product_id in produkte)
         for teil in teile:
             schalter += " --" + teil
         if force:
             schalter += " --force"
-        return ('cd {0} && python3 bin/build/product-remove.py {1} "{0}" '
-                '"{2}" "{3}" {4}').format(
-            self.remote, modus, depot_path, prefix, schalter)
+        return ('cd {remote} && python3 bin/build/product-remove.py {modus} '
+                '{remote} {depot} {prefix} {schalter}').format(
+            remote=shlex.quote(self.remote), modus=modus,
+            depot=shlex.quote(depot_path), prefix=shlex.quote(prefix),
+            schalter=schalter)
 
     def _entfernen_antwort(self, ausgabe, code):
         """Die JSON-Zeile aus der Serverantwort - motd-fest wie sonst auch."""
