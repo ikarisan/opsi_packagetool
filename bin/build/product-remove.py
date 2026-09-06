@@ -262,7 +262,14 @@ def main(argv):
     for eintrag in befunde:
         protokoll.append("--- " + eintrag["produkt"])
         if nur_depot and eintrag["im_depot"]:
-            entferne_vom_depot(eintrag["opsi_id"], protokoll)
+            if not entferne_vom_depot(eintrag["opsi_id"], protokoll):
+                print(json.dumps({
+                    "error": "Das Produkt konnte nicht vom Depot entfernt "
+                             "werden. Die restlichen Dateien bleiben erhalten.",
+                    "protokoll": protokoll,
+                    "produkte": befunde,
+                }))
+                return 1
         for teil in eintrag["eintraege"]:
             if teil["art"] == "depot":
                 # Das Depot raeumt opsi-package-manager selbst aus.

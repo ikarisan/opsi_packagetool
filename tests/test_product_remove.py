@@ -166,6 +166,26 @@ class SperreTest(unittest.TestCase):
             self.assertEqual(entfernt, ['intern_beispiel'])
             self.assertFalse(os.path.exists(os.path.join(repo, 'products', 'beispiel')))
 
+    def test_depot_fehler_behaelt_die_bauartefakte(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo, depot = _repo(tmpdir)
+            alt_depot = PR.entferne_vom_depot
+            try:
+                PR.entferne_vom_depot = lambda _id, protokoll: (
+                    protokoll.append('FEHLER beim Entfernen vom Depot') or False)
+                code, daten, _ = self._lauf(
+                    ['--remove', repo, depot, 'intern_', 'beispiel'],
+                    monkeypatch_depot=False)
+            finally:
+                PR.entferne_vom_depot = alt_depot
+
+            self.assertEqual(code, 1)
+            self.assertIn('nicht vom Depot entfernt', daten['error'])
+            self.assertTrue(os.path.isdir(os.path.join(repo, 'products', 'beispiel')))
+            self.assertTrue(os.path.isdir(os.path.join(repo, 'build', 'beispiel')))
+            self.assertTrue(os.path.exists(
+                os.path.join(repo, 'dist', 'intern_beispiel_1.0-1.opsi')))
+
     def test_nur_dateien_laesst_das_depot_in_ruhe(self):
         """
         Ohne --depot wird der opsi-package-manager nicht gerufen. Dann
