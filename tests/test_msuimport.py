@@ -365,6 +365,36 @@ class VersionJsonSchreibenTest(unittest.TestCase):
             len(bekannt['dateien'][MSU_NAME.lower()]['sha256']), 64)
 
 
+class UebernahmeReihenfolgeTest(unittest.TestCase):
+    def test_falscher_quellhash_behaelt_vorhandene_msu(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            files_dir = os.path.join(tmpdir, 'products', 'testprodukt', 'files')
+            os.makedirs(files_dir)
+            alt = os.path.join(files_dir, 'alt.msu')
+            with io.open(alt, 'w') as handle:
+                handle.write('funktionierendes altes Update')
+            quelle = os.path.join(tmpdir, 'neu.msu')
+            with io.open(quelle, 'w') as handle:
+                handle.write('beschaedigte neue Datei')
+            eintraege = [{'quelle': quelle, 'name': 'neu.msu', 'ziel': True,
+                          'sha256': '0' * 64,
+                          'groesse': os.path.getsize(quelle)}]
+            werte = {'produkt_id': 'testprodukt', 'version': '2026.06.09',
+                     'build': '26200.8655', 'name': 'Testprodukt',
+                     'beschreibung': '', 'kb': ''}
+            alte_wurzel = MSU.ROOT
+            MSU.ROOT = tmpdir
+            try:
+                with self.assertRaises(MSU.MsuError):
+                    MSU.uebernehmen('testprodukt', eintraege, werte,
+                                    log=lambda _t: None)
+            finally:
+                MSU.ROOT = alte_wurzel
+
+            self.assertTrue(os.path.isfile(alt))
+            self.assertFalse(os.path.exists(os.path.join(files_dir, 'neu.msu')))
+
+
 class NachtragenTest(unittest.TestCase):
     """
     Liegt die .msu schon im Produkt, steht keine Begleitdatei mehr

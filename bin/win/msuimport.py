@@ -584,6 +584,23 @@ def pruefe_groesse(quelle, soll_groesse):
     )
 
 
+def pruefe_pruefsumme(quelle, soll_hash):
+    """Vergleicht eine Quelldatei mit ihrer bekannten SHA256-Pruefsumme."""
+    if not soll_hash:
+        return
+    ist = sha256(quelle)
+    if ist == str(soll_hash).upper():
+        return
+    raise MsuError(
+        "Die Pruefsumme von " + os.path.basename(quelle) + " stimmt nicht "
+        "mit dem Manifest ueberein.\n"
+        "  erwartet: " + str(soll_hash).upper() + "\n"
+        "  erhalten: " + ist + "\n"
+        "Die Quelldatei ist beschaedigt oder passt nicht zu ihrer "
+        "Begleitdatei. Sie wird nicht uebernommen."
+    )
+
+
 def kopiere(quelle, ziel, soll_hash, log):
     groesse = os.path.getsize(quelle)
     log("  Kopiere {0} ({1:.2f} GB) ...".format(
@@ -601,17 +618,11 @@ def kopiere(quelle, ziel, soll_hash, log):
         log("    Kein SHA256 bekannt - die Kopie bleibt ungeprueft.")
         return
     log("    Pruefe SHA256 ...")
-    ist = sha256(ziel)
-    if ist != str(soll_hash).upper():
+    try:
+        pruefe_pruefsumme(ziel, soll_hash)
+    except MsuError:
         os.remove(ziel)
-        raise MsuError(
-            "Die Pruefsumme von " + os.path.basename(ziel) + " stimmt nicht "
-            "mit dem Manifest ueberein.\n"
-            "  erwartet: " + str(soll_hash).upper() + "\n"
-            "  erhalten: " + ist + "\n"
-            "Die Kopie wurde wieder geloescht. Entweder ist die Quelldatei "
-            "beschaedigt oder der Kopiervorgang ist abgebrochen."
-        )
+        raise
     log("    SHA256 stimmt.")
 
 
@@ -751,11 +762,13 @@ def uebernehmen(produkt_id, eintraege, werte, log=print):
     neu = not os.path.isfile(toml_pfad)
     os.makedirs(files_dir, exist_ok=True)
 
-    # Erst alles pruefen, dann anfassen. Sonst waere schon geloescht,
-    # wenn die zweite Datei sich als unbrauchbar herausstellt.
+    # Erst alle Quellen pruefen, dann alte Dateien anfassen. Sonst waere
+    # bereits ein funktionierendes Update geloescht, wenn sich die neue
+    # Datei als unbrauchbar herausstellt.
     for eintrag in eintraege:
         if eintrag.get("quelle"):
             pruefe_groesse(eintrag["quelle"], eintrag.get("groesse"))
+            pruefe_pruefsumme(eintrag["quelle"], eintrag.get("sha256"))
 
     gewuenscht = {e["name"] for e in eintraege}
     for name in sorted(os.listdir(files_dir)):
