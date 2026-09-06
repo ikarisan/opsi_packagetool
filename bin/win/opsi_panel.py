@@ -21,6 +21,7 @@ ohne Bildschirm automatisieren.
 
 import os
 import re
+import shlex
 import sys
 import threading
 import time
@@ -497,26 +498,27 @@ class Runner:
         self.check_stop()
         server = self.server()
         self.log("--- " + STEP_LABELS["build"] + ": " + product_id)
-        args = "--bump " if self.bump else ""
-        server.ssh("cd {0} && bash bin/build/opsi-build.sh {1} {2}".format(
-            server.remote, product_id, args).strip(), log=self.log)
+        args = " --bump" if self.bump else ""
+        server.ssh("cd {0} && bash bin/build/opsi-build.sh {1}{2}".format(
+            shlex.quote(server.remote), shlex.quote(product_id), args), log=self.log)
 
     def step_publish(self, product_id):
         self.check_stop()
         server = self.server()
         self.log("--- " + STEP_LABELS["publish"] + ": " + product_id)
-        depot = " -d " + server.depot if server.depot else ""
+        depot = " -d " + shlex.quote(server.depot) if server.depot else ""
         command = (
             'cd {remote} && '
-            'PKG="$(ls -1t build/{pid}/*.opsi 2>/dev/null | head -n 1)" && '
+            'PKG="$(ls -1t {build_dir}/*.opsi 2>/dev/null | head -n 1)" && '
             'if [ -z "$PKG" ]; then echo "Kein Paket gefunden - erst Build ausfuehren."; '
             'exit 1; fi && '
             'TMP="/tmp/$(basename "$PKG")" && '
             'cp -f "$PKG" "$TMP" && chmod 0644 "$TMP" && '
             'opsi-package-manager -i "$TMP" -p {mode}{depot}; '
             'RC=$?; rm -f "$TMP"; exit $RC'
-        ).format(remote=server.remote, pid=product_id,
-                 mode=self.properties, depot=depot)
+        ).format(remote=shlex.quote(server.remote),
+                 build_dir=shlex.quote("build/" + product_id),
+                 mode=shlex.quote(self.properties), depot=depot)
         # Einige Versionen von opsi-package-manager initialisieren
         # curses auch im Batch-Betrieb und brauchen daher ein TTY.
         server.ssh(command, log=self.log, tty=True)

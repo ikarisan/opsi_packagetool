@@ -1,6 +1,7 @@
 import datetime as dt
 import importlib.util
 import os
+import shlex
 import tempfile
 import unittest
 
@@ -127,6 +128,46 @@ class ServerCleanupCommandTest(unittest.TestCase):
         self.assertIn('/home/adminuser/opsi-framework/dist/intern_7zip_', command)
         self.assertNotIn('products/7zip', command)
         self.assertNotIn('rm -rf -- "/home/adminuser/opsi-framework/products/7zip"', command)
+
+
+class RunnerShellCommandTest(unittest.TestCase):
+    class Server:
+        remote = '/srv/opsi repo; touch /tmp/unerwuenscht'
+        depot = '/var/lib/opsi/depot; touch /tmp/unerwuenscht'
+
+        def __init__(self):
+            self.befehle = []
+
+        def ssh(self, befehl, **kwargs):
+            self.befehle.append((befehl, kwargs))
+
+    def _runner(self):
+        runner = PANEL.Runner(properties='keep; touch /tmp/unerwuenscht')
+        runner._server = self.Server()
+        return runner
+
+    def test_build_quotiert_remote_pfad_und_produkt_id(self):
+        runner = self._runner()
+        produkt_id = 'x; touch /tmp/unerwuenscht'
+
+        runner.step_build(produkt_id)
+
+        command, _kwargs = runner._server.befehle[0]
+        self.assertIn('cd ' + shlex.quote(runner._server.remote) + ' &&', command)
+        self.assertIn('opsi-build.sh ' + shlex.quote(produkt_id), command)
+
+    def test_publish_quotiert_alle_uebernommenen_shell_werte(self):
+        runner = self._runner()
+        produkt_id = 'x; touch /tmp/unerwuenscht'
+
+        runner.step_publish(produkt_id)
+
+        command, kwargs = runner._server.befehle[0]
+        self.assertIn('cd ' + shlex.quote(runner._server.remote) + ' &&', command)
+        self.assertIn('ls -1t ' + shlex.quote('build/' + produkt_id) + '/*.opsi', command)
+        self.assertIn('-p ' + shlex.quote(runner.properties), command)
+        self.assertIn('-d ' + shlex.quote(runner._server.depot), command)
+        self.assertTrue(kwargs['tty'])
 
 
 if __name__ == '__main__':
