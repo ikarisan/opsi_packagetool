@@ -283,6 +283,16 @@ def sortier_schluessel(spalte, wert):
     return wert.lower()
 
 
+def msu_modus_zustand(modus, vorhandene, vorlage=""):
+    """Startzustand der drei Arbeitsweisen im MSU-Verwaltungsdialog."""
+    vorlage = vorlage if vorlage in vorhandene else (vorhandene[0] if vorhandene else "")
+    if modus == "bearbeiten":
+        return {"vorlage": vorlage, "produkt": vorlage, "laden": bool(vorlage)}
+    if modus == "kopieren":
+        return {"vorlage": vorlage, "produkt": "", "laden": bool(vorlage)}
+    return {"vorlage": "", "produkt": "", "laden": False}
+
+
 # =====================================================================
 # Zustand der Produkte fuer die Uebersicht
 # =====================================================================
@@ -1702,7 +1712,7 @@ def run_gui():
 
     def do_windows_update():
         """
-        Uebernimmt Windows-Update-Dateien (.msu) in ein Produkt.
+        Verwaltet MSU-Update-Dateien in einem Produkt.
 
         Die Dateiliste im Fenster beschreibt den ZIELZUSTAND von
         products/<id>/files/, nicht nur Zugaenge. Das ist wichtiger, als
@@ -1711,9 +1721,9 @@ def run_gui():
         entfernt die Datei.
         """
         dialog = tk.Toplevel(root)
-        dialog.title("Windows-Update übernehmen")
+        dialog.title("MSU-Update verwalten")
         dialog.transient(root)
-        dialog.geometry("760x560")
+        dialog.geometry("760x620")
         rahmen = ttk.Frame(dialog, padding=(14, 12))
         rahmen.pack(fill="both", expand=True)
         rahmen.columnconfigure(1, weight=1)
@@ -1726,28 +1736,44 @@ def run_gui():
             emit("Hinweis: manifest.json nicht lesbar (" + str(exc)
                  + "). Die Felder muessen von Hand gefuellt werden.")
 
-        # --- Zielprodukt ---------------------------------------------
-        ttk.Label(rahmen, text="Produkt:").grid(row=0, column=0, sticky="w", pady=4)
+        # --- Arbeitsweise --------------------------------------------
         vorhandene = [p for p in list_products()
                       if lade_source_typ(p) == "msu"]
-        produkt_var = tk.StringVar(value=(vorhandene[0] if vorhandene else ""))
-        produkt_box = ttk.Combobox(rahmen, textvariable=produkt_var,
-                                   values=vorhandene, width=42)
-        produkt_box.grid(row=0, column=1, sticky="we", pady=4)
+        modus_var = tk.StringVar(value="bearbeiten" if vorhandene else "neu")
+        vorlage_var = tk.StringVar(value=(vorhandene[0] if vorhandene else ""))
+        produkt_var = tk.StringVar()
+        ttk.Label(rahmen, text="Arbeitsweise:").grid(
+            row=0, column=0, sticky="w", pady=4)
+        modus_rahmen = ttk.Frame(rahmen)
+        modus_rahmen.grid(row=0, column=1, sticky="w", pady=4)
+        ttk.Radiobutton(modus_rahmen, text="Bearbeiten", value="bearbeiten",
+                        variable=modus_var).pack(side="left")
+        ttk.Radiobutton(modus_rahmen, text="Kopieren", value="kopieren",
+                        variable=modus_var).pack(side="left", padx=(12, 0))
+        ttk.Radiobutton(modus_rahmen, text="Neu anlegen", value="neu",
+                        variable=modus_var).pack(side="left", padx=(12, 0))
+        ttk.Label(rahmen, text="Vorlage:").grid(row=1, column=0, sticky="w", pady=4)
+        vorlage_box = ttk.Combobox(rahmen, textvariable=vorlage_var,
+                                   values=vorhandene, width=42, state="readonly")
+        vorlage_box.grid(row=1, column=1, sticky="we", pady=4)
+        ttk.Label(rahmen, text="Produkt-ID:").grid(row=2, column=0, sticky="w", pady=4)
+        produkt_eingabe = ttk.Entry(rahmen, textvariable=produkt_var, width=42)
+        produkt_eingabe.grid(row=2, column=1, sticky="we", pady=4)
         ttk.Label(rahmen, foreground="#555555",
-                  text="Vorhandenes Produkt waehlen oder einen neuen Namen "
-                       "eintippen.").grid(row=1, column=1, sticky="w")
+                  text="Bearbeiten aktualisiert das gewaehlte Produkt. Kopieren "
+                       "uebernimmt es als Vorlage; Neu anlegen beginnt leer.").grid(
+                           row=3, column=1, sticky="w")
 
         # --- Dateien --------------------------------------------------
         ttk.Separator(rahmen, orient="horizontal").grid(
-            row=2, column=0, columnspan=2, sticky="we", pady=(12, 8))
+            row=4, column=0, columnspan=2, sticky="we", pady=(12, 8))
         ttk.Label(rahmen, text="Dateien in diesem Paket:").grid(
-            row=3, column=0, columnspan=2, sticky="w")
+            row=5, column=0, columnspan=2, sticky="w")
         ttk.Label(rahmen, foreground="#555555",
                   text="Genau eine Datei ist das Ziel. Weitere gelten als "
                        "Checkpoint-Updates; DISM sucht sich daraus aus, was "
                        "der Client noch braucht.").grid(
-            row=4, column=0, columnspan=2, sticky="w", pady=(0, 4))
+            row=6, column=0, columnspan=2, sticky="w", pady=(0, 4))
 
         liste = ttk.Treeview(rahmen, columns=("ziel", "groesse", "herkunft"),
                              selectmode="browse", height=6)
@@ -1759,8 +1785,8 @@ def run_gui():
         liste.column("ziel", width=45, anchor="center")
         liste.column("groesse", width=90, anchor="e")
         liste.column("herkunft", width=190, anchor="w")
-        liste.grid(row=5, column=0, columnspan=2, sticky="nsew")
-        rahmen.rowconfigure(5, weight=1)
+        liste.grid(row=7, column=0, columnspan=2, sticky="nsew")
+        rahmen.rowconfigure(7, weight=1)
 
         # name -> {"quelle", "sha256"}; "ziel" steht separat, weil es
         # immer genau einen gibt.
@@ -1834,8 +1860,8 @@ def run_gui():
 
         def hinzufuegen():
             pfade = filedialog.askopenfilenames(
-                parent=dialog, title="Windows-Update-Dateien wählen",
-                filetypes=[("Windows-Update", "*.msu"), ("Alle Dateien", "*.*")])
+                parent=dialog, title="MSU-Update-Dateien wählen",
+                filetypes=[("MSU-Update", "*.msu"), ("Alle Dateien", "*.*")])
             if pfade:
                 aufnehmen(list(pfade))
 
@@ -1857,7 +1883,7 @@ def run_gui():
                 zeichne_liste()
 
         dateiknoepfe = ttk.Frame(rahmen)
-        dateiknoepfe.grid(row=6, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        dateiknoepfe.grid(row=8, column=0, columnspan=2, sticky="w", pady=(4, 0))
         ttk.Button(dateiknoepfe, text="Hinzufügen ...",
                    command=hinzufuegen).pack(side="left", padx=(0, 4))
         ttk.Button(dateiknoepfe, text="Als Ziel markieren",
@@ -1867,10 +1893,10 @@ def run_gui():
 
         # --- Angaben ---------------------------------------------------
         ttk.Separator(rahmen, orient="horizontal").grid(
-            row=7, column=0, columnspan=2, sticky="we", pady=(12, 8))
+            row=9, column=0, columnspan=2, sticky="we", pady=(12, 8))
 
         angaben = ttk.Frame(rahmen)
-        angaben.grid(row=8, column=0, columnspan=2, sticky="we")
+        angaben.grid(row=10, column=0, columnspan=2, sticky="we")
         angaben.columnconfigure(1, weight=1)
 
         version_var = tk.StringVar()
@@ -1901,7 +1927,7 @@ def run_gui():
         befund_var = tk.StringVar()
         befund = ttk.Label(rahmen, textvariable=befund_var, foreground="#8a1f1f",
                            wraplength=700, justify="left")
-        befund.grid(row=9, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        befund.grid(row=11, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         # Woher der Wert im Feld gerade stammt. Gebraucht wird das fuer
         # genau eine Unterscheidung: eine Vorbelegung darf von einer
@@ -1982,7 +2008,7 @@ def run_gui():
 
         # --- Knopfleiste ----------------------------------------------
         knopfleiste = ttk.Frame(rahmen)
-        knopfleiste.grid(row=10, column=0, columnspan=2, sticky="e", pady=(10, 0))
+        knopfleiste.grid(row=12, column=0, columnspan=2, sticky="e", pady=(10, 0))
 
         def uebernehmen():
             werte = aktuelle_werte()
@@ -1996,7 +2022,7 @@ def run_gui():
 
             def work():
                 emit("")
-                emit("--- Windows-Update übernehmen: " + produkt)
+                emit("--- MSU-Update verwalten: " + produkt)
                 try:
                     msuimport_mod.uebernehmen(produkt, eintraege, werte, emit)
                     daten = probe_mod.probe_product(produkt)[0]
@@ -2006,7 +2032,7 @@ def run_gui():
                 # "done" laesst die Produktliste ohnehin neu einlesen.
                 messages.put(("done", "Bereit."))
 
-            busy(True, "Windows-Update wird übernommen ...")
+            busy(True, "MSU-Update wird verwaltet ...")
             threading.Thread(target=work, daemon=True).start()
 
         uebernehmen_knopf = ttk.Button(knopfleiste, text="Übernehmen",
@@ -2015,8 +2041,8 @@ def run_gui():
         ttk.Button(knopfleiste, text="Abbrechen",
                    command=dialog.destroy).pack(side="right", padx=3)
 
-        # Vorhandene Dateien des gewaehlten Produkts als Ausgangszustand.
-        def lade_vorhandene(*_e):
+        # Vorhandene Dateien der gewaehlten Vorlage als Ausgangszustand.
+        def lade_vorhandene():
             """
             Ausgangszustand beim Wechsel des Produkts: seine Dateien und
             das, was es ueber sich weiss.
@@ -2026,7 +2052,7 @@ def run_gui():
             und "Es fehlt die Ziel-Buildnummer" - obwohl beides in der
             product.toml des Produkts steht.
             """
-            produkt = produkt_var.get().strip().lower()
+            produkt = vorlage_var.get().strip().lower()
             produkt_dir = os.path.join(ROOT, "products", produkt)
             files_dir = os.path.join(produkt_dir, "files")
             dateien.clear()
@@ -2065,13 +2091,51 @@ def run_gui():
             for feld, var, wert in (("version", version_var, bekannt.get("version")),
                                     ("build", build_var, bekannt.get("build")),
                                     ("name", name_var, bekannt.get("name"))):
-                if feld_quelle.get(feld) == "benutzer":
-                    continue
                 setze(var, feld, wert or "", "produkt" if wert else "")
             zeichne_liste()
 
-        produkt_box.bind("<<ComboboxSelected>>", lade_vorhandene)
-        lade_vorhandene()
+        def leere_form():
+            dateien.clear()
+            ziel_name["wert"] = ""
+            nebenwerte["kb"] = ""
+            nebenwerte["beschreibung"] = ""
+            for feld, var in (("version", version_var), ("build", build_var),
+                               ("name", name_var)):
+                setze(var, feld, "", "")
+            zeichne_liste()
+
+        def wechsle_modus(*_e):
+            zustand = msu_modus_zustand(
+                modus_var.get(), vorhandene, vorlage_var.get())
+            vorlage_var.set(zustand["vorlage"])
+            produkt_var.set(zustand["produkt"])
+            if modus_var.get() == "bearbeiten":
+                vorlage_box.configure(state="readonly")
+                produkt_eingabe.configure(state="disabled")
+            elif modus_var.get() == "kopieren":
+                vorlage_box.configure(state="readonly")
+                produkt_eingabe.configure(state="normal")
+            else:
+                vorlage_box.configure(state="disabled")
+                produkt_eingabe.configure(state="normal")
+            if zustand["laden"]:
+                lade_vorhandene()
+            else:
+                leere_form()
+            if modus_var.get() == "kopieren":
+                produkt_eingabe.focus_set()
+
+        def vorlage_gewaehlt(*_e):
+            if modus_var.get() == "neu":
+                return
+            zustand = msu_modus_zustand(
+                modus_var.get(), vorhandene, vorlage_var.get())
+            produkt_var.set(zustand["produkt"])
+            lade_vorhandene()
+
+        modus_var.trace_add("write", wechsle_modus)
+        vorlage_box.bind("<<ComboboxSelected>>", vorlage_gewaehlt)
+        wechsle_modus()
         dialog.bind("<Escape>", lambda _e: dialog.destroy())
 
     def do_loeschen():
@@ -2206,14 +2270,15 @@ def run_gui():
                 "Legt ein neues Produkt an: Installerdatei von einer Adresse "
                 "laden oder eine vorhandene waehlen, analysieren und daraus "
                 "eine vorbefuellte product.toml erzeugen.")
-    windows_update = ttk.Button(buttons, text="Windows-Update übernehmen",
+    windows_update = ttk.Button(buttons, text="MSU-Update verwalten",
                                 command=do_windows_update)
     windows_update.pack(side="left", padx=3)
     mit_hinweis(windows_update,
-                "Uebernimmt Windows-Update-Dateien (.msu) in ein Produkt: "
-                "Dateien waehlen, Erscheinungsdatum und Ziel-Buildnummer "
-                "bestaetigen, fertig. Mehrere Dateien sind der Normalfall - "
-                "DISM sucht sich daraus die noetigen Checkpoint-Updates.")
+                "Verwaltet MSU-Update-Dateien in einem Produkt: vorhandenes "
+                "Produkt auswaehlen oder eine neue Produkt-ID eingeben, "
+                "Dateien, Erscheinungsdatum und Ziel-Buildnummer bestaetigen. "
+                "Mehrere Dateien sind der Normalfall - DISM sucht sich daraus "
+                "die noetigen Checkpoint-Updates.")
     serverstand = ttk.Button(buttons, text="Serverstand abrufen",
                              command=do_serverstand)
     serverstand.pack(side="left", padx=3)
@@ -2303,7 +2368,7 @@ def run_gui():
     menue_produkt = tk.Menu(menubar, tearoff=0)
     menue_produkt.add_command(label="Neues Paket anlegen ...",
                               command=do_neues_paket)
-    menue_produkt.add_command(label="Windows-Update übernehmen ...",
+    menue_produkt.add_command(label="MSU-Update verwalten ...",
                               command=do_windows_update)
     menue_produkt.add_separator()
     menue_produkt.add_command(label="Liste neu lesen",
@@ -2332,7 +2397,7 @@ def run_gui():
     # "Beenden" und "Protokoll speichern" bleiben bedienbar.
     state["menue_eintraege"] = [
         (menue_produkt, "Neues Paket anlegen ..."),
-        (menue_produkt, "Windows-Update übernehmen ..."),
+        (menue_produkt, "MSU-Update verwalten ..."),
         (menue_produkt, "Liste neu lesen"),
         (menue_server, "Verbindung testen"),
         (menue_server, "Public Key anzeigen"),

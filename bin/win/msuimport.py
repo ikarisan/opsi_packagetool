@@ -27,7 +27,7 @@ die Form geprueft und nichts geraten.
 Aufruf auf der Kommandozeile:
     python bin/win/msuimport.py --list
     python bin/win/msuimport.py --produkt win11-cumulative_25h2 D:\\pfad\\update.msu
-Bequemer geht es im Panel unter "Produkt -> Windows-Update uebernehmen".
+Bequemer geht es im Panel unter "Produkt -> MSU-Update verwalten".
 """
 
 import argparse
@@ -868,9 +868,9 @@ def uebernehmen(produkt_id, eintraege, werte, log=print):
 
 def main(argv):
     parser = argparse.ArgumentParser(
-        description="Uebernimmt Windows-Update-Dateien (.msu) in ein "
+        description="Verwaltet MSU-Update-Dateien (.msu) in einem "
                     "opsi-Produkt. Bequemer geht es im Panel unter "
-                    "'Produkt -> Windows-Update uebernehmen'.")
+                "'Produkt -> MSU-Update verwalten'.")
     parser.add_argument("dateien", nargs="*",
                         help=".msu-Dateien; die erste gilt als Ziel, weitere "
                              "als Checkpoint-Updates")
