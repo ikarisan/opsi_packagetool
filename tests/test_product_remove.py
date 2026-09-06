@@ -86,6 +86,23 @@ class BestandTest(unittest.TestCase):
         self.assertFalse(ergebnis['im_depot'])
 
 
+class ProduktIdTest(unittest.TestCase):
+    def test_pfadtraversierung_wird_vor_jedem_dateizugriff_abgelehnt(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo, depot = _repo(tmpdir)
+            puffer = io.StringIO()
+            import contextlib
+            with contextlib.redirect_stderr(puffer):
+                code = PR.main([
+                    'product-remove.py', '--remove', repo, depot, 'intern_', '..',
+                    '--files'])
+
+            self.assertEqual(code, 2)
+            self.assertIn('Ungueltige Produkt-ID', puffer.getvalue())
+            self.assertTrue(os.path.isdir(os.path.join(repo, 'products')))
+            self.assertTrue(os.path.isdir(os.path.join(repo, 'build')))
+
+
 class SperreTest(unittest.TestCase):
     """
     Der eigentliche Zweck der Uebung: nicht loeschen, wenn es weh tut.

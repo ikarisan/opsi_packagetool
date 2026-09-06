@@ -31,6 +31,7 @@ Aufruf:
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -89,6 +90,11 @@ def bestand(repo, depot, prefix, product_id):
         "eintraege": eintraege,
         "im_depot": im_depot,
     }
+
+
+def ist_gueltige_produkt_id(product_id):
+    """Produkt-IDs duerfen weder Pfade noch Shell-Sonderzeichen enthalten."""
+    return bool(re.fullmatch(r"[a-z0-9][a-z0-9-]*", product_id))
 
 
 def clients_mit_produkt(opsi_id):
@@ -208,6 +214,13 @@ def main(argv):
 
     repo, depot, prefix = argumente[0], argumente[1], argumente[2]
     produkte = argumente[3:]
+    ungueltig = [product_id for product_id in produkte
+                 if not ist_gueltige_produkt_id(product_id)]
+    if ungueltig:
+        sys.stderr.write(
+            "Ungueltige Produkt-ID(s): {0}. Zulaessig sind Kleinbuchstaben, "
+            "Ziffern und Bindestriche.\n".format(", ".join(ungueltig)))
+        return 2
     # Keine Auswahl bedeutet: beides. Sonst waere ein vergessener
     # Schalter ein stilles Nichtstun.
     if not nur_depot and not nur_dateien:
