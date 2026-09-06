@@ -22,6 +22,7 @@ ohne Bildschirm automatisieren.
 import os
 import re
 import shlex
+import subprocess
 import sys
 import threading
 import time
@@ -123,9 +124,9 @@ class Uebersprungen(Exception):
     """
 
 
-def load_framework():
+def load_framework(root=None):
     """framework.toml aus dem Wurzelverzeichnis - Praefix und Depot-Pfad."""
-    path = os.path.join(ROOT, "framework.toml")
+    path = os.path.join(root or ROOT, "framework.toml")
     if not os.path.isfile(path) or tomllib is None:
         return {}
     try:
@@ -142,6 +143,34 @@ def product_prefix():
 def depot_path():
     return (load_framework().get("depot", {}).get("path")
             or "/var/lib/opsi/depot").strip()
+
+
+def projekt_name(root=None):
+    """Anzeigename des Projekts mit Rueckfall fuer aeltere Einstellungen."""
+    return str(load_framework(root).get("framework", {}).get(
+        "name", "opsi-Paketbau")).strip() or "opsi-Paketbau"
+
+
+def projekt_versionsinfo(root=None, ausfuehren=subprocess.run):
+    """Offizielle Framework-Version mit dem Git-Stand der Arbeitskopie."""
+    wurzel = root or ROOT
+    framework = load_framework(wurzel).get("framework", {})
+    name = projekt_name(wurzel)
+    version = str(framework.get(
+        "version", "unbekannt")).strip() or "unbekannt"
+    try:
+        revision = ausfuehren(
+            ["git", "-C", wurzel, "rev-parse", "--short=9", "HEAD"],
+            capture_output=True, text=True, check=False).stdout.strip()
+        if not revision:
+            return name + " v" + version + "\nGit-Stand nicht verfuegbar."
+        dirty = ausfuehren(
+            ["git", "-C", wurzel, "status", "--porcelain"],
+            capture_output=True, text=True, check=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return name + " v" + version + "\nGit-Stand nicht verfuegbar."
+    text = "{0} v{1}-{2}".format(name, version, revision)
+    return text + ("\nArbeitsbaum enthaelt lokale Aenderungen." if dirty else "")
 
 
 def display_step_label(step):
@@ -1119,7 +1148,7 @@ def run_gui():
 
     messages = queue.Queue()
     root = tk.Tk()
-    root.title("opsi-Paketbau")
+    root.title(projekt_name())
     root.geometry("1280x800")
     root.minsize(1280, 800)
 
@@ -2389,6 +2418,13 @@ def run_gui():
                              command=do_loeschen)
     menubar.add_cascade(label="Server", menu=menue_server)
 
+    menue_info = tk.Menu(menubar, tearoff=0)
+    menue_info.add_command(
+        label="Version anzeigen",
+        command=lambda: messagebox.showinfo("Info", projekt_versionsinfo(),
+                                            parent=root))
+    menubar.add_cascade(label="Info", menu=menue_info)
+
     root.config(menu=menubar)
 
     # busy() sperrt Schaltflaechen ueber die Widget-Hierarchie; Menues
@@ -2496,7 +2532,7 @@ def run_gui():
     refresh_tree()
     probe_environment()
     gleiche_werkzeuge_ab()
-    emit("opsi-Paketbau bereit.")
+    emit(projekt_name() + " bereit.")
     emit("Produkte oben auswählen (Mehrfachauswahl mit Strg), dann einen "
          "Schritt oder 'Alles ausführen'.")
     emit("")

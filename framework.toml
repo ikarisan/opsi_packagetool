@@ -6,6 +6,13 @@
 # (Servername, Schluessel, Proxy) gehoert dagegen in bin/win/config.toml.
 # =====================================================================
 
+[framework]
+# Anzeigename des Projekts, etwa fuer Fenstertitel und Info-Dialog.
+name = "opsi-Paketbau"
+# Offizielle Version des opsi-Paketbau-Frameworks. Bei einer Veroeffentlichung
+# erhoehen; der Info-Dialog ergaenzt automatisch den aktuellen Git-Stand.
+version = "1.0.0"
+
 [products]
 # Praefix, das allen Produkt-IDs in opsi vorangestellt wird.
 #

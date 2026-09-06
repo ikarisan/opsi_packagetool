@@ -120,6 +120,77 @@ class VersionComparisonTest(unittest.TestCase):
         self.assertGreater(PANEL.compare_versions('8.9.9', '8.9.8'), 0)
 
 
+class ProjektVersionsinfoTest(unittest.TestCase):
+    class Ergebnis:
+        def __init__(self, stdout):
+            self.stdout = stdout
+
+    def test_zeigt_offizielle_version_und_kurzen_git_hash(self):
+        def ausfuehren(befehl, **_kwargs):
+            if befehl[-3:] == ['rev-parse', '--short=9', 'HEAD']:
+                return self.Ergebnis('a1522acd8\n')
+            self.assertEqual(befehl[-2:], ['status', '--porcelain'])
+            return self.Ergebnis('')
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(os.path.join(tmpdir, 'framework.toml'), 'w',
+                      encoding='utf-8') as handle:
+                handle.write('[framework]\nname = "Mein Paketbau"\n'
+                             'version = "1.0.0"\n')
+            text = PANEL.projekt_versionsinfo(tmpdir, ausfuehren)
+
+        self.assertEqual(text, 'Mein Paketbau v1.0.0-a1522acd8')
+
+    def test_markiert_lokale_aenderungen(self):
+        antworten = iter(['a1522acd8\n', ' M bin/win/opsi_panel.py\n'])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(os.path.join(tmpdir, 'framework.toml'), 'w',
+                      encoding='utf-8') as handle:
+                handle.write('[framework]\nversion = "1.0.0"\n')
+            text = PANEL.projekt_versionsinfo(
+                tmpdir, lambda _befehl, **_kwargs: self.Ergebnis(next(antworten)))
+
+        self.assertIn('v1.0.0-a1522acd8', text)
+        self.assertIn('lokale Aenderungen', text)
+
+    def test_faellt_ohne_einstellung_auf_den_bisherigen_namen_zurueck(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(os.path.join(tmpdir, 'framework.toml'), 'w',
+                      encoding='utf-8') as handle:
+                handle.write('[framework]\nversion = "1.0.0"\n')
+
+            self.assertEqual(PANEL.projekt_name(tmpdir), 'opsi-Paketbau')
+
+
+class MsuModusTest(unittest.TestCase):
+    VORHANDENE = ['win11-dotnet-framework-4', 'win11-25h2-cumulative']
+
+    def test_bearbeiten_laed_ausgewaehltes_produkt_und_sperrt_seine_id(self):
+        zustand = PANEL.msu_modus_zustand(
+            'bearbeiten', self.VORHANDENE, 'win11-25h2-cumulative')
+
+        self.assertEqual(zustand['vorlage'], 'win11-25h2-cumulative')
+        self.assertEqual(zustand['produkt'], 'win11-25h2-cumulative')
+        self.assertTrue(zustand['laden'])
+
+    def test_kopieren_laed_vorlage_aber_beginnt_mit_leerer_id(self):
+        zustand = PANEL.msu_modus_zustand(
+            'kopieren', self.VORHANDENE, 'win11-25h2-cumulative')
+
+        self.assertEqual(zustand['vorlage'], 'win11-25h2-cumulative')
+        self.assertEqual(zustand['produkt'], '')
+        self.assertTrue(zustand['laden'])
+
+    def test_neu_anlegen_leert_vorlage_und_formular(self):
+        zustand = PANEL.msu_modus_zustand(
+            'neu', self.VORHANDENE, 'win11-25h2-cumulative')
+
+        self.assertEqual(zustand['vorlage'], '')
+        self.assertEqual(zustand['produkt'], '')
+        self.assertFalse(zustand['laden'])
+
+
 class ServerCleanupCommandTest(unittest.TestCase):
     def test_cleanup_keeps_product_source(self):
         command = PANEL.server_cleanup_command('7zip', '/home/adminuser/opsi-framework')
