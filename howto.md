@@ -1,7 +1,7 @@
 # Vom Installer zum fertigen opsi-Paket
 
 Diese Anleitung beschreibt den Weg von null bis zum eingespielten Paket.
-Sie erklärt nicht, was opsi ist — nur, was Sie in diesem Repository tun müssen.
+Sie erklärt nicht, was opsi ist — nur, was du in diesem Repository tun musst.
 
 ---
 
@@ -12,11 +12,12 @@ Sie erklärt nicht, was opsi ist — nur, was Sie in diesem Repository tun müss
 - Python 3.11 oder neuer, mit tkinter (in der Standardinstallation von python.org enthalten)
 - OpenSSH-Client — in Windows 10/11 vorhanden, sonst über *Einstellungen → Apps → Optionale Features*
 - optional WSL mit `rsync` — dann wird nur Geändertes übertragen statt jedes Mal alles
+- optional 7-Zip — nützlich, um in einen unbekannten Installer hineinzusehen
 
 **opsi-Server** (hier wird gebaut)
 
 - Ubuntu 24.04 mit Python 3.12
-- opsi 4.3, `opsi-makepackage` und `opsi-package-manager` im Pfad
+- opsi 4.3, `opsi-makepackage`, `opsi-package-manager` und `opsi-cli` im Pfad
 - SSH-Zugang mit Public-Key für einen Benutzer, der ins Zielverzeichnis schreiben darf
 
 **Zielclients**
@@ -31,11 +32,11 @@ kein TOML-Modul. Die Binäranalyse läuft unter Windows.
 
 ## 2. Einmalige Einrichtung
 
-Das machen Sie genau einmal.
+Das machst du genau einmal.
 
 ### 2.1 SSH-Schlüssel
 
-Legen Sie einen **eigenen Schlüssel nur für den Paketbau** an:
+Leg einen **eigenen Schlüssel nur für den Paketbau** an:
 
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/opsi_paketbau -C "opsi-paketbau" -N ""
@@ -44,14 +45,14 @@ ssh-keygen -t ed25519 -f ~/.ssh/opsi_paketbau -C "opsi-paketbau" -N ""
 Beide Zusätze sind wichtig:
 
 **`-f ~/.ssh/opsi_paketbau`** — ohne `-f` schreibt `ssh-keygen` nach `~/.ssh/id_ed25519`.
-Liegt dort schon Ihr persönlicher Schlüssel, ist er nach einer einzigen Rückfrage
+Liegt dort schon dein persönlicher Schlüssel, ist er nach einer einzigen Rückfrage
 überschrieben. Ein eigener Dateiname schließt das aus.
 
 **`-N ""`** — vergibt keine Passphrase. Das ist hier Absicht: alle Aufrufe laufen mit
 `BatchMode=yes` und können einen geschützten Schlüssel nicht entsperren; die Anmeldung
 scheitert sonst mit einem irreführenden „Permission denied (publickey)".
 
-Wenn Sie eine Passphrase wollen, geht das auch — dann muss der Schlüssel im ssh-agent
+Wenn du eine Passphrase willst, geht das auch — dann muss der Schlüssel im ssh-agent
 liegen:
 
 ```bash
@@ -59,26 +60,35 @@ ssh-add ~/.ssh/opsi_paketbau
 ```
 
 Dafür muss der Dienst *OpenSSH Authentication Agent* laufen. Der Verbindungstest im Panel
-erkennt beide Fälle und sagt Ihnen im Klartext, was zu tun ist.
+erkennt beide Fälle und sagt dir im Klartext, was zu tun ist.
 
-### 2.2 Produkt-Präfix festlegen
+### 2.2 Projektname und Produkt-Präfix festlegen
 
-In `framework.toml` steht, welches Präfix allen Produkt-IDs in opsi vorangestellt wird:
+`framework.toml` gilt für **beide** Seiten — Windows-Panel und Build auf dem Server:
 
 ```toml
+[framework]
+name    = "opsi-Paketbau"
+version = "1.1.0"
+
 [products]
 prefix = "intern_"
+
+[depot]
+path = "/var/lib/opsi/depot"
 ```
 
-Aus `products/firefox/` mit `id = "firefox"` wird damit auf dem Server das Produkt
-`intern_firefox`. Verzeichnisse und `product.toml` bleiben unverändert — das Präfix steht
-nur an dieser einen Stelle.
+Name und Version erscheinen im Fenstertitel des Panels und im Startprotokoll.
+
+Das **Präfix** wird allen Produkt-IDs in opsi vorangestellt: aus `products/firefox/` mit
+`id = "firefox"` wird auf dem Server das Produkt `intern_firefox`. Verzeichnisse und
+`product.toml` bleiben unverändert — das Präfix steht nur an dieser einen Stelle.
 
 Wozu: Auf dem Depot liegen auch opsis eigene Produkte (`opsi-client-agent`, `javavm` …).
 Erst das Präfix macht unterscheidbar, welche Produkte aus diesem Repository stammen. Genau
 danach filtert *Serverstand abrufen*.
 
-> **Vor dem ersten Bauen festlegen.** Die Produkt-ID ist in opsi die Identität. Ändern Sie
+> **Vor dem ersten Bauen festlegen.** Die Produkt-ID ist in opsi die Identität. Änderst du
 > das Präfix später, bleibt ein bereits ausgerolltes Produkt auf den Clients unter der
 > alten ID installiert und müsste von Hand entfernt werden.
 
@@ -105,17 +115,17 @@ Die Datei steht in `.gitignore` und bleibt lokal.
 ### 2.4 Proxy — nur falls nötig
 
 **Normalerweise ist hier nichts zu tun.** Der Download liest den Windows-Systemproxy aus
-der Registry selbst aus — dieselbe Einstellung, die auch Ihr Browser benutzt.
+der Registry selbst aus — dieselbe Einstellung, die auch dein Browser benutzt.
 
-Eintragen müssen Sie etwas nur in zwei Fällen, die Sie am Fehlerbild erkennen:
+Eintragen musst du etwas nur in zwei Fällen, die du am Fehlerbild erkennst:
 
 | Fehlermeldung beim Download | Ursache | Eintrag in `config.toml` |
 |---|---|---|
 | „Der Name konnte nicht aufgelöst werden" trotz funktionierendem Browser | im Browser ist ein PAC-Skript hinterlegt, das findet die Registry-Auswertung nicht | `[proxy] https = "http://proxy:3128"` |
 | `CERTIFICATE_VERIFY_FAILED` | der Proxy bricht HTTPS auf | `[proxy] ca_bundle = "C:\\pfad\\firmen-ca.pem"` |
 
-Verlangt der Proxy eine NTLM-Anmeldung, kann das Werkzeug sich nicht anmelden. Dann laden
-Sie die Datei über den Browser und legen sie von Hand ab — ab Schritt 3.4 läuft alles normal
+Verlangt der Proxy eine NTLM-Anmeldung, kann das Werkzeug sich nicht anmelden. Dann lädst
+du die Datei über den Browser und legst sie von Hand ab — ab Schritt 3.4 läuft alles normal
 weiter.
 
 ### 2.5 Schlüssel auf dem Server hinterlegen und prüfen
@@ -148,7 +158,7 @@ Beispiel: Notepad++.
 
 ### 3.0 Der schnelle Weg: *Neues Paket anlegen*
 
-Im Panel gibt es dafür einen Knopf. Sie geben eine Produkt-ID an und wählen entweder eine
+Im Panel gibt es dafür einen Knopf. Du gibst eine Produkt-ID an und wählst entweder eine
 Adresse oder eine vorhandene Datei:
 
 ```
@@ -169,7 +179,7 @@ nachgebildet, die Versionsangabe abgeschnitten und ein `*` angehängt — aus
 `7-Zip 25.01 (x64 edition)` wird `7-Zip*`.
 
 **Bei einer EXE bleibt `detect.displayName` leer.** Dort gibt es keine verlässliche Quelle;
-das Feld müssen Sie ausfüllen. Wie, steht in Schritt 3.3.
+das Feld musst du ausfüllen. Wie, steht in Schritt 3.3.
 
 **Adressen, denen man die Datei nicht ansieht**, werden trotzdem verarbeitet. Drei Fälle:
 
@@ -217,7 +227,7 @@ Version kommt aus der Datei selbst, nicht aus ihrem Namen.
 ### 3.3 product.toml schreiben
 
 Am einfachsten eine vorhandene kopieren: `products/7zip/product.toml` für MSI,
-`products/firefox/product.toml` für EXE. Dann anpassen:
+`products/notepadplusplus/product.toml` für EXE. Dann anpassen:
 
 ```toml
 [product]
@@ -248,18 +258,24 @@ minSpaceMB        = 300
 paths = ["%ProgramFiles64Dir%\\Notepad++"]
 ```
 
-Zwei Felder müssen Sie tatsächlich herausfinden. Alles andere ist Kopieren.
+Zwei Felder musst du tatsächlich herausfinden. Alles andere ist Kopieren.
 
 **`detect.displayName`** — so, wie das Programm in *Apps & Features* steht, bzw. als
 `DisplayName` unter
 `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\...`.
-Installieren Sie das Programm einmal von Hand auf einer Test-VM und schauen Sie nach.
+Installier das Programm einmal von Hand auf einer Test-VM und schau nach.
 Ein `*` am Ende bedeutet „beginnt mit" — das ist fast immer die richtige Wahl, weil
 Hersteller die Version in den Namen schreiben (`Notepad++ (64-bit x64)`).
 
-**`source.type`** — `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` · `files` · `delldup`.
-Wenn Sie es nicht wissen: irgendetwas eintragen und Schritt 3.4 ausführen. `probe.py`
-erkennt den Typ am Binary und sagt Ihnen, wenn er nicht passt.
+Hinterlässt ein Programm **gar keinen** Uninstall-Eintrag — Defender-Updates etwa —, dann
+gibt es stattdessen `detect.versionCommand`: eine PowerShell-Zeile, die die installierte
+Version ausgibt. Siehe die Referenz in 11.1. Ganz ohne Erkennungsweg lässt sich ein Paket
+zwar bauen, es geht aber auf jedem Client auf `failed`; das Fenster nach dem Analysieren
+meldet das als Fehler.
+
+**`source.type`** — die vollständige Liste steht in 11.1. Wenn du es nicht weißt:
+irgendetwas eintragen und Schritt 3.4 ausführen. `probe.py` erkennt den Typ am Binary und
+sagt dir, wenn er nicht passt.
 
 **`product.icon`** — optional. Ein Bild, das während der Installation im opsi-Fenster
 erscheint, damit am Client erkennbar ist, was gerade läuft:
@@ -291,11 +307,15 @@ python bin\win\probe.py notepadplusplus
 Das schreibt `products/notepadplusplus/probe.json` mit Version, — bei MSI — ProductCode
 und Feature-Liste.
 
-**Danach erscheint ein Fenster mit den gelesenen Angaben.** Es zeigt Anzeigename,
-Beschreibung, Installertyp, Version und Erkennungsmuster. Alle fünf Felder lassen sich
-hier bearbeiten; *Übernehmen und weiter* schreibt Änderungen zurück in `product.toml`
-(Kommentare und Ausrichtung der Datei bleiben erhalten). Wer nichts ändert, bestätigt
-nur — dann wird nichts geschrieben.
+**Danach erscheint ein Fenster mit den gelesenen Angaben.** Bearbeitbar sind Anzeigename,
+Beschreibung, Installertyp, Version, Erkennungsmuster und Versionsbefehl. Zwei weitere
+Felder erscheinen nur, wenn der gewählte Typ sie braucht: *Installationsbefehl* bei
+`generic` und *Ziel-Buildnummer* bei `msu`. Sie tauchen sofort auf, wenn du den Typ im
+Fenster umstellst.
+
+*Übernehmen und weiter* schreibt Änderungen zurück in `product.toml`; Kommentare und
+Spaltenausrichtung bleiben erhalten. Wer nichts ändert, bestätigt nur — dann wird nichts
+geschrieben.
 
 Bei einem Produkt, das es schon gibt, steht links der bisherige Wert aus `product.toml`
 und rechts der Wert, mit dem gebaut wird; Abweichungen sind orange hervorgehoben.
@@ -307,8 +327,11 @@ Darunter stehen die **Befunde**. Interessant sind nicht Versionssprünge, sonder
 |---|---|
 | Installertyp gewechselt | der Hersteller hat den Installer getauscht — `source.type` anpassen, sonst schlägt die stille Installation fehl |
 | Features entfallen | `install.addLocal` verweist ins Leere — **der Bau bricht ab** |
-| MSI-ProductCode geändert | kein In-Place-Upgrade, die Vorversion wird zuerst entfernt |
+| MSI-ProductCode geändert, UpgradeCode gleich | normaler Versionssprung. Windows kann nicht an Ort und Stelle aktualisieren; das Paket entfernt die Vorversion selbst, auf dem Client im selben Lauf. Von Hand ist nichts zu tun |
+| ProductCode **und** UpgradeCode geändert | der Hersteller hat die Produktidentität gewechselt — `detect.displayName` prüfen |
 | Erkennungsmuster passt nicht | `detect.displayName` findet den Eintrag nicht mehr — das Paket meldet nach der Installation einen Fehler |
+| kein Erkennungsweg angegeben | weder Muster noch Versionsbefehl noch Programmdatei — **das Paket ginge auf jedem Client auf `failed`** |
+| `install.command` fehlt bei `generic` | ohne den Aufruf lässt sich nicht bauen — **der Bau bricht ab** |
 | Version nicht verwendbar | selbstentpackender Rahmen, siehe unten |
 
 *Dieses Produkt überspringen* verwirft nur dieses eine Produkt; sind mehrere ausgewählt,
@@ -316,15 +339,15 @@ läuft es mit dem nächsten weiter.
 
 Im kopflosen Betrieb (`--cli`) erscheint kein Fenster — dort dürfte nichts auf eine
 Eingabe warten. Dieselben Befunde landen aber im Protokoll, und die harten Fälle
-(unbekanntes Feature, unbrauchbare Version) brechen ohnehin den Bau ab.
+brechen ohnehin den Bau ab.
 
 **Der Sonderfall selbstentpackender Installer.** Manche EXE-Installer sind nur eine Hülle
 um den eigentlichen Setup — der Firefox-Installer etwa ist ein 7-Zip-Archiv, das sich
 selbst entpackt. Seine Dateimetadaten melden dann die Version *der Hülle*: Firefox 140
 gibt sich als `18.05` aus, weil das die Version des 7-Zip-SFX ist.
 
-`probe.py` erkennt das am `InternalName` und **der Build bricht ab**, solange Sie nichts
-tun. Das ist Absicht: eine falsche Paketversion wäre schlimmer als gar keine. Das Produkt
+`probe.py` erkennt das am `InternalName` und **der Build bricht ab**, solange du nichts
+tust. Das ist Absicht: eine falsche Paketversion wäre schlimmer als gar keine. Das Produkt
 würde einmal installiert und danach für immer als „bereits neuer installiert"
 übersprungen — spätere Updates kämen nie auf den Clients an.
 
@@ -335,9 +358,9 @@ Abhilfe: die echte Version in `product.toml` eintragen.
 version = "140.14.0"
 ```
 
-Woher Sie sie bekommen: aus dem Dateinamen beim Hersteller, oder — bei Download-Links mit
+Woher du sie bekommst: aus dem Dateinamen beim Hersteller, oder — bei Download-Links mit
 Weiterleitung — aus der Zieladresse. Maßgeblich ist am Ende, was auf dem Client als
-`DisplayVersion` in der Registry steht. Weicht Ihr Wert davon ab, schreibt das Paket nach
+`DisplayVersion` in der Registry steht. Weicht dein Wert davon ab, schreibt das Paket nach
 der ersten Testinstallation den richtigen Wert ins Log:
 
 ```
@@ -345,11 +368,20 @@ ofw: Abhilfe: in products/firefox/product.toml unter [source] version
      genau diesen Wert eintragen: 140.14.0
 ```
 
+**Wenn `probe.py` den Typ nicht erkennt**, hilft ein Blick in die Datei. Mit 7-Zip lässt
+sich ein Installer auflisten, ohne ihn auszuführen:
+
+```bash
+"C:\Program Files\7-Zip\7z.exe" l products\<id>\files\<datei>.exe
+```
+
+Das zeigt, was darin steckt — bei einem Selbstentpacker etwa eine MSI, ein `setup.exe` und
+mögliche Voraussetzungen. Daraus ergibt sich meist sofort der richtige Typ.
+
 ### 3.5 Bauen
 
 Im Panel *Alles ausführen*. Das erledigt Hochladen → Paket bauen → Paket abholen.
-Das fertige Paket
-liegt danach in `dist/`.
+Das fertige Paket liegt danach in `dist/`.
 
 Nur bauen, ohne Panel, direkt auf dem Server:
 
@@ -359,8 +391,8 @@ Nur bauen, ohne Panel, direkt auf dem Server:
 
 ### 3.6 Einspielen
 
-Im Panel *Auf Depot einspielen* (die Property-Politik `keep` erhält bestehende Einstellungen auf dem
-Server).
+Im Panel *Auf Depot einspielen* (die Property-Politik `keep` erhält bestehende
+Einstellungen auf dem Server).
 
 ### 3.7 Auf einem Testclient prüfen
 
@@ -381,16 +413,16 @@ Das ist der Alltagsfall und geht in drei Schritten.
 
 1. Neue Datei nach `products/<id>/files/` legen — **mit demselben Namen wie bisher**
 2. *Analysieren* — liest die neue Version aus und aktualisiert `probe.json`. Das Fenster
-   danach zeigt, was sich gegenüber der Vorversion geändert hat (siehe 3.4); hier sehen
-   Sie unmittelbar, ob der Hersteller den Installertyp gewechselt oder Features umbenannt
+   danach zeigt, was sich gegenüber der Vorversion geändert hat (siehe 3.4); hier siehst
+   du unmittelbar, ob der Hersteller den Installertyp gewechselt oder Features umbenannt
    hat
 3. *Alles ausführen* — mit gesetztem Haken *Paketversion erhöhen*, falls sich die
    Programmversion nicht geändert hat, wohl aber das Paket
 
-Die Produktversion in opsi wird automatisch aus der Datei übernommen. Sie müssen nirgends
+Die Produktversion in opsi wird automatisch aus der Datei übernommen. Du musst nirgends
 eine Versionsnummer eintragen.
 
-Vergessen Sie Schritt 2, bricht der Build ab und sagt genau das:
+Vergisst du Schritt 2, bricht der Build ab und sagt genau das:
 
 ```
 FEHLER: probe.json passt nicht zur vorliegenden Installerdatei.
@@ -415,11 +447,11 @@ version = "2026.09"
 
 [[payload]]
 from = "plugins"
-to   = "%ProgramFiles64Dir%\Notepad++\plugins"
+to   = "%ProgramFiles64Dir%\\Notepad++\\plugins"
 
 [[payload]]
 from = "config"
-to   = "%ProgramData%\Notepad++"
+to   = "%ProgramData%\\Notepad++"
 ```
 
 Die Dateien liegen unter `products/<id>/payload/plugins/` und `.../payload/config/`. Es gibt
@@ -427,8 +459,8 @@ Die Dateien liegen unter `products/<id>/payload/plugins/` und `.../payload/confi
 
 Drei Dinge sind anders als bei einem Installerpaket:
 
-**Die Version pflegen Sie selbst.** Es gibt keine Datei, aus der sie sich lesen ließe. Sie
-ist das, was opsi vergleicht — erhöhen Sie sie bei **jeder** inhaltlichen Änderung, sonst
+**Die Version pflegst du selbst.** Es gibt keine Datei, aus der sie sich lesen ließe. Sie
+ist das, was opsi vergleicht — erhöh sie bei **jeder** inhaltlichen Änderung, sonst
 rollt das Paket nicht neu aus. Bewährt hat sich das Datum: `2026.09`.
 
 **Erkannt wird über den opsi-Marker.** Ausgerollte Dateien hinterlassen keinen Eintrag in
@@ -438,8 +470,8 @@ Version. `detect.displayName` und die übrigen Erkennungsfelder bleiben leer.
 
 **Die Deinstallation entfernt genau die eigenen Dateien.** Beim Bauen entsteht eine Liste
 aller abgelegten Zielpfade, die mit ins Paket wandert. Entfernt wird exakt diese Liste —
-das Zielverzeichnis bleibt bestehen. Das ist wichtig, wenn Sie in ein gemeinsam genutztes
-Verzeichnis wie `Notepad++\plugins` kopieren: ein Löschen des ganzen Verzeichnisses würde
+das Zielverzeichnis bleibt bestehen. Das ist wichtig, wenn du in ein gemeinsam genutztes
+Verzeichnis wie `Notepad++\plugins` kopierst: ein Löschen des ganzen Verzeichnisses würde
 fremde Plugins mitnehmen.
 
 Nach der Installation wird geprüft, ob **jede** Datei am Ziel liegt. Fehlt eine, endet das
@@ -449,7 +481,7 @@ Prüfung ist deshalb die einzige Kontrolle, und dafür die gründlichere.
 ### Abhängigkeit von einem anderen Produkt
 
 Plugins für Notepad++ haben ohne Notepad++ keinen Ort, an den sie gehören. Statt das nur
-im `advice`-Text zu erwähnen, tragen Sie es maschinenlesbar ein:
+im `advice`-Text zu erwähnen, trägst du es maschinenlesbar ein:
 
 ```toml
 [[dependency]]
@@ -460,11 +492,11 @@ requirementType = "before"
 ```
 
 Damit sorgt **opsi selbst** für die Reihenfolge: wird dieses Paket auf `setup` gesetzt,
-installiert opsi vorher Notepad++, falls es fehlt. Sie müssen im Skript nichts prüfen.
+installiert opsi vorher Notepad++, falls es fehlt. Du musst im Skript nichts prüfen.
 
-Den Alltagsfall müssen Sie nicht von Hand tippen: **im Fenster nach *Analysieren* gibt es
-eine Liste *Setzt voraus*** mit allen anderen Produkten des Repositorys. Was Sie dort
-markieren — mit Strg oder Umschalt auch mehreres — landet als je ein solcher Block in
+Den Alltagsfall musst du nicht von Hand tippen: **im Fenster nach *Analysieren* gibt es
+eine Liste *Setzt voraus*** mit allen anderen Produkten des Repositorys. Was du dort
+markierst — mit Strg oder Umschalt auch mehreres — landet als je ein solcher Block in
 `product.toml`; nichts markiert entfernt sie wieder.
 
 Die Liste deckt bewusst nur die einfache Form ab: „muss vorher installiert sein", in
@@ -475,9 +507,9 @@ verlieren. Diese Fälle bleiben Handarbeit in `product.toml`.
 
 Steht eine Abhängigkeit auf einem Produkt, das es im Repository nicht gibt, weist das
 Fenster in Rot darauf hin: beim Übernehmen ginge dieser Eintrag verloren. Für ein
-Fremdprodukt wie `javavm` tragen Sie ihn deshalb besser direkt in `product.toml` ein.
+Fremdprodukt wie `javavm` trägst du ihn deshalb besser direkt in `product.toml` ein.
 
-Die vier Felder:
+Die fünf Felder:
 
 | Feld | Bedeutung |
 |---|---|
@@ -507,14 +539,15 @@ die Netzwerkanmeldung, stolpern über UNC-Pfade, oder die Verbindung reißt bei 
 Installation ab.
 
 Für diese Fälle gibt es die Property **`copy_to_local`**. Ist sie gesetzt, kopiert das
-Paket die Installerdateien zuerst nach `c:\opsi.org	mp\<produkt>iles`, installiert von
+Paket die Installerdateien zuerst nach `c:\opsi.org\tmp\<produkt>\files`, installiert von
 dort und räumt anschließend wieder auf — auch dann, wenn die Installation fehlgeschlagen
 ist. Im opsi-setup-detector heißt dieselbe Option *„Installiere von lokalem, temporären
 Verzeichnis"*.
 
 Vorgabe ist `false`, weil das Kopieren bei jedem Lauf Zeit und Plattenplatz kostet — bei
 Firefox wären das 70 MB. Einschalten also gezielt pro Produkt oder pro Client, wenn ein
-Installer Probleme macht.
+Installer Probleme macht. Bei Windows-Updates ist es dagegen Pflicht und deshalb dort
+voreingestellt.
 
 Vor dem Kopieren wird geprüft, ob genug Platz frei ist; die benötigte Größe steht im Paket
 und stammt aus der tatsächlichen Dateigröße. Reicht der Platz nicht, bricht das Paket ab,
@@ -525,10 +558,11 @@ bevor irgendetwas kopiert wurde.
 ## 7. Windows-Updates einspielen
 
 Kumulative Updates für Windows 11 gehen einen eigenen Weg — nicht über *Neues Paket
-anlegen*, sondern über **Produkt → Windows-Update übernehmen**.
+anlegen*, sondern über **MSU-Update verwalten** (in der Knopfleiste und im Menü
+*Produkt*).
 
 Die ausführliche Begründung steht in [docs/windows-updates.md](docs/windows-updates.md).
-Hier nur, was Sie im Monatsrhythmus tun.
+Hier nur, was du im Monatsrhythmus tust.
 
 ### 7.1 Die Monatsroutine
 
@@ -538,10 +572,18 @@ Hier nur, was Sie im Monatsrhythmus tun.
 .\Get-Win11OfflineUpdates.ps1 -Os 25h2
 ```
 
-**Zweitens**, im Panel *Produkt → Windows-Update übernehmen*:
+**Zweitens**, im Panel *MSU-Update verwalten*. Oben wählst du die **Arbeitsweise**:
 
-1. Produkt wählen (oder einen neuen Namen eintippen). Bei einem vorhandenen Produkt sind
-   Version und Ziel-Buildnummer sofort ausgefüllt — sie kommen aus dessen `product.toml`.
+| | |
+|---|---|
+| *Bearbeiten* | ein vorhandenes Produkt auf den neuen Stand bringen — der Alltagsfall |
+| *Kopieren* | ein vorhandenes als Vorlage nehmen und unter neuem Namen anlegen |
+| *Neu anlegen* | leer beginnen |
+
+Dann:
+
+1. Bei *Bearbeiten* sind Version und Ziel-Buildnummer sofort ausgefüllt — sie kommen aus
+   der `product.toml` des Produkts.
 2. *Hinzufügen* → die neue `.msu` wählen. Sie wird automatisch zum **Ziel**, und Version,
    Buildnummer und Name springen auf die Werte des neuen Updates.
 3. *Übernehmen*.
@@ -552,7 +594,7 @@ analysieren. Der Fortschritt steht im Protokollfenster.
 **Drittens**, wie bei jedem Produkt: *Hochladen* → *Paket bauen*, mit *Paketversion
 erhöhen*.
 
-### 7.2 Was das Fenster von Ihnen will
+### 7.2 Was das Fenster von dir will
 
 Drei Felder. Normalerweise füllen sie sich von selbst — aus einer `version.json` oder
 `readme.md` neben der `.msu`, aus der zentralen `manifest.json` des Ladewerkzeugs, oder
@@ -565,11 +607,11 @@ bei einem vorhandenen Produkt aus diesem selbst.
 | Anzeigename | | wie das Produkt in opsi heißen soll |
 
 *Übernehmen* bleibt gesperrt, solange etwas fehlt oder die Form nicht stimmt; der Grund
-steht darunter im Klartext. Die Buildnummer finden Sie im Titel des Updates in Klammern
+steht darunter im Klartext. Die Buildnummer findest du im Titel des Updates in Klammern
 und im Changelog als „OS Builds 26200.8655 and …". Die Angabe aus der Registry
 (`10.0.26200.8655`) muss ohne das führende `10.0.` eingetragen werden.
 
-Damit die zentrale `manifest.json` gefunden wird, tragen Sie sie in `bin/win/config.toml`
+Damit die zentrale `manifest.json` gefunden wird, trägst du sie in `bin/win/config.toml`
 ein:
 
 ```toml
@@ -579,6 +621,11 @@ manifest = "X:/.../win11-offline-updater/Downloads/manifest.json"
 
 Nötig ist das nicht — die `readme.md` neben der Datei reicht.
 
+Nach dem Übernehmen legt das Werkzeug im Produktverzeichnis eine `version.json` ab. Sie
+hält Prüfsumme, Größe und KB-Nummer fest und wird mitversioniert: die `.msu` selbst ist
+für git zu groß, und damit ist diese Datei das Einzige, was später noch belegt, *welche*
+Datei einmal eingespielt wurde.
+
 ### 7.3 Mehrere Dateien in einem Produkt
 
 Das ist der Normalfall, nicht die Ausnahme. Seit Windows 11 24H2 kann ein Kumulativupdate
@@ -586,7 +633,7 @@ ein Vorgänger-Update voraussetzen („Checkpoint"). DISM löst das selbst auf �
 die nötigen Vorgänger aus dem Verzeichnis der Zieldatei.
 
 Deshalb: **die Dateiliste im Fenster ist der Zielzustand** von `products/<id>/files/`,
-nicht nur eine Liste von Zugängen. Was Sie dort entfernen, wird auch entfernt. Das ist
+nicht nur eine Liste von Zugängen. Was du dort entfernst, wird auch entfernt. Das ist
 Absicht — eine übriggebliebene `.msu` vom Vormonat würde DISM sonst als
 Checkpoint-Kandidaten heranziehen.
 
@@ -599,14 +646,14 @@ Anders als bei jedem anderen Paket läuft das Skript **zweimal**:
 
 ```
 Lauf 1  Buildnummer vergleichen -> DISM /Online /Add-Package -> Neustart
-Lauf 2  (nach dem Neustart, von selbst) Buildnummer nachprüfen
+Lauf 2  (nach dem Neustart, von selbst) Buildnummer nachpruefen
 ```
 
 Der Grund: ein Kumulativupdate wirkt erst nach dem Neustart. Bis dahin meldet Windows
 unverändert den alten Build — eine Prüfung im selben Lauf würde jede erfolgreiche
 Installation als Fehlschlag ausweisen.
 
-Zwei Properties, die Sie kennen sollten:
+Zwei Properties, die du kennen solltest:
 
 | Property | Wirkung |
 |---|---|
@@ -630,19 +677,28 @@ Knopf zu überlassen.
 
 ## 8. Was liegt auf dem Server?
 
-*Serverstand abrufen* fragt über SSH ab, welche Produkte mit Ihrem Präfix auf dem Depot
+*Serverstand abrufen* fragt über SSH ab, welche Produkte mit deinem Präfix auf dem Depot
 liegen — mit Version und Datum. Bewusst ein eigener Knopf: der Abruf braucht eine
 Serververbindung, und das Panel soll auch ohne benutzbar bleiben. Er setzt ein vorheriges
 *Hochladen* voraus, weil das Abfrageskript mit dem Repository auf den Server wandert.
 
-Danach zeigt die Liste drei Fälle:
+Gefragt wird `opsi-cli package list` — dieselbe Quelle, aus der auch die WebGUI ihre Liste
+zieht. Die Zahl im Protokoll sagt, wie viele Produkte mit deinem Präfix gefunden wurden.
+
+Danach zeigt die Liste vier Fälle:
 
 | Anzeige | Bedeutung |
 |---|---|
 | Version lokal und Version Server gleich | alles im Takt |
 | Version Server = `-` | lokal vorhanden, aber noch nie veröffentlicht |
-| Zeile mit Typ *nur Server*, grau | auf dem Depot vorhanden, in diesem Repository nicht — typischerweise von einem anderen Rechner veröffentlicht |
-| Versionen weichen ab, Zeile blau | Ihr Stand ist ein anderer als der auf dem Depot |
+| Zeile mit Typ *nur Server*, grau | auf dem Depot vorhanden, in diesem Repository nicht — typischerweise von einem anderen Rechner veröffentlicht oder ein Überbleibsel |
+| Versionen weichen ab, Zeile blau | dein Stand ist ein anderer als der auf dem Depot |
+
+> **Nicht wundern:** Produkte, die es lokal *und* auf dem Server gibt, bekommen **keine**
+> zusätzliche Zeile. Ihr Serverstand erscheint in der Spalte *Version Server* der
+> vorhandenen Zeile. Eigene Zeilen bekommen nur die, die es ausschließlich auf dem Server
+> gibt. Wenn nach dem Abruf nur zwei neue Zeilen auftauchen, heißt das also nicht, dass
+> nur zwei Produkte gefunden wurden.
 
 Für eine Zeile mit *nur Server* fehlen die Quellen, also `product.toml`, Installerdatei und
 `probe.json`. *Von URL laden*, *Analysieren*, *Hochladen* und *Paket bauen* sind deshalb
@@ -663,11 +719,11 @@ anfasst.
 *Server → Produkt auf dem Server löschen …* — bewusst im Menü und nicht in der
 Knopfleiste. Es ist das Einzige im Panel, das etwas unwiederbringlich entfernt.
 
-Betroffen ist **nur der Server**. Auf Ihrem Rechner bleibt alles liegen; das Verzeichnis
-unter `products/` löschen Sie dort selbst, wenn Sie es nicht mehr brauchen.
+Betroffen ist **nur der Server**. Auf deinem Rechner bleibt alles liegen; das Verzeichnis
+unter `products/` löschst du dort selbst, wenn du es nicht mehr brauchst.
 
 Der Ablauf hat zwei Gänge. Zuerst sieht das Panel nach, was auf dem Server liegt, und legt
-es Ihnen vor — mit Pfaden und Größen:
+es dir vor — mit Pfaden und Größen:
 
 | | |
 |---|---|
@@ -676,9 +732,9 @@ es Ihnen vor — mit Pfaden und Größen:
 | Paketdateien | `<remote>/dist/<präfix><id>_*` |
 | auf dem Depot | `/var/lib/opsi/depot/<präfix><id>/` |
 
-Beides ist einzeln abwählbar. Der Unterschied ist wichtiger, als er aussieht: die
-Serverdateien holen Sie mit *Hochladen* und *Paket bauen* jederzeit zurück — **den
-Depot-Eintrag nicht.**
+Depot und Serverdateien sind einzeln abwählbar. Der Unterschied ist wichtiger, als er
+aussieht: die Serverdateien holst du mit *Hochladen* und *Paket bauen* jederzeit zurück —
+**den Depot-Eintrag nicht.**
 
 ### Warum das Panel sich manchmal weigert
 
@@ -687,12 +743,12 @@ welche, bleibt *Löschen* gesperrt.
 
 Der Grund ist kein Formalismus. `opsi-package-manager -r` nimmt das Produkt vom Depot,
 lässt aber die Datensätze der Clients stehen. Danach melden diese Rechner das Produkt
-weiterhin als installiert — aber Sie können es nicht mehr auf `uninstall` setzen, denn das
+weiterhin als installiert — aber du kannst es nicht mehr auf `uninstall` setzen, denn das
 Produkt gibt es nicht mehr. Die Software bleibt liegen, und opsi hat kein Mittel mehr, sie
 zu entfernen.
 
 Der saubere Weg ist deshalb: erst auf allen Clients `uninstall` setzen, durchlaufen
-lassen, dann löschen. Wollen Sie es trotzdem, gibt es ein Häkchen dafür — es heißt „Das
+lassen, dann löschen. Willst du es trotzdem, gibt es ein Häkchen dafür — es heißt „Das
 ist mir bewusst".
 
 Dieselbe Sperre greift, wenn sich die Zahl **nicht ermitteln** ließ, etwa weil der
@@ -724,14 +780,18 @@ Rückfrage.
 | `probe.json passt nicht zur vorliegenden Installerdatei` | neue Datei abgelegt, `probe.py` vergessen | *Analysieren* drücken |
 | `Es fehlt .../probe.json` | Produkt wurde noch nie analysiert | *Analysieren* drücken |
 | `WARNUNG: source.type ist 'x', erkannt wurde 'y'` | Hersteller hat den Installertyp gewechselt | `source.type` in `product.toml` |
+| Installertyp wird gar nicht erkannt | manche Installer tragen keine bekannte Signatur | mit 7-Zip hineinsehen, siehe 3.4 |
 | `Unbekannter source.type` | Tippfehler | erlaubte Werte stehen in der Meldung |
+| `Bei source.type = "generic" muss [install] command gesetzt sein` | Typ nachträglich auf `generic` gestellt, Aufruf fehlt | *Analysieren* — das Feld *Installationsbefehl* erscheint, sobald der Typ `generic` ist |
 | `install.addLocal nennt Features, die es in dieser Datei nicht gibt` | Hersteller hat Features umbenannt oder entfernt | die vorhandenen Namen stehen in der Meldung; `install.addLocal` in `product.toml` anpassen |
 | `Die aus der Datei gelesene Version ist nicht verwendbar` | selbstentpackender Installer, meldet die Version der Huelle | `source.version` setzen, siehe 3.4 |
+| `Es ist kein Weg angegeben, die Installation zu erkennen` | weder `displayName` noch `versionCommand` noch `exePath` | einen davon setzen, siehe 3.3 |
 | Produkt wird nach dem ersten Mal immer uebersprungen | Paketversion passt nicht zur `DisplayVersion` auf dem Client | Log nennt den richtigen Wert fuer `source.version` |
 | SSH-Fehler sofort, ohne Passwortfrage | Public Key nicht auf dem Server | Menü *Server* → *Public Key anzeigen* |
 | Jeder Schritt dauert ~15 s, funktioniert aber | Servername loest auf eine unerreichbare IPv6-Adresse auf | `address_family = "ipv4"` in `config.toml`; der Verbindungstest weist darauf hin |
 | `rsync: connection unexpectedly closed`, Code 255 | Schluesselrechte: WSL sieht Windows-Dateien als 0777 | wird automatisch behoben (`wsl_key_copy`); sonst `transport = "scp"` |
 | `Service address undefined` beim Publish | opsi-Dienst nicht erreichbar bzw. Benutzer nicht angemeldet | auf dem Server `opsi-package-manager` einmal von Hand pruefen |
+| `Auf dem Server gibt es bin/build/... noch nicht` | neues Serverskript, aber seit dem Update kein *Hochladen* | einmal *Hochladen* ausführen |
 | Client meldet `failed`, Log zeigt „Produkt ist danach nicht auffindbar" | `detect.displayName` passt nicht | Uninstall-Registry auf dem Client |
 | Client meldet `failed` mit Exitcode 1603 | Vorversion nicht sauber entfernt, oder Programm lief noch | MSI-Log, siehe unten |
 | Client bleibt auf `installed`, obwohl nichts passiert ist | kann nicht vorkommen — das Paket verifiziert nach der Installation | — |
@@ -742,10 +802,11 @@ Rückfrage.
 |---|---|---|
 | opsi-Skript | `c:\opsi.org\log\instlog.txt` (Client) | der komplette Ablauf, Entscheidungen, Fehlergrund |
 | Installer | `c:\opsi.org\log\<produkt>.installer.log` (Client) | Rohausgabe von msiexec bzw. dem Setup |
+| Windows-Servicing | `c:\windows\logs\cbs\cbs.log` (Client) | nur bei `msu`: warum ein Update nicht angewendet wurde |
 | Serverausgabe | Panel-Protokoll, Menü *Datei* → *Protokoll speichern* | Build und Publish |
 
 Bei einem Fehlschlag hängt das Paket die letzten 60 Zeilen des Installer-Logs von selbst
-ins opsi-Log. Sie müssen sich in aller Regel **nicht** auf den Client verbinden.
+ins opsi-Log. Du musst dich in aller Regel **nicht** auf den Client verbinden.
 
 Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausführen.
 
@@ -762,7 +823,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `product.icon` | Bild, das **während der Installation** im opsi-Fenster erscheint. PNG, BMP oder JPG, empfohlen 160×160, relativ zum Produktverzeichnis. Leer = keines. Nicht zu verwechseln mit `post.icon_name` — das ist die Desktop-Verknüpfung |
 | `package.version` | Paketversion; erhöht sich mit `--bump` bzw. dem Haken im Panel |
 | `source.installer` | Pfad zur Datei, relativ zum Produktverzeichnis |
-| `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `installshield-pftw` (PackageForTheWeb-Entpacker um eine InstallShield-Installation) · `generic` (eigene Kommandozeile) · `selfextract` (EXE, die von sich aus still laeuft) · `files` (nur Dateien ausrollen) · `msu` (Windows-Update, siehe [docs/windows-updates.md](docs/windows-updates.md)) · `delldup` (Dell-BIOS, siehe [docs/dell-bios.md](docs/dell-bios.md)) |
+| `source.type` | siehe die Tabelle unter 11.2 |
 | `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json` |
 | `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
 | `source.url` | Download-Adresse für *Von URL laden*. Leer = Datei wird von Hand abgelegt |
@@ -770,27 +831,46 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `detect.msiProductCode` | übersteuert den Code aus `probe.json` |
 | `detect.exePath` | Rückfallebene, wenn kein Registry-Eintrag existiert |
 | `detect.versionCommand` | PowerShell-Zeile, die die installierte Version ausgibt. Für Programme **ohne** Uninstall-Eintrag — Defender-Updates etwa. Wird vor der Registry-Kaskade befragt. Darf nichts der Form `$Name$` enthalten, das läse opsi-script als eigene Variable |
-| `detect.targetBuild` | nur bei `type = "msu"`: Windows-Buildnummer, die das Update hinterlässt, z. B. `26200.8655`. Ersetzt dort die Registry-Erkennung — ein Update steht in keinem Uninstall-Schlüssel |
+| `detect.targetBuild` | nur bei `type = "msu"`: Windows-Buildnummer, die das Update hinterlässt, z. B. `26200.8655` |
 | `install.msiProperties` | zusätzliche MSI-Eigenschaften, z. B. `ALLUSERS=1` |
 | `install.addLocal` | Vorgabe-Featureset (`ADDLOCAL`) |
 | `install.args` | zusätzliche Kommandozeilenargumente |
 | `install.command` | vollständige Kommandozeile bei `type = "generic"` |
-| `[[dependency]]` | Abhängigkeit von einem anderen Produkt; Felder `requiredProduct` (ohne Präfix), `action`, `requiredStatus` **oder** `requiredAction`, `requirementType`. Beliebig oft |
-| `[[payload]]` `from` / `to` | Quell-Unterverzeichnis unter `payload/` und Zielpfad auf dem Client; beliebig oft |
 | `install.exitCodesOk` | Exitcodes, die als Erfolg gelten |
 | `install.blockingProcesses` | Programme, die vorher nicht laufen dürfen (`.exe` optional) — sie verhindern die **Installation** |
 | `install.rebootBlockingProcesses` | Programme, bei denen **nie** automatisch neu gestartet wird. Sticht jede `reboot_policy`. Nicht zu verwechseln mit der Zeile darüber: diese hier verhindert nur den **Neustart**, nicht die Installation |
 | `install.minSpaceMB` | geforderter freier Speicher |
 | `uninstall.command` | eigene Deinstallation statt der automatisch ermittelten |
+| `[[dependency]]` | Abhängigkeit von einem anderen Produkt; Felder siehe Abschnitt 5. Beliebig oft |
+| `[[payload]]` `from` / `to` | Quell-Unterverzeichnis unter `payload/` und Zielpfad auf dem Client; beliebig oft |
 | `post.services` / `post.tasks` | Dienste und geplante Aufgaben, die abgeschaltet werden |
-| `post.payload_target` | wohin der Inhalt von `payload/` kopiert wird |
+| `post.payload_target` | wohin der Inhalt von `payload/` kopiert wird (Altform, exklusiv zu `[[payload]]`) |
 | `post.icon_name` / `icon_target` / `icon_working_dir` | Desktop-Verknüpfung (nicht das Bild im Installationsfenster, das ist `product.icon`) |
 | `[[post.registry]]` | Registry-Einträge nach der Installation (`type = "string"` oder `"dword"`) |
 | `cleanup.paths` / `cleanup.registry` | Reste, die nach der Deinstallation entfernt werden |
 | `[property_defaults]` | ändert den Vorgabewert einer Standard-Property für dieses Produkt |
 | `[[property]]` | zusätzliche, produkteigene Property |
 
-### 11.2 Properties in jedem Paket
+### 11.2 Installertypen
+
+| `source.type` | Wofür |
+|---|---|
+| `msi` | Windows Installer, `msiexec /i … /qn` |
+| `advancedmsi` | Advanced Installer als EXE-Hülle um eine MSI |
+| `inno` | Inno Setup |
+| `nsis` | Nullsoft Install System |
+| `installshield` | InstallShield, MSI-basiert (`/s /w /v"/qn"`) |
+| `installshield-pftw` | PackageForTheWeb-Entpacker um eine InstallShield-Installation. Kennt `/v` nicht — Schalter fürs innere Setup stehen hinter `/a` |
+| `selfextract` | EXE, die von sich aus still durchläuft und keine Schalter nimmt (Defender-Updater etwa) |
+| `generic` | beliebiger Aufruf, `install.command` ist Pflicht |
+| `files` | kein Installer, rollt nur `payload/` aus — siehe Abschnitt 5 |
+| `msu` | Windows-Update, siehe [docs/windows-updates.md](docs/windows-updates.md) und Abschnitt 7 |
+| `delldup` | Dell Update Package (BIOS/Firmware), siehe [docs/dell-bios.md](docs/dell-bios.md) |
+
+Einen neuen Typ aufzunehmen ist ein Eintrag in `INSTALLER_TYPES` in
+`bin/build/generate.py` — die Einzelheiten stehen im [README](README.md).
+
+### 11.3 Properties in jedem Paket
 
 Diese sind in allen Produkten vorhanden und pro Client oder Gruppe einstellbar.
 
@@ -805,7 +885,7 @@ Diese sind in allen Produkten vorhanden und pro Client oder Gruppe einstellbar.
 | `debug_logging` | `false` | ausführliches Protokoll |
 | `copy_to_local` | `false` | Installerdateien erst lokal kopieren, dann von dort installieren |
 
-### 11.3 Kommandozeile
+### 11.4 Kommandozeile
 
 ```bash
 python bin\win\probe.py [produkt ...]
@@ -829,4 +909,8 @@ python bin\win\opsi_panel.py --cli --products 7zip --all-steps --publish
 
 ```bash
 ./bin/build/opsi-build.sh 7zip --bump --publish
+```
+
+```bash
+python -m unittest discover -s tests
 ```

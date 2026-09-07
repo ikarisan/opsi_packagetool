@@ -1,6 +1,7 @@
 # Windows-11-Kumulativupdates
 
-Stand: September 2026. **Der Installertyp `msu` steht, ein Produkt gibt es noch nicht.**
+Stand: September 2026. **Der Installertyp `msu` und das Produkt stehen, gelaufen ist
+es auf echter Hardware noch nicht.**
 Diese Notiz hält fest, warum das Paket anders gebaut ist als jedes andere in diesem
 Repository, was entschieden ist und was der erste Lauf auf echter Hardware noch klären
 muss.
@@ -46,7 +47,7 @@ Kumulativupdate ein Vorgänger-Update voraussetzen. Microsoft in der DISM-Refere
 Deshalb der Typschlüssel `copy_source_dir`: bei `msu` kommt das **ganze**
 `products/<id>/files/` ins Paket, nicht nur die eine Datei aus `[source] installer`. Wer
 einen Checkpoint braucht, legt ihn einfach dazu. Umgekehrt gilt: dort darf nichts liegen,
-was nicht dazugehört — DISM zöge es als Kandidaten heran. Der Übernahmedialog im Panel
+was nicht dazugehört — DISM zöge es als Kandidaten heran. Das Fenster *MSU-Update verwalten*
 macht das sichtbar: seine Dateiliste ist genau der Inhalt von `files/`.
 
 **2. `wusa /quiet` ist für die Deinstallation abgekündigt.** Microsofts Begründung ist
@@ -234,14 +235,15 @@ DISM /Online /Remove-Package /PackageName:Package_for_RollupFix~31bf3856ad364e35
 .\Get-Win11OfflineUpdates.ps1 -Os 25h2
 ```
 
-**Schritt 2 — übernehmen**, im Panel unter *Produkt → Windows-Update übernehmen*.
+**Schritt 2 — übernehmen**, im Panel unter *MSU-Update verwalten* (Knopfleiste oder
+Menü *Produkt*).
 
 Das Fenster zeigt die Dateien, die zum Paket gehören sollen. *Hinzufügen* wählt eine oder
 mehrere `.msu`; genau eine davon ist das **Ziel**, weitere gelten als Checkpoint-Updates.
 Vorbelegt ist die größte Datei, änderbar über *Als Ziel markieren*.
 
-Wichtig: **die Liste beschreibt den Zielzustand**, nicht nur Zugänge. Was Sie dort
-entfernen, wird auch in `products/<id>/files/` entfernt. Das ist Absicht — eine
+Wichtig: **die Liste beschreibt den Zielzustand**, nicht nur Zugänge. Was du dort
+entfernst, wird auch in `products/<id>/files/` entfernt. Das ist Absicht — eine
 übriggebliebene `.msu` vom Vormonat würde DISM als Checkpoint-Kandidaten heranziehen.
 
 Drei Felder sind auszufüllen — normalerweise füllen sie sich von selbst.
@@ -258,10 +260,10 @@ Es gibt drei Quellen. Sie werden in dieser Reihenfolge befragt:
 
 Bei einem **bereits angelegten** Produkt kommen die Felder aus dem Produkt selbst: aus
 seiner `product.toml` und der `version.json`, die beim Übernehmen daneben abgelegt wird.
-Sie können also ein Produkt öffnen, ohne eine Datei zu wählen, und sehen seinen Stand.
+Du kannst also ein Produkt öffnen, ohne eine Datei zu wählen, und siehst seinen Stand.
 
-Fügen Sie dann eine neue `.msu` hinzu, gewinnen deren Angaben — schließlich bringt ein
-neues Update eine neue Version und Buildnummer mit. Was Sie von Hand eingetippt haben,
+Fügst du dann eine neue `.msu` hinzu, gewinnen deren Angaben — schließlich bringt ein
+neues Update eine neue Version und Buildnummer mit. Was du von Hand eingetippt hast,
 bleibt dagegen stehen. Die neu hinzugefügte Datei wird zugleich zum **Ziel**; sonst
 beschrieben Version und Buildnummer das neue Update, während das Ziel noch auf das alte
 zeigte. Genau dieser Widerspruch wird zusätzlich geprüft: nennt die Begleitdatei der
@@ -386,7 +388,7 @@ dauert das einige Minuten; der Fortschritt steht im Protokollfenster.
 
 Bei einem **vorhandenen** Produkt werden nur `[source] installer`, `[source] version` und
 `[detect] targetBuild` ersetzt. Prozessliste, Platzbedarf und Properties bleiben so, wie
-Sie sie eingestellt haben.
+du sie eingestellt hast.
 
 **Schritt 3** — im Panel: *Hochladen* → *Paket bauen*. Die Paketversion erhöht
 `opsi-build.sh --bump`.

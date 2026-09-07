@@ -5,7 +5,7 @@ Ein Baukasten für opsi-4.3-Pakete, bei dem ein neues Programm nur noch aus **ei
 Versionsvergleich, Deinstallation, Installation, Verifikation, Protokollierung — liegt
 einmal in `common/` und ist in jedem Paket byte-identisch.
 
-**Sie wollen ein Paket bauen?** → [howto.md](howto.md).
+**Du willst ein Paket bauen?** → [howto.md](howto.md).
 Dieses README beschreibt, wie das Framework funktioniert.
 
 ---
@@ -28,12 +28,16 @@ common/            Framework - die Quelle der Wahrheit
   CLIENT_DATA/     setup/uninstall.opsiscript, declarations, ofw-*.opsiinc
                    (kennen keinen Installertyp - der kommt aus product.opsiinc)
   OPSI/            preinst/postinst, properties.d/standard.toml
-products/<id>/     product.toml, probe.json, files/, payload/
-framework.toml     Produkt-Praefix und Depot-Pfad (gilt fuer beide Seiten)
-bin/win/           Windows: fetch, probe, review, transport, Panel
-bin/build/         Ubuntu:  generate.py, opsi-build.sh
+products/<id>/     product.toml, probe.json, version.json, files/, payload/
+framework.toml     Projektname, Version, Produkt-Praefix, Depot-Pfad
+bin/win/           Windows: fetch, probe, review, newproduct, msuimport,
+                   transport, ofwhttp, Panel
+bin/build/         Ubuntu:  generate.py, opsi-build.sh, depot-list.py,
+                   product-remove.py
+docs/              Vertiefung zu den schwierigen Typen
+tests/             ausfuehrbare Pruefungen der Windows- und Build-Seite
 build/             erzeugt, nicht versioniert
-dist/              zurückgeholte Pakete, nicht versioniert
+dist/              zurueckgeholte Pakete, nicht versioniert
 ```
 
 ### Zwei Umgebungen, klar getrennt
@@ -42,7 +46,10 @@ dist/              zurückgeholte Pakete, nicht versioniert
 |---|---|---|
 | Herunterladen | Windows | `bin/win/fetch.py` |
 | Binäranalyse | Windows | `bin/win/probe.py` → `probe.json` |
-| Bauen, Paketieren | Ubuntu 24.04 | `bin/build/opsi-build.sh` |
+| Windows-Updates übernehmen | Windows | `bin/win/msuimport.py` |
+| Bauen, Paketieren | Ubuntu 24.04 | `bin/build/opsi-build.sh` → `generate.py` |
+| Serverstand abfragen | Ubuntu | `bin/build/depot-list.py` |
+| Produkt vom Server entfernen | Ubuntu | `bin/build/product-remove.py` |
 | Steuerung | Windows | `bin/win/opsi_panel.py` |
 | Neues Produkt anlegen | Windows | `bin/win/newproduct.py` |
 
@@ -67,10 +74,10 @@ Sub_ofw_init              Properties lesen, abgeleitete Werte bilden
 Sub_ofw_preflight         64-Bit, Windows-Build, Plattenplatz, Datei da,
                           ausstehender Neustart, blockierende Prozesse
 Sub_ofw_detect            vorhandene Installation suchen
-Sub_ofw_decide            entscheiden: installieren / entfernen+installieren / überspringen
+Sub_ofw_decide            entscheiden: installieren / entfernen+installieren / ueberspringen
 Sub_ofw_uninstall_existing
 Sub_ofw_install
-Sub_ofw_verify_install    erneut suchen - schlägt das fehl, endet das Paket mit Fehler
+Sub_ofw_verify_install    erneut suchen - schlaegt das fehl, endet das Paket mit Fehler
 Sub_ofw_post_install      payload, Auto-Update aus, Icon, Registry
 Sub_ofw_write_marker
 Sub_ofw_finish            Zusammenfassung, Reboot-Politik
@@ -80,13 +87,24 @@ Sub_ofw_finish            Zusammenfassung, Reboot-Politik
 
 `ofw-detect.opsiinc` sucht in dieser Reihenfolge:
 
-1. bekannter MSI-ProductCode → direkter Registry-Zugriff
-2. `DisplayName`-Muster in **beiden** Uninstall-Hives (64 Bit und WOW6432Node)
-3. Rückfallebene: Programmdatei auf der Platte (`getFileInfoMap`)
+1. **Buildnummer von Windows**, wenn der Typ `detect_mode = "osbuild"` hat — für
+   Kumulativupdates, die in keinem Uninstall-Schlüssel stehen
+2. **Versionsbefehl** aus `detect.versionCommand`, falls gesetzt — eine PowerShell-Zeile
+   für Programme ohne Uninstall-Eintrag, etwa Defender-Updates
+3. bekannter MSI-ProductCode → direkter Registry-Zugriff
+4. `DisplayName`-Muster in **beiden** Uninstall-Hives (64 Bit und WOW6432Node)
+5. Rückfallebene: Programmdatei auf der Platte (`getFileInfoMap`)
+6. opsi-Marker — für Pakete ohne Installer (`type = "files"`)
 
-Weil die Uninstall-Registry unabhängig vom Installertyp befüllt wird, überlebt die
-Erkennung einen Wechsel von NSIS zu Inno zu MSI. Beim Aktualisieren muss dann nur
-`source.type` geändert werden — und `probe.py` warnt von sich aus, wenn das nötig ist.
+Die Stufen 3 bis 5 sind der Normalfall. Weil die Uninstall-Registry unabhängig vom
+Installertyp befüllt wird, überlebt die Erkennung einen Wechsel von NSIS zu Inno zu MSI.
+Beim Aktualisieren muss dann nur `source.type` geändert werden — und `probe.py` warnt von
+sich aus, wenn das nötig ist.
+
+Die Stufen 1 und 2 gibt es, weil manche Programme schlicht keinen Uninstall-Eintrag
+hinterlassen. Ein Paket ohne **irgendeinen** Erkennungsweg lässt sich zwar bauen, geht
+aber auf jedem Client auf `failed` — die Nachverifikation findet nichts. `review.py`
+meldet das deshalb als Fehler, bevor es soweit kommt.
 
 ### Entscheidungstabelle
 
@@ -107,9 +125,11 @@ opsi-verwaltete von einer Fremdinstallation.
 - `ExitOnError = false` und `ScriptErrorMessages = false` — das Framework steuert Fehler
   selbst, auf dem Client erscheinen keine Dialoge.
 - **Ein** Bewertungspunkt für Exitcodes: `Sub_ofw_check_exitcode` liefert
-  `ok` / `reboot` / `fatal`. 3010 und 1641 sind kein Fehler, sondern eine
-  Neustartanforderung, die an `reboot_policy` weitergereicht wird.
-- Die häufigen MSI-Codes werden in Klartext übersetzt (1603, 1618, 1619, 1624, 1638 …).
+  `ok` / `reboot` / `fatal`. Welche Codes einen Neustart bedeuten und welche „es gab
+  nichts zu tun", steht in der Typtabelle — für die meisten Typen 3010 und 1641, für den
+  Dell-DUP dagegen 2, 6 und 14.
+- Die häufigen Codes werden in Klartext übersetzt, getrennt nach Typ (MSI 1603, 1618,
+  1619, 1624, 1638 …; Inno; NSIS; delldup; DISM).
 - Bei einem Fehlschlag hängt `Sub_ofw_dump_installer_log` die letzten 60 Zeilen des
   Installer-Logs ins opsi-Log — eine Fehleranalyse braucht damit keinen Zugriff auf den
   Client.
@@ -132,20 +152,37 @@ Alle Silent-Schalter stehen in **einer** Tabelle: `INSTALLER_TYPES` in
 },
 ```
 
-Zwei optionale Felder dazu, falls der Typ eigene Exitcodes hat: `reboot_codes` (kein
-Fehler, sondern ein angeforderter Neustart — Vorgabe `(3010, 1641)`, die
-Windows-Installer-Codes) und `skip_codes` (»es gab nichts zu tun«, wird als Warnung
-protokolliert). Damit steht auch die *Bedeutung* der Rückgabewerte in derselben Tabelle wie
-die Schalter, statt im opsi-Skript fest verdrahtet zu sein.
+Dazu kommen sechs optionale Felder, die jeweils eine Vorgabe haben. Sie stehen nur bei den
+Typen, die davon abweichen:
 
-Der Typ `delldup` nutzt beides: bei einem Dell Update Package ist der Erfolgsfall nicht 0,
-sondern **2** — die EXE flasht nicht selbst, sie legt die Firmware für den nächsten POST
-bereit. Was daraus folgt, steht in [docs/dell-bios.md](docs/dell-bios.md); ein BIOS-Produkt
-gibt es noch nicht.
+| Feld | Vorgabe | Wofür |
+|---|---|---|
+| `reboot_codes` | `(3010, 1641)` | Exitcodes, die kein Fehler sind, sondern ein angeforderter Neustart |
+| `skip_codes` | `()` | „es gab nichts zu tun" — kein Fehler, aber auch kein Vollzug |
+| `needs_installer` | `True` | `files` rollt nur `payload/` aus und hat gar keine Installerdatei |
+| `copy_source_dir` | `False` | das ganze `files/` kommt ins Paket statt nur der einen Datei — für die Checkpoint-Kette bei Windows-Updates |
+| `detect_mode` | `""` | `"osbuild"` schaltet auf Erkennung über die Windows-Buildnummer |
+| `reboot_style` | `"end"` | `"immediate"` lässt den ActionRequest stehen, damit das Skript nach dem Neustart nachprüfen kann |
+| `version_required` | `False` | die Datei trägt keine Version, `[source] version` ist Pflicht |
+
+Damit steht auch die *Bedeutung* der Rückgabewerte und das Verhalten beim Neustart in
+derselben Tabelle wie die Schalter, statt im opsi-Skript fest verdrahtet zu sein.
+
+Drei Typen nutzen das:
+
+- **`delldup`** — bei einem Dell Update Package ist der Erfolgsfall nicht 0, sondern **2**:
+  die EXE flasht nicht selbst, sie legt die Firmware für den nächsten POST bereit. Siehe
+  [docs/dell-bios.md](docs/dell-bios.md).
+- **`msu`** — Windows-Updates wirken erst nach dem Neustart. Siehe
+  [docs/windows-updates.md](docs/windows-updates.md).
+- **`installshield-pftw`** — ein PackageForTheWeb-Entpacker um eine InstallShield-
+  Installation. Er kennt `/v` nicht; sein `/s` macht nur ihn selbst still, Schalter für
+  das innere `setup.exe` gehören hinter `/a`.
 
 Optional noch eine Signatur in `MARKERS` in `bin/win/probe.py`, damit `probe.py` einen
-Wechsel des Installertyps beim Aktualisieren bemerkt. An den opsi-Skripten ist **nichts**
-zu tun.
+Wechsel des Installertyps beim Aktualisieren bemerkt. Jeder Marker wird in **beiden**
+Kodierungen gesucht, ASCII und UTF-16 — in einer Windows-Binärdatei liegen Zeichenketten
+aus Ressourcen fast immer in UTF-16. An den opsi-Skripten ist **nichts** zu tun.
 
 Danach prüfen:
 
@@ -159,7 +196,7 @@ und zwar still, denn die Kommandozeile sähe im Log fast richtig aus. Die Tabell
 deshalb nur Konstanten (`%ScriptPath%`, `%opsiLogDir%`) und Literale erzeugen; alles von
 den Properties Abhängige gehört in `runtime_args` und wird auf dem Client als bereits
 aufgelöster *Wert* angehängt. `check_no_variables()` bricht den Build ab, falls doch ein
-`$` durchrutscht.
+`$` durchrutscht. Dieselbe Prüfung gilt für `detect.versionCommand`.
 
 Bewusst nicht aufgenommen, weil sie eigene Code-Pfade bräuchten: **MSIX/APPX** (steht nicht
 in der Uninstall-Registry, braucht `Get-AppxProvisionedPackage`), **PortableApps** (kein
@@ -211,27 +248,30 @@ Liste der ausgerollten Dateien entsteht beim Bauen und wandert ins Paket, damit 
 Deinstallation genau die eigenen Dateien entfernt und nicht das Zielverzeichnis.
 
 **`copy_to_local` löst den Pfad erst zur Laufzeit um.** Der Installeraufruf hat den Pfad
-fest einbetoniert (`%ScriptPath%iles\…`), weil eine Variable im Variablenwert unersetzt
-bliebe. Die lokale Kopie wird deshalb nicht beim Bauen berücksichtigt, sondern per
-`stringReplace` auf der fertig zusammengesetzten Kommandozeile — beide Seiten des Ersatzes
-werden beim `Set` gleich aufgelöst und passen dadurch zusammen. Der Platzbedarf für die
-Kopie wird beim Bauen aus der echten Dateigröße berechnet, damit im opsi-Skript nicht
-gerechnet werden muss.
+fest einbetoniert (`%ScriptPath%` + `\files\` + Dateiname), weil eine Variable im
+Variablenwert unersetzt bliebe. Die lokale Kopie wird deshalb nicht beim Bauen
+berücksichtigt, sondern per `stringReplace` auf der fertig zusammengesetzten
+Kommandozeile — beide Seiten des Ersatzes werden beim `Set` gleich aufgelöst und passen
+dadurch zusammen. Der Platzbedarf für die Kopie wird beim Bauen aus der echten Dateigröße
+berechnet, damit im opsi-Skript nicht gerechnet werden muss.
 
 **Das Produkt-Präfix steht an genau einer Stelle.** `framework.toml` legt fest, was allen
-opsi-Produkt-IDs vorangestellt wird (`intern_`). Die Verzeichnisse unter `products/` und die
-`id` in `product.toml` bleiben unberührt; `generate.py` setzt das Präfix beim Bauen. Dadurch
-kann der Filter für die Depot-Abfrage aus derselben Quelle kommen und nie auseinanderlaufen,
-und ein Wechsel des Präfixes ist eine Zeile statt einer Umbenennungsaktion.
+opsi-Produkt-IDs vorangestellt wird. Die Verzeichnisse unter `products/` und die `id` in
+`product.toml` bleiben unberührt; `generate.py` setzt das Präfix beim Bauen. Dadurch kann
+der Filter für die Depot-Abfrage aus derselben Quelle kommen und nie auseinanderlaufen,
+und ein Wechsel des Präfixes ist eine Zeile statt einer Umbenennungsaktion. In derselben
+Datei stehen auch Projektname und Version, die das Panel im Fenstertitel zeigt.
 
-**Der Serverstand kommt aus dem Dateisystem des Depots, nicht aus der opsi-Datenbank.**
-`bin/build/depot-list.py` liest `/var/lib/opsi/depot/<id>/OPSI/control.toml` und gibt JSON
-aus. Gründe: es funktioniert auch bei nicht erreichbarem opsi-Dienst, die Ausgabe ist ein
-stabiles Format statt eines Textlayouts, das sich zwischen opsi-Versionen ändern kann — und
-vor allem gibt es das **Datum nur dort**. `ProductOnDepot` kennt ausschließlich `productId`,
-`productType`, `productVersion`, `packageVersion`, `depotId` und `locked`; einen Zeitstempel
-hat opsis Datenmodell nicht. Angezeigt wird deshalb die Änderungszeit des
-Produktverzeichnisses.
+**Der Serverstand kommt von `opsi-cli`, das Datum aus dem Dateisystem.**
+`bin/build/depot-list.py` fragt `opsi-cli --output-format json package list` ab und filtert
+auf das Präfix. Das ist die Quelle, die auch die WebGUI benutzt — eine frühere Fassung las
+stattdessen `/var/lib/opsi/depot/<id>/OPSI/control.toml`, was an Leserechten scheitern
+konnte und den Unterschied zwischen „nicht da" und „nicht lesbar" verschluckte.
+
+Das **Datum** kommt weiterhin aus dem Dateisystem, und zwar zwangsläufig: `ProductOnDepot`
+kennt ausschließlich `productId`, `productType`, `productVersion`, `packageVersion`,
+`depotId` und `locked`. Einen Zeitstempel hat opsis Datenmodell nicht. Angezeigt wird
+deshalb die Änderungszeit des Produktverzeichnisses auf dem Depot.
 
 **`ofwhttp.py` heißt nicht `http.py`.** Ein Modul namens `http` im selben Verzeichnis würde
 das gleichnamige Standardbibliotheksmodul überschatten und `urllib` zerbrechen.
@@ -248,12 +288,12 @@ Aktion schiene zu hängen. So kommt sofort eine lesbare Meldung.
 ausschließlich Nachrichten in eine `queue.Queue`; ein `after`-Ticker im Hauptthread leert
 sie. Tk ist nicht threadsicher.
 
-Das Bestätigungsfenster nach dem Analysieren muss aber *rückwärts* wirken: der
-Arbeitsthread braucht eine Antwort, bevor er weitermacht. Deshalb schiebt er ein
-`("review", …, Event, Kasten)` in dieselbe Queue und blockiert auf dem `Event`. Das
-Fenster entsteht im Hauptthread, legt die Antwort in den Kasten und setzt das `Event`.
-Das Schließkreuz zählt ausdrücklich als Antwort — sonst hinge der Arbeitsthread
-für immer.
+Zwei Fenster müssen aber *rückwärts* wirken: der Arbeitsthread braucht eine Antwort, bevor
+er weitermacht — das Bestätigungsfenster nach dem Analysieren und die Rückfrage vor dem
+Löschen auf dem Server. Beide schieben deshalb ein `(kennung, …, Event, Kasten)` in
+dieselbe Queue und blockieren auf dem `Event`. Das Fenster entsteht im Hauptthread, legt
+die Antwort in den Kasten und setzt das `Event`. Das Schließkreuz zählt ausdrücklich als
+Antwort — sonst hinge der Arbeitsthread für immer.
 
 **Der Abgleich nach dem Analysieren liegt in `review.py`, nicht in der Oberfläche.** Eine
 Prüfung, die nur beim Klicken greift, ist keine Prüfung: `--cli` muss unbeaufsichtigt
@@ -261,10 +301,16 @@ laufen und darf kein Fenster öffnen. Also berechnet `review.py` die Befunde ohn
 Tk, die Oberfläche zeigt sie in einem Fenster, der kopflose Betrieb schreibt dieselben
 Zeilen ins Protokoll.
 
-Die beiden Fälle, bei denen ein Weitermachen sicher schiefgeht — ein `addLocal` mit
-unbekanntem Feature und eine unbrauchbare Version — prüft zusätzlich `generate.py` und
-**bricht den Bau ab**. Damit hängt die Absicherung nicht daran, ob jemand das Fenster
-gelesen hat.
+Die Fälle, bei denen ein Weitermachen sicher schiefgeht — ein `addLocal` mit unbekanntem
+Feature, eine unbrauchbare Version, ein fehlendes `install.command` bei `generic` —
+prüft zusätzlich `generate.py` und **bricht den Bau ab**. Damit hängt die Absicherung
+nicht daran, ob jemand das Fenster gelesen hat.
+
+**Typabhängige Felder stehen immer in der Feldliste, nur nicht immer im Fenster.** Die
+Liste entsteht in `sammle()`, also *bevor* das Fenster aufgeht. Richtete sie sich nach dem
+gerade eingetragenen Typ, bekäme niemand das Feld für den Installationsbefehl zu sehen,
+der den Typ erst im Fenster auf `generic` setzt — und der Bau bräche danach ab. Die Felder
+tragen deshalb ein `nur_bei_typ`, und die Oberfläche blendet sie beim Wechsel ein und aus.
 
 **Das Erkennungsmuster wird nur gegen eine MSI geprüft.** Bei einer MSI ist
 `ARPDISPLAYNAME` bzw. `ProductName` genau der Name, den Windows in die
@@ -273,13 +319,34 @@ stammt `ProductName` aus der Versionsressource und hat mit dem Registrierungsein
 nichts zu tun: Firefox nennt sich dort schlicht `Firefox`, in der Registry aber
 `Mozilla Firefox (x64 de)`. Ein Vergleich wäre dort ein zuverlässiger Fehlalarm.
 
+**Ein gewechselter ProductCode wird am UpgradeCode gemessen.** Bei manchen Herstellern —
+Microsoft Edge etwa — ändert sich der ProductCode mit *jeder* Ausgabe; die Meldung allein
+wäre reines Rauschen. Der UpgradeCode ist die Identität der Produktlinie: bleibt er gleich,
+ist es ein normaler Versionssprung und ein Hinweis genügt. Ändert er sich mit, hat der
+Hersteller die Produktidentität gewechselt — das ist eine Warnung wert.
+
 **`review.py` schreibt `product.toml` zeilenweise um, nicht über ein TOML-Modul.** Die
 Standardbibliothek kann TOML nur lesen; ein Neuschreiben verlöre sämtliche Kommentare —
 gerade die erklärenden, die den Dateien ihren Wert geben. Geändert wird deshalb genau
-die eine Zeile, samt Einrückung, Spaltenausrichtung und Kommentar am Zeilenende.
+die eine Zeile, samt Einrückung, Spaltenausrichtung und Kommentar am Zeilenende. Ein
+`# TODO`-Merkposten verschwindet dabei vollständig, sobald das Feld gefüllt ist — auch
+seine Fortsetzungszeilen, die sonst unter einem gesetzten Wert etwas Falsches behaupteten.
+
+**Das Löschen auf dem Server zählt vorher die Clients.** `opsi-package-manager -r` nimmt
+ein Produkt vom Depot, lässt aber die `ProductOnClient`-Datensätze stehen. Danach melden
+diese Rechner es weiterhin als installiert, ohne dass sich noch `uninstall` setzen ließe —
+die Software bleibt liegen, und opsi hat kein Mittel mehr, sie zu entfernen. Deshalb
+verweigert `product-remove.py` den Dienst, solange Clients gemeldet werden. Dieselbe Sperre
+greift, wenn sich die Zahl **nicht ermitteln** ließ: „konnte nicht nachsehen" ist nicht
+dasselbe wie „niemand hat es".
 
 **Prozessnamen ohne `.exe`.** `Get-Process` erwartet den blossen Namen; die Normalisierung
 passiert beim Bauen in Python, nicht im opsi-Skript.
+
+**Tests hängen nicht an `products/`.** Was dort liegt, hängt am jeweiligen opsi-Server, ist
+nicht versioniert und kann jederzeit verschwinden. Tests, die echte Produkte benutzten,
+wurden genau dadurch einmal rot, ohne dass an der Anwendung etwas falsch war. Sie bauen
+sich ihre Produkte deshalb in einem Wegwerfverzeichnis selbst.
 
 **opsi-Skripte sind reines ASCII.** Damit gibt es keine Frage nach der Kodierung —
 deutsche Texte werden ohne Umlaute geschrieben. `product.toml` und die Dokumentation dürfen
@@ -290,6 +357,13 @@ Umlaute enthalten.
 ## Prüfstand
 
 Was tatsächlich verifiziert ist — und was nicht.
+
+**Automatisierte Prüfungen:** `python -m unittest discover -s tests` — derzeit 106 Tests
+in sieben Dateien: `generate.py` (Typtabelle, Invariante), `probe.py` (Typerkennung in
+beiden Kodierungen, Blockgrenze), `review.py` (Befunde, Zurückschreiben, Merkposten),
+`msuimport.py` (Begleitdateien, Quellenreihenfolge, Prüfsummen), `transport.py`,
+`depot-list.py` und `product-remove.py` (die Sperren beim Löschen). Dazu
+`generate.py --selftest`, das jeden Installertyp rendert und die `$`-Invariante prüft.
 
 **Verifiziert gegen echte opsi-Werkzeuge** (opsi-utils 4.3.30.7 in WSL Ubuntu 24.04,
 Python 3.12.3):
@@ -304,16 +378,8 @@ Python 3.12.3):
 **Verifiziert unter Windows:** `probe.py` gegen reale MSI- und EXE-Dateien, `fetch.py` mit
 echten Hersteller-Downloads, alle Abbruchpfade von `generate.py`, beide Transportwege
 (tar-Inhalt und rsync-Ausschlüsse), Panel im CLI-Modus und der Zustandswechsel der
-Oberfläche.
-
-Für den Abgleich nach dem Analysieren im Einzelnen: alle sechs Befunde gegen
-konstruierte Vorgängerstände (Versionssprung, entfallenes Feature, geänderter
-ProductCode, gewechselter Installertyp, nicht mehr passendes Erkennungsmuster,
-unbrauchbare Version); das Zurückschreiben in `product.toml` mit anschließender Prüfung,
-dass die Datei gültiges TOML bleibt und alle 19 Kommentare samt Spaltenausrichtung
-erhalten sind; das Bestätigungsfenster gebaut und über den Knopf bedient; Überspringen
-eines von drei Produkten, ohne die übrigen mitzureißen; `--cli` läuft ohne Fenster und
-ohne zu warten durch.
+Oberfläche. Die Fenster für Analyse, MSU-Übernahme und Löschen wurden im laufenden Panel
+bedient und ihre Zustände abgefragt.
 
 **Verifiziert gegen einen echten SSH-Server** (WSL `Ubuntu-24.04`, Benutzer `claude`):
 
@@ -324,10 +390,12 @@ ohne zu warten durch.
 
 **Nicht verifiziert:**
 
-- `opsi-package-manager -i` gegen ein echtes Depot mit laufendem opsi-Dienst
 - **der opsi-script-Code selbst** — er braucht einen Windows-Client mit opsi-script.
   Das ist das verbleibende Hauptrisiko; der erste Testclient-Lauf ist die eigentliche
   Bewährungsprobe.
+- das Löschen auf dem Server gegen ein echtes Depot
+- die Silent-Schalter der Typen `msu`, `delldup`, `selfextract` und `installshield-pftw`.
+  Sie sind aus Herstellerdokumentation und dem Dateiinhalt hergeleitet, aber nicht gelaufen.
 
 ### Testaufbau in WSL
 
@@ -357,7 +425,8 @@ wsl -d Ubuntu-24.04 -u claude -e bash -lc 'sudo apt-get remove -y openssh-server
 
 ## Stand
 
-Umgesetzt: Framework, Build-Werkzeuge, Panel, Referenzprodukte 7-Zip, KeePassXC, Firefox.
+Umgesetzt und im Alltag benutzt: Framework, Build-Werkzeuge, Panel, rund zwanzig Produkte
+vom Browser bis zum Zabbix-Agenten.
 
 **Windows-11-Kumulativupdates** (`source.type = "msu"`) sind gebaut, aber noch nicht auf
 echter Hardware gelaufen. Sie sind der erste Typ, der zwei Dinge braucht, die das
@@ -369,15 +438,17 @@ Framework vorher nicht kannte:
 * einen **zweistufigen Ablauf**: ein Kumulativupdate wirkt erst nach dem Neustart, also
   läuft das Skript danach ein zweites Mal und weist nach, dass es angekommen ist.
 
-Wer daran arbeitet, sollte zuerst [docs/windows-updates.md](docs/windows-updates.md)
-lesen — dort steht, warum DISM und nicht `wusa`, warum `LCUVer` und nicht `UBR`, und was
-der erste Lauf auf echter Hardware noch klären muss.
+Dazu gehört `bin/win/msuimport.py` und das Fenster *MSU-Update verwalten*: es übernimmt
+die `.msu` samt Erscheinungsdatum, Ziel-Buildnummer und Prüfsumme aus den Begleitdateien
+neben der Datei. Wer daran arbeitet, sollte zuerst
+[docs/windows-updates.md](docs/windows-updates.md) lesen — dort steht, warum DISM und
+nicht `wusa`, warum `LCUVer` und nicht `UBR`, und was der erste Lauf auf echter Hardware
+noch klären muss.
 
 **Defender-Updates** (Signaturen und Plattform) haben denselben Punkt an anderer Stelle
 sichtbar gemacht: sie hinterlassen ebenfalls keinen Uninstall-Eintrag, ihre Version lässt
 sich aber abfragen. Dafür gibt es `detect.versionCommand` — eine PowerShell-Zeile in
-`product.toml`, die die installierte Version ausgibt. Sie wird vor der Registry-Kaskade
-befragt:
+`product.toml`, die die installierte Version ausgibt:
 
 ```toml
 [detect]
@@ -389,8 +460,11 @@ das Update still fehl, meldete opsi `installed`, und niemand merkt, dass die Sig
 alt sind.
 
 Dazu der Typ **`selfextract`** für EXE-Dateien, die von sich aus still durchlaufen und
-keine Schalter nehmen. Er nimmt die Pflicht zu `[install] command` weg, die `generic`
-mitbringt — bei solchen Updatern wäre dieser Eintrag ohnehin jedes Mal derselbe.
+keine Schalter nehmen, und **`installshield-pftw`** für PackageForTheWeb-Entpacker.
+
+**Produkte auf dem Server löschen** geht seit kurzem über *Server → Produkt auf dem Server
+löschen …* — mit Auflistung dessen, was verschwindet, und der Sperre bei betroffenen
+Clients. Auf einem echten Depot ist es noch nicht gelaufen.
 
 Der Installertyp `delldup` für Dell-BIOS-Updates steht ebenfalls, ein BIOS-Produkt gibt es
 noch nicht — siehe [docs/dell-bios.md](docs/dell-bios.md).
