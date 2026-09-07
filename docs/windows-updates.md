@@ -1,10 +1,10 @@
 # Windows-11-Kumulativupdates
 
-Stand: September 2026. **Der Installertyp `msu` und das Produkt stehen, gelaufen ist
-es auf echter Hardware noch nicht.**
-Diese Notiz hält fest, warum das Paket anders gebaut ist als jedes andere in diesem
-Repository, was entschieden ist und was der erste Lauf auf echter Hardware noch klären
-muss.
+Wie du ein Update-Produkt **anlegst**, **aktualisierst** und **änderst** — und danach,
+warum es so gebaut ist.
+
+Stand: September 2026. Typ und Produkt stehen; auf echter Hardware gelaufen ist es noch
+nicht. Was der erste Lauf klären muss, steht in Abschnitt 9.
 
 Geltungsbereich: Windows 11 25H2 x64, kumulative Updates (LCU) aus dem Microsoft Update
 Catalog, heruntergeladen mit `win11-offline-updater`. Die Clients haben kein Internet;
@@ -12,43 +12,490 @@ Windows Update ist deshalb kein Weg.
 
 ---
 
-## Der Punkt, an dem der ganze Entwurf hängt
+## Das Wichtigste in Kürze
 
-Ein Kumulativupdate **wirkt nicht in dem Lauf, in dem es eingespielt wird.**
-`DISM /Add-Package` legt es ab, angewendet wird es beim nächsten Start, vor der
-Anmeldung. Bis dahin meldet Windows unverändert den alten Build.
+| Was du willst | Wo | Abschnitt |
+|---|---|---|
+| ein Update-Produkt zum ersten Mal anlegen | Panel → *MSU-Update verwalten* → *Neu anlegen* | [1](#1-ein-update-produkt-neu-anlegen) |
+| das monatliche Update einspielen | Panel → *MSU-Update verwalten* → *Bearbeiten* | [2](#2-ein-update-aktualisieren--der-monatsfall) |
+| etwas an einem Produkt ändern | `product.toml` bzw. dasselbe Fenster | [3](#3-ein-produkt-ändern) |
+| verstehen, warum ein Feld leer bleibt | | [4](#4-woher-die-angaben-kommen) |
+| einen Fehler suchen | | [7](#7-wenn-etwas-schiefgeht) |
 
-Daraus folgen drei Dinge, und sie erklären fast jede Besonderheit dieses Typs:
+Alles läuft über **ein** Fenster: *MSU-Update verwalten*, erreichbar aus der Knopfleiste
+oder dem Menü *Produkt*. Es hat oben drei Arbeitsweisen — *Bearbeiten*, *Kopieren*,
+*Neu anlegen* —, und die entscheiden, welcher der folgenden Abschnitte für dich gilt.
 
-1. **Die Nachverifikation des Frameworks kann im selben Lauf nicht greifen.** Ein Vergleich
-   direkt nach dem Aufruf würde jede erfolgreiche Installation als Fehlschlag ausweisen.
-   Dasselbe Problem wie beim Dell-DUP (siehe [dell-bios.md](dell-bios.md)) — hier aber mit
-   einer Lösung statt eines Verzichts.
-2. **Ohne Neustart ist der Client nicht gepatcht.** Ein abgelegtes Update ist kein
-   harmloser Zwischenzustand: der Rechner steht auf `RebootPending`, andere opsi-Pakete mit
-   `reboot_policy=strict` verweigern solange die Arbeit, und die Sicherheitslücke ist offen.
-   Das Log sagt das ausdrücklich.
-3. **Ein abgelegtes Update kann beim Anwenden still zurückrollen** (`0x800F0922`,
-   „staged but never installed"). Genau dieser Fall ist der Grund für den zweistufigen
-   Aufbau — ohne ihn bräuchte es ihn nicht.
+---
 
-## Warum DISM und nicht wusa.exe
+## 1. Ein Update-Produkt neu anlegen
 
-Drei Gründe, in der Reihenfolge ihres Gewichts:
+### 1.1 Update herunterladen
 
-**1. Nur DISM löst die Checkpoint-Kette auf.** Seit Windows 11 24H2 kann ein
-Kumulativupdate ein Vorgänger-Update voraussetzen. Microsoft in der DISM-Referenz:
+Auf dem Rechner mit Internetzugang:
+
+```bash
+.\Get-Win11OfflineUpdates.ps1 -Os 25h2
+```
+
+Danach liegt unter `Downloads\KB…_JJJJ-MM-TT_Cumulative-25H2-x64\` die `.msu` und daneben
+eine `readme.md` — und, falls das Ladewerkzeug sie schreibt, eine `version.json`. Aus
+diesen Begleitdateien holt sich das Panel gleich alles, was es braucht.
+
+### 1.2 Anlegen
+
+Panel → *MSU-Update verwalten* → Arbeitsweise **Neu anlegen**.
+
+1. **Produkt-ID** eintippen, z. B. `win11-25h2-cumulative`. Kleinbuchstaben, Ziffern,
+   Bindestrich — das wird auch der Verzeichnisname unter `products/`.
+2. **Hinzufügen** → die `.msu` wählen. Sie wird automatisch zum *Ziel*.
+3. Die drei Felder darunter füllen sich aus den Begleitdateien. Prüfen, nicht blind
+   bestätigen.
+4. **Übernehmen**.
+
+Bei 5 GB dauert das einige Minuten: kopieren, SHA256 prüfen, `product.toml` schreiben,
+`version.json` ablegen, analysieren. Der Fortschritt steht im Protokollfenster.
+
+### 1.3 Die drei Felder
+
+| Feld | Beispiel | Wozu |
+|---|---|---|
+| **Version** | `2026.06.09` | das Erscheinungsdatum. Das ist es, was opsi zwischen zwei Ausgaben vergleicht — die Datei selbst trägt keine Version |
+| **Ziel-Buildnummer** | `26200.8655` | daran entscheidet der Client, ob das Update nötig ist, und daran weist er nach dem Neustart nach, dass es ankam |
+| **Anzeigename** | | wie das Produkt in opsi heißt |
+
+*Übernehmen* bleibt gesperrt, solange etwas fehlt oder die Form nicht stimmt; der Grund
+steht darunter im Klartext. **Geraten wird nichts** — ein Zahlendreher in der Buildnummer
+fiele beim Bauen nicht auf, sondern erst auf jedem Client, und zwar nach dem Neustart.
+
+Die Buildnummer findest du im Titel des Updates in Klammern:
+
+```
+# 2026-06 Cumulative Update for Windows 11, version 25H2 ... (KB5094126) (26200.8655)
+```
+
+und im Changelog als „OS Builds 26200.8655 and …". Die Angabe aus der Registry
+(`10.0.26200.8655`) muss **ohne** das führende `10.0.` eingetragen werden; das Fenster
+sagt das auch.
+
+### 1.4 Was dabei entsteht
+
+```
+products/win11-25h2-cumulative/
+    product.toml      Typ msu, Version, targetBuild, Properties
+    probe.json        aus dem Analysieren
+    version.json      Pruefsumme, Groesse, KB-Nummer
+    files/
+        windows11.0-kb5094126-x64.msu
+```
+
+Die erzeugte `product.toml` bringt schon alles Nötige mit — du musst nichts nachtragen:
+
+```toml
+[source]
+type      = "msu"
+installer = "files/windows11.0-kb5094126-x64.msu"
+version   = "2026.06.09"
+
+[detect]
+targetBuild = "26200.8655"
+
+[install]
+minSpaceMB              = 20000
+rebootBlockingProcesses = ["OUTLOOK", "WINWORD", "EXCEL"]
+
+[property_defaults]
+copy_to_local = "true"
+reboot_policy = "allow"
+```
+
+Was du je nach Umgebung anpassen willst, steht in Abschnitt 3.
+
+### 1.5 Bauen und einspielen
+
+Wie bei jedem Produkt: *Hochladen* → *Paket bauen* → *Auf Depot einspielen*.
+
+Rechne mit Zeit und Platz: `opsi-makepackage` braucht entsprechend Raum im
+Temp-Verzeichnis (`--temp-directory`, Vorgabe `/var/lib/opsi/tmp`), und zstd auf bereits
+komprimierten Inhalt bringt fast nichts — die Zeit geht trotzdem drauf.
+
+**Fang mit dem kleinen Fall an.** Das .NET-Rollup (`KB5087051`, 96 MB) benutzt denselben
+Typ und denselben Weg, ist aber in Minuten durch statt in Stunden. Ein Vorbehalt: ein
+.NET-Update ändert die **Windows**-Buildnummer nicht, `targetBuild` gibt es dafür also
+nicht — die Vorbelegung bleibt leer. Für einen reinen Ablauftest kannst du den Wert von
+Hand auf den aktuellen Build des Testclients setzen; ein echtes .NET-Produkt bräuchte
+später einen eigenen Erkennungsweg (Registry `Release` unter `NDP\v4\Full`).
+
+---
+
+## 2. Ein Update aktualisieren — der Monatsfall
+
+Das ist der Weg, den du jeden Monat gehst.
+
+1. **Laden** wie in 1.1.
+2. Panel → *MSU-Update verwalten* → Arbeitsweise **Bearbeiten**, Produkt auswählen.
+   Version und Ziel-Buildnummer sind sofort ausgefüllt — sie kommen aus der `product.toml`
+   des Produkts. Du siehst also seinen aktuellen Stand, ohne irgendetwas zu wählen.
+3. **Hinzufügen** → die neue `.msu`.
+   Sie wird zum *Ziel*, und Version, Buildnummer und Name springen auf die Werte des neuen
+   Updates.
+4. Die alte `.msu` in der Liste **markieren und entfernen**, sofern sie nicht als
+   Checkpoint gebraucht wird (Abschnitt 5).
+5. **Übernehmen**.
+6. *Hochladen* → *Paket bauen*, mit gesetztem Haken *Paketversion erhöhen*.
+
+### Was ersetzt wird und was bleibt
+
+Bei einem vorhandenen Produkt schreibt das Werkzeug **nur drei Einträge** neu:
+
+| ersetzt | bleibt unangetastet |
+|---|---|
+| `[source] installer` | Prozesslisten |
+| `[source] version` | `minSpaceMB` |
+| `[detect] targetBuild` | alle Properties |
+| | Beschreibung, `advice`, Abhängigkeiten |
+
+Was du von Hand eingetippt hast, bleibt ebenfalls stehen — überschrieben werden nur Werte,
+die vorher aus dem Produkt vorbelegt waren.
+
+### Die Falle, die das Fenster abfängt
+
+Fügst du eine neue `.msu` hinzu, wird sie **zugleich zum Ziel**. Ohne das beschrieben
+Version und Buildnummer das neue Update, während `[source] installer` noch auf die alte
+Datei zeigte. Gebaut würde dann die alte Datei, nachgewiesen die Buildnummer der neuen —
+jeder Client meldete nach dem Neustart einen Fehlschlag, und im Paket sähe alles richtig
+aus.
+
+Zusätzlich wird verglichen: nennt die Begleitdatei der Zieldatei einen **anderen** Build
+als das Formular, bleibt *Übernehmen* gesperrt.
+
+---
+
+## 3. Ein Produkt ändern
+
+### Was du gefahrlos anpassen kannst
+
+Direkt in `products/<id>/product.toml`; eine Übernahme überschreibt davon nichts.
+
+| Eintrag | Wofür |
+|---|---|
+| `install.rebootBlockingProcesses` | Programme, bei denen **nie** automatisch neu gestartet wird. Vorbelegt mit `OUTLOOK`, `WINWORD`, `EXCEL` |
+| `install.minSpaceMB` | geforderter freier Platz. Vorbelegt mit Dateigröße mal drei, mindestens 20 GB — die lokale Kopie plus Arbeitsraum für den Komponentenspeicher |
+| `product.description`, `product.advice` | Text in opsi |
+| `[property_defaults] reboot_policy` | `allow` startet neu, `suppress` nicht — siehe Abschnitt 6 |
+| `[[dependency]]` | falls ein Update ein anderes voraussetzt |
+
+### Was du besser nicht änderst
+
+**Die Produkt-ID.** Sie ist in opsi die Identität. Ein bereits ausgerolltes Produkt bliebe
+auf den Clients unter der alten ID installiert.
+
+**`[property_defaults] copy_to_local`.** Steht auf `true` und sollte dort bleiben —
+Begründung in Abschnitt 8.
+
+**`[detect] targetBuild` von Hand**, außer du weißt genau, welchen Build die Datei
+hinterlässt. Der Wert ist der Angelpunkt der ganzen Nachprüfung.
+
+### Dateien hinzufügen oder entfernen
+
+**Die Dateiliste im Fenster ist der Zielzustand** von `products/<id>/files/`, nicht bloß
+eine Liste von Zugängen. Was du dort entfernst, wird auch auf der Platte entfernt.
+
+Das ist Absicht: eine übriggebliebene `.msu` vom Vormonat würde DISM als
+Checkpoint-Kandidaten heranziehen (Abschnitt 5).
+
+### Ein Produkt als Vorlage nehmen
+
+Arbeitsweise **Kopieren**: nimmt ein vorhandenes Produkt als Muster und legt unter neuem
+Namen an. Praktisch, wenn du neben 25H2 auch 24H2 pflegst — Prozesslisten, Platzbedarf und
+Properties übernimmst du damit, statt sie erneut einzustellen.
+
+### Ohne GUI
+
+```bash
+python bin/win/msuimport.py --list
+python bin/win/msuimport.py --produkt win11-25h2-cumulative \
+    D:/updates/windows11.0-kb5094126-x64.msu
+```
+
+---
+
+## 4. Woher die Angaben kommen
+
+Normalerweise füllen sich die drei Felder von selbst. Es gibt drei Quellen, und sie werden
+in dieser Reihenfolge befragt:
+
+| Rang | Quelle | Liegt | Enthält |
+|---|---|---|---|
+| 1 | `version.json` | neben der `.msu` | alles, falls vorhanden (Format unten) |
+| 2 | `readme.md` | neben der `.msu` | Titel mit Buildnummer, KB, Erscheinungsdatum, SHA256, Größe, Signaturstatus |
+| 3 | `manifest.json` | zentral, ein Lauf des Fetchers | dasselbe, plus gepflegter Produktname und `productId` |
+
+Bei einem **bereits angelegten** Produkt kommen die Felder aus dem Produkt selbst: aus
+seiner `product.toml` und der `version.json` daneben.
+
+Die `readme.md`, die der Fetcher zu jedem Update ablegt, reicht allein aus.
+
+Damit die zentrale `manifest.json` gefunden wird, trägst du sie in `bin/win/config.toml`
+ein — nötig ist das nicht:
+
+```toml
+[updates]
+manifest = "X:/.../win11-offline-updater/Downloads/manifest.json"
+```
+
+Findet sich keine der drei Quellen — etwa bei einer von Hand aus dem Update-Katalog
+geladenen Datei —, bleiben die Felder leer und werden getippt.
+
+### Warum die Begleitdatei Vorrang hat
+
+Eine `manifest.json` beschreibt einen bestimmten *Lauf* des Ladewerkzeugs, die `readme.md`
+dagegen die Datei, die danebenliegt. Beobachtet wurde genau der Fall, in dem das den
+Unterschied macht — zwei Downloads derselben KB-Nummer, gleiches Datum, gleicher Build,
+aber:
+
+| | zentrale `manifest.json` | lokale `readme.md` |
+|---|---|---|
+| Größe | 5 111 500 010 | 3 032 505 601 |
+| SHA256 | `7A1E9EC5…` | `93078133…` |
+
+Auf der Platte lag die 3-GB-Fassung. Hätte die zentrale Datei gewonnen, wäre die Übernahme
+mit „Prüfsumme stimmt nicht" abgebrochen und die Kopie gelöscht worden — bei einer
+einwandfreien Datei.
+
+Die einzigen Ausnahmen: **Anzeigename** und **Produkt-ID**. Die kennt nur das Manifest;
+die `readme.md` führt dort bloß ihre Kategorie.
+
+### Signaturstatus
+
+Nennt die Begleitdatei einen Status, der nicht `Valid` lautet, steht das als Warnung im
+Protokoll. Auf einem Rechner ohne Internet bedeutet `UnknownError` in aller Regel nur, dass
+die Sperrliste nicht abgefragt werden konnte — ein Hinweis, kein Abbruchgrund.
+
+### version.json
+
+Der Vorteil gegenüber der `readme.md` ist nicht der Inhalt, sondern die Haltbarkeit: eine
+Markdown-Tabelle auszuwerten geht so lange gut, wie ihre Spalten gleich bleiben.
+
+Die Datei entsteht an zwei Stellen. Der Fetcher kann sie neben die `.msu` legen — das
+Format unten ist genau dafür da. Und beim Übernehmen wird sie **im Produktverzeichnis**
+geschrieben, normalisiert und unabhängig davon, aus welcher Quelle die Angaben kamen.
+
+Bewusst **nicht** in `files/`: dieses Verzeichnis wandert bei `type = "msu"` vollständig
+ins Paket (`copy_source_dir`) und damit auf jeden Client. Metadaten haben dort nichts
+verloren.
+
+Sie wird **versioniert** — als dritte neben `product.toml` und `probe.json`. Der Grund: die
+`.msu` selbst ist für git zu groß, und damit ist die `version.json` das Einzige, was später
+noch belegt, *welche* Datei einmal eingespielt wurde.
+
+```json
+{
+  "kb":          "KB5094126",
+  "releaseDate": "2026-06-09",
+  "targetBuild": "26200.8655",
+  "name":        "Windows 11 25H2 - Kumulatives Update",
+  "description": "June 9, 2026-KB5094126 (OS Builds 26200.8655 and 26100.8655)",
+  "productId":   "win11-25h2-cumulative",
+  "files": [
+    { "name":      "windows11.0-kb5094126-x64.msu",
+      "sha256":    "93078133CA4632B953A8245A5D071C3E22504726AC0687A42F65AEB5248D71EF",
+      "size":      3032505601,
+      "signature": "Valid / Microsoft" }
+  ]
+}
+```
+
+Alle Felder sind freiwillig; was fehlt, wird aus `readme.md` oder dem Manifest ergänzt.
+Jedes Feld hat eine Wirkung — es steht keines auf Vorrat in der Liste:
+
+| Feld | Wirkung | Fehlt es, dann … |
+|---|---|---|
+| `targetBuild` | `[detect] targetBuild`. **Der wichtigste Wert überhaupt** | muss getippt werden |
+| `releaseDate` | wird zu `[source] version` als `JJJJ.MM.TT` | muss getippt werden |
+| `files[].name` | ordnet die übrigen Angaben der richtigen Datei zu; nötig, sobald mehrere `.msu` im Ordner liegen | die Datei-Angaben greifen nicht |
+| `files[].size` | wird **vor** dem Kopieren geprüft. Ein abgebrochener Download fällt so in einer Sekunde auf statt nach mehreren Gigabyte | keine Frühprüfung |
+| `files[].sha256` | wird **nach** dem Kopieren geprüft | die Kopie bleibt ungeprüft (Hinweis im Protokoll) |
+| `name` | `[product] name` beim erstmaligen Anlegen | Kategorie aus der `readme.md` |
+| `description` | `[product] description` beim erstmaligen Anlegen | bleibt leer |
+| `productId` | wählt das Zielprodukt im Fenster vor | muss ausgewählt werden |
+| `files[].signature` | löst die Warnung aus, wenn der Status nicht `Valid` lautet | keine Warnung |
+| `kb` | nur Protokoll und Anzeige | wird aus dem Dateinamen gelesen |
+
+**Nicht gebraucht** und deshalb bitte nicht mitschleppen: Catalog-GUID, Changelog-Adresse,
+Architektur, Zielprodukt, Downloadzeitpunkt. Die Architektur steckt im Dateinamen, und
+`min_os_build` wird aus der Zahl vor dem Punkt in `targetBuild` gebildet (`26200` = 25H2).
+
+### Was nachgetragen wird
+
+Liegt die `.msu` längst im Produkt und steht keine Begleitdatei mehr daneben, ergänzt das
+Werkzeug selbst:
+
+| Feld | Woher |
+|---|---|
+| `files[].sha256` | **wird berechnet.** Rund 13 Sekunden für 5 GB, und nur einmal — danach steht der Wert in der Datei |
+| `files[].size` | aus der Datei |
+| `kb` | aus dem Dateinamen (`windows11.0-kb5121003-x64.msu` → `KB5121003`) |
+| `files[].signature` | **bleibt leer** |
+| `description` | bleibt leer |
+
+Der Signaturstatus wird bewusst *nicht* nachgerechnet. Er ist eine Aussage über den Moment
+des Herunterladens auf einem Rechner **mit** Internetzugang. Ihn hier erneut zu prüfen, wo
+keine Sperrliste erreichbar ist, ersetzte einen aussagekräftigen Wert durch `UnknownError`
+— und damit eine Information durch ihr Gegenteil.
+
+---
+
+## 5. Mehrere Dateien in einem Produkt
+
+Das ist der vorgesehene Zustand, nicht die Ausnahme. Seit Windows 11 24H2 kann ein
+Kumulativupdate ein Vorgänger-Update voraussetzen („Checkpoint"). Microsoft in der
+DISM-Referenz:
 
 > To install these checkpoint cumulative updates, call `/Add-Package` with the target
 > cumulative update. The folder from `-PackagePath` will be used to discover and install one
 > or more checkpoints as needed. Only the target cumulative update and any prerequisite
 > checkpoint cumulative updates should be in the `-PackagePath` folder.
 
-Deshalb der Typschlüssel `copy_source_dir`: bei `msu` kommt das **ganze**
-`products/<id>/files/` ins Paket, nicht nur die eine Datei aus `[source] installer`. Wer
-einen Checkpoint braucht, legt ihn einfach dazu. Umgekehrt gilt: dort darf nichts liegen,
-was nicht dazugehört — DISM zöge es als Kandidaten heran. Das Fenster *MSU-Update verwalten*
-macht das sichtbar: seine Dateiliste ist genau der Inhalt von `files/`.
+DISM sucht sich die nötigen Vorgänger also selbst aus dem Verzeichnis der Zieldatei.
+Deshalb kommt bei `type = "msu"` das **ganze** `files/` ins Paket, nicht nur die eine Datei
+aus `[source] installer`.
+
+Praktisch heißt das:
+
+- Genau eine Datei ist das **Ziel** (Spalte *Ziel*, Knopf *Als Ziel markieren*).
+- Weitere Dateien gelten als Checkpoints — einfach mit *Hinzufügen* dazulegen.
+- Dort darf **nichts** liegen, was nicht dazugehört. Das Fenster macht das sichtbar: seine
+  Dateiliste ist genau der Inhalt von `files/`.
+
+Der Fetcher lädt nur das Ziel-Update. Braucht ein lange nicht gepatchter Client einen
+Checkpoint, musst du ihn von Hand aus dem Update-Katalog dazulegen. Ob das je auftritt,
+hängt daran, wie lückenlos bisher gepatcht wurde.
+
+---
+
+## 6. Was auf dem Client passiert
+
+Anders als bei jedem anderen Paket läuft das Skript **zweimal**:
+
+```
+Lauf 1  (Merker Stage leer)
+  Preflight      64 Bit, min_os_build, minSpaceMB, ausstehender Neustart
+  Erkennung      LCUVer < targetBuild ?   nein -> uebersprungen, fertig
+  copy_to_local  Pflicht
+  DISM /Online /Add-Package ...   -> Exitcode 0 oder 3010
+  Merker         Stage="awaiting-reboot", TargetBuild=..., Attempt=1
+  Neustart       ExitWindows /ImmediateReboot
+                 -> ActionRequest bleibt stehen
+
+Lauf 2  (Merker Stage="awaiting-reboot", laeuft nach dem Neustart von selbst)
+  Erkennung      LCUVer >= targetBuild ?
+     ja      ->  Merker Stage="done", Erfolg
+     nein    ->  steht noch ein Neustart aus und Attempt < 2 ?
+                    ja   -> Attempt=2, noch einmal neu starten
+                    nein -> Fehlschlag mit Verweis auf CBS.log
+```
+
+Der Grund: ein Kumulativupdate wirkt erst nach dem Neustart. Bis dahin meldet Windows
+unverändert den alten Build — eine Prüfung im selben Lauf würde jede erfolgreiche
+Installation als Fehlschlag ausweisen.
+
+`ExitWindows /Reboot` beendet das Skript regulär, opsi verbucht das Produkt als erledigt
+und der ActionRequest ist weg. `ExitWindows /ImmediateReboot` bricht das Skript ab und
+**lässt den ActionRequest stehen** — opsi-script nimmt es nach dem Neustart wieder auf. Das
+ist Lauf 2. Gesteuert wird es über den Typschlüssel `reboot_style`.
+
+**Gegen eine Neustartschleife wirken zwei Bremsen:** `Attempt` deckelt bei 2, und ein
+Fehlschlag in Lauf 2 räumt den ActionRequest ohnehin ab und stellt das Produkt rot.
+
+Zwei Prüfungen des Preflights sind in Lauf 2 ausgesetzt, beide aus demselben Grund — dort
+wird nichts mehr installiert, sondern nur nachgesehen:
+
+* der Platzbedarf (`minSpaceMB`), denn ausgerechnet der Platz ist jetzt belegt,
+* der ausstehende Neustart bei `reboot_policy=strict`, denn er stammt vom eigenen Update.
+
+### Neustart steuern: zwei Listen, zwei Bedeutungen
+
+| Feld in `product.toml` | Bedeutung |
+|---|---|
+| `install.blockingProcesses` | *installiere gar nicht erst.* Bei einem Betriebssystem-Update leer — nichts hindert es. |
+| `install.rebootBlockingProcesses` | *starte nicht von allein neu.* Sticht jede `reboot_policy`. |
+
+Läuft ein Prozess der zweiten Liste, unterbleibt der Neustart, unabhängig davon, was
+`reboot_policy` sagt. Der Grund steht namentlich im Log („Neustart unterbleibt, weil
+OUTLOOK läuft"). Ein unangekündigter Neustart über einem offenen Dokument kostet Arbeit,
+nicht nur Zeit.
+
+**Der Preis, ausdrücklich:** das Update ist dann abgelegt, aber nicht angewendet. Bis zum
+nächsten Neustart ist der Client **nicht** gepatcht, und Lauf 2 findet erst dann statt. Das
+Log warnt deutlich. Dasselbe gilt für `reboot_policy = "suppress"`.
+
+### Deinstallieren geht nicht
+
+*Deinstallieren* schlägt bei einem Update-Produkt mit Begründung fehl. Das ist Absicht: ein
+Kumulativupdate lässt sich nur über `DISM /Online /Remove-Package` zurückziehen, und der
+Client ist danach nicht mehr auf dem aktuellen Patchstand. Diese Entscheidung soll jemand
+bewusst treffen, statt sie einem Knopf zu überlassen.
+
+Von Hand ginge es so:
+
+```
+DISM /Online /Get-Packages
+DISM /Online /Remove-Package /PackageName:Package_for_RollupFix~31bf3856ad364e35~amd64~~26200.8655.1.10
+```
+
+---
+
+## 7. Wenn etwas schiefgeht
+
+| Symptom | Ursache | Abhilfe |
+|---|---|---|
+| *Übernehmen* bleibt grau | ein Feld fehlt oder hat die falsche Form | der Grund steht darunter im Klartext |
+| „Die Ziel-Buildnummer hat nicht die Form …" | Registry-Schreibweise `10.0.26200.8655` eingetragen | das führende `10.0.` weglassen |
+| „…gehört laut ihrer Begleitdatei zu Build X, eingetragen ist Y" | falsche Datei als Ziel markiert | *Als Ziel markieren* auf der richtigen |
+| „ist N Byte gross, angekuendigt waren M" | Download abgebrochen | neu laden; die Prüfung greift vor dem Kopieren |
+| „Die Pruefsumme der Kopie stimmt nicht" | Kopiervorgang abgebrochen oder Quelldatei beschädigt | die Kopie wurde bereits gelöscht; erneut übernehmen |
+| Client: „kein Weg, die Installation zu erkennen" | `targetBuild` fehlt | in `product.toml` unter `[detect]` nachtragen |
+| Client bleibt nach dem Neustart auf dem alten Build | das Update wurde abgelegt, aber nicht angewendet | `C:\Windows\Logs\CBS\CBS.log` — häufig fehlende Optional Features, ein deaktivierter HTTP-Dienst oder ein beschädigter Komponentenspeicher (`DISM /Online /Cleanup-Image /RestoreHealth`) |
+| Client ist nicht gepatcht, Log sagt „Neustart unterbleibt" | ein Prozess aus `rebootBlockingProcesses` lief | Neustart von Hand, oder die Liste anpassen |
+
+### Exitcodes von DISM
+
+| Code | Bewertung im Framework |
+|---|---|
+| 0 | ok |
+| 3010 | reboot — *der Normalfall* |
+| 2 | fatal — Datei nicht gefunden |
+| 50 | fatal — DISM kann dieses System nicht bedienen |
+| 87 | fatal — ungültige Kommandozeile (Fehler im Paket, nicht am Client) |
+| 1726 | fatal — parallele Wartung läuft (Windows Update, TrustedInstaller) |
+| 3017 | fatal — voriger Vorgang nicht abgeschlossen, Client braucht erst einen Neustart |
+
+**Noch zu messen:** DISM gibt Fehler jenseits dieser Liste als HRESULT zurück
+(`0x800F081E` = `CBS_E_NOT_APPLICABLE`, `0x800F0922`). Welche Dezimaldarstellung davon bei
+`getLastExitCode` ankommt — vorzeichenbehaftet oder nicht — ist unbekannt. Der Rohwert wird
+protokolliert; `Sub_ofw_explain_exitcode` bekommt die Deutung nach dem ersten echten Lauf.
+
+Der Fall „ist schon installiert" landet bewusst **nicht** hier: er fällt eine Stufe früher,
+in `Sub_ofw_decide_by_build`, über den Vergleich der Buildnummer. Damit hängt nichts an
+einem mehrdeutigen HRESULT.
+
+### Logs
+
+| Log | Ort |
+|---|---|
+| opsi-Skript | `c:\opsi.org\log\instlog.txt` |
+| DISM | `c:\opsi.org\log\<produkt>.installer.log` |
+| Windows-Servicing | `c:\windows\logs\cbs\cbs.log` |
+
+---
+
+## 8. Hintergrund: warum es so gebaut ist
+
+### Warum DISM und nicht wusa.exe
+
+**1. Nur DISM löst die Checkpoint-Kette auf** — siehe Abschnitt 5. Das ist der
+ausschlaggebende Grund.
 
 **2. `wusa /quiet` ist für die Deinstallation abgekündigt.** Microsofts Begründung ist
 einleuchtend: stilles Entfernen von Updates wäre ein Werkzeug für Schadsoftware. Verwiesen
@@ -57,7 +504,7 @@ wird auf `DISM /Remove-Package`.
 **3. `/Add-Package` nimmt `.msu` auf einem laufenden System** — ab Windows 11 21H2. Für
 ältere Windows bliebe nur der Weg über ein Offline-Image; hier kein Hindernis.
 
-## Warum LCUVer und nicht UBR
+### Warum LCUVer und nicht UBR
 
 Naheliegend wäre, den Patchstand aus `CurrentBuild` + `UBR` unter
 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion` zu bilden. Das ist falsch.
@@ -73,98 +520,30 @@ Gegenprobe. Fehlt `LCUVer` (ältere Systeme), gibt es die Rückfallebene über
 `CurrentBuild` + `UBR` — mit einer Warnung im Log, dass der unzuverlässigere Weg genommen
 wurde.
 
-Verglichen wird gegen `[detect] targetBuild` aus `product.toml`, **nicht** gegen
-`$ProductVersion$`. Die Produktversion ist das Erscheinungsdatum (`2026.06.09`) — was opsi
-zwischen zwei Ausgaben vergleicht. Die Buildnummer (`26200.8655`) ist, was der Client am
-System nachsieht. Zwei Skalen, zwei Felder.
+Verglichen wird gegen `[detect] targetBuild`, **nicht** gegen `$ProductVersion$`. Die
+Produktversion ist das Erscheinungsdatum (`2026.06.09`) — was opsi zwischen zwei Ausgaben
+vergleicht. Die Buildnummer (`26200.8655`) ist, was der Client am System nachsieht. Zwei
+Skalen, zwei Felder.
 
----
-
-## Der Ablauf
-
-```
-Lauf 1  (Merker Stage leer)
-  Preflight      64 Bit, min_os_build, minSpaceMB, ausstehender Neustart
-  Erkennung      LCUVer < targetBuild ?   nein -> uebersprungen, fertig
-  copy_to_local  Pflicht (siehe unten)
-  DISM /Online /Add-Package ...   -> Exitcode 0 oder 3010
-  Merker         Stage="awaiting-reboot", TargetBuild=..., Attempt=1
-  Neustart       ExitWindows /ImmediateReboot
-                 -> ActionRequest bleibt stehen
-
-Lauf 2  (Merker Stage="awaiting-reboot", laeuft nach dem Neustart von selbst)
-  Erkennung      LCUVer >= targetBuild ?
-     ja      ->  Merker Stage="done", Erfolg
-     nein    ->  steht noch ein Neustart aus und Attempt < 2 ?
-                    ja   -> Attempt=2, noch einmal neu starten
-                    nein -> Fehlschlag mit Verweis auf CBS.log
-```
-
-Der Unterschied, auf dem das beruht: `ExitWindows /Reboot` beendet das Skript regulär, opsi
-verbucht das Produkt als erledigt und der ActionRequest ist weg.
-`ExitWindows /ImmediateReboot` bricht das Skript ab und **lässt den ActionRequest stehen** —
-opsi-script nimmt es nach dem Neustart wieder auf. Das ist Lauf 2. Gesteuert wird es über
-den Typschlüssel `reboot_style`.
-
-**Gegen eine Neustartschleife wirken zwei Bremsen:** `Attempt` deckelt bei 2, und ein
-Fehlschlag in Lauf 2 räumt den ActionRequest ohnehin ab und stellt das Produkt rot.
-
-Zwei Prüfungen des Preflights sind in Lauf 2 ausgesetzt, beide aus demselben Grund — dort
-wird nichts mehr installiert, sondern nur nachgesehen:
-
-* der Platzbedarf (`minSpaceMB`), denn ausgerechnet der Platz ist jetzt belegt,
-* der ausstehende Neustart bei `reboot_policy=strict`, denn er stammt vom eigenen Update.
-
-## Neustart: zwei Listen, zwei Bedeutungen
-
-| Feld in `product.toml` | Bedeutung |
-|---|---|
-| `install.blockingProcesses` | *installiere gar nicht erst.* Bei einem Betriebssystem-Update leer — nichts hindert es. |
-| `install.rebootBlockingProcesses` | *starte nicht von allein neu.* Sticht jede `reboot_policy`. |
-
-Läuft ein Prozess der zweiten Liste, unterbleibt der Neustart, und zwar unabhängig davon,
-was `reboot_policy` sagt. Der Grund steht namentlich im Log („Neustart unterbleibt, weil
-OUTLOOK läuft"). Ein unangekündigter Neustart über einem offenen Dokument kostet Arbeit,
-nicht nur Zeit.
-
-Die Erweiterung ist typunabhängig — `delldup` hat davon genauso etwas.
-
-**Der Preis dieser Entscheidung**, ausdrücklich: das Update ist dann abgelegt, aber nicht
-angewendet. Bis zum nächsten Neustart ist der Client **nicht** gepatcht, und Lauf 2 findet
-erst dann statt. Das Log warnt in diesem Fall deutlich.
-
-## Die lokale Kopie ist hier Pflicht, nicht Geschmack
-
-Zwei Gründe:
+### Warum die lokale Kopie Pflicht ist
 
 1. Microsoft dokumentiert `0x800F0922`, wenn eine `.msu` von einer Netzwerkfreigabe
    eingespielt wird. Behoben ist das mit KB5079391 (März 2026) — nicht auf jedem Client.
 2. Eine mehrere Gigabyte große Installation über SMB ist auch ohne diesen Fehler keine gute
    Idee.
 
-Deshalb steht in `product.toml` unter `[property_defaults]` der Wert
-`copy_to_local = "true"`. `$CopySpaceMB$` wird beim Bauen aus der Summe **aller** Dateien
-in `files/` berechnet, plus 50 MB oder 10 Prozent — je nachdem, was mehr ist. Die frühere
-feste Reserve von 50 MB reichte für einen 60-MB-Installer, nicht für ein Update dieser
-Größenordnung.
+`$CopySpaceMB$` wird beim Bauen aus der Summe **aller** Dateien in `files/` berechnet, plus
+50 MB oder 10 Prozent — je nachdem, was mehr ist.
 
-## Größe
+### Größe
 
 `windows11.0-kb5094126-x64.msu` = **5 111 500 010 Byte**. Das ist kein Ausreißer: die
 25H2-Kumulativupdates tragen seit Anfang 2026 rund 3 GB MSIX-Nutzlast für On-Device-KI mit.
 
-Folgen an vier Stellen:
+Folgen: 5 GB je Ausgabe auf dem Depot, entsprechender Platz beim Paketieren, `minSpaceMB`
+weit über der Framework-Vorgabe von 500 — und die Netzlast.
 
-* **Depot** — 5 GB je Ausgabe und Monat.
-* **`opsi-makepackage`** — braucht entsprechend Platz im Temp-Verzeichnis
-  (`--temp-directory`, Vorgabe `/var/lib/opsi/tmp`). zstd auf bereits komprimierten Inhalt
-  bringt fast nichts; die Zeit geht trotzdem drauf.
-* **`minSpaceMB`** — die Framework-Vorgabe 500 ist hier grotesk zu niedrig. Gerechnet wird
-  mit Dateigröße mal drei, mindestens 20 GB: die lokale Kopie plus Arbeitsraum für den
-  Komponentenspeicher.
-* **Netzlast** — 5 GB je Client. Siehe unten.
-
-## Netzlast — ungelöst
+### Netzlast — ungelöst
 
 5 GB je Client und Monat vom Depot. Das ist ein reales Problem und mit diesem Typ nicht
 gelöst.
@@ -188,227 +567,12 @@ Was im Rahmen des Machbaren liegt, in der Reihenfolge, in der es zu prüfen wär
 
 ---
 
-## Exitcodes
-
-Was gesichert ist:
-
-| Code | Bewertung im Framework |
-|---|---|
-| 0 | ok |
-| 3010 | reboot — *der Normalfall* |
-| 2 | fatal — Datei nicht gefunden |
-| 50 | fatal — DISM kann dieses System nicht bedienen |
-| 87 | fatal — ungültige Kommandozeile (Fehler im Paket, nicht am Client) |
-| 1726 | fatal — parallele Wartung läuft (Windows Update, TrustedInstaller) |
-| 3017 | fatal — voriger Vorgang nicht abgeschlossen, Client braucht erst einen Neustart |
-
-**Noch zu messen:** DISM gibt Fehler jenseits dieser Liste als HRESULT zurück
-(`0x800F081E` = `CBS_E_NOT_APPLICABLE`, `0x800F0922`). Welche Dezimaldarstellung davon bei
-`getLastExitCode` ankommt — vorzeichenbehaftet oder nicht — ist unbekannt. Der Rohwert wird
-protokolliert; `Sub_ofw_explain_exitcode` bekommt die Deutung nach dem ersten echten Lauf.
-
-Der Fall „ist schon installiert" landet bewusst **nicht** hier: er fällt eine Stufe früher,
-in `Sub_ofw_decide_by_build`, über den Vergleich der Buildnummer. Damit hängt nichts an
-einem mehrdeutigen HRESULT.
-
-## Deinstallation: bewusst ein Fehlschlag
-
-`control.toml` bekommt immer ein `uninstallScript`; ein Kumulativupdate lässt sich damit
-aber nicht sinnvoll entfernen. `uninstall.opsiscript` bricht deshalb mit Begründung ab,
-statt Erfolg zu melden — im Sinne des Grundsatzes aus `README.md`, dass ein Paket niemals
-`installed` (oder hier: `not_installed`) melden darf, wenn nichts geschehen ist.
-
-Von Hand ginge es so, mit der Warnung, dass der Client danach ungepatcht ist:
-
-```
-DISM /Online /Get-Packages
-DISM /Online /Remove-Package /PackageName:Package_for_RollupFix~31bf3856ad364e35~amd64~~26200.8655.1.10
-```
-
----
-
-## Monatliche Routine
-
-**Schritt 1 — laden**, auf dem angebundenen Rechner:
-
-```bash
-.\Get-Win11OfflineUpdates.ps1 -Os 25h2
-```
-
-**Schritt 2 — übernehmen**, im Panel unter *MSU-Update verwalten* (Knopfleiste oder
-Menü *Produkt*).
-
-Das Fenster zeigt die Dateien, die zum Paket gehören sollen. *Hinzufügen* wählt eine oder
-mehrere `.msu`; genau eine davon ist das **Ziel**, weitere gelten als Checkpoint-Updates.
-Vorbelegt ist die größte Datei, änderbar über *Als Ziel markieren*.
-
-Wichtig: **die Liste beschreibt den Zielzustand**, nicht nur Zugänge. Was du dort
-entfernst, wird auch in `products/<id>/files/` entfernt. Das ist Absicht — eine
-übriggebliebene `.msu` vom Vormonat würde DISM als Checkpoint-Kandidaten heranziehen.
-
-Drei Felder sind auszufüllen — normalerweise füllen sie sich von selbst.
-
-### Woher die Angaben kommen
-
-Es gibt drei Quellen. Sie werden in dieser Reihenfolge befragt:
-
-| Rang | Quelle | Liegt | Enthält |
-|---|---|---|---|
-| 1 | `version.json` | neben der `.msu` | alles, falls vorhanden (Format unten) |
-| 2 | `readme.md` | neben der `.msu` | Titel mit Buildnummer, KB, Erscheinungsdatum, SHA256, Größe, Signaturstatus |
-| 3 | `manifest.json` | zentral, ein Lauf des Fetchers | dasselbe, plus gepflegter Produktname und `productId` |
-
-Bei einem **bereits angelegten** Produkt kommen die Felder aus dem Produkt selbst: aus
-seiner `product.toml` und der `version.json`, die beim Übernehmen daneben abgelegt wird.
-Du kannst also ein Produkt öffnen, ohne eine Datei zu wählen, und siehst seinen Stand.
-
-Fügst du dann eine neue `.msu` hinzu, gewinnen deren Angaben — schließlich bringt ein
-neues Update eine neue Version und Buildnummer mit. Was du von Hand eingetippt hast,
-bleibt dagegen stehen. Die neu hinzugefügte Datei wird zugleich zum **Ziel**; sonst
-beschrieben Version und Buildnummer das neue Update, während das Ziel noch auf das alte
-zeigte. Genau dieser Widerspruch wird zusätzlich geprüft: nennt die Begleitdatei der
-Zieldatei einen anderen Build als das Formular, bleibt *Übernehmen* gesperrt.
-
-Die `readme.md`, die der Fetcher zu jedem Update ablegt, reicht allein aus. Ihr Titel
-trägt die Buildnummer:
-
-```
-# 2026-06 Cumulative Update for Windows 11, version 25H2 ... (KB5094126) (26200.8655)
-```
-
-**Warum die Begleitdatei Vorrang hat und nicht das zentrale Manifest:** eine `manifest.json`
-beschreibt einen bestimmten *Lauf* des Ladewerkzeugs, die `readme.md` dagegen die Datei,
-die danebenliegt. Beobachtet wurde genau der Fall, in dem das den Unterschied macht — zwei
-Downloads derselben KB-Nummer, gleiches Datum, gleicher Build, aber:
-
-| | zentrale `manifest.json` | lokale `readme.md` |
-|---|---|---|
-| Größe | 5 111 500 010 | 3 032 505 601 |
-| SHA256 | `7A1E9EC5…` | `93078133…` |
-
-Auf der Platte lag die 3-GB-Fassung. Hätte die zentrale Datei gewonnen, wäre die Übernahme
-mit „Prüfsumme stimmt nicht" abgebrochen und die Kopie gelöscht worden — bei einer
-einwandfreien Datei. Die einzigen Ausnahmen von dieser Regel sind Anzeigename und
-Produkt-ID: die kennt nur das Manifest, die `readme.md` führt dort bloß ihre Kategorie.
-
-Findet sich keine der drei Quellen — etwa bei einer von Hand aus dem Update-Katalog
-geladenen Datei —, bleiben die Felder leer und werden getippt. *Übernehmen* bleibt
-gesperrt, solange etwas fehlt oder die Form nicht stimmt; der Grund steht darunter im
-Klartext. **Geraten wird nichts**: ein Zahlendreher in der Buildnummer fiele beim Bauen
-nicht auf, sondern erst auf jedem Client, und zwar nach dem Neustart.
-
-Nennt die Begleitdatei einen Signaturstatus, der nicht `Valid` lautet, steht das als
-Warnung im Protokoll. Auf einem Rechner ohne Internet bedeutet `UnknownError` in aller
-Regel nur, dass die Sperrliste nicht abgefragt werden konnte — es ist ein Hinweis, kein
-Abbruchgrund.
-
-### version.json
-
-Der Vorteil gegenüber der `readme.md` ist nicht der Inhalt, sondern die Haltbarkeit: eine
-Markdown-Tabelle auszuwerten geht so lange gut, wie ihre Spalten gleich bleiben.
-
-Diese Datei entsteht an zwei Stellen. Der Fetcher kann sie neben die `.msu` legen — das
-Format unten ist genau dafür da. Und beim Übernehmen wird sie **im Produktverzeichnis**
-geschrieben, normalisiert und unabhängig davon, aus welcher Quelle die Angaben kamen:
-
-```
-products/win11-25h2-cumulative/
-    product.toml
-    probe.json
-    version.json      <- hier, neben der product.toml
-    files/
-        windows11.0-kb5121003-x64.msu
-```
-
-Bewusst **nicht** in `files/`: dieses Verzeichnis wandert bei `type = "msu"` vollständig
-ins Paket (`copy_source_dir`) und damit auf jeden Client. Metadaten haben dort nichts
-verloren.
-
-Diese Datei wird **versioniert** — als dritte neben `product.toml` und `probe.json`. Der
-Grund: die `.msu` selbst ist für git zu groß, und damit ist die `version.json` das
-Einzige, was später noch belegt, *welche* Datei einmal eingespielt wurde.
-
-Damit das auch dann trägt, wenn die `.msu` längst im Produkt liegt und keine Begleitdatei
-mehr daneben steht, werden fehlende Angaben nachgetragen:
-
-| Feld | Woher, wenn es niemand mitbringt |
-|---|---|
-| `files[].sha256` | **wird berechnet.** Rund 13 Sekunden für 5 GB, und nur einmal — danach steht der Wert in der Datei |
-| `files[].size` | aus der Datei |
-| `kb` | aus dem Dateinamen der Zieldatei (`windows11.0-kb5121003-x64.msu` → `KB5121003`) |
-| `files[].signature` | **bleibt leer** |
-| `description` | bleibt leer |
-
-Der Signaturstatus wird bewusst *nicht* nachgerechnet. Er ist eine Aussage über den
-Moment des Herunterladens auf einem Rechner **mit** Internetzugang. Ihn hier erneut zu
-prüfen, wo keine Sperrliste erreichbar ist, ersetzte einen aussagekräftigen Wert durch
-`UnknownError` — und damit eine Information durch ihr Gegenteil.
-
-```json
-{
-  "kb":          "KB5094126",
-  "releaseDate": "2026-06-09",
-  "targetBuild": "26200.8655",
-  "name":        "Windows 11 25H2 - Kumulatives Update",
-  "description": "June 9, 2026-KB5094126 (OS Builds 26200.8655 and 26100.8655)",
-  "productId":   "win11-25h2-cumulative",
-  "files": [
-    { "name":      "windows11.0-kb5094126-x64.msu",
-      "sha256":    "93078133CA4632B953A8245A5D071C3E22504726AC0687A42F65AEB5248D71EF",
-      "size":      3032505601,
-      "signature": "Valid / Microsoft" }
-  ]
-}
-```
-
-Alle Felder sind freiwillig; was fehlt, wird aus `readme.md` oder dem Manifest ergänzt.
-Jedes Feld hier hat eine Wirkung — es steht keines auf Vorrat in der Liste:
-
-| Feld | Wirkung | Fehlt es, dann … |
-|---|---|---|
-| `targetBuild` | `[detect] targetBuild`. **Der wichtigste Wert überhaupt** — daran entscheidet der Client, ob das Update nötig ist, und daran weist er nach dem Neustart nach, dass es ankam | muss von Hand eingetippt werden |
-| `releaseDate` | wird zu `[source] version` als `JJJJ.MM.TT` — das, was opsi zwischen zwei Ausgaben vergleicht | muss von Hand eingetippt werden |
-| `files[].name` | ordnet die übrigen Angaben der richtigen Datei zu; nötig, sobald mehrere `.msu` im Ordner liegen (Checkpoints) | die Datei-Angaben greifen nicht |
-| `files[].size` | wird **vor** dem Kopieren geprüft. Ein abgebrochener Download fällt so in einer Sekunde auf statt nach mehreren Gigabyte | keine Frühprüfung |
-| `files[].sha256` | wird **nach** dem Kopieren geprüft | die Kopie bleibt ungeprüft (Hinweis im Protokoll) |
-| `name` | `[product] name` beim erstmaligen Anlegen | Kategorie aus der `readme.md`, sonst der Produktname |
-| `description` | `[product] description` beim erstmaligen Anlegen | bleibt leer |
-| `productId` | wählt das Zielprodukt im Fenster vor | muss ausgewählt oder eingetippt werden |
-| `files[].signature` | löst die Warnung aus, wenn der Status nicht `Valid` lautet | keine Warnung |
-| `kb` | nur Protokoll und Anzeige | wird aus dem Dateinamen gelesen |
-
-**Nicht gebraucht** und deshalb bitte nicht mitschleppen: Catalog-GUID, Changelog-Adresse,
-Architektur, Zielprodukt, Downloadzeitpunkt. Die Architektur steckt bereits im Dateinamen,
-und `min_os_build` wird aus der Zahl vor dem Punkt in `targetBuild` gebildet
-(`26200` = 25H2).
-
-Danach werden die Dateien kopiert (mit SHA256-Prüfung, soweit das Manifest sie kennt),
-`product.toml` geschrieben oder aktualisiert und das Produkt gleich analysiert. Bei 5 GB
-dauert das einige Minuten; der Fortschritt steht im Protokollfenster.
-
-Bei einem **vorhandenen** Produkt werden nur `[source] installer`, `[source] version` und
-`[detect] targetBuild` ersetzt. Prozessliste, Platzbedarf und Properties bleiben so, wie
-du sie eingestellt hast.
-
-**Schritt 3** — im Panel: *Hochladen* → *Paket bauen*. Die Paketversion erhöht
-`opsi-build.sh --bump`.
-
-Dasselbe geht auch ohne GUI:
-
-```bash
-python bin/win/msuimport.py --list
-python bin/win/msuimport.py --produkt win11-cumulative_25h2 \
-    D:/updates/windows11.0-kb5094126-x64.msu
-```
-
----
-
-## Was der erste Lauf auf echter Hardware klären muss
+## 9. Was der erste Lauf auf echter Hardware klären muss
 
 Nichts davon lässt sich ohne einen Windows-Client entscheiden:
 
 1. **Welchen Zahlenwert `getLastExitCode` für die DISM-HRESULTs liefert.** Danach die
-   Tabelle oben und `Sub_ofw_explain_exitcode` ergänzen.
+   Tabelle in Abschnitt 7 und `Sub_ofw_explain_exitcode` ergänzen.
 2. **Ob `LCUVer` auf den 25H2-Clients gesetzt ist.** Wenn nicht, greift die Rückfallebene —
    dann ist im Log zu vergleichen, ob `CurrentBuild`+`UBR` und `ntoskrnl.exe`
    übereinstimmen.
@@ -419,23 +583,13 @@ Nichts davon lässt sich ohne einen Windows-Client entscheiden:
 5. **Ob `/LogPath` mit Anführungszeichen um den Pfad zurechtkommt.** Dieselbe offene Frage
    wie bei `/l=` des Dell-DUP.
 
-**Der Probelauf gehört zuerst mit dem kleinen Fall gemacht.** Das .NET-Rollup
-(`KB5087051`, 96 MB) benutzt denselben Typ und denselben Weg, ist aber in Minuten durch
-statt in Stunden. Ein Vorbehalt dabei: ein .NET-Update ändert die **Windows**-Buildnummer
-nicht, `targetBuild` gibt es dafür also nicht — die Vorbelegung bleibt dort leer.
-Für einen reinen Ablauftest lässt sich der Wert von Hand auf den aktuellen Build des
-Testclients setzen; für ein echtes .NET-Produkt braucht es später einen eigenen
-Erkennungsweg (Registry `Release`-Wert unter `NDP\v4\Full`).
-
 ## Nicht Teil davon
 
-* **Defender-Signaturen** — anderer Rhythmus (täglich statt monatlich), gehören in ein
-  `alwaysScript`, nicht hierher.
+* **Defender-Signaturen** — anderer Rhythmus (täglich statt monatlich), und sie brauchen
+  `detect.versionCommand` statt einer Buildnummer.
 * **Enablement-Paket 24H2→25H2** und **Voll-Upgrade 23H2→24H2** — Feature-Updates mit
   eigener Mechanik, kein Servicing.
-* **Automatisches Nachladen der Checkpoints.** Das Framework verarbeitet mehrere `.msu`,
-  aber niemand füllt sie automatisch ein. Ob das je auftritt, hängt daran, wie lückenlos
-  bisher gepatcht wurde.
+* **Automatisches Nachladen der Checkpoints** — siehe Abschnitt 5.
 * **Akku-/Netzteilprüfung.** Für ein Kumulativupdate nicht kritisch — anders als beim
   BIOS-Flash.
 

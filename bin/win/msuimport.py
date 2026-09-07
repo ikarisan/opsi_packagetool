@@ -632,7 +632,7 @@ VORLAGE = '''\
 # ---------------------------------------------------------------------
 # Angelegt von bin/win/msuimport.py. Beim naechsten Update erneut
 # uebernehmen: dann werden installer, version und targetBuild
-# ausgetauscht, alles andere bleibt so, wie Sie es eingestellt haben.
+# ausgetauscht, alles andere bleibt so, wie du es eingestellt hast.
 #
 # Warum dieses Paket anders funktioniert als die uebrigen:
 # docs/windows-updates.md
