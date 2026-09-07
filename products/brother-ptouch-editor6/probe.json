@@ -1,0 +1,17 @@
+{
+  "declared_type": "installshield-pftw",
+  "detected_type": "installshield-pftw",
+  "features": [],
+  "installer": "brother-ptouch-editor6-x64.exe",
+  "internal_name": "stub32",
+  "original_filename": "stub32i.exe",
+  "probed_at": "2026-09-07T10:31:33",
+  "product_code": "",
+  "product_name": "P-touch Editor",
+  "size": 254745608,
+  "version": "6.12.10",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "ProductVersion",
+  "version_trusted": true
+}

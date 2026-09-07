@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ofwhttp                     # noqa: E402
 import probe as probe_mod          # noqa: E402
+from review import bekannte_typen  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -188,9 +189,18 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
     if typ:
         zeilen.append("type      = " + t(typ) + "   # von probe.py erkannt")
     else:
-        zeilen.append('type      = ""   # TODO: msi, advancedmsi, inno, nsis,')
-        zeilen.append("                 # installshield oder generic. probe.py")
-        zeilen.append("                 # konnte den Typ nicht erkennen.")
+        # Die Liste kommt aus der Typtabelle, nicht von Hand: sie stand
+        # hier einmal fest im Text und war nach dem naechsten neuen Typ
+        # veraltet, ohne dass es jemandem auffiel.
+        zeilen.append('type      = ""   # TODO: probe.py konnte den Typ nicht')
+        zeilen.append("                 # erkennen. Zulaessig sind:")
+        zeile = "                 #"
+        for name in bekannte_typen():
+            if len(zeile) + len(name) + 2 > 74:
+                zeilen.append(zeile)
+                zeile = "                 #"
+            zeile += " " + name + ","
+        zeilen.append(zeile.rstrip(","))
 
     if typ == "msu":
         zeilen.append('version   = ""   # TODO: Erscheinungsdatum des Updates als')

@@ -301,9 +301,44 @@ MARKERS = (
     (b"Nullsoft Install System", "nsis"),
     (b"NullsoftInst", "nsis"),
     (b"InstallShield", "installshield"),
+    # Muss VOR der Auswertung von "installshield" gewinnen: ein
+    # PackageForTheWeb-Paket enthaelt beide Zeichenketten, braucht aber
+    # andere Schalter (/a statt /v). Siehe die Vorrangliste in
+    # detect_type().
+    (b"PackageForTheWeb", "installshield-pftw"),
     (b"Advanced Installer", "advancedmsi"),
     (b".wixburn", "generic"),
 )
+
+
+def _marker_varianten():
+    """
+    Jeder Marker in beiden Kodierungen, in denen er in einer EXE stehen
+    kann: als ASCII und als UTF-16LE.
+
+    Das ist kein Feinschliff, sondern behebt ein stilles Versagen. In
+    einer Windows-Binaerdatei liegen Zeichenketten aus Ressourcen und
+    Manifesten fast immer in UTF-16 - jedes zweite Byte ist dann ein
+    Nullbyte, und eine Suche nach reinem ASCII findet nichts. Gemessen
+    am Installer von Brother P-touch Editor 6: "InstallShield" kommt
+    dort genau einmal vor, und zwar in UTF-16. Der Typ blieb deshalb
+    unerkannt, obwohl er in dieser Liste steht.
+    """
+    varianten = []
+    for marker, kind in MARKERS:
+        varianten.append((marker, kind))
+        varianten.append((marker.decode("latin1").encode("utf-16-le"), kind))
+    return tuple(varianten)
+
+
+MARKER_VARIANTEN = _marker_varianten()
+
+# Ueberlappung zwischen zwei gelesenen Bloecken, damit ein Marker auf der
+# Blockgrenze nicht verlorengeht. Aus der laengsten Variante abgeleitet
+# statt fest gesetzt: die UTF-16-Formen sind doppelt so lang wie die
+# ASCII-Formen, und ein zu kleiner Wert faellt nur bei bestimmten
+# Dateigroessen auf - also so gut wie nie.
+MARKER_UEBERLAPPUNG = max(len(m) for m, _ in MARKER_VARIANTEN) - 1
 
 
 def probe_msu(path):
@@ -360,17 +395,21 @@ def detect_type(path):
                 if not chunk:
                     break
                 window = tail + chunk
-                for marker, kind in MARKERS:
+                for marker, kind in MARKER_VARIANTEN:
                     if marker in window:
                         hits[kind] = hits.get(kind, 0) + 1
-                tail = chunk[-64:]
+                tail = chunk[-MARKER_UEBERLAPPUNG:]
     except OSError as exc:
         raise ProbeError("Die Datei konnte nicht gelesen werden: " + str(exc))
     if not hits:
         return ""
-    # InstallShield-Pakete enthalten haeufig auch NSIS-Fragmente;
-    # der spezifischere Treffer gewinnt.
-    for kind in ("installshield", "advancedmsi", "inno", "nsis"):
+    # Der spezifischere Treffer gewinnt. Zwei Gruende dafuer:
+    #   * Ein PackageForTheWeb-Paket enthaelt IMMER auch "InstallShield" -
+    #     es umschliesst ja eine. Der Aufruf unterscheidet sich aber,
+    #     also muss die Huelle vor dem Inhalt kommen.
+    #   * InstallShield-Pakete enthalten haeufig NSIS-Fragmente.
+    for kind in ("installshield-pftw", "installshield", "advancedmsi",
+                 "inno", "nsis"):
         if kind in hits:
             return kind
     return sorted(hits, key=hits.get, reverse=True)[0]

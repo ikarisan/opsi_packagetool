@@ -14,7 +14,7 @@
 [product]
 id              = "firefox"
 name            = "Mozilla Firefox"
-description     = "Webbrowser"
+description     = "Mozilla Firefox in der normalen Edition (kein ESR)"
 advice          = """Maschineninstallation fuer alle Benutzer.
 Die Selbstaktualisierung ist abgeschaltet (Dienst MozillaMaintenance und Richtlinie),
 weil Updates ueber opsi verteilt werden und die Clients kein Internet haben.
@@ -27,9 +27,9 @@ min_os_build    = "19045"
 version = 1
 
 [source]
-installer = "files/FirefoxSetup-x64.exe"
-type      = "nsis"
-url       = "https://download.mozilla.org/?product=firefox-esr-latest-ssl&os=win64&lang=de"
+installer = "files/FirefoxSetup-x64.msi"
+type      = "msi"
+url       = ""
 
 # ACHTUNG, hier ist die Version von Hand zu pflegen.
 #
@@ -45,7 +45,7 @@ url       = "https://download.mozilla.org/?product=firefox-esr-latest-ssl&os=win
 # Uninstall-Registry landet. Weicht der Wert ab, meldet das Paket das
 # nach der ersten Testinstallation im Log im Klartext - dann diesen
 # Wert hier eintragen.
-version   = "140.14.0"
+version   = ""
 
 [detect]
 displayName    = "Mozilla Firefox*"

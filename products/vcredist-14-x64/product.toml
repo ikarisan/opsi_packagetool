@@ -7,7 +7,7 @@
 
 [product]
 id              = "vcredist-14-x64"
-name            = "Microsoft Visual C++ v14 Redistributable"
+name            = "Microsoft Visual C++ v14 Redistributable x64"
 description     = "Visual C++ v14 Redistributable"
 icon            = ""  # optional: Bild im Installationsfenster (PNG, 160x160)
 advice          = "Maschineninstallation fuer alle Benutzer."

@@ -109,6 +109,28 @@ INSTALLER_TYPES = {
         "runtime_args": ("extra",),
         "uninstall_args": "/s",
     },
+    # InstallShield PackageForTheWeb: ein Selbstentpacker, der eine
+    # komplette InstallShield-Installation umschliesst. Er packt in ein
+    # temporaeres Verzeichnis aus und startet das setup.exe darin.
+    #
+    # Der entscheidende Unterschied zu "installshield": /v kennt dieser
+    # Entpacker NICHT. Sein /s macht nur ihn selbst still - Revenera
+    # schreibt dazu ausdruecklich "this does not necessarily mean that
+    # the underlying setup.exe will run silently". Schalter fuer das
+    # innere setup.exe muessen hinter /a stehen.
+    #
+    # Deshalb steht /s hier zweimal: das erste fuer den Entpacker, das
+    # zweite - hinter /a - fuer die Installation. Mit dem Aufruf von
+    # "installshield" liefe der Entpacker still und danach ginge das
+    # Installationsfenster auf.
+    #
+    # Erkennbar an der Zeichenkette "PackageForTheWeb" im Stub; probe.py
+    # unterscheidet die beiden Bauarten daran.
+    "installshield-pftw": {
+        "install": '"{installer}" /s /a /s /v"/qn REBOOT=ReallySuppress"',
+        "runtime_args": ("extra",),
+        "uninstall_args": "/s",
+    },
     "generic": {
         "install": "{command}",
         "runtime_args": (),

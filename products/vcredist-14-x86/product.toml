@@ -7,7 +7,7 @@
 
 [product]
 id              = "vcredist-14-x86"
-name            = "Microsoft Visual C++ v14 Redistributable"
+name            = "Microsoft Visual C++ v14 Redistributable x86"
 description     = "Visual C++ v14 Redistributable für 32bit"
 icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
 advice          = "Maschineninstallation fuer alle Benutzer."
@@ -26,10 +26,7 @@ transform = ""
 url       = "https://aka.ms/vc14/vc_redist.x86.exe"
 
 [detect]
-displayName    = ""   # TODO: so, wie das Programm in
-                      # Apps & Features steht, mit * am Ende.
-                      # Aus einer EXE nicht ableitbar - einmal
-                      # von Hand installieren und nachsehen.
+displayName    = "Microsoft Visual C++ v14 Redistributable (x86) - 14.*"
 msiProductCode = ""   # leer = Wert aus probe.json
 exePath        = ""   # optional: Rueckfallebene, z.B.
                       # "%ProgramFiles64Dir%\\Programm\\app.exe"

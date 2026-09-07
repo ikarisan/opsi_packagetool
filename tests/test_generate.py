@@ -106,5 +106,37 @@ class TypentabelleTest(unittest.TestCase):
         self.assertEqual(sofort, ['msu'])
 
 
+
+class PackageForTheWebTest(unittest.TestCase):
+    """
+    Der Unterschied zu "installshield" ist der ganze Zweck des Typs:
+    PackageForTheWeb kennt /v nicht. Sein /s macht nur den Entpacker
+    still; Schalter fuer das innere setup.exe muessen hinter /a stehen.
+    """
+
+    def test_schalter_stehen_hinter_a(self):
+        befehl = GEN.render_install_command(
+            'installshield-pftw', 'setup.exe', 'intern_x', {})
+
+        self.assertIn('/s /a /s /v"/qn REBOOT=ReallySuppress"', befehl)
+
+    def test_unterscheidet_sich_von_installshield(self):
+        pftw = GEN.render_install_command(
+            'installshield-pftw', 'setup.exe', 'intern_x', {})
+        schlicht = GEN.render_install_command(
+            'installshield', 'setup.exe', 'intern_x', {})
+
+        self.assertNotEqual(pftw, schlicht)
+        # Der schlichte Typ reicht nichts durch - genau das war der Fehler.
+        self.assertNotIn(' /a ', schlicht)
+
+    def test_kein_dollar_im_aufruf(self):
+        """Die Invariante der Typtabelle gilt auch hier."""
+        befehl = GEN.render_install_command(
+            'installshield-pftw', 'setup.exe', 'intern_x', {})
+
+        self.assertNotIn('$', befehl)
+
+
 if __name__ == '__main__':
     unittest.main()

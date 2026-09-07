@@ -762,7 +762,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `product.icon` | Bild, das **während der Installation** im opsi-Fenster erscheint. PNG, BMP oder JPG, empfohlen 160×160, relativ zum Produktverzeichnis. Leer = keines. Nicht zu verwechseln mit `post.icon_name` — das ist die Desktop-Verknüpfung |
 | `package.version` | Paketversion; erhöht sich mit `--bump` bzw. dem Haken im Panel |
 | `source.installer` | Pfad zur Datei, relativ zum Produktverzeichnis |
-| `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `generic` (eigene Kommandozeile) · `selfextract` (EXE, die von sich aus still laeuft) · `files` (nur Dateien ausrollen) · `msu` (Windows-Update, siehe [docs/windows-updates.md](docs/windows-updates.md)) · `delldup` (Dell-BIOS, siehe [docs/dell-bios.md](docs/dell-bios.md)) |
+| `source.type` | `msi` · `advancedmsi` · `inno` · `nsis` · `installshield` · `installshield-pftw` (PackageForTheWeb-Entpacker um eine InstallShield-Installation) · `generic` (eigene Kommandozeile) · `selfextract` (EXE, die von sich aus still laeuft) · `files` (nur Dateien ausrollen) · `msu` (Windows-Update, siehe [docs/windows-updates.md](docs/windows-updates.md)) · `delldup` (Dell-BIOS, siehe [docs/dell-bios.md](docs/dell-bios.md)) |
 | `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json` |
 | `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
 | `source.url` | Download-Adresse für *Von URL laden*. Leer = Datei wird von Hand abgelegt |

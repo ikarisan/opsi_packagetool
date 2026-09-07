@@ -1,0 +1,176 @@
+"""
+Tests fuer die Typerkennung in bin/win/probe.py.
+
+Anlass war ein stilles Versagen: der Installer von Brother P-touch
+Editor 6 enthaelt die Zeichenkette "InstallShield" genau einmal - und
+zwar in UTF-16, wie es bei Ressourcen einer Windows-Binaerdatei ueblich
+ist. Die Suche kannte nur ASCII und fand deshalb nichts, obwohl der
+Marker in der Liste stand. Das Ergebnis war kein Fehler, sondern ein
+leeres Feld: "Typ konnte nicht erkannt werden".
+"""
+
+import importlib.util
+import os
+import tempfile
+import unittest
+
+
+MODULE_PATH = os.path.join(os.path.dirname(__file__), '..', 'bin', 'win',
+                           'probe.py')
+SPEC = importlib.util.spec_from_file_location('probe', MODULE_PATH)
+PROBE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(PROBE)
+
+
+def _datei(tmpdir, inhalt, name='setup.exe'):
+    pfad = os.path.join(tmpdir, name)
+    with open(pfad, 'wb') as handle:
+        handle.write(inhalt)
+    return pfad
+
+
+def _utf16(text):
+    return text.encode('utf-16-le')
+
+
+class KodierungTest(unittest.TestCase):
+    def test_ascii_marker_wird_gefunden(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = _datei(tmpdir, b'\x00' * 4096 + b'Inno Setup' + b'\x00' * 4096)
+
+            self.assertEqual(PROBE.detect_type(pfad), 'inno')
+
+    def test_utf16_marker_wird_gefunden(self):
+        """Der Fall, an dem es scheiterte."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = _datei(tmpdir,
+                          b'\x00' * 4096 + _utf16('InstallShield') + b'\xff' * 4096)
+
+            self.assertEqual(PROBE.detect_type(pfad), 'installshield')
+
+    def test_utf16_fuer_jeden_marker_der_liste(self):
+        for marker, erwartet in PROBE.MARKERS:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                pfad = _datei(tmpdir,
+                              b'x' * 100 + _utf16(marker.decode('latin1')))
+                erkannt = PROBE.detect_type(pfad)
+
+            # Bei mehreren Kandidaten gewinnt der spezifischere Typ; hier
+            # steht immer nur einer in der Datei.
+            self.assertEqual(erkannt, erwartet, marker.decode())
+
+    def test_ohne_marker_bleibt_es_leer(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = _datei(tmpdir, b'nichts Verwertbares' * 1000)
+
+            self.assertEqual(PROBE.detect_type(pfad), '')
+
+
+class BlockgrenzeTest(unittest.TestCase):
+    """
+    Gelesen wird in Bloecken zu 1 MB. Ein Marker, der genau auf der
+    Grenze liegt, waere ohne Ueberlappung in zwei Haelften zerschnitten
+    und in keiner davon zu finden. Das faellt nur bei ganz bestimmten
+    Dateigroessen auf - also so gut wie nie, und dann unerklaerlich.
+    """
+
+    BLOCK = 1 << 20
+
+    def _mit_marker_an_grenze(self, tmpdir, marker_bytes, versatz):
+        # Der Marker beginnt "versatz" Byte VOR der Blockgrenze und ragt
+        # damit in den naechsten Block hinein.
+        vorne = b'\x00' * (self.BLOCK - versatz)
+        return _datei(tmpdir, vorne + marker_bytes + b'\x00' * 4096)
+
+    def test_ascii_marker_ueber_der_grenze(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = self._mit_marker_an_grenze(tmpdir, b'Inno Setup', 5)
+
+            self.assertEqual(PROBE.detect_type(pfad), 'inno')
+
+    def test_utf16_marker_ueber_der_grenze(self):
+        """
+        Die UTF-16-Formen sind doppelt so lang - genau deshalb wird die
+        Ueberlappung aus der laengsten Variante abgeleitet und nicht fest
+        gesetzt.
+        """
+        marker = _utf16('Nullsoft Install System')
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = self._mit_marker_an_grenze(tmpdir, marker, len(marker) // 2)
+
+            self.assertEqual(PROBE.detect_type(pfad), 'nsis')
+
+    def test_ueberlappung_deckt_die_laengste_variante(self):
+        laengste = max(len(m) for m, _ in PROBE.MARKER_VARIANTEN)
+
+        self.assertGreaterEqual(PROBE.MARKER_UEBERLAPPUNG, laengste - 1)
+
+
+class EndungTest(unittest.TestCase):
+    def test_msi_wird_an_der_endung_erkannt(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = _datei(tmpdir, b'egal', 'x.msi')
+
+            self.assertEqual(PROBE.detect_type(pfad), 'msi')
+
+    def test_msu_wird_nicht_durchsucht(self):
+        """
+        Ein Windows-Update kann mehrere Gigabyte gross sein. Die Endung
+        ist eindeutig, der Inhalt braucht nicht gelesen zu werden.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = _datei(tmpdir, _utf16('Inno Setup'), 'x.msu')
+
+            self.assertEqual(PROBE.detect_type(pfad), 'msu')
+
+
+class VorrangTest(unittest.TestCase):
+    def test_installshield_schlaegt_nsis(self):
+        """
+        InstallShield-Pakete enthalten haeufig NSIS-Fragmente. Der
+        spezifischere Treffer gewinnt - unabhaengig von der Kodierung.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = _datei(tmpdir,
+                          b'NullsoftInst' + b'\x00' * 100
+                          + _utf16('InstallShield'))
+
+            self.assertEqual(PROBE.detect_type(pfad), 'installshield')
+
+
+
+class PackageForTheWebTest(unittest.TestCase):
+    """
+    Ein PackageForTheWeb-Paket umschliesst eine InstallShield-
+    Installation und enthaelt deshalb IMMER beide Zeichenketten. Die
+    Huelle muss gewinnen: sie kennt /v nicht, ihre Schalter fuer das
+    innere setup.exe stehen hinter /a. Mit dem Aufruf von
+    "installshield" liefe der Entpacker still und danach ginge das
+    Installationsfenster auf.
+    """
+
+    def test_huelle_schlaegt_inhalt(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = _datei(tmpdir,
+                          _utf16('InstallShield') + b'\x00' * 512
+                          + _utf16('PackageForTheWeb'))
+
+            self.assertEqual(PROBE.detect_type(pfad), 'installshield-pftw')
+
+    def test_reihenfolge_in_der_datei_ist_egal(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = _datei(tmpdir,
+                          _utf16('PackageForTheWeb') + b'\x00' * 512
+                          + _utf16('InstallShield'))
+
+            self.assertEqual(PROBE.detect_type(pfad), 'installshield-pftw')
+
+    def test_ohne_huelle_bleibt_es_installshield(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = _datei(tmpdir, _utf16('InstallShield'))
+
+            self.assertEqual(PROBE.detect_type(pfad), 'installshield')
+
+
+if __name__ == '__main__':
+    unittest.main()
