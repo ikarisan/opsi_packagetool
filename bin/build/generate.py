@@ -70,10 +70,12 @@ import tomllib
 # removable         ob sich das Produkt ueberhaupt entfernen laesst.
 #                   Vorgabe ja. Ein Windows-Update und eine geflashte
 #                   Firmware lassen sich nur einspielen, nie
-#                   zurueckziehen - solche Produkte werden aktualisiert,
-#                   indem man sie ueberinstalliert. Auch das ist nur eine
-#                   Vorgabe: [uninstall] possible in product.toml
-#                   entscheidet.
+#                   zurueckziehen. Auch das ist nur eine Vorgabe:
+#                   [uninstall] possible in product.toml entscheidet.
+#                   Daraus folgt die Vorbelegung fuer
+#                   [install] overinstall - siehe
+#                   resolve_overinstall(): was sich nicht entfernen
+#                   laesst, wird beim Aktualisieren ueberinstalliert.
 # removal_note      Begruendung, die im Log steht, wenn jemand es doch
 #                   versucht. [uninstall] note uebersteuert sie.
 #
@@ -321,6 +323,47 @@ def resolve_detect_mode(spec, detect):
         if str(detect.get("versionCommand", "")).strip():
             return ""
     return mode
+
+
+def resolve_overinstall(spec, install, uninstall_possible):
+    """
+    Wird beim Aktualisieren die Vorversion entfernt oder darueber
+    installiert?
+
+    Zwei Fragen, die frueher an einem Schalter hingen und deshalb
+    aneinandergekettet waren:
+
+      1. Kann die Aktion "Deinstallieren" etwas ausrichten?
+         -> [uninstall] possible
+      2. Muss beim Aktualisieren vorher entfernt werden?
+         -> [install] overinstall
+
+    Bei einem Windows-Update und bei Firmware ist beides dasselbe: sie
+    lassen sich nicht entfernen, also wird ueberinstalliert. Bei einem
+    MSI kann es auseinandergehen. Microsoft Edge wechselt mit jeder
+    Ausgabe den ProductCode, weshalb das Framework bei jedem Update
+    zuerst entfernen wuerde - unnoetig, denn der Installer bringt den
+    Client selbst auf den neuen Stand. Deinstallieren KANN man Edge
+    trotzdem, und der msiexec-Aufruf dafuer soll erhalten bleiben.
+
+    Vorgabe: was sich nicht entfernen laesst, wird ueberinstalliert.
+    """
+    gesetzt = install.get("overinstall")
+    if gesetzt is None:
+        return not uninstall_possible
+    if not isinstance(gesetzt, bool):
+        raise BuildError(
+            "[install] overinstall muss true oder false sein, nicht "
+            + repr(gesetzt) + "."
+        )
+    if not uninstall_possible and not gesetzt:
+        raise BuildError(
+            "[install] overinstall = false und [uninstall] possible = false "
+            "widersprechen sich: das Framework soll die Vorversion vor dem "
+            "Aktualisieren entfernen,\nhat dafuer aber keinen Weg. Genau daran "
+            "scheitert sonst jedes Update dieses Produkts."
+        )
+    return gesetzt
 
 
 def resolve_uninstall(spec, uninstall, product_id="<produkt>"):
@@ -1148,6 +1191,7 @@ def build(root, product_id):
     #      entfernen" ab, weil es keinen Weg zum Entfernen gibt.
     uninstall_possible, removal_note = resolve_uninstall(
         spec, uninstall, product_id)
+    overinstall = resolve_overinstall(spec, install, uninstall_possible)
 
     if detect_mode == "osbuild" and not str(detect.get("targetBuild", "")).strip():
         raise BuildError(
@@ -1209,6 +1253,11 @@ def build(root, product_id):
         set_line("UninstallPossible",
                  "true" if uninstall_possible else "false"),
         set_line("UninstallNote", removal_note),
+        # "true" = beim Aktualisieren nicht vorher entfernen, sondern
+        # darueber installieren. Nicht dasselbe wie UninstallPossible:
+        # Edge laesst sich sehr wohl deinstallieren, beim Update ist das
+        # Entfernen aber ueberfluessig - der Installer kann es selbst.
+        set_line("Overinstall", "true" if overinstall else "false"),
         "",
         "; Fester Teil des Installeraufrufs, zusammengesetzt aus",
         "; INSTALLER_TYPES in bin/build/generate.py. Die von den",

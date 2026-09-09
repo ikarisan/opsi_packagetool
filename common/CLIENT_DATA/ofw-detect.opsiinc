@@ -390,15 +390,22 @@ if ($VerifyAfterReboot$ = "false") and ($FoundAny$ = "true")
 	endif
 endif
 
-; Produkte, die sich nicht entfernen lassen, werden ueberinstalliert.
+; Produkte, die ueberinstalliert werden, entfernen die Vorversion nicht.
 ;
 ; Eine einzige Stelle, weil $DoRemoveFirst$ oben an drei verschiedenen
-; gesetzt wird. Ohne diesen Riegel brach jede Aktualisierung solcher
-; Produkte im Schritt "vorher entfernen" ab: Sub_ofw_uninstall_existing
-; findet keinen Weg und meldet einen Fehler - obwohl gar nichts zu
-; entfernen war, sondern nur darueber zu installieren.
-if ($DoRemoveFirst$ = "true") and ($UninstallPossible$ = "false")
-	comment "Die Vorversion wird NICHT entfernt: dieses Produkt laesst sich nur ueberinstallieren. Der Installer bringt den Client selbst auf den neuen Stand."
+; gesetzt wird. Ohne diesen Riegel brach jede Aktualisierung eines nicht
+; entfernbaren Produkts im Schritt "vorher entfernen" ab:
+; Sub_ofw_uninstall_existing findet keinen Weg und meldet einen Fehler -
+; obwohl gar nichts zu entfernen war, sondern nur darueber zu
+; installieren.
+;
+; $Overinstall$ und $UninstallPossible$ sind zweierlei. Was sich nicht
+; entfernen laesst, wird zwangslaeufig ueberinstalliert; umgekehrt gilt
+; das nicht. Edge etwa laesst sich sehr wohl deinstallieren, wechselt
+; aber mit jeder Ausgabe den ProductCode - das Entfernen vor dem Update
+; waere reine Arbeit ohne Nutzen, der Installer kann es selbst.
+if ($DoRemoveFirst$ = "true") and ($Overinstall$ = "true")
+	comment "Die Vorversion wird NICHT entfernt, sondern ueberinstalliert. Der Installer bringt den Client selbst auf den neuen Stand."
 	Set $DoRemoveFirst$ = "false"
 	Set $DoInstall$     = "true"
 endif

@@ -600,11 +600,24 @@ class UeberinstallierenTest(unittest.TestCase):
 
     def test_doremovefirst_wird_zurueckgenommen(self):
         self.assertIn(
-            'if ($DoRemoveFirst$ = "true") and ($UninstallPossible$ = "false")',
+            'if ($DoRemoveFirst$ = "true") and ($Overinstall$ = "true")',
             self.detect)
 
+    def test_der_riegel_haengt_nicht_an_der_deinstallierbarkeit(self):
+        """
+        Zwei Fragen, die frueher an einem Schalter hingen: ob sich ein
+        Produkt entfernen laesst, und ob beim Aktualisieren vorher
+        entfernt wird. Edge laesst sich sehr wohl deinstallieren,
+        wechselt aber mit jeder Ausgabe den ProductCode - das Entfernen
+        vor dem Update waere Arbeit ohne Nutzen.
+        """
+        riegel = self.detect[self.detect.index('$DoRemoveFirst$ = "true") and'):]
+        riegel = riegel[:riegel.index('endif')]
+
+        self.assertNotIn('UninstallPossible', riegel)
+
     def test_stattdessen_wird_installiert(self):
-        stelle = self.detect.index('$UninstallPossible$ = "false")')
+        stelle = self.detect.index('$Overinstall$ = "true")')
         block = self.detect[stelle:stelle + 600]
 
         self.assertIn('Set $DoRemoveFirst$ = "false"', block)
@@ -665,6 +678,32 @@ class FeldkatalogTest(unittest.TestCase):
         """Sonst rutscht sie im Fenster ans Ende, ohne dass es auffaellt."""
         for feld in REVIEW.FELDER:
             self.assertIn(feld['gruppe'], REVIEW.GRUPPEN, feld['schluessel'])
+
+
+    def test_jede_registerkarte_traegt_genug(self):
+        """
+        Die Karten sind der Grund, warum das Fenster ohne Rollbalken
+        auskommt. Eine mit ein oder zwei Feldern waere ein Klick fuer
+        fast nichts - dann gehoert sie zu einer anderen dazu.
+        """
+        for gruppe in REVIEW.GRUPPEN:
+            anzahl = len([f for f in REVIEW.FELDER if f['gruppe'] == gruppe])
+
+            self.assertGreaterEqual(anzahl, 3, gruppe + ' traegt nur ' + str(anzahl))
+
+    def test_keine_karte_besteht_nur_aus_typabhaengigen_feldern(self):
+        """
+        Sonst stuende sie bei einem anderen Installertyp leer da. Die
+        Oberflaeche blendet sie dann zwar aus, aber eine Karte, die je
+        nach Typ ganz verschwindet, ist eine Gliederung, auf die man sich
+        nicht verlassen kann.
+        """
+        for gruppe in REVIEW.GRUPPEN:
+            immer = [f for f in REVIEW.FELDER
+                     if f['gruppe'] == gruppe
+                     and 'nur_bei_typ' not in f and 'nur_bei_regel' not in f]
+
+            self.assertTrue(immer, gruppe + ' haette keinen festen Inhalt')
 
     def test_jede_art_ist_bekannt(self):
         erlaubt = ('text', 'auswahl', 'zahl', 'liste', 'ja_nein_leer')
@@ -748,6 +787,46 @@ class FeldwertPruefungTest(unittest.TestCase):
 
         self.assertTrue(REVIEW.pruefe_feldwert(feld, 'vielleicht'))
         self.assertEqual(REVIEW.pruefe_feldwert(feld, 'nein'), '')
+
+
+    def test_deinstallation_unmoeglich_und_befehl_widersprechen_sich(self):
+        """
+        Genau der Zustand, der sich im Fenster bestaetigen liess und
+        danach nicht mehr bauen: bei Edge stand 'possible = false' neben
+        einem funktionierenden msiexec-Aufruf.
+        """
+        fehler = REVIEW.pruefe_felder({
+            'uninstall.possible': 'nein',
+            'uninstall.command': 'msiexec.exe /x "{A}" /qn',
+        })
+
+        self.assertEqual(len(fehler), 1)
+        self.assertIn('ueberinstallieren', fehler[0])
+
+    def test_ueberinstallieren_ist_der_richtige_weg_dafuer(self):
+        """Was Edge eigentlich wollte - und was jetzt widerspruchsfrei ist."""
+        fehler = REVIEW.pruefe_felder({
+            'uninstall.possible': REVIEW.VORGABE,
+            'uninstall.command': 'msiexec.exe /x "{A}" /qn',
+            'install.overinstall': 'ja',
+        })
+
+        self.assertEqual(fehler, [])
+
+    def test_nicht_entfernbar_und_doch_vorher_entfernen(self):
+        fehler = REVIEW.pruefe_felder({
+            'uninstall.possible': 'nein',
+            'install.overinstall': 'nein',
+        })
+
+        self.assertEqual(len(fehler), 1)
+        self.assertIn('keinen Weg', fehler[0])
+
+    def test_ohne_widerspruch_keine_meldung(self):
+        self.assertEqual(REVIEW.pruefe_felder({}), [])
+        self.assertEqual(REVIEW.pruefe_felder({
+            'uninstall.possible': 'nein',
+            'install.overinstall': 'ja'}), [])
 
 
 MIT_TODO = (

@@ -42,6 +42,11 @@ exitCodesOk       = [0, 3010, 1641]
 blockingProcesses = []   # TODO: Programme, die vorher nicht
                          # laufen duerfen, z.B. ["app.exe"]
 minSpaceMB        = 750   # geschaetzt
+# Edge wechselt mit jeder Ausgabe den ProductCode, weshalb das
+# Framework beim Update sonst zuerst die Vorversion entfernt. Das
+# ist ueberfluessig - der Installer bringt den Client selbst auf den
+# neuen Stand. Deinstallieren geht weiterhin, siehe [uninstall].
+overinstall       = true
 
 [uninstall]
 command = 'msiexec.exe /x "{A51B0E31-B3B0-33A9-A7C9-51F62D76562D}" /qn /norestart'

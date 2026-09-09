@@ -164,7 +164,7 @@ Typen, die davon abweichen:
 | `detect_mode` | `""` | `"osbuild"` schaltet auf Erkennung über die Windows-Buildnummer |
 | `reboot_style` | `"end"` | `"immediate"` lässt den ActionRequest stehen, damit das Skript nach dem Neustart nachprüfen kann |
 | `version_required` | `False` | die Datei trägt keine Version, `[source] version` ist Pflicht |
-| `removable` | `True` | `False` für Produkte, die sich nur installieren und aktualisieren lassen: dann wird überinstalliert statt vorher entfernt, und eine angeforderte Deinstallation meldet ehrlich einen Fehlschlag |
+| `removable` | `True` | `False` für Produkte, bei denen *Deinstallieren* nichts ausrichten kann: die Aktion meldet dann ehrlich einen Fehlschlag, und beim Aktualisieren wird überinstalliert statt vorher entfernt |
 | `removal_note` | `""` | die Begründung, die dabei im Log steht |
 
 Damit steht auch die *Bedeutung* der Rückgabewerte und das Verhalten beim Neustart in
@@ -341,13 +341,22 @@ seine Fortsetzungszeilen, die sonst unter einem gesetzten Wert etwas Falsches be
 
 **Was im Bestätigungsfenster steht, beschreibt der Feldkatalog `FELDER` in `review.py` —
 einmal.** Er nennt je Feld die Sektion, die Art (`text`, `auswahl`, `zahl`, `liste`,
-`ja_nein_leer`), die Gruppe im Fenster und bei Bedarf die Installertypen, zu denen es
+`ja_nein_leer`), die Registerkarte im Fenster und bei Bedarf die Installertypen, zu denen es
 gehört. Daraus baut `sammle()` die Liste, die Oberfläche wählt danach ihr Bedienelement,
 und `uebernehmen()` schlägt darin nach, wie der Wert zu schreiben ist. Vorher stand das
 doppelt da — als Liste in `sammle()` und als Dictionary in `uebernehmen()`; wer nur eines
 änderte, bekam ein Feld, das sich anzeigen, aber nicht speichern ließ. Die Kennung eines
 Feldes ist `sektion.schluessel` und nicht der Schlüssel allein: `[install] command` und
 `[uninstall] command` heißen beide `command`.
+
+**„Lässt sich nicht entfernen" und „beim Aktualisieren nicht vorher entfernen" sind
+zweierlei.** Sie hingen an einem Schalter, und das ging bei Microsoft Edge auf: der wechselt
+mit jeder Ausgabe den ProductCode, weshalb das Framework vor jedem Update erst entfernt —
+überflüssig, das MSI kann es selbst. Deinstallieren lässt sich Edge trotzdem. Deshalb
+`[uninstall] possible` für die Frage *kann die Aktion etwas ausrichten* und
+`[install] overinstall` für *muss beim Update vorher entfernt werden*. Das zweite wird aus
+dem ersten vorbelegt — was sich nicht entfernen lässt, wird überinstalliert —, ist aber
+einzeln setzbar. Beides auf `false` ist ein Widerspruch und bricht den Bau ab.
 
 Die Art entscheidet auch über die Schreibweise. Ein Wahrheitswert gehört unquotiert in die
 Datei (`possible = false`) und eine Zahl ebenso (`minSpaceMB = 20000`) — quotiert wären

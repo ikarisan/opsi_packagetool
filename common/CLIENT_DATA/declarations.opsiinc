@@ -41,6 +41,11 @@ DefVar $UninstallCommand$
 ; nie entfernen. Windows-Updates und geflashte Firmware sind so.
 DefVar $UninstallPossible$
 DefVar $UninstallNote$
+; "true" = beim Aktualisieren wird die Vorversion NICHT entfernt,
+; sondern darueber installiert. Haengt nicht an UninstallPossible: Edge
+; laesst sich deinstallieren, beim Update ist das Entfernen aber
+; ueberfluessig.
+DefVar $Overinstall$
 DefVar $CleanupPaths$
 DefVar $CleanupRegistry$
 DefVar $AutoupdateServices$

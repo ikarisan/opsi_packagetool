@@ -307,22 +307,19 @@ python bin\win\probe.py notepadplusplus
 Das schreibt `products/notepadplusplus/probe.json` mit Version, — bei MSI — ProductCode
 und Feature-Liste.
 
-**Danach erscheint ein Fenster mit den gelesenen Angaben.** Die Felder sind nach den
-Sektionen der `product.toml` gruppiert — du findest eines dort, wo es auch in der Datei
-steht:
+**Danach erscheint ein Fenster mit den gelesenen Angaben.** Die Felder liegen auf vier
+Registerkarten, weitgehend nach den Sektionen der `product.toml` — du findest ein Feld
+dort, wo es auch in der Datei steht:
 
-| Gruppe | Felder |
+| Registerkarte | Felder |
 |---|---|
-| Produkt | Anzeigename, Beschreibung |
-| Installer | Installertyp, Version, *Installationsbefehl* (nur `generic`) |
+| Produkt | Anzeigename, Beschreibung, Installertyp, Version, *Installationsbefehl* (nur `generic`) |
 | Erkennung | Erkennungsmuster, Versionsbefehl, *Ziel-Buildnummer* und *KB-Nummer* (nur `msu`) |
-| Installation | Programme, die die Installation verhindern; Programme, die den automatischen Neustart verhindern; benötigter freier Platz |
-| Deinstallation | Lässt sich deinstallieren, Begründung, eigener Deinstallationsbefehl |
-| Aufräumen | Reste, die der Deinstaller stehen lässt |
+| Installation | Programme, die die Installation verhindern; Programme, die den automatischen Neustart verhindern; benötigter freier Platz; beim Aktualisieren überinstallieren |
+| Deinstallation | Lässt sich deinstallieren, Begründung, eigener Deinstallationsbefehl, Reste zum Aufräumen |
 
 *Kursive* Felder erscheinen nur beim passenden Installertyp — und zwar sofort, wenn du den
-Typ im Fenster umstellst. Bleibt von einer Gruppe nichts übrig, verschwindet ihre
-Überschrift mit.
+Typ im Fenster umstellst.
 
 Drei Feldarten sind keine reinen Textfelder:
 
@@ -330,11 +327,26 @@ Drei Feldarten sind keine reinen Textfelder:
   `OUTLOOK, WINWORD`. In der `product.toml` steht danach `["OUTLOOK", "WINWORD"]`.
 * **Zahlen** (freier Platz) müssen ganze Zahlen sein. Etwas anderes wird beim Übernehmen
   abgelehnt, das Fenster bleibt offen und nennt den Grund.
-* ***Lässt sich deinstallieren*** hat drei Zustände: `(Vorgabe des Installertyps)`, `ja`,
-  `nein`. Der erste heißt „nichts eingetragen" — dann entscheidet der Typ, und `msu` und
-  `delldup` sagen dort ohnehin *nein*. Setz ihn auf `nein`, wenn sich ein Produkt nur
-  installieren und aktualisieren lässt; das ist wichtiger als es klingt, siehe
-  Abschnitt zu `uninstall.possible` unten.
+* ***Lässt sich deinstallieren*** und ***Beim Aktualisieren überinstallieren*** haben je
+  drei Zustände: `(Vorgabe des Installertyps)`, `ja`, `nein`. Der erste heißt „nichts
+  eingetragen" — dann entscheidet der Typ.
+
+Die beiden letzten lesen sich ähnlich und meinen Verschiedenes:
+
+| | Frage | Wann `nein` bzw. `ja` |
+|---|---|---|
+| *Lässt sich deinstallieren* | Kann die Aktion **Deinstallieren** etwas ausrichten? | `nein` bei Windows-Updates und Firmware — dort ist es der Typ, der das sagt |
+| *Beim Aktualisieren überinstallieren* | Muss beim **Update** erst die Vorversion weichen? | `ja`, wenn der Installer das selbst kann |
+
+Was sich nicht entfernen lässt, wird zwangsläufig überinstalliert — umgekehrt gilt das
+nicht. Microsoft Edge ist der Fall dafür: er wechselt mit jeder Ausgabe den ProductCode,
+weshalb das Framework vor jedem Update erst entfernen würde. Überflüssig, denn das MSI
+bringt den Client selbst auf den neuen Stand. Deinstallieren *kann* man Edge sehr wohl, und
+der `msiexec /x`-Aufruf dafür soll bleiben. Also `overinstall = true`, `possible`
+unangetastet.
+
+Beides zugleich auf `nein` ist ein Widerspruch — dann soll vorher entfernt werden, ohne dass
+es einen Weg dahin gibt. Das Fenster meldet es, bevor es schließt; der Bau bricht sonst ab.
 
 *Übernehmen und weiter* schreibt Änderungen zurück in `product.toml`; Kommentare und
 Spaltenausrichtung bleiben erhalten. Wer nichts ändert, bestätigt nur — dann wird nichts
@@ -868,7 +880,8 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `install.rebootBlockingProcesses` | Programme, bei denen **nie** automatisch neu gestartet wird. Sticht jede `reboot_policy`. Nicht zu verwechseln mit der Zeile darüber: diese hier verhindert nur den **Neustart**, nicht die Installation |
 | `install.minSpaceMB` | geforderter freier Speicher |
 | `uninstall.command` | eigene Deinstallation statt der automatisch ermittelten |
-| `uninstall.possible` | `false` für Produkte, die sich nur installieren und aktualisieren lassen — Windows-Updates, geflashte Firmware, die Defender-Plattform. Dann wird beim Aktualisieren **überinstalliert** statt vorher entfernt, und eine angeforderte Deinstallation meldet einen Fehlschlag statt stillen Erfolg. Vorbelegt aus dem Installertyp (`msu` und `delldup` sind `false`) |
+| `uninstall.possible` | `false` für Produkte, bei denen die Aktion *Deinstallieren* nichts ausrichten kann — Windows-Updates, geflashte Firmware, die Defender-Plattform. Sie meldet dann einen Fehlschlag statt stillen Erfolg. Vorbelegt aus dem Installertyp (`msu` und `delldup` sind `false`) |
+| `install.overinstall` | `true`, wenn beim Aktualisieren **nicht** erst die Vorversion entfernt werden soll. Vorbelegt aus `uninstall.possible`: was sich nicht entfernen lässt, wird überinstalliert. Einzeln setzbar für Produkte wie Edge, die entfernbar sind, deren Installer ein Update aber selbst beherrscht |
 | `uninstall.note` | die Begründung, die dabei im Log steht. Ohne sie liest man nur, *dass* es nicht geht |
 | `[[dependency]]` | Abhängigkeit von einem anderen Produkt; Felder siehe Abschnitt 5. Beliebig oft |
 | `[[payload]]` `from` / `to` | Quell-Unterverzeichnis unter `payload/` und Zielpfad auf dem Client; beliebig oft |

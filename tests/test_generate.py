@@ -307,5 +307,59 @@ class NichtEntfernbarTest(unittest.TestCase):
             self.assertNotIn('"', s['removal_note'], name)
 
 
+class UeberinstallierenTest(unittest.TestCase):
+    """
+    "Laesst sich nicht entfernen" und "beim Aktualisieren nicht vorher
+    entfernen" sind zweierlei. Sie hingen an einem Schalter, und das ging
+    bei Microsoft Edge auf: der wechselt mit jeder Ausgabe den
+    ProductCode, weshalb das Framework vor jedem Update zuerst entfernt -
+    ueberfluessig, denn der Installer kann es selbst. Deinstallieren
+    laesst sich Edge trotzdem, und der msiexec-Aufruf dafuer soll
+    erhalten bleiben.
+    """
+
+    MSI = GEN.INSTALLER_TYPES['msi']
+    MSU = GEN.INSTALLER_TYPES['msu']
+
+    def test_was_sich_nicht_entfernen_laesst_wird_ueberinstalliert(self):
+        self.assertTrue(GEN.resolve_overinstall(self.MSU, {}, False))
+
+    def test_sonst_wird_vorher_entfernt(self):
+        self.assertFalse(GEN.resolve_overinstall(self.MSI, {}, True))
+
+    def test_das_produkt_darf_es_einzeln_bestimmen(self):
+        """Der Fall Edge: entfernbar, aber ueberinstallieren."""
+        self.assertTrue(
+            GEN.resolve_overinstall(self.MSI, {'overinstall': True}, True))
+
+    def test_widerspruch_bricht_ab(self):
+        """
+        Vorher entfernen, obwohl es keinen Weg dahin gibt - daran
+        scheiterte sonst jedes Update.
+        """
+        with self.assertRaises(GEN.BuildError):
+            GEN.resolve_overinstall(self.MSU, {'overinstall': False}, False)
+
+    def test_overinstall_muss_ein_wahrheitswert_sein(self):
+        with self.assertRaises(GEN.BuildError):
+            GEN.resolve_overinstall(self.MSI, {'overinstall': 'ja'}, True)
+
+
+class EdgeUeberinstallierenTest(unittest.TestCase):
+    def test_edge_installiert_ueber_und_bleibt_entfernbar(self):
+        import io as _io
+        import os as _os
+        pfad = _os.path.join(_os.path.dirname(__file__), '..', 'products',
+                             'win11-ms-edge-enterprise', 'product.toml')
+        with _io.open(pfad, encoding='utf-8') as handle:
+            text = handle.read()
+
+        self.assertIn('overinstall       = true', text)
+        self.assertIn('msiexec.exe /x', text)
+        # Beides zugleich waere widerspruechlich und wuerde den Bau
+        # abbrechen.
+        self.assertNotIn('possible = false', text)
+
+
 if __name__ == '__main__':
     unittest.main()

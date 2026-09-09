@@ -472,7 +472,7 @@ Log warnt deutlich. Dasselbe gilt für `reboot_policy = "suppress"`.
 ### Nur installieren, nie entfernen
 
 Update-Produkte sind mit `[uninstall] possible = false` gebaut — beim Typ `msu` ist das die
-Vorgabe. Das hat zwei Wirkungen.
+Vorgabe, und daraus folgt `[install] overinstall = true`. Das hat zwei Wirkungen.
 
 **Beim Aktualisieren entfällt der Schritt „Vorversion entfernen".** Der neue Installer legt
 sich über den alten. Das ist die wichtigere der beiden: ohne sie bricht jedes Update daran
@@ -498,6 +498,12 @@ Der Fall ist nicht auf Windows-Updates beschränkt. Die Defender-Plattform ist e
 gewöhnliche selbstentpackende EXE und trotzdem nicht entfernbar, Firmware erst recht.
 Deshalb ist `possible` eine Angabe des **Produkts**; der Installertyp gibt nur die
 Vorbelegung.
+
+Die beiden Wirkungen sind auch einzeln zu haben. „Beim Aktualisieren nicht vorher entfernen"
+steht als `[install] overinstall` für sich — gedacht für Produkte, die sich sehr wohl
+deinstallieren lassen, deren Installer ein Update aber selbst beherrscht. Microsoft Edge
+ist so einer: neuer ProductCode mit jeder Ausgabe, aber ein funktionierender
+`msiexec /x`-Aufruf, der erhalten bleiben soll.
 
 ---
 

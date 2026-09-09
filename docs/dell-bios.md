@@ -147,8 +147,9 @@ zwei Wirkungen, und die zweite ist im Alltag die wichtigere:
    jedes Firmware-Update daran ab, dass es keinen Weg zum Entfernen gibt — an einem
    Schritt also, den es gar nicht braucht.
 
-Braucht ein einzelnes Produkt es anders, entscheidet `[uninstall] possible` in
-`product.toml`; der Typ gibt nur die Vorgabe.
+Braucht ein einzelnes Produkt es anders, entscheiden `[uninstall] possible` (kann die
+Aktion *Deinstallieren* etwas ausrichten) und `[install] overinstall` (muss beim Update
+vorher entfernt werden) in `product.toml`; der Typ gibt nur die Vorgabe.
 
 ### Zwei Stolpersteine, die ein Probelauf schon gezeigt hat
 
