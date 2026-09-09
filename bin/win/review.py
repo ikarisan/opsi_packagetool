@@ -115,6 +115,232 @@ def _muster_passt(muster, name):
     return name == kern
 
 
+# ---------------------------------------------------------------------
+# Der Feldkatalog
+# ---------------------------------------------------------------------
+#
+# Die einzige Beschreibung dessen, was im Bestaetigungsfenster steht.
+# Sie wird an drei Stellen gebraucht - sammle() baut die Liste daraus,
+# die Oberflaeche waehlt danach ihr Bedienelement, und uebernehmen()
+# schlaegt Sektion und Art darin nach. Frueher stand das doppelt da,
+# einmal als Liste in sammle() und einmal als Dictionary in
+# uebernehmen(); ein neues Feld brauchte beide, und wer nur eines
+# aenderte, bekam ein Feld, das sich anzeigen aber nicht speichern liess.
+#
+# schluessel    der Name in product.toml
+# sektion       die Tabelle, in der er steht
+# art           text | auswahl | zahl | liste | ja_nein_leer
+# gruppe        Ueberschrift im Fenster; die Reihenfolge steht in GRUPPEN
+# aus_probe     optional: Feld aus probe.json, das einspringt, solange in
+#               product.toml nichts steht
+# nur_bei_typ   optional: Tupel von Installertypen, bei denen das Feld zu
+#               sehen ist
+# nur_bei_regel optional: dasselbe, aber aus der Typtabelle abgeleitet -
+#               (schluessel, wert) fuer typen_mit(). Ein neuer Typ mit
+#               derselben Eigenschaft erscheint damit von selbst.
+
+# Die Auswahl fuer ja_nein_leer. Bewusst dreiwertig und keine
+# Ankreuzflaeche: [uninstall] possible kennt drei Zustaende - nicht
+# gesetzt (dann entscheidet der Installertyp), ja, nein. Eine
+# Ankreuzflaeche koennte den ersten nicht ausdruecken und schriebe
+# stillschweigend false, wo gar nichts stehen sollte.
+VORGABE = "(Vorgabe des Installertyps)"
+JA_NEIN = (VORGABE, "ja", "nein")
+
+GRUPPEN = ("Produkt", "Installer", "Erkennung", "Installation",
+           "Deinstallation", "Aufraeumen")
+
+FELDER = (
+    {"schluessel": "name", "sektion": "product", "art": "text",
+     "gruppe": "Produkt", "beschriftung": "Anzeigename",
+     "aus_probe": "product_name"},
+    {"schluessel": "description", "sektion": "product", "art": "text",
+     "gruppe": "Produkt", "beschriftung": "Beschreibung"},
+
+    {"schluessel": "type", "sektion": "source", "art": "auswahl",
+     "gruppe": "Installer", "beschriftung": "Installertyp",
+     "aus_probe": "detected_type"},
+    {"schluessel": "version", "sektion": "source", "art": "text",
+     "gruppe": "Installer", "beschriftung": "Version (leer = aus der Datei)"},
+    # Typabhaengige Felder stehen IMMER im Katalog, auch wenn der Typ
+    # gerade ein anderer ist - nur_bei_typ sagt der Oberflaeche, wann sie
+    # zu sehen sind.
+    #
+    # Der Grund ist ein Fehler, der genau hier steckte: die Feldliste
+    # entsteht, bevor das Fenster aufgeht. Wer den Installertyp im
+    # Fenster erst auf "generic" setzt, bekam das Feld fuer den
+    # Installationsbefehl nicht zu sehen - es haette schon vorher da sein
+    # muessen. Der Bau brach danach ab ("muss [install] command gesetzt
+    # sein"), und das Feld erschien erst beim naechsten Analysieren. Bei
+    # probe.py-Ergebnissen ohne erkannten Typ ist das der Normalfall.
+    {"schluessel": "command", "sektion": "install", "art": "text",
+     "gruppe": "Installer", "beschriftung": "Installationsbefehl",
+     "nur_bei_typ": ("generic",)},
+
+    {"schluessel": "displayName", "sektion": "detect", "art": "text",
+     "gruppe": "Erkennung", "beschriftung": "Erkennungsmuster"},
+    # Alternative zum Erkennungsmuster, nicht typgebunden: manche
+    # Produkte hinterlassen keinen Uninstall-Eintrag, ihre Version laesst
+    # sich aber abfragen. Steht immer im Fenster, damit sichtbar ist,
+    # dass es diesen Weg gibt.
+    {"schluessel": "versionCommand", "sektion": "detect", "art": "text",
+     "gruppe": "Erkennung",
+     "beschriftung": "Versionsbefehl (statt Erkennungsmuster)"},
+    # Der Zielwert ist der Angelpunkt der Nachpruefung - ein Zahlendreher
+    # faellt sonst erst auf dem Client auf, und zwar nach dem Neustart.
+    {"schluessel": "targetBuild", "sektion": "detect", "art": "text",
+     "gruppe": "Erkennung",
+     "beschriftung": "Ziel-Buildnummer (z. B. 26200.9168)",
+     "nur_bei_regel": ("detect_mode", "osbuild")},
+    # Die Alternative dazu, und fuer jedes .msu ausser dem
+    # Kumulativupdate der richtige Weg: ein .NET-Rollup, ein
+    # Servicing-Stack-Update oder die Defender-Plattform aendern die
+    # Windows-Buildnummer nicht.
+    {"schluessel": "kb", "sektion": "detect", "art": "text",
+     "gruppe": "Erkennung",
+     "beschriftung": "KB-Nummer (statt Ziel-Buildnummer)",
+     "nur_bei_regel": ("detect_mode", "osbuild")},
+
+    {"schluessel": "blockingProcesses", "sektion": "install", "art": "liste",
+     "gruppe": "Installation",
+     "beschriftung": "Verhindern die Installation"},
+    # Zwei verschiedene Listen, absichtlich getrennt: die obere
+    # verhindert die Installation, diese hier nur den automatischen
+    # Neustart danach. Sie ist typunabhaengig - ein Dell-BIOS profitiert
+    # davon genauso wie ein Windows-Update.
+    {"schluessel": "rebootBlockingProcesses", "sektion": "install",
+     "art": "liste", "gruppe": "Installation",
+     "beschriftung": "Verhindern den automatischen Neustart"},
+    {"schluessel": "minSpaceMB", "sektion": "install", "art": "zahl",
+     "gruppe": "Installation", "beschriftung": "Freier Platz noetig (MB)"},
+
+    # Nicht jedes Produkt laesst sich entfernen. Wichtiger als die
+    # Deinstallation ist dabei das AKTUALISIEREN: ohne diese Angabe will
+    # das Framework zuerst die Vorversion entfernen, findet keinen Weg
+    # und bricht ab - das Update scheitert an einem Schritt, den es gar
+    # nicht braucht.
+    {"schluessel": "possible", "sektion": "uninstall", "art": "ja_nein_leer",
+     "gruppe": "Deinstallation", "beschriftung": "Laesst sich deinstallieren"},
+    {"schluessel": "note", "sektion": "uninstall", "art": "text",
+     "gruppe": "Deinstallation",
+     "beschriftung": "Begruendung, wenn nicht"},
+    {"schluessel": "command", "sektion": "uninstall", "art": "text",
+     "gruppe": "Deinstallation",
+     "beschriftung": "Eigener Deinstallationsbefehl"},
+
+    {"schluessel": "paths", "sektion": "cleanup", "art": "liste",
+     "gruppe": "Aufraeumen",
+     "beschriftung": "Reste, die der Deinstaller stehen laesst"},
+)
+
+
+def feld_id(feld):
+    """
+    Der Name, unter dem ein Feld zwischen Auswertung und Oberflaeche
+    gehandelt wird.
+
+    Sektion und Schluessel zusammen, nicht der Schluessel allein:
+    [install] command und [uninstall] command heissen beide "command"
+    und wuerden einander im Fenster ueberschreiben.
+    """
+    return feld["sektion"] + "." + feld["schluessel"]
+
+
+def katalog_feld(kennung):
+    for feld in FELDER:
+        if feld_id(feld) == kennung:
+            return feld
+    return None
+
+
+def als_text(art, wert):
+    """
+    Der Wert, wie er im Fenster steht.
+
+    Anzeige und Vergleich muessen denselben Text benutzen, sonst sieht
+    jedes Oeffnen nach einer Aenderung aus: in product.toml ist
+    blockingProcesses eine Liste, im Fenster "OUTLOOK, WINWORD".
+    """
+    if art == "liste":
+        if isinstance(wert, (list, tuple)):
+            return ", ".join(str(x) for x in wert)
+        return str(wert or "")
+    if art == "ja_nein_leer":
+        if wert is True:
+            return "ja"
+        if wert is False:
+            return "nein"
+        return VORGABE
+    if wert is None:
+        return ""
+    return str(wert)
+
+
+def aus_text(art, text):
+    """
+    Umgekehrt: was aus dem Fenster kommt, als Python-Wert. None heisst
+    "der Eintrag gehoert aus der Datei entfernt".
+    """
+    text = (text or "").strip()
+    if art == "liste":
+        return [teil.strip() for teil in text.split(",") if teil.strip()]
+    if art == "ja_nein_leer":
+        if text == "ja":
+            return True
+        if text == "nein":
+            return False
+        return None
+    if art == "zahl":
+        return int(text) if text else None
+    return text
+
+
+def pruefe_feldwert(feld, text):
+    """
+    Klartextfehler oder "" - dasselbe Muster wie pruefe() in
+    msuimport.py.
+
+    Als reine Funktion, damit sie sich testen laesst und im kopflosen
+    Betrieb dieselbe Regel gilt wie im Fenster.
+    """
+    text = (text or "").strip()
+    art = feld.get("art", "text")
+    if art == "zahl" and text:
+        if not text.isdigit() or int(text) <= 0:
+            return ("{0}: '{1}' ist keine Zahl. Erwartet wird eine ganze "
+                    "Zahl groesser null, oder nichts.".format(
+                        feld["beschriftung"], text))
+    if art == "ja_nein_leer" and text not in JA_NEIN:
+        return "{0}: '{1}' ist keine der Moeglichkeiten {2}.".format(
+            feld["beschriftung"], text, ", ".join(JA_NEIN))
+    return ""
+
+
+def _toml_string(wert):
+    return '"' + str(wert).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def toml_wert(art, wert):
+    """
+    Der Wert als TOML-Text. None bedeutet: die Zeile gehoert entfernt.
+
+    Frueher wurde ALLES quotiert. Das ergab minSpaceMB = "20000", womit
+    generate.py nicht rechnet, und possible = "false", was den Bau
+    abbricht - resolve_uninstall() verlangt einen echten Wahrheitswert.
+    """
+    if art == "liste":
+        if not wert:
+            return "[]"
+        return "[" + ", ".join(_toml_string(x) for x in wert) + "]"
+    if art == "ja_nein_leer":
+        if wert is None:
+            return None
+        return "true" if wert else "false"
+    if art == "zahl":
+        return None if wert in (None, "") else str(int(wert))
+    return _toml_string("" if wert is None else wert)
+
+
 def sammle(product_id, neu, alt=None, neu_angelegt=None):
     """
     Stellt die Angaben zusammen, die der Benutzer bestaetigen soll.
@@ -144,82 +370,40 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     ist_neu = (not bool(cfg)) if neu_angelegt is None else bool(neu_angelegt)
     features = [f["name"] for f in neu.get("features", [])]
 
-    # --- Felder, die der Benutzer bestaetigen oder aendern kann -------
-    felder = [
-        {"schluessel": "name", "sektion": "product", "beschriftung": "Anzeigename",
-         "bisher": product.get("name", ""),
-         "vorschlag": product.get("name", "") or neu.get("product_name", "")},
-        {"schluessel": "description", "sektion": "product",
-         "beschriftung": "Beschreibung",
-         "bisher": product.get("description", ""),
-         "vorschlag": product.get("description", "")},
-        {"schluessel": "type", "sektion": "source", "beschriftung": "Installertyp",
-         "bisher": source.get("type", ""),
-         "vorschlag": source.get("type", "") or neu.get("detected_type", "")},
-        {"schluessel": "version", "sektion": "source",
-         "beschriftung": "Version (leer = aus der Datei)",
-         "bisher": source.get("version", ""),
-         "vorschlag": source.get("version", "")},
-        {"schluessel": "displayName", "sektion": "detect",
-         "beschriftung": "Erkennungsmuster",
-         "bisher": detect.get("displayName", ""),
-         "vorschlag": detect.get("displayName", "")},
-        # Alternative zum Erkennungsmuster, nicht typgebunden: manche
-        # Produkte hinterlassen keinen Uninstall-Eintrag, ihre Version
-        # laesst sich aber abfragen. Steht immer im Fenster, damit
-        # sichtbar ist, dass es diesen Weg gibt.
-        {"schluessel": "versionCommand", "sektion": "detect",
-         "beschriftung": "Versionsbefehl (statt Erkennungsmuster)",
-         "bisher": detect.get("versionCommand", ""),
-         "vorschlag": detect.get("versionCommand", "")},
-    ]
-
     typ_effektiv = source.get("type", "") or neu.get("detected_type", "")
 
-    # Typabhaengige Felder. Sie stehen IMMER in der Liste, auch wenn der
-    # Typ gerade ein anderer ist - "nur_bei_typ" sagt der Oberflaeche,
-    # wann sie zu sehen sind.
-    #
-    # Der Grund ist ein Fehler, der genau hier steckte: die Feldliste
-    # entsteht, bevor das Fenster aufgeht. Wer den Installertyp im
-    # Fenster erst auf "generic" setzt, bekam das Feld fuer den
-    # Installationsbefehl nicht zu sehen - es haette schon vorher da
-    # sein muessen. Der Bau brach danach ab ("muss [install] command
-    # gesetzt sein"), und das Feld erschien erst beim naechsten
-    # Analysieren. Bei probe.py-Ergebnissen ohne erkannten Typ ist das
-    # der Normalfall, nicht die Ausnahme.
-    felder.append(
-        {"schluessel": "command", "sektion": "install",
-         "beschriftung": "Installationsbefehl (generic)",
-         "bisher": install.get("command", ""),
-         "vorschlag": install.get("command", ""),
-         "nur_bei_typ": ("generic",)}
-    )
+    # --- Felder, die der Benutzer bestaetigen oder aendern kann -------
+    # Was hier steht, kommt vollstaendig aus FELDER. Der Katalog ist die
+    # einzige Quelle - siehe dort, warum das frueher zwei waren.
+    felder = []
+    for muster in FELDER:
+        art = muster["art"]
+        vorhanden = cfg.get(muster["sektion"], {})
+        gesetzt = muster["schluessel"] in vorhanden
+        wert = vorhanden.get(muster["schluessel"])
+        bisher = als_text(art, wert) if gesetzt else als_text(art, None)
 
-    # Typen, die sich nicht ueber die Registry erkennen lassen, sondern
-    # ueber die Windows-Buildnummer. Der Zielwert ist der Angelpunkt der
-    # Nachpruefung - ein Zahlendreher faellt sonst erst auf dem Client
-    # auf, und zwar nach dem Neustart.
-    felder.append(
-        {"schluessel": "targetBuild", "sektion": "detect",
-         "beschriftung": "Ziel-Buildnummer (z. B. 26200.9168)",
-         "bisher": str(detect.get("targetBuild", "")),
-         "vorschlag": str(detect.get("targetBuild", "")),
-         "nur_bei_typ": typen_mit("detect_mode", "osbuild")}
-    )
+        # Solange in product.toml nichts steht, springt die Analyse ein.
+        vorschlag = bisher
+        if not gesetzt or not str(wert or "").strip():
+            ersatz = neu.get(muster.get("aus_probe", ""), "")
+            if ersatz:
+                vorschlag = als_text(art, ersatz)
 
-    # Die Alternative dazu, und fuer jedes .msu ausser dem
-    # Kumulativupdate der richtige Weg: ein .NET-Rollup, ein
-    # Servicing-Stack-Update oder die Defender-Plattform aendern die
-    # Windows-Buildnummer nicht. Gefragt wird dann, ob DISM dieses Paket
-    # als installiert fuehrt.
-    felder.append(
-        {"schluessel": "kb", "sektion": "detect",
-         "beschriftung": "KB-Nummer (statt Ziel-Buildnummer)",
-         "bisher": str(detect.get("kb", "")),
-         "vorschlag": str(detect.get("kb", "")),
-         "nur_bei_typ": typen_mit("detect_mode", "osbuild")}
-    )
+        feld = {
+            "schluessel": feld_id(muster),
+            "sektion": muster["sektion"],
+            "art": art,
+            "gruppe": muster["gruppe"],
+            "beschriftung": muster["beschriftung"],
+            "bisher": bisher,
+            "vorschlag": vorschlag,
+        }
+        if "nur_bei_typ" in muster:
+            feld["nur_bei_typ"] = muster["nur_bei_typ"]
+        elif "nur_bei_regel" in muster:
+            feld["nur_bei_typ"] = typen_mit(*muster["nur_bei_regel"])
+        felder.append(feld)
 
     # --- Abhaengigkeit ------------------------------------------------
     dep_einfach, dep_ziel = dependency_einfach(product_id)
@@ -669,7 +853,41 @@ def _todo_erledigt(kommentar, wert):
     return kommentar.strip().upper().startswith("TODO")
 
 
-def setze_wert(pfad, sektion, schluessel, wert):
+def _entferne_auskommentierten_hinweis(zeilen, ziel, schluessel):
+    """
+    Nimmt eine auskommentierte Musterzeile fuer denselben Schluessel weg,
+    sobald der echte Wert danebensteht.
+
+    newproduct.py legt [uninstall] possible und note als Vorschlag an -
+    auskommentiert, weil ein leerer Eintrag hier etwas anderes bedeutet
+    als gar keiner. Bleibt der Vorschlag stehen, behaupten Hinweis und
+    Wert Verschiedenes, und die Fortsetzungszeilen des Hinweises erklaeren
+    etwas, das laengst entschieden ist.
+    """
+    muster = re.compile(r"^\s*#\s*" + re.escape(schluessel) + r"\s*=")
+    in_sektion = False
+    index = 0
+    while index < len(zeilen):
+        gestutzt = zeilen[index].strip()
+        if gestutzt.startswith("[") and gestutzt.endswith("]"):
+            if in_sektion:
+                return
+            in_sektion = (gestutzt == ziel)
+            index += 1
+            continue
+        if in_sektion and muster.match(zeilen[index]):
+            del zeilen[index]
+            # Die eingerueckte Fortsetzung des Hinweises gehoert dazu.
+            while (index < len(zeilen)
+                   and zeilen[index].lstrip().startswith("#")
+                   and not zeilen[index].lstrip().startswith("# ---")
+                   and "=" not in zeilen[index]):
+                del zeilen[index]
+            return
+        index += 1
+
+
+def setze_wert(pfad, sektion, schluessel, wert, art="text"):
     """
     Aendert einen einzelnen Wert in einer TOML-Datei, zeilenweise.
 
@@ -679,17 +897,33 @@ def setze_wert(pfad, sektion, schluessel, wert):
     geben. Deshalb wird genau die eine Zeile ersetzt, alles andere
     bleibt Zeichen fuer Zeichen erhalten.
 
+    "art" bestimmt, wie der Wert dasteht - siehe toml_wert(). Liefert
+    die None, gehoert der Eintrag entfernt: so laesst sich ein einmal
+    gesetztes possible = false ueber das Fenster wieder auf die Vorgabe
+    des Installertyps zuruecknehmen.
+
+    Fehlt die Sektion, wird sie angelegt. Frueher gab es hier nur ein
+    False zurueck, und uebernehmen() verwarf die Eingabe stillschweigend
+    - bei [uninstall] waere das der Normalfall gewesen, denn die Sektion
+    fehlt in den meisten product.toml.
+
     Mehrzeilige Werte (\"\"\"...\"\"\") werden nicht angefasst.
     """
     with io.open(pfad, encoding="utf-8") as handle:
         zeilen = handle.read().splitlines()
     ziel = "[" + sektion + "]"
     in_sektion = False
+    sektion_gefunden = False
     letzte_zeile_der_sektion = -1
     schluessel_muster = re.compile(r"^\s*" + re.escape(schluessel) + r"\s*=")
 
-    neuer_text = '{0} = "{1}"'.format(schluessel, str(wert).replace("\\", "\\\\")
-                                      .replace('"', '\\"'))
+    wert_text = toml_wert(art, wert)
+    entfernen = wert_text is None
+    neuer_text = "" if entfernen else schluessel + " = " + wert_text
+
+    def schreibe():
+        with io.open(pfad, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("\n".join(zeilen) + "\n")
 
     for index, zeile in enumerate(zeilen):
         gestutzt = zeile.strip()
@@ -697,6 +931,7 @@ def setze_wert(pfad, sektion, schluessel, wert):
             if in_sektion:
                 break
             in_sektion = (gestutzt == ziel)
+            sektion_gefunden = sektion_gefunden or in_sektion
             continue
         if not in_sektion:
             continue
@@ -712,12 +947,16 @@ def setze_wert(pfad, sektion, schluessel, wert):
                     "Der Wert {0}.{1} ist mehrzeilig und wird hier nicht "
                     "geaendert - bitte von Hand in product.toml.".format(
                         sektion, schluessel))
+            if entfernen:
+                del zeilen[index]
+                schreibe()
+                return True
             # Einrueckung, Spaltenausrichtung und einen etwaigen Kommentar
             # am Zeilenende erhalten - die Dateien sind durchgehend
             # ausgerichtet, das soll eine Aenderung nicht zerstoeren.
             kopf = re.match(r"^\s*" + re.escape(schluessel) + r"\s*=\s*",
                             zeile).group(0)
-            rumpf = kopf + neuer_text.split("=", 1)[1].strip()
+            rumpf = kopf + wert_text
             kommentar = ""
             todo_weg = False
             if "#" in zeile:
@@ -747,41 +986,83 @@ def setze_wert(pfad, sektion, schluessel, wert):
                        and zeilen[index + 1].strip().startswith("#")
                        and not zeilen[index + 1].lstrip().startswith("# ---")):
                     del zeilen[index + 1]
-            with io.open(pfad, "w", encoding="utf-8", newline="\n") as handle:
-                handle.write("\n".join(zeilen) + "\n")
+            schreibe()
             return True
+
+    # Der Schluessel steht noch nicht in der Datei.
+    if entfernen:
+        return True          # nichts zu entfernen ist auch ein Erfolg
 
     if letzte_zeile_der_sektion >= 0:
         zeilen.insert(letzte_zeile_der_sektion + 1, neuer_text)
-        with io.open(pfad, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write("\n".join(zeilen) + "\n")
+        _entferne_auskommentierten_hinweis(zeilen, ziel, schluessel)
+        schreibe()
         return True
-    return False
+
+    if sektion_gefunden:
+        # Die Sektion ist da, aber leer.
+        for index, zeile in enumerate(zeilen):
+            if zeile.strip() == ziel:
+                zeilen.insert(index + 1, neuer_text)
+                _entferne_auskommentierten_hinweis(zeilen, ziel, schluessel)
+                schreibe()
+                return True
+
+    # Sektion fehlt ganz: ans Dateiende. Das ist gueltiges TOML - eine
+    # neue Tabelle beendet jede vorherige, und die Array-Tabellen
+    # [[dependency]] und [[payload]] stehen in diesen Dateien nie zuletzt.
+    while zeilen and not zeilen[-1].strip():
+        zeilen.pop()
+    zeilen += ["", ziel, neuer_text]
+    schreibe()
+    return True
 
 
 def uebernehmen(product_id, werte, log=print):
     """
     Schreibt die bestaetigten Felder zurueck. werte ist ein Dictionary
-    schluessel -> neuer Wert, wie es sammle() in "felder" beschreibt.
+    "sektion.schluessel" -> Text aus dem Fenster, wie ihn sammle() in
+    "felder" beschreibt.
+
+    Verglichen wird im selben Textraum, in dem auch angezeigt wird:
+    blockingProcesses ist in der product.toml eine Liste, im Fenster
+    "OUTLOOK, WINWORD". Ohne die gemeinsame Formatierung ueber als_text()
+    saehe jedes Oeffnen nach einer Aenderung aus.
     """
     pfad = os.path.join(produkt_pfad(product_id), "product.toml")
-    sektionen = {"name": "product", "description": "product",
-                 "type": "source", "version": "source",
-                 "displayName": "detect", "command": "install",
-                 "targetBuild": "detect", "versionCommand": "detect",
-                 "kb": "detect"}
     geaendert = 0
     vorher = lade_toml(product_id)
-    for schluessel, wert in werte.items():
-        sektion = sektionen.get(schluessel)
-        if not sektion:
+    for kennung, text in werte.items():
+        feld = katalog_feld(kennung)
+        if feld is None:
+            log("  uebergangen: " + str(kennung) + " steht nicht im Feldkatalog.")
             continue
-        bisher = vorher.get(sektion, {}).get(schluessel, "")
-        if str(bisher) == str(wert):
+        art = feld["art"]
+        sektion, schluessel = feld["sektion"], feld["schluessel"]
+
+        # Erst pruefen, dann umwandeln: aus_text() wuerde bei einem
+        # unbrauchbaren Zahlenwert mit einem ValueError abbrechen,
+        # und der Aufrufer bekaeme statt einer Meldung eine Ausnahme.
+        fehler = pruefe_feldwert(feld, text)
+        if fehler:
+            log("  NICHT uebernommen - " + fehler)
             continue
-        if setze_wert(pfad, sektion, schluessel, wert):
-            log("  {0}.{1}: {2!r} -> {3!r}".format(sektion, schluessel, bisher, wert))
+
+        vorhanden = vorher.get(sektion, {})
+        bisher = (als_text(art, vorhanden.get(schluessel))
+                  if schluessel in vorhanden else als_text(art, None))
+        if bisher == als_text(art, aus_text(art, text)):
+            continue
+
+        if setze_wert(pfad, sektion, schluessel, aus_text(art, text), art):
+            log("  {0}.{1}: {2!r} -> {3!r}".format(
+                sektion, schluessel, bisher, text))
             geaendert += 1
+        else:
+            # Frueher war das der stille Fall: keine Meldung, kein
+            # Eintrag, und niemand erfuhr, dass die Eingabe verloren ist.
+            log("  NICHT uebernommen: {0}.{1} liess sich in product.toml "
+                "nicht setzen.".format(sektion, schluessel))
     return geaendert
 
 

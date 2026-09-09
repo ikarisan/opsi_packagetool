@@ -339,6 +339,22 @@ die eine Zeile, samt Einrückung, Spaltenausrichtung und Kommentar am Zeilenende
 `# TODO`-Merkposten verschwindet dabei vollständig, sobald das Feld gefüllt ist — auch
 seine Fortsetzungszeilen, die sonst unter einem gesetzten Wert etwas Falsches behaupteten.
 
+**Was im Bestätigungsfenster steht, beschreibt der Feldkatalog `FELDER` in `review.py` —
+einmal.** Er nennt je Feld die Sektion, die Art (`text`, `auswahl`, `zahl`, `liste`,
+`ja_nein_leer`), die Gruppe im Fenster und bei Bedarf die Installertypen, zu denen es
+gehört. Daraus baut `sammle()` die Liste, die Oberfläche wählt danach ihr Bedienelement,
+und `uebernehmen()` schlägt darin nach, wie der Wert zu schreiben ist. Vorher stand das
+doppelt da — als Liste in `sammle()` und als Dictionary in `uebernehmen()`; wer nur eines
+änderte, bekam ein Feld, das sich anzeigen, aber nicht speichern ließ. Die Kennung eines
+Feldes ist `sektion.schluessel` und nicht der Schlüssel allein: `[install] command` und
+`[uninstall] command` heißen beide `command`.
+
+Die Art entscheidet auch über die Schreibweise. Ein Wahrheitswert gehört unquotiert in die
+Datei (`possible = false`) und eine Zahl ebenso (`minSpaceMB = 20000`) — quotiert wären
+beide still falsch: `generate.py` rechnet mit einer Zeichenkette nicht, und
+`resolve_uninstall()` bricht den Bau ab. Fehlt die Sektion, wird sie angelegt; die
+allermeisten `product.toml` haben gar kein `[uninstall]`.
+
 **Das Löschen auf dem Server zählt vorher die Clients.** `opsi-package-manager -r` nimmt
 ein Produkt vom Depot, lässt aber die `ProductOnClient`-Datensätze stehen. Danach melden
 diese Rechner es weiterhin als installiert, ohne dass sich noch `uninstall` setzen ließe —

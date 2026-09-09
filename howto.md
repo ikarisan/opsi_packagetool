@@ -307,11 +307,34 @@ python bin\win\probe.py notepadplusplus
 Das schreibt `products/notepadplusplus/probe.json` mit Version, — bei MSI — ProductCode
 und Feature-Liste.
 
-**Danach erscheint ein Fenster mit den gelesenen Angaben.** Bearbeitbar sind Anzeigename,
-Beschreibung, Installertyp, Version, Erkennungsmuster und Versionsbefehl. Zwei weitere
-Felder erscheinen nur, wenn der gewählte Typ sie braucht: *Installationsbefehl* bei
-`generic` sowie *Ziel-Buildnummer* und *KB-Nummer* bei `msu`. Sie tauchen sofort auf, wenn
-du den Typ im Fenster umstellst.
+**Danach erscheint ein Fenster mit den gelesenen Angaben.** Die Felder sind nach den
+Sektionen der `product.toml` gruppiert — du findest eines dort, wo es auch in der Datei
+steht:
+
+| Gruppe | Felder |
+|---|---|
+| Produkt | Anzeigename, Beschreibung |
+| Installer | Installertyp, Version, *Installationsbefehl* (nur `generic`) |
+| Erkennung | Erkennungsmuster, Versionsbefehl, *Ziel-Buildnummer* und *KB-Nummer* (nur `msu`) |
+| Installation | Programme, die die Installation verhindern; Programme, die den automatischen Neustart verhindern; benötigter freier Platz |
+| Deinstallation | Lässt sich deinstallieren, Begründung, eigener Deinstallationsbefehl |
+| Aufräumen | Reste, die der Deinstaller stehen lässt |
+
+*Kursive* Felder erscheinen nur beim passenden Installertyp — und zwar sofort, wenn du den
+Typ im Fenster umstellst. Bleibt von einer Gruppe nichts übrig, verschwindet ihre
+Überschrift mit.
+
+Drei Feldarten sind keine reinen Textfelder:
+
+* **Listen** (Prozesse, Aufräumpfade) werden mit Komma getrennt eingegeben:
+  `OUTLOOK, WINWORD`. In der `product.toml` steht danach `["OUTLOOK", "WINWORD"]`.
+* **Zahlen** (freier Platz) müssen ganze Zahlen sein. Etwas anderes wird beim Übernehmen
+  abgelehnt, das Fenster bleibt offen und nennt den Grund.
+* ***Lässt sich deinstallieren*** hat drei Zustände: `(Vorgabe des Installertyps)`, `ja`,
+  `nein`. Der erste heißt „nichts eingetragen" — dann entscheidet der Typ, und `msu` und
+  `delldup` sagen dort ohnehin *nein*. Setz ihn auf `nein`, wenn sich ein Produkt nur
+  installieren und aktualisieren lässt; das ist wichtiger als es klingt, siehe
+  Abschnitt zu `uninstall.possible` unten.
 
 *Übernehmen und weiter* schreibt Änderungen zurück in `product.toml`; Kommentare und
 Spaltenausrichtung bleiben erhalten. Wer nichts ändert, bestätigt nur — dann wird nichts

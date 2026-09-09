@@ -193,20 +193,21 @@ class TypabhaengigeFelderTest(ProduktKulisse):
     def test_command_steht_auch_bei_einem_msi_produkt_bereit(self):
         felder = self.felder(self.lege_an('beispiel', MSI_PRODUKT))
 
-        self.assertIn('command', felder)
-        self.assertEqual(felder['command']['nur_bei_typ'], ('generic',))
+        self.assertIn('install.command', felder)
+        self.assertEqual(felder['install.command']['nur_bei_typ'], ('generic',))
 
     def test_targetbuild_steht_auch_bei_einem_msi_produkt_bereit(self):
         felder = self.felder(self.lege_an('beispiel', MSI_PRODUKT))
 
-        self.assertIn('targetBuild', felder)
-        self.assertEqual(felder['targetBuild']['nur_bei_typ'], ('msu',))
+        self.assertIn('detect.targetBuild', felder)
+        self.assertEqual(felder['detect.targetBuild']['nur_bei_typ'], ('msu',))
 
     def test_uebrige_felder_haben_keine_typbindung(self):
         felder = self.felder(self.lege_an('beispiel', MSI_PRODUKT))
 
-        for schluessel in ('name', 'description', 'type', 'version',
-                           'displayName'):
+        for schluessel in ('product.name', 'product.description',
+                           'source.type', 'source.version',
+                           'detect.displayName'):
             self.assertFalse(felder[schluessel].get('nur_bei_typ'),
                              schluessel + ' sollte immer sichtbar sein')
 
@@ -349,7 +350,7 @@ class ErkennungsbefundTest(ProduktKulisse):
     def test_versionsbefehl_steht_immer_im_fenster(self):
         felder = self.felder(self.lege_an('beispiel', MSI_PRODUKT))
 
-        self.assertIn('versionCommand', felder)
+        self.assertIn('detect.versionCommand', felder)
 
 
 
@@ -510,9 +511,9 @@ class MsuErkennungswegTest(ProduktKulisse):
         self._lege_an('kb = "KB5120708"')
         felder = self.felder('update')
 
-        self.assertIn('kb', felder)
-        self.assertEqual(felder['kb']['bisher'], 'KB5120708')
-        self.assertIn('msu', felder['kb']['nur_bei_typ'])
+        self.assertIn('detect.kb', felder)
+        self.assertEqual(felder['detect.kb']['bisher'], 'KB5120708')
+        self.assertIn('msu', felder['detect.kb']['nur_bei_typ'])
 
 
 NUR_INSTALLIERBAR = '''\
@@ -632,6 +633,300 @@ class UeberinstallierenTest(unittest.TestCase):
         erst recht.
         """
         self.assertNotIn('($InstallerType$ = "msu")', self.uninstall)
+
+class FeldkatalogTest(unittest.TestCase):
+    """
+    FELDER ist die einzige Beschreibung dessen, was im Fenster steht.
+    Frueher stand sie doppelt da - als Liste in sammle() und als
+    Dictionary in uebernehmen(). Wer nur eine der beiden aenderte, bekam
+    ein Feld, das sich anzeigen, aber nicht speichern liess.
+    """
+
+    def test_jedes_feld_ist_vollstaendig_beschrieben(self):
+        for feld in REVIEW.FELDER:
+            for schluessel in ('schluessel', 'sektion', 'art', 'gruppe',
+                               'beschriftung'):
+                self.assertIn(schluessel, feld, str(feld))
+
+    def test_die_kennungen_sind_eindeutig(self):
+        """
+        Genau deshalb ist die Kennung 'sektion.schluessel' und nicht der
+        Schluessel allein: [install] command und [uninstall] command
+        heissen beide 'command' und wuerden einander im Fenster
+        ueberschreiben.
+        """
+        kennungen = [REVIEW.feld_id(f) for f in REVIEW.FELDER]
+
+        self.assertEqual(len(kennungen), len(set(kennungen)))
+        self.assertIn('install.command', kennungen)
+        self.assertIn('uninstall.command', kennungen)
+
+    def test_jede_gruppe_ist_in_der_reihenfolge_bekannt(self):
+        """Sonst rutscht sie im Fenster ans Ende, ohne dass es auffaellt."""
+        for feld in REVIEW.FELDER:
+            self.assertIn(feld['gruppe'], REVIEW.GRUPPEN, feld['schluessel'])
+
+    def test_jede_art_ist_bekannt(self):
+        erlaubt = ('text', 'auswahl', 'zahl', 'liste', 'ja_nein_leer')
+        for feld in REVIEW.FELDER:
+            self.assertIn(feld['art'], erlaubt, feld['schluessel'])
+
+    def test_katalog_feld_findet_ueber_die_kennung(self):
+        feld = REVIEW.katalog_feld('uninstall.possible')
+
+        self.assertIsNotNone(feld)
+        self.assertEqual(feld['art'], 'ja_nein_leer')
+        self.assertIsNone(REVIEW.katalog_feld('gibt.esnicht'))
+
+
+class TextUmwandlungTest(unittest.TestCase):
+    """
+    Anzeige und Vergleich muessen denselben Text benutzen. In der
+    product.toml ist blockingProcesses eine Liste, im Fenster
+    "OUTLOOK, WINWORD" - ohne gemeinsame Formatierung saehe jedes
+    Oeffnen nach einer Aenderung aus.
+    """
+
+    def test_liste_hin_und_zurueck(self):
+        self.assertEqual(REVIEW.als_text('liste', ['A', 'B']), 'A, B')
+        self.assertEqual(REVIEW.aus_text('liste', 'A, B'), ['A', 'B'])
+        self.assertEqual(REVIEW.aus_text('liste', ' A , , B '), ['A', 'B'])
+        self.assertEqual(REVIEW.aus_text('liste', ''), [])
+
+    def test_dreiwertiger_wahrheitswert(self):
+        self.assertEqual(REVIEW.als_text('ja_nein_leer', False), 'nein')
+        self.assertEqual(REVIEW.als_text('ja_nein_leer', True), 'ja')
+        self.assertEqual(REVIEW.als_text('ja_nein_leer', None), REVIEW.VORGABE)
+        self.assertIs(REVIEW.aus_text('ja_nein_leer', 'nein'), False)
+        self.assertIs(REVIEW.aus_text('ja_nein_leer', REVIEW.VORGABE), None)
+
+    def test_zahl(self):
+        self.assertEqual(REVIEW.als_text('zahl', 20000), '20000')
+        self.assertEqual(REVIEW.als_text('zahl', None), '')
+        self.assertEqual(REVIEW.aus_text('zahl', '20000'), 20000)
+        self.assertIsNone(REVIEW.aus_text('zahl', ''))
+
+    def test_toml_wert_quotiert_nur_zeichenketten(self):
+        """
+        Frueher wurde ALLES quotiert. Das ergab minSpaceMB = "20000",
+        womit generate.py nicht rechnet, und possible = "false", was den
+        Bau abbricht.
+        """
+        self.assertEqual(REVIEW.toml_wert('zahl', 20000), '20000')
+        self.assertEqual(REVIEW.toml_wert('ja_nein_leer', False), 'false')
+        self.assertEqual(REVIEW.toml_wert('liste', ['A']), '["A"]')
+        self.assertEqual(REVIEW.toml_wert('text', 'A'), '"A"')
+
+    def test_none_heisst_zeile_entfernen(self):
+        self.assertIsNone(REVIEW.toml_wert('ja_nein_leer', None))
+        self.assertIsNone(REVIEW.toml_wert('zahl', None))
+
+    def test_backslashes_werden_verdoppelt(self):
+        """cleanup.paths enthaelt Pfade."""
+        ergebnis = REVIEW.toml_wert('liste', ['%ProgramFiles64Dir%\\App'])
+
+        self.assertEqual(ergebnis, '["%ProgramFiles64Dir%\\\\App"]')
+
+
+class FeldwertPruefungTest(unittest.TestCase):
+    ZAHL = {'art': 'zahl', 'beschriftung': 'Platz'}
+
+    def test_leer_ist_erlaubt(self):
+        self.assertEqual(REVIEW.pruefe_feldwert(self.ZAHL, ''), '')
+
+    def test_ganze_zahl_ist_erlaubt(self):
+        self.assertEqual(REVIEW.pruefe_feldwert(self.ZAHL, '20000'), '')
+
+    def test_text_wird_abgelehnt(self):
+        self.assertIn('keine Zahl', REVIEW.pruefe_feldwert(self.ZAHL, 'zwanzig'))
+
+    def test_null_wird_abgelehnt(self):
+        self.assertTrue(REVIEW.pruefe_feldwert(self.ZAHL, '0'))
+
+    def test_unbekannte_auswahl_wird_abgelehnt(self):
+        feld = {'art': 'ja_nein_leer', 'beschriftung': 'Deinstallierbar'}
+
+        self.assertTrue(REVIEW.pruefe_feldwert(feld, 'vielleicht'))
+        self.assertEqual(REVIEW.pruefe_feldwert(feld, 'nein'), '')
+
+
+MIT_TODO = (
+    '[product]\n'
+    'id   = "beispiel"\n'
+    'name = "Beispiel"\n'
+    '\n'
+    '[source]\n'
+    'installer = "files/setup.exe"\n'
+    'type      = "selfextract"\n'
+    'version   = "1.0"\n'
+    '\n'
+    '[detect]\n'
+    'versionCommand = "(Get-MpComputerStatus).AMProductVersion"\n'
+    '\n'
+    '[install]\n'
+    'minSpaceMB        = 200   # geschaetzt\n'
+    'blockingProcesses = []   # TODO: Programme, die vorher nicht\n'
+    '                         # laufen duerfen, z.B. ["app.exe"]\n'
+    '\n'
+    '[cleanup]\n'
+    'paths    = []\n'
+    'registry = []\n'
+)
+
+
+class SchreiberTest(ProduktKulisse):
+    """
+    Was aus dem Fenster kommt, muss so in der product.toml landen, dass
+    tomllib denselben Typ zurueckliest - sonst faellt es erst beim Bauen
+    auf, oder schlimmer: gar nicht.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.lege_an('beispiel', MIT_TODO)
+        self.pfad = os.path.join(REVIEW.ROOT, 'products', 'beispiel',
+                                 'product.toml')
+
+    def gelesen(self):
+        import tomllib
+        with open(self.pfad, 'rb') as handle:
+            return tomllib.load(handle)
+
+    def schreibe(self, werte):
+        return REVIEW.uebernehmen('beispiel', werte, log=lambda _s: None)
+
+    def test_wahrheitswert_steht_ohne_anfuehrungszeichen(self):
+        self.schreibe({'uninstall.possible': 'nein'})
+
+        self.assertIs(self.gelesen()['uninstall']['possible'], False)
+
+    def test_zahl_bleibt_eine_zahl(self):
+        self.schreibe({'install.minSpaceMB': '20000'})
+
+        self.assertEqual(self.gelesen()['install']['minSpaceMB'], 20000)
+
+    def test_liste_bleibt_eine_liste(self):
+        self.schreibe({'install.blockingProcesses': 'OUTLOOK, WINWORD'})
+
+        self.assertEqual(self.gelesen()['install']['blockingProcesses'],
+                         ['OUTLOOK', 'WINWORD'])
+
+    def test_pfade_ueberstehen_ihre_backslashes(self):
+        self.schreibe({'cleanup.paths': '%ProgramFiles64Dir%\\App'})
+
+        self.assertEqual(self.gelesen()['cleanup']['paths'],
+                         ['%ProgramFiles64Dir%\\App'])
+
+    def test_fehlende_sektion_wird_angelegt(self):
+        """
+        Der Regelfall, nicht die Ausnahme: die meisten product.toml
+        haben gar kein [uninstall]. Frueher gab setze_wert() hier False
+        zurueck und uebernehmen() verwarf die Eingabe stillschweigend.
+        """
+        with io.open(self.pfad, encoding='utf-8') as handle:
+            self.assertNotIn('[uninstall]', handle.read())
+
+        self.assertEqual(self.schreibe({'uninstall.note': 'Weil.'}), 1)
+        self.assertEqual(self.gelesen()['uninstall']['note'], 'Weil.')
+
+    def test_leeren_nimmt_den_eintrag_zurueck(self):
+        """
+        Sonst liesse sich ein einmal gesetztes possible = false ueber das
+        Fenster nie wieder auf die Vorgabe des Installertyps
+        zuruecknehmen.
+        """
+        self.schreibe({'uninstall.possible': 'nein'})
+        self.schreibe({'uninstall.possible': REVIEW.VORGABE})
+
+        self.assertNotIn('possible', self.gelesen().get('uninstall', {}))
+
+    def test_erledigter_merkposten_verschwindet(self):
+        self.schreibe({'install.blockingProcesses': 'OUTLOOK'})
+        with io.open(self.pfad, encoding='utf-8') as handle:
+            text = handle.read()
+
+        self.assertNotIn('TODO', text)
+        self.assertNotIn('laufen duerfen', text)
+
+    def test_erklaerender_kommentar_bleibt(self):
+        """'# geschaetzt' ist kein Merkposten und beschreibt weiterhin."""
+        self.schreibe({'install.minSpaceMB': '20000'})
+
+        with io.open(self.pfad, encoding='utf-8') as handle:
+            self.assertIn('# geschaetzt', handle.read())
+
+    def test_unbekanntes_feld_wird_gemeldet_nicht_verschluckt(self):
+        meldungen = []
+        REVIEW.uebernehmen('beispiel', {'gibt.esnicht': 'x'},
+                           log=meldungen.append)
+
+        self.assertTrue([m for m in meldungen if 'Feldkatalog' in m])
+
+    def test_unbrauchbarer_wert_wird_nicht_geschrieben(self):
+        meldungen = []
+        REVIEW.uebernehmen('beispiel', {'install.minSpaceMB': 'zwanzig'},
+                           log=meldungen.append)
+
+        self.assertEqual(self.gelesen()['install']['minSpaceMB'], 200)
+        self.assertTrue([m for m in meldungen if 'NICHT uebernommen' in m])
+
+
+    def test_auskommentierter_vorschlag_weicht_dem_echten_wert(self):
+        """
+        newproduct.py legt [uninstall] possible als auskommentierten
+        Vorschlag an - auskommentiert, weil ein leerer Eintrag hier etwas
+        anderes bedeutet als gar keiner. Bleibt er neben dem gesetzten
+        Wert stehen, behaupten Hinweis und Wert Verschiedenes.
+        """
+        entwurf = MIT_TODO + (
+            '\n[uninstall]\n'
+            'command  = ""   # optional: eigene Deinstallation statt der\n'
+            '                # automatisch ermittelten\n'
+            '# possible = false   # setzen, wenn sich das Produkt NUR installieren\n'
+            '#                    # und aktualisieren laesst.\n'
+            '# note     = "Begruendung, die dann im Log steht."\n')
+        self.lege_an('beispiel', entwurf)
+
+        self.schreibe({'uninstall.possible': 'nein'})
+        with io.open(self.pfad, encoding='utf-8') as handle:
+            text = handle.read()
+
+        self.assertIn('possible = false', text)
+        self.assertNotIn('# possible', text)
+        self.assertNotIn('NUR installieren', text)
+        # Der Vorschlag fuer note ist ein anderer Schluessel und bleibt.
+        self.assertIn('# note', text)
+        self.assertIs(self.gelesen()['uninstall']['possible'], False)
+
+
+class RundlaufTest(ProduktKulisse):
+    """
+    Der Test, der die Formatierung ehrlich haelt: was sammle() vorlegt,
+    muss uebernehmen() unveraendert wieder annehmen. Sonst meldete jedes
+    blosse Bestaetigen Aenderungen, die niemand gemacht hat - und die
+    product.toml wuerde bei jedem Analysieren umgeschrieben.
+    """
+
+    def _rundlauf(self, inhalt):
+        self.lege_an('beispiel', inhalt)
+        felder = REVIEW.sammle('beispiel', {})['felder']
+        unveraendert = {f['schluessel']: f['vorschlag'] for f in felder}
+        return REVIEW.uebernehmen('beispiel', unveraendert,
+                                  log=lambda _s: None)
+
+    def test_einfaches_produkt(self):
+        self.assertEqual(self._rundlauf(MSI_PRODUKT), 0)
+
+    def test_produkt_mit_listen_und_merkposten(self):
+        self.assertEqual(self._rundlauf(MIT_TODO), 0)
+
+    def test_produkt_mit_allen_neuen_feldern(self):
+        inhalt = MIT_TODO + (
+            '\n[uninstall]\n'
+            'possible = false\n'
+            'note     = "Von Windows verwaltet."\n')
+
+        self.assertEqual(self._rundlauf(inhalt), 0)
 
 
 if __name__ == '__main__':

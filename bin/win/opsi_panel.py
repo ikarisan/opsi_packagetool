@@ -953,10 +953,15 @@ def zeige_review(parent, pruefung):
     # bei zu geringer Fensterhoehe heraus. Die Knoepfe sind das Letzte,
     # was fehlen darf - ohne sie laesst sich das Fenster nur noch ueber
     # das Schliesskreuz beantworten.
+    # Grund, warum das Fenster beim Uebernehmen offen bleibt. Muss vor
+    # uebernehmen() stehen, damit die Funktion darauf zugreifen kann.
+    einwand_var = tk.StringVar()
+
     def uebernehmen():
         geaendert = {}
-        aktueller_typ = (eingaben["type"].get().strip()
-                         if "type" in eingaben else "")
+        einwaende = []
+        aktueller_typ = (eingaben["source.type"].get().strip()
+                         if "source.type" in eingaben else "")
         for feld in pruefung["felder"]:
             # Ausgeblendete typabhaengige Felder nicht schreiben: wer den
             # Typ waehrend der Bearbeitung wechselt, soll den Rest des
@@ -964,8 +969,17 @@ def zeige_review(parent, pruefung):
             if feld.get("nur_bei_typ") and aktueller_typ not in feld["nur_bei_typ"]:
                 continue
             neu = eingaben[feld["schluessel"]].get().strip()
+            meldung = review_mod.pruefe_feldwert(feld, neu)
+            if meldung:
+                einwaende.append(meldung)
+                continue
             if neu != str(feld["bisher"]):
                 geaendert[feld["schluessel"]] = neu
+        if einwaende:
+            # Nicht schliessen: sonst waere die Eingabe weg und der
+            # Grund mit ihr.
+            einwand_var.set("\n".join("• " + e for e in einwaende))
+            return
         if dep_liste is not None:
             gewaehlt = [dep_liste.get(i) for i in dep_liste.curselection()]
             if gewaehlt != list(pruefung["dependency"]):
@@ -989,18 +1003,40 @@ def zeige_review(parent, pruefung):
         ttk.Label(knoepfe, foreground="#b00000", wraplength=520,
                   text="Mit diesen Befunden wird der Bau fehlschlagen.").pack(
             side="left")
+    ttk.Label(rahmen, textvariable=einwand_var, foreground="#b00000",
+              wraplength=880, justify="left").pack(side="bottom", anchor="w")
     ttk.Separator(rahmen, orient="horizontal").pack(side="bottom", fill="x")
 
     # --- Die Felder ---------------------------------------------------
-    tabelle = ttk.LabelFrame(rahmen, text="Angaben", padding=8)
-    tabelle.pack(fill="x")
-    tabelle.columnconfigure(2, weight=1)
+    # In einer rollbaren Flaeche: es sind je nach Installertyp bis zu
+    # sechzehn, und die Knopfleiste unten darf nie aus dem Fenster
+    # geraten.
+    feldbereich = ttk.Frame(rahmen)
+    feldbereich.pack(fill="both", expand=True)
+    leinwand = tk.Canvas(feldbereich, highlightthickness=0, borderwidth=0,
+                         background=fenster.cget("background"))
+    rollbalken = ttk.Scrollbar(feldbereich, orient="vertical",
+                               command=leinwand.yview)
+    leinwand.configure(yscrollcommand=rollbalken.set)
+    leinwand.pack(side="left", fill="both", expand=True)
+    rollbalken.pack(side="right", fill="y")
 
-    if not ist_neu:
-        ttk.Label(tabelle, text="bisher", foreground="#777").grid(
-            row=0, column=1, sticky="w", padx=(0, 10))
-        ttk.Label(tabelle, text="wird gebaut mit", foreground="#777").grid(
-            row=0, column=2, sticky="w")
+    innen = ttk.Frame(leinwand)
+    innen_id = leinwand.create_window((0, 0), window=innen, anchor="nw")
+    innen.bind("<Configure>",
+               lambda _e: leinwand.configure(scrollregion=leinwand.bbox("all")))
+    leinwand.bind("<Configure>",
+                  lambda e: leinwand.itemconfigure(innen_id, width=e.width))
+
+    def rolle(ereignis):
+        leinwand.yview_scroll(-1 * (ereignis.delta // 120), "units")
+
+    # Auf dem ganzen Fenster, nicht nur auf der Leinwand: sonst rollt es
+    # nur, solange der Zeiger zufaellig zwischen den Feldern steht.
+    fenster.bind_all("<MouseWheel>", rolle)
+    fenster.bind("<Destroy>",
+                 lambda e: fenster.unbind_all("<MouseWheel>")
+                 if e.widget is fenster else None)
 
     eingaben = {}
     typen = review_mod.bekannte_typen()
@@ -1008,29 +1044,65 @@ def zeige_review(parent, pruefung):
     # Installertyps ein- und auszublenden.
     typ_abhaengig = []
     typ_variable = {"wert": None}
-    for zeile, feld in enumerate(pruefung["felder"], start=1):
-        beschriftung = ttk.Label(tabelle, text=feld["beschriftung"] + ":")
-        beschriftung.grid(row=zeile, column=0, sticky="w", pady=3, padx=(0, 10))
+
+    # Nach Gruppen buendeln, in der Reihenfolge von review.GRUPPEN - das
+    # ist die Reihenfolge der Sektionen in product.toml. Wer ein Feld
+    # sucht, soll es dort finden, wo es auch in der Datei steht.
+    nach_gruppe = {}
+    for feld in pruefung["felder"]:
+        nach_gruppe.setdefault(feld.get("gruppe", "Sonstiges"), []).append(feld)
+    reihenfolge = [g for g in review_mod.GRUPPEN if g in nach_gruppe]
+    reihenfolge += [g for g in nach_gruppe if g not in reihenfolge]
+
+    innen.columnconfigure(0, weight=1)
+    gruppen = []
+    for nummer, gruppe in enumerate(reihenfolge):
+        kasten = ttk.LabelFrame(innen, text=gruppe, padding=8)
+        # grid statt pack: grid_remove() merkt sich die Position, eine
+        # spaeter wieder eingeblendete Gruppe landet nicht am Ende.
+        kasten.grid(row=nummer, column=0, sticky="ew", pady=(0, 8))
+        kasten.columnconfigure(2, weight=1)
         if not ist_neu:
-            abweichung = str(feld["bisher"]) != str(feld["vorschlag"])
-            bisher_label = ttk.Label(
-                tabelle, text=feld["bisher"] or "-", width=24,
-                foreground="#b06000" if abweichung else "#777",
-            )
-            bisher_label.grid(row=zeile, column=1, sticky="w", padx=(0, 10))
-        else:
-            bisher_label = None
-        variable = tk.StringVar(value=feld["vorschlag"])
-        if feld["schluessel"] == "type" and typen:
-            widget = ttk.Combobox(tabelle, textvariable=variable, values=typen)
-            typ_variable["wert"] = variable
-        else:
-            widget = ttk.Entry(tabelle, textvariable=variable)
-        widget.grid(row=zeile, column=2, sticky="ew", pady=3)
-        eingaben[feld["schluessel"]] = variable
-        if feld.get("nur_bei_typ"):
-            typ_abhaengig.append(
+            ttk.Label(kasten, text="bisher", foreground="#777").grid(
+                row=0, column=1, sticky="w", padx=(0, 10))
+            ttk.Label(kasten, text="wird gebaut mit", foreground="#777").grid(
+                row=0, column=2, sticky="w")
+
+        gruppen_felder = []
+        for zeile, feld in enumerate(nach_gruppe[gruppe], start=1):
+            beschriftung = ttk.Label(kasten, text=feld["beschriftung"] + ":")
+            beschriftung.grid(row=zeile, column=0, sticky="w", pady=3,
+                              padx=(0, 10))
+            if not ist_neu:
+                abweichung = str(feld["bisher"]) != str(feld["vorschlag"])
+                bisher_label = ttk.Label(
+                    kasten, text=feld["bisher"] or "-", width=24,
+                    foreground="#b06000" if abweichung else "#777",
+                )
+                bisher_label.grid(row=zeile, column=1, sticky="w", padx=(0, 10))
+            else:
+                bisher_label = None
+            variable = tk.StringVar(value=feld["vorschlag"])
+            art = feld.get("art", "text")
+            if art == "auswahl":
+                widget = ttk.Combobox(kasten, textvariable=variable,
+                                      values=typen)
+                if feld["schluessel"] == "source.type":
+                    typ_variable["wert"] = variable
+            elif art == "ja_nein_leer":
+                widget = ttk.Combobox(kasten, textvariable=variable,
+                                      values=list(review_mod.JA_NEIN),
+                                      state="readonly")
+            else:
+                widget = ttk.Entry(kasten, textvariable=variable)
+            widget.grid(row=zeile, column=2, sticky="ew", pady=3)
+            eingaben[feld["schluessel"]] = variable
+            gruppen_felder.append(
                 (feld, [w for w in (beschriftung, bisher_label, widget) if w]))
+            if feld.get("nur_bei_typ"):
+                typ_abhaengig.append(
+                    (feld, [w for w in (beschriftung, bisher_label, widget) if w]))
+        gruppen.append((kasten, gruppen_felder))
 
     def zeige_typabhaengige(*_e):
         """
@@ -1048,6 +1120,16 @@ def zeige_review(parent, pruefung):
                     widget.grid()
                 else:
                     widget.grid_remove()
+        # Eine Gruppe, von der nichts uebrig ist, verschwindet mit: sonst
+        # stuende bei einem MSI-Produkt eine leere Ueberschrift.
+        for kasten, gruppen_felder in gruppen:
+            uebrig = any(
+                (not feld.get("nur_bei_typ")) or aktuell in feld["nur_bei_typ"]
+                for feld, _w in gruppen_felder)
+            if uebrig:
+                kasten.grid()
+            else:
+                kasten.grid_remove()
 
     if typ_variable["wert"] is not None:
         typ_variable["wert"].trace_add("write", zeige_typabhaengige)
