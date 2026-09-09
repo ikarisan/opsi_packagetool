@@ -12,10 +12,10 @@
 [product]
 id              = "win11-dotnet-framework-4"
 name            = ".NET Framework Update (Windows 11 25H2)"
-description     = "August 11, 2026-KB5120708 Cumulative Update for .NET Framework 3.5 and 4.8.1 for Windows 11, version 25H2 and Microsoft server operating system 24H2"
+description     = "Cumulative Update for .NET Framework 3.5 and 4.8.1 for Windows 11, version 25H2"
 advice          = """Spielt das Update offline per DISM ein.
 Es wirkt erst nach einem Neustart - bis dahin ist der Client NICHT gepatcht.
-Nach dem Neustart laeuft dieses Paket noch einmal und prueft die Buildnummer nach."""
+Nach dem Neustart laeuft dieses Paket noch einmal und prueft die .NET-Version nach."""
 priority        = 0
 licenseRequired = false
 min_os_build    = "26200"
@@ -24,26 +24,27 @@ min_os_build    = "26200"
 version = 1
 
 [source]
-type      = "msu"
+type      = "generic"
 installer = "files/windows11.0-kb5120708-x64-ndp481.msu"
 # Erscheinungsdatum des Updates. Das ist es, was opsi zwischen zwei
 # Ausgaben vergleicht - die Datei selbst traegt keine Version.
 version   = "2026.08.11"
 
 [detect]
-# Buildnummer, die das Update hinterlaesst. Der Client vergleicht sie
-# vorher (ist das Update noetig?) und nachher (ist es angekommen?).
-targetBuild = "26200.9168"
+# Dieses Update aendert nicht den Windows-Build, sondern die installierte
+# .NET Framework-Version. Deshalb wird nach der .NET-Release-Nummer statt
+# nach targetBuild geprueft.
+versionCommand = "(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full' -ErrorAction SilentlyContinue).Release"
 
 [install]
-exitCodesOk       = [0]
-# Nichts hindert ein Betriebssystem-Update am Einspielen.
+command          = 'DISM /Online /Add-Package /PackagePath:"%ScriptPath%\\files\\windows11.0-kb5120708-x64-ndp481.msu" /IgnoreCheck /NoRestart'
+exitCodesOk      = [0, 3010, 1641]
 blockingProcesses = []
-# Diese Programme verhindern NICHT die Installation, sondern nur den
-# automatischen Neustart danach.
 rebootBlockingProcesses = ["OUTLOOK", "WINWORD", "EXCEL"]
-# Datei plus Arbeitsraum fuer den Komponentenspeicher von Windows.
-minSpaceMB        = 20000
+minSpaceMB       = 20000
+
+[uninstall]
+command = 'cmd.exe /c "exit /b 0"'   # Update ohne Registry-Deinstallation; kein echtes Entfernen moeglich
 
 [property_defaults]
 # Von einer Netzwerkfreigabe schlaegt das Einspielen auf Clients ohne

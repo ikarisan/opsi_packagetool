@@ -28,12 +28,40 @@ REVIEW = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(REVIEW)
 
 
+class InstallerLogDumpTest(unittest.TestCase):
+    def test_verwendet_keine_ungueltige_getsublist_syntax(self):
+        pfad = os.path.join(
+            os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA',
+            'ofw-core.opsiinc'
+        )
+        with io.open(pfad, encoding='utf-8') as handle:
+            text = handle.read()
+
+        self.assertNotIn('getSubList(-60, -1, $OfwList$)', text)
+        self.assertIn('Get-Content -Path', text)
+        self.assertIn('-Tail 60', text)
+
+
 class TypenMitTest(unittest.TestCase):
     def test_findet_die_typen_mit_buildnummern_erkennung(self):
         self.assertEqual(REVIEW.typen_mit('detect_mode', 'osbuild'), ('msu',))
 
     def test_unbekannte_eigenschaft_liefert_nichts(self):
         self.assertEqual(REVIEW.typen_mit('gibtesnicht', 'egal'), ())
+
+
+class OsBuildErkennungTest(unittest.TestCase):
+    def test_staged_but_not_applied_ist_im_framework_vermerkt(self):
+        pfad = os.path.join(
+            os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA',
+            'ofw-detect.opsiinc'
+        )
+        with io.open(pfad, encoding='utf-8') as handle:
+            text = handle.read()
+
+        self.assertIn('staged-but-not-applied', text)
+        self.assertIn('CurrentBuild + UBR', text)
+        self.assertIn('LcuVersion', text)
 
 
 class ProduktKulisse(unittest.TestCase):
@@ -88,6 +116,21 @@ type      = "msi"
 [detect]
 displayName = "Beispiel*"
 '''
+
+
+class EdgeProduktConfigTest(unittest.TestCase):
+    def test_edge_msi_productcode_ist_gesetzt(self):
+        pfad = os.path.join(
+            os.path.dirname(__file__), '..', 'products',
+            'win11-ms-edge-enterprise', 'product.toml'
+        )
+        with io.open(pfad, encoding='utf-8') as handle:
+            text = handle.read()
+
+        self.assertIn(
+            'msiProductCode = "{A51B0E31-B3B0-33A9-A7C9-51F62D76562D}"',
+            text,
+        )
 
 
 class TypabhaengigeFelderTest(ProduktKulisse):

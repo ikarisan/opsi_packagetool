@@ -21,13 +21,14 @@ version = 1
 [source]
 installer = "files/win11-ms-edge-enterprise-x64.msi"
 type      = "msi"   # von probe.py erkannt
-version   = ""   # leer = Wert aus probe.json (152.0.4191.62)
+version   = ""   # leer = Wert aus probe.json (152.0.4191.66)
 transform = ""
 url       = ""   # optional: Adresse fuer "Von URL laden"
 
 [detect]
 displayName    = "Microsoft Edge*"   # aus der MSI abgeleitet
-msiProductCode = ""   # leer = Wert aus probe.json
+msiProductCode = "{A51B0E31-B3B0-33A9-A7C9-51F62D76562D}"
+versionCommand = '(Get-Item "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe").VersionInfo.ProductVersion'
 exePath        = ""   # optional: Rueckfallebene, z.B.
                       # "%ProgramFiles64Dir%\\Programm\\app.exe"
 
@@ -41,6 +42,9 @@ exitCodesOk       = [0, 3010, 1641]
 blockingProcesses = []   # TODO: Programme, die vorher nicht
                          # laufen duerfen, z.B. ["app.exe"]
 minSpaceMB        = 750   # geschaetzt
+
+[uninstall]
+command = 'msiexec.exe /x "{A51B0E31-B3B0-33A9-A7C9-51F62D76562D}" /qn /norestart'
 
 [post]
 icon_name        = ""   # optional: Desktop-Verknuepfung

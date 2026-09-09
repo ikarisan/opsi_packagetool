@@ -104,6 +104,8 @@ DefVar $RebootRequired$
 ; --- Arbeitsvariablen ------------------------------------------------
 DefVar $ExitCode$
 DefVar $ExitStatus$
+DefVar $CurrentBuildVersion$
+DefVar $LcuVersion$
 DefVar $OfwTmp$
 DefVar $OfwTmp2$
 DefVar $OfwCurrentKey$

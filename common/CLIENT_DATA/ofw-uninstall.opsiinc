@@ -83,7 +83,7 @@ else
 	; Manche Deinstallationen kehren zurueck, bevor die Dateien wirklich
 	; verschwunden sind. Kurz warten, sonst schlaegt die Verifikation
 	; bzw. eine unmittelbar folgende Installation grundlos fehl.
-	Sleep = 5
+	sleepSeconds 5
 endif
 
 ; ---------------------------------------------------------------------

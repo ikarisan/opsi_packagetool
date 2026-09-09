@@ -29,10 +29,7 @@ transform = ""
 url       = "https://dl3.cdn.filezilla-project.org/client/FileZilla_3.71.1_win64-setup.exe?h=OF24Ncf_ze-qY2z-ceeCRw&x=1788337185"
 
 [detect]
-displayName    = ""   # TODO: so, wie das Programm in
-                      # Apps & Features steht, mit * am Ende.
-                      # Aus einer EXE nicht ableitbar - einmal
-                      # von Hand installieren und nachsehen.
+displayName    = "FileZilla *"
 msiProductCode = ""   # leer = Wert aus probe.json
 exePath        = ""   # optional: Rueckfallebene, z.B.
                       # "%ProgramFiles64Dir%\\Programm\\app.exe"

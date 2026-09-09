@@ -1,0 +1,17 @@
+{
+  "declared_type": "generic",
+  "detected_type": "generic",
+  "features": [],
+  "installer": "python3-14-x64.exe",
+  "internal_name": "setup",
+  "original_filename": "python-3.14.7-amd64.exe",
+  "probed_at": "2026-09-08T13:26:39",
+  "product_code": "",
+  "product_name": "Python 3.14.7 (64-bit)",
+  "size": 33258168,
+  "version": "3.14.7150.0",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "ProductVersion",
+  "version_trusted": true
+}

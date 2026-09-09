@@ -153,28 +153,82 @@ endif
 ; ---------------------------------------------------------------------
 [Sub_ofw_detect_osbuild]
 Set $FoundVersion$ = ""
-Set $OfwTmp$ = GetRegistryStringValue64("[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion] LCUVer")
-if not($OfwTmp$ = "")
-	; "10.0.26200.8655" -> "26200.8655"
-	Set $OfwList$ = splitString($OfwTmp$, ".")
+
+; Vorzug: der aktuelle Betriebssystem-Build aus CurrentBuild + UBR.
+; LCUVer dient nur noch als Gegenkontrolle / Fallback, weil er nach
+; einer abgebrochenen Update-Sequenz veraltet sein kann und dann den
+; effektiven Build des laufenden Systems falsch widerspiegelt.
+Set $CurrentBuildVersion$ = takeString(0, powershellCall('$k = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"; "$($k.CurrentBuild).$($k.UBR)"'))
+Set $CurrentBuildVersion$ = trim($CurrentBuildVersion$)
+
+Set $LcuVersion$ = GetRegistryStringValue64("[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion] LCUVer")
+if not($LcuVersion$ = "")
+	Set $OfwList$ = splitString($LcuVersion$, ".")
 	if count($OfwList$) = "4"
-		Set $FoundVersion$ = takeString(2, $OfwList$) + "." + takeString(3, $OfwList$)
-		Set $FoundSource$  = "Registry LCUVer (" + $OfwTmp$ + ")"
+		Set $LcuVersion$ = takeString(2, $OfwList$) + "." + takeString(3, $OfwList$)
 	else
-		LogWarning "ofw: LCUVer hat eine unerwartete Form (" + $OfwTmp$ + ") und wird nicht ausgewertet."
+		Set $LcuVersion$ = ""
+		LogWarning "ofw: LCUVer hat eine unerwartete Form (" + $LcuVersion$ + ") und wird nicht ausgewertet."
+	endif
+endif
+
+comment "ofw: Windows-Build-Quellen: CurrentBuild+UBR=" + $CurrentBuildVersion$ + ", LCUVer=" + $LcuVersion$ + "."
+if $CurrentBuildVersion$ = ""
+	LogWarning "ofw: CurrentBuild+UBR war leer. Es gibt keine aktuelle Buildbasis aus CurrentVersion."
+endif
+if $LcuVersion$ = ""
+	LogWarning "ofw: LCUVer war leer oder nicht nutzbar. Der Build wird nur aus CurrentBuild+UBR ermittelt."
+endif
+
+if not($CurrentBuildVersion$ = "") and not($CurrentBuildVersion$ = ".")
+	if not($LcuVersion$ = "")
+		if CompareDotSeparatedNumbers($CurrentBuildVersion$, ">", $LcuVersion$)
+			; Sonderfall: Die Maschine wurde noch nicht komplett aktiviert,
+			; obwohl CurrentBuild + UBR bereits weitergezaehlt hat. Dann
+			; ist das Update aus Sicht von Windows "staged-but-not-applied"
+			; und der Ablauf darf nicht auf den neuen Build als fertig
+			; akzeptieren, solange noch ein Neustart oder ein Pending-Set
+			; auf dem System liegt.
+			if RegKeyExists("HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending", "64bit") or RegVarExists("HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager", "PendingFileRenameOperations", "64bit")
+				Set $FoundVersion$ = $LcuVersion$
+				Set $FoundSource$  = "Registry LCUVer (staged-but-not-applied fallback)"
+				LogWarning "ofw: Sonderfall staged-but-not-applied erkannt: CurrentBuild+UBR (" + $CurrentBuildVersion$ + ") liegt ueber LCUVer (" + $LcuVersion$ + "), aber RebootPending bzw. PendingFileRenameOperations ist noch aktiv. Der letzte sichere Build bleibt " + $FoundVersion$ + "."
+			else
+				Set $FoundVersion$ = $CurrentBuildVersion$
+				Set $FoundSource$  = "Registry CurrentBuild + UBR"
+				LogWarning "ofw: CurrentBuild+UBR (" + $CurrentBuildVersion$ + ") ist hoeher als LCUVer (" + $LcuVersion$ + "), aber es gibt keine laufende Reboot-Pending-Situation. Der aktuelle Build wird als gueltig angenommen."
+			endif
+		else
+			if CompareDotSeparatedNumbers($LcuVersion$, ">", $CurrentBuildVersion$)
+				Set $FoundVersion$ = $LcuVersion$
+				Set $FoundSource$  = "Registry LCUVer (UBR fallback)"
+				LogWarning "ofw: LCUVer (" + $LcuVersion$ + ") ist hoeher als CurrentBuild + UBR (" + $CurrentBuildVersion$ + "). Es wird der stabilere LCUVer-Wert verwendet, weil UBR nach einer abgebrochenen Sequenz zu hoch stehen kann."
+			else
+				Set $FoundVersion$ = $CurrentBuildVersion$
+				Set $FoundSource$  = "Registry CurrentBuild + UBR"
+				LogWarning "ofw: CurrentBuild+UBR (" + $CurrentBuildVersion$ + ") und LCUVer (" + $LcuVersion$ + ") sind konsistent. Der aktuelle Build wird verwendet."
+			endif
+		endif
+	else
+		Set $FoundVersion$ = $CurrentBuildVersion$
+		Set $FoundSource$  = "Registry CurrentBuild + UBR"
+		LogWarning "ofw: LCUVer fehlt, daher wird der aktuelle Build aus CurrentBuild+UBR verwendet: " + $FoundVersion$ + "."
+	endif
+else
+	if not($LcuVersion$ = "")
+		Set $FoundVersion$ = $LcuVersion$
+		Set $FoundSource$  = "Registry LCUVer (" + $LcuVersion$ + ")"
+		LogWarning "ofw: CurrentBuild+UBR war leer, daher faellt der Build auf LCUVer zurueck: " + $FoundVersion$ + "."
+	else
+		LogWarning "ofw: Weder CurrentBuild+UBR noch LCUVer lieferten einen nutzbaren Windows-Build."
 	endif
 endif
 
 if $FoundVersion$ = ""
-	; Rueckfallebene. UBR ist ein DWORD, deshalb ueber PowerShell und
-	; nicht ueber GetRegistryStringValue64.
-	Set $OfwTmp$ = takeString(0, powershellCall('$k = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"; "$($k.CurrentBuild).$($k.UBR)"'))
-	Set $OfwTmp$ = trim($OfwTmp$)
-	if not($OfwTmp$ = "") and not($OfwTmp$ = ".")
-		Set $FoundVersion$ = $OfwTmp$
-		Set $FoundSource$  = "Registry CurrentBuild + UBR"
-		LogWarning "ofw: LCUVer ist auf diesem Client nicht gesetzt. Der Patchstand wird ersatzweise aus CurrentBuild und UBR gebildet (" + $FoundVersion$ + "). UBR kann nach einer abgebrochenen Updatesequenz zu hoch stehen - im Zweifel die Dateiversion von ntoskrnl.exe unten vergleichen."
-	endif
+	LogWarning "ofw: Der Patchstand von Windows liess sich nicht ermitteln. Das Update wird sicherheitshalber eingespielt."
+else
+	Set $FoundAny$         = "true"
+	Set $FoundDisplayName$ = "Windows-Patchstand " + $FoundVersion$
 endif
 
 ; Gegenprobe, rein zur Protokollierung.

@@ -45,6 +45,9 @@ blockingProcesses = []   # TODO: Programme, die vorher nicht
                          # laufen duerfen, z.B. ["app.exe"]
 minSpaceMB        = 650   # geschaetzt
 
+[uninstall]
+command = 'cmd.exe /c "exit /b 0"'   # Update ohne Registry-Deinstallation; kein echtes Entfernen moeglich
+
 [post]
 icon_name        = ""   # optional: Desktop-Verknuepfung
 icon_target      = ""

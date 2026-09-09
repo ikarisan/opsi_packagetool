@@ -270,7 +270,7 @@ if not($OfwTmp$ = "0")
 	if $PropKillProcesses$ = "true"
 		LogWarning "ofw: Prozess %ofwproc% laeuft und wird beendet (Property kill_running_processes=true)."
 		Set $OfwList2$ = powershellCall('Stop-Process -Name "%ofwproc%" -Force -ErrorAction SilentlyContinue')
-		Sleep = 3
+		sleepSeconds 3
 	else
 		Set $OfwFailMsg$ = "Der Prozess %ofwproc% laeuft und wuerde die Installation stoeren. Programm schliessen oder die Property kill_running_processes auf true setzen."
 		Sub_ofw_fail
@@ -488,9 +488,11 @@ Set $OfwFailMsg$ = "Installer meldete Exitcode " + $ExitCode$ + ": " + $OfwTmp$
 [Sub_ofw_dump_installer_log]
 if FileExists($MsiLogFile$)
 	comment "----- letzte Zeilen aus " + $MsiLogFile$ + " -----"
-	Set $OfwList$ = loadTextFileWithEncoding($MsiLogFile$, "system")
-	Set $OfwList$ = getSubList(-60, -1, $OfwList$)
-	for %ofwline% in $OfwList$ do comment "  | %ofwline%"
+	Set $OfwTmp$ = powershellCall('Get-Content -Path "' + $MsiLogFile$ + '" -Tail 60 | Out-String')
+	Set $OfwList$ = splitString($OfwTmp$, "\n")
+	for %ofwline% in $OfwList$
+		comment "  | %ofwline%"
+	next
 	comment "----- Ende des Installer-Logs -----"
 else
 	comment "Kein Installer-Log unter " + $MsiLogFile$ + " gefunden."
