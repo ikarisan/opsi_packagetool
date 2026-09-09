@@ -130,7 +130,7 @@ def _muster_passt(muster, name):
 # schluessel    der Name in product.toml
 # sektion       die Tabelle, in der er steht
 # art           text | auswahl | zahl | liste | ja_nein_leer
-# gruppe        Ueberschrift im Fenster; die Reihenfolge steht in GRUPPEN
+# gruppe        Registerkarte im Fenster; die Reihenfolge steht in GRUPPEN
 # aus_probe     optional: Feld aus probe.json, das einspringt, solange in
 #               product.toml nichts steht
 # nur_bei_typ   optional: Tupel von Installertypen, bei denen das Feld zu
@@ -147,8 +147,13 @@ def _muster_passt(muster, name):
 VORGABE = "(Vorgabe des Installertyps)"
 JA_NEIN = (VORGABE, "ja", "nein")
 
-GRUPPEN = ("Produkt", "Installer", "Erkennung", "Installation",
-           "Deinstallation", "Aufraeumen")
+# Die Registerkarten des Bestaetigungsfensters, in dieser Reihenfolge.
+# Weitgehend die Sektionen der product.toml - nur die kleinsten sind
+# zusammengelegt, damit keine Karte mit zwei Feldern entsteht: [product]
+# und [source] bilden zusammen "Produkt", [uninstall] und [cleanup]
+# zusammen "Deinstallation" (Aufraeumen heisst hier: was der Deinstaller
+# stehen laesst).
+GRUPPEN = ("Produkt", "Erkennung", "Installation", "Deinstallation")
 
 FELDER = (
     {"schluessel": "name", "sektion": "product", "art": "text",
@@ -158,10 +163,10 @@ FELDER = (
      "gruppe": "Produkt", "beschriftung": "Beschreibung"},
 
     {"schluessel": "type", "sektion": "source", "art": "auswahl",
-     "gruppe": "Installer", "beschriftung": "Installertyp",
+     "gruppe": "Produkt", "beschriftung": "Installertyp",
      "aus_probe": "detected_type"},
     {"schluessel": "version", "sektion": "source", "art": "text",
-     "gruppe": "Installer", "beschriftung": "Version (leer = aus der Datei)"},
+     "gruppe": "Produkt", "beschriftung": "Version (leer = aus der Datei)"},
     # Typabhaengige Felder stehen IMMER im Katalog, auch wenn der Typ
     # gerade ein anderer ist - nur_bei_typ sagt der Oberflaeche, wann sie
     # zu sehen sind.
@@ -174,7 +179,7 @@ FELDER = (
     # sein"), und das Feld erschien erst beim naechsten Analysieren. Bei
     # probe.py-Ergebnissen ohne erkannten Typ ist das der Normalfall.
     {"schluessel": "command", "sektion": "install", "art": "text",
-     "gruppe": "Installer", "beschriftung": "Installationsbefehl",
+     "gruppe": "Produkt", "beschriftung": "Installationsbefehl",
      "nur_bei_typ": ("generic",)},
 
     {"schluessel": "displayName", "sektion": "detect", "art": "text",
@@ -213,6 +218,15 @@ FELDER = (
      "beschriftung": "Verhindern den automatischen Neustart"},
     {"schluessel": "minSpaceMB", "sektion": "install", "art": "zahl",
      "gruppe": "Installation", "beschriftung": "Freier Platz noetig (MB)"},
+    # Nicht dasselbe wie [uninstall] possible, auch wenn es sich aehnlich
+    # liest. Hier geht es allein um die AKTUALISIERUNG: soll die
+    # Vorversion vorher weichen oder darf der Installer darueber? Edge
+    # wechselt mit jeder Ausgabe den ProductCode, weshalb das Framework
+    # sonst jedes Mal zuerst entfernt - unnoetig, und der msiexec-Aufruf
+    # zum Deinstallieren soll trotzdem erhalten bleiben.
+    {"schluessel": "overinstall", "sektion": "install", "art": "ja_nein_leer",
+     "gruppe": "Installation",
+     "beschriftung": "Beim Aktualisieren ueberinstallieren"},
 
     # Nicht jedes Produkt laesst sich entfernen. Wichtiger als die
     # Deinstallation ist dabei das AKTUALISIEREN: ohne diese Angabe will
@@ -229,7 +243,7 @@ FELDER = (
      "beschriftung": "Eigener Deinstallationsbefehl"},
 
     {"schluessel": "paths", "sektion": "cleanup", "art": "liste",
-     "gruppe": "Aufraeumen",
+     "gruppe": "Deinstallation",
      "beschriftung": "Reste, die der Deinstaller stehen laesst"},
 )
 
@@ -314,6 +328,46 @@ def pruefe_feldwert(feld, text):
         return "{0}: '{1}' ist keine der Moeglichkeiten {2}.".format(
             feld["beschriftung"], text, ", ".join(JA_NEIN))
     return ""
+
+
+def pruefe_felder(werte):
+    """
+    Widersprueche zwischen mehreren Feldern. Liste von Klartextfehlern,
+    leer heisst in Ordnung.
+
+    pruefe_feldwert() sieht immer nur ein Feld. Es gibt aber Angaben, die
+    einzeln stimmen und zusammen nicht - und der Bau bricht dann ab,
+    lange nachdem das Fenster zu ist. Genau das ist einmal passiert:
+    "Laesst sich deinstallieren = nein" neben einem funktionierenden
+    msiexec-Aufruf liess sich bestaetigen und danach nicht mehr bauen.
+
+    "werte" ist dasselbe Dictionary wie fuer uebernehmen():
+    "sektion.schluessel" -> Text aus dem Fenster.
+    """
+    fehler = []
+
+    possible = werte.get("uninstall.possible")
+    befehl = str(werte.get("uninstall.command", "")).strip()
+    if possible == "nein" and befehl:
+        fehler.append(
+            "'Laesst sich deinstallieren = nein' und ein eigener "
+            "Deinstallationsbefehl widersprechen sich - der Befehl kaeme nie "
+            "zum Zug. Ist der Befehl gemeint, gehoert das Feld auf 'ja' oder "
+            "die Vorgabe. Ging es nur darum, beim Aktualisieren nicht vorher "
+            "zu entfernen, ist 'Beim Aktualisieren ueberinstallieren = ja' "
+            "das richtige Feld."
+        )
+
+    ueber = werte.get("install.overinstall")
+    if possible == "nein" and ueber == "nein":
+        fehler.append(
+            "'Laesst sich deinstallieren = nein' und 'Beim Aktualisieren "
+            "ueberinstallieren = nein' widersprechen sich: das Framework "
+            "soll vor dem Aktualisieren entfernen, hat dafuer aber keinen "
+            "Weg."
+        )
+
+    return fehler
 
 
 def _toml_string(wert):
@@ -510,22 +564,39 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
               "ab. PowerShell-Schreibweisen ohne abschliessendes Dollar "
               "($_, $($x.y)) sind in Ordnung.")
 
+    uninstall = cfg.get("uninstall", {})
+
+    # Widersprueche zwischen [uninstall] possible, [uninstall] command und
+    # [install] overinstall. Dieselbe Regel wie im Fenster, damit der
+    # kopflose Betrieb sie nicht erst beim Bauen erfaehrt.
+    quer = {}
+    if "possible" in uninstall:
+        quer["uninstall.possible"] = als_text("ja_nein_leer",
+                                              uninstall.get("possible"))
+    if uninstall.get("command"):
+        quer["uninstall.command"] = str(uninstall["command"])
+    if "overinstall" in install:
+        quer["install.overinstall"] = als_text("ja_nein_leer",
+                                               install.get("overinstall"))
+    for text in pruefe_felder(quer):
+        melde(FEHLER, text)
+
     # Ein Deinstallationsbefehl, der nichts tut, ist eine Notloesung aus
     # der Zeit vor [uninstall] possible. Er hat einen echten Zweck
     # erfuellt - ohne ihn brach jede Aktualisierung solcher Produkte im
     # Schritt "Vorversion entfernen" ab -, meldet opsi aber
     # "deinstalliert", ohne dass etwas geschehen ist.
-    uninstall = cfg.get("uninstall", {})
     befehl = str(uninstall.get("command", "")).strip().lower()
     if befehl and re.search(r"exit\s*/b\s*0|(^|\s)(rem|true)(\s|$)", befehl):
         melde(WARNUNG,
               "[uninstall] command tut nichts ('{0}'). Das war frueher noetig, "
               "damit das Aktualisieren nicht am Schritt 'Vorversion entfernen' "
-              "scheitert. Dafuer gibt es jetzt [uninstall] possible = false: "
-              "damit wird ueberinstalliert statt entfernt, und eine "
-              "angeforderte Deinstallation meldet ehrlich einen Fehlschlag "
-              "statt stillen Erfolg. Den Befehl dabei loeschen - beides "
-              "zugleich laesst den Bau abbrechen."
+              "scheitert. Dafuer gibt es jetzt [install] overinstall = true - "
+              "damit wird ueberinstalliert statt entfernt, und der Befehl kann "
+              "weg. Laesst sich das Produkt ueberhaupt nicht deinstallieren, "
+              "gehoert zusaetzlich [uninstall] possible = false dorthin: dann "
+              "meldet eine angeforderte Deinstallation ehrlich einen "
+              "Fehlschlag statt stillen Erfolg."
               .format(str(uninstall.get("command", "")).strip()))
 
     if uninstall.get("possible") is False and not str(

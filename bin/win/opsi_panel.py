@@ -920,12 +920,14 @@ def zeige_review(parent, pruefung):
     fenster.title("Analyse: " + pruefung["produkt"])
     fenster.transient(parent)
     # Grosszuegig, aber nicht groesser als der Bildschirm: bei 1920x1080
-    # sind 960x900 bequem, auf einem kleineren Schirm wird zurueckgesetzt,
-    # damit das Fenster nicht ueber den Rand hinausragt.
-    breite = min(960, fenster.winfo_screenwidth() - 80)
-    hoehe = min(900, fenster.winfo_screenheight() - 120)
+    # sind 1100x860 bequem, auf einem kleineren Schirm wird zurueckgesetzt,
+    # damit das Fenster nicht ueber den Rand hinausragt. Breit genug, dass
+    # ein Installationsbefehl oder ein Aufraeumpfad ohne Scrollen im Feld
+    # lesbar ist.
+    breite = min(1100, fenster.winfo_screenwidth() - 80)
+    hoehe = min(860, fenster.winfo_screenheight() - 120)
     fenster.geometry("{0}x{1}".format(breite, hoehe))
-    fenster.minsize(700, 560)
+    fenster.minsize(760, 520)
 
     ergebnis = {"wert": None}
     ist_neu = pruefung["neu_angelegt"]
@@ -975,6 +977,12 @@ def zeige_review(parent, pruefung):
                 continue
             if neu != str(feld["bisher"]):
                 geaendert[feld["schluessel"]] = neu
+        # Widersprueche zwischen mehreren Feldern. Ohne diese Runde
+        # liesse sich ein Zustand bestaetigen, den erst der Bau ablehnt -
+        # lange nachdem das Fenster zu ist.
+        einwaende += review_mod.pruefe_felder(
+            {f["schluessel"]: eingaben[f["schluessel"]].get().strip()
+             for f in pruefung["felder"]})
         if einwaende:
             # Nicht schliessen: sonst waere die Eingabe weg und der
             # Grund mit ihr.
@@ -1008,35 +1016,16 @@ def zeige_review(parent, pruefung):
     ttk.Separator(rahmen, orient="horizontal").pack(side="bottom", fill="x")
 
     # --- Die Felder ---------------------------------------------------
-    # In einer rollbaren Flaeche: es sind je nach Installertyp bis zu
-    # sechzehn, und die Knopfleiste unten darf nie aus dem Fenster
-    # geraten.
-    feldbereich = ttk.Frame(rahmen)
-    feldbereich.pack(fill="both", expand=True)
-    leinwand = tk.Canvas(feldbereich, highlightthickness=0, borderwidth=0,
-                         background=fenster.cget("background"))
-    rollbalken = ttk.Scrollbar(feldbereich, orient="vertical",
-                               command=leinwand.yview)
-    leinwand.configure(yscrollcommand=rollbalken.set)
-    leinwand.pack(side="left", fill="both", expand=True)
-    rollbalken.pack(side="right", fill="y")
-
-    innen = ttk.Frame(leinwand)
-    innen_id = leinwand.create_window((0, 0), window=innen, anchor="nw")
-    innen.bind("<Configure>",
-               lambda _e: leinwand.configure(scrollregion=leinwand.bbox("all")))
-    leinwand.bind("<Configure>",
-                  lambda e: leinwand.itemconfigure(innen_id, width=e.width))
-
-    def rolle(ereignis):
-        leinwand.yview_scroll(-1 * (ereignis.delta // 120), "units")
-
-    # Auf dem ganzen Fenster, nicht nur auf der Leinwand: sonst rollt es
-    # nur, solange der Zeiger zufaellig zwischen den Feldern steht.
-    fenster.bind_all("<MouseWheel>", rolle)
-    fenster.bind("<Destroy>",
-                 lambda e: fenster.unbind_all("<MouseWheel>")
-                 if e.widget is fenster else None)
+    # Registerkarten statt einer langen Liste: sechzehn Felder
+    # untereinander sprengen die Fensterhoehe, und ein Rollbalken
+    # versteckt genau das, was man vergleichen will. So ist immer eine
+    # ganze Karte auf einen Blick da, und das Fenster bleibt so hoch wie
+    # seine laengste.
+    #
+    # Die Karten sind die Sektionen der product.toml - wer ein Feld
+    # sucht, findet es dort, wo es auch in der Datei steht.
+    buch = ttk.Notebook(rahmen)
+    buch.pack(fill="x", pady=(0, 6))
 
     eingaben = {}
     typen = review_mod.bekannte_typen()
@@ -1045,38 +1034,32 @@ def zeige_review(parent, pruefung):
     typ_abhaengig = []
     typ_variable = {"wert": None}
 
-    # Nach Gruppen buendeln, in der Reihenfolge von review.GRUPPEN - das
-    # ist die Reihenfolge der Sektionen in product.toml. Wer ein Feld
-    # sucht, soll es dort finden, wo es auch in der Datei steht.
     nach_gruppe = {}
     for feld in pruefung["felder"]:
         nach_gruppe.setdefault(feld.get("gruppe", "Sonstiges"), []).append(feld)
     reihenfolge = [g for g in review_mod.GRUPPEN if g in nach_gruppe]
     reihenfolge += [g for g in nach_gruppe if g not in reihenfolge]
 
-    innen.columnconfigure(0, weight=1)
-    gruppen = []
-    for nummer, gruppe in enumerate(reihenfolge):
-        kasten = ttk.LabelFrame(innen, text=gruppe, padding=8)
-        # grid statt pack: grid_remove() merkt sich die Position, eine
-        # spaeter wieder eingeblendete Gruppe landet nicht am Ende.
-        kasten.grid(row=nummer, column=0, sticky="ew", pady=(0, 8))
-        kasten.columnconfigure(2, weight=1)
+    karten = []
+    for gruppe in reihenfolge:
+        blatt = ttk.Frame(buch, padding=10)
+        buch.add(blatt, text=" " + gruppe + " ")
+        blatt.columnconfigure(2, weight=1)
         if not ist_neu:
-            ttk.Label(kasten, text="bisher", foreground="#777").grid(
+            ttk.Label(blatt, text="bisher", foreground="#777").grid(
                 row=0, column=1, sticky="w", padx=(0, 10))
-            ttk.Label(kasten, text="wird gebaut mit", foreground="#777").grid(
+            ttk.Label(blatt, text="wird gebaut mit", foreground="#777").grid(
                 row=0, column=2, sticky="w")
 
-        gruppen_felder = []
+        karten_felder = []
         for zeile, feld in enumerate(nach_gruppe[gruppe], start=1):
-            beschriftung = ttk.Label(kasten, text=feld["beschriftung"] + ":")
-            beschriftung.grid(row=zeile, column=0, sticky="w", pady=3,
+            beschriftung = ttk.Label(blatt, text=feld["beschriftung"] + ":")
+            beschriftung.grid(row=zeile, column=0, sticky="w", pady=4,
                               padx=(0, 10))
             if not ist_neu:
                 abweichung = str(feld["bisher"]) != str(feld["vorschlag"])
                 bisher_label = ttk.Label(
-                    kasten, text=feld["bisher"] or "-", width=24,
+                    blatt, text=feld["bisher"] or "-", width=28,
                     foreground="#b06000" if abweichung else "#777",
                 )
                 bisher_label.grid(row=zeile, column=1, sticky="w", padx=(0, 10))
@@ -1085,24 +1068,23 @@ def zeige_review(parent, pruefung):
             variable = tk.StringVar(value=feld["vorschlag"])
             art = feld.get("art", "text")
             if art == "auswahl":
-                widget = ttk.Combobox(kasten, textvariable=variable,
+                widget = ttk.Combobox(blatt, textvariable=variable,
                                       values=typen)
                 if feld["schluessel"] == "source.type":
                     typ_variable["wert"] = variable
             elif art == "ja_nein_leer":
-                widget = ttk.Combobox(kasten, textvariable=variable,
+                widget = ttk.Combobox(blatt, textvariable=variable,
                                       values=list(review_mod.JA_NEIN),
                                       state="readonly")
             else:
-                widget = ttk.Entry(kasten, textvariable=variable)
-            widget.grid(row=zeile, column=2, sticky="ew", pady=3)
+                widget = ttk.Entry(blatt, textvariable=variable)
+            widget.grid(row=zeile, column=2, sticky="ew", pady=4)
             eingaben[feld["schluessel"]] = variable
-            gruppen_felder.append(
-                (feld, [w for w in (beschriftung, bisher_label, widget) if w]))
+            widgets = [w for w in (beschriftung, bisher_label, widget) if w]
+            karten_felder.append((feld, widgets))
             if feld.get("nur_bei_typ"):
-                typ_abhaengig.append(
-                    (feld, [w for w in (beschriftung, bisher_label, widget) if w]))
-        gruppen.append((kasten, gruppen_felder))
+                typ_abhaengig.append((feld, widgets))
+        karten.append((blatt, karten_felder))
 
     def zeige_typabhaengige(*_e):
         """
@@ -1120,16 +1102,17 @@ def zeige_review(parent, pruefung):
                     widget.grid()
                 else:
                     widget.grid_remove()
-        # Eine Gruppe, von der nichts uebrig ist, verschwindet mit: sonst
-        # stuende bei einem MSI-Produkt eine leere Ueberschrift.
-        for kasten, gruppen_felder in gruppen:
+        # Eine Karte, von der nichts uebrig ist, verschwindet mit. Kommt
+        # bei den heutigen Feldern nicht vor - jede Karte hat mindestens
+        # ein typunabhaengiges Feld -, aber ein spaeter ergaenztes Feld
+        # soll keine leere Karte hinterlassen. "hidden" statt forget():
+        # es behaelt die Position, forget() haenge die Karte beim
+        # Zurueckholen ans Ende.
+        for blatt, karten_felder in karten:
             uebrig = any(
                 (not feld.get("nur_bei_typ")) or aktuell in feld["nur_bei_typ"]
-                for feld, _w in gruppen_felder)
-            if uebrig:
-                kasten.grid()
-            else:
-                kasten.grid_remove()
+                for feld, _w in karten_felder)
+            buch.tab(blatt, state="normal" if uebrig else "hidden")
 
     if typ_variable["wert"] is not None:
         typ_variable["wert"].trace_add("write", zeige_typabhaengige)
