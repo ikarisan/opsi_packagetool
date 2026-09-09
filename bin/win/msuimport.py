@@ -369,6 +369,7 @@ def bekanntes_produkt(produkt_id, wurzel=None):
                 cfg = tomllib.load(handle)
             info["version"] = str(cfg.get("source", {}).get("version", ""))
             info["build"] = str(cfg.get("detect", {}).get("targetBuild", ""))
+            info["kb"] = str(cfg.get("detect", {}).get("kb", ""))
             info["name"] = str(cfg.get("product", {}).get("name", ""))
             info["beschreibung"] = str(cfg.get("product", {}).get("description", ""))
         except Exception:  # noqa: BLE001 - eine kaputte Datei blockiert hier nichts
@@ -379,7 +380,8 @@ def bekanntes_produkt(produkt_id, wurzel=None):
         try:
             with io.open(json_pfad, encoding="utf-8-sig") as handle:
                 daten = json.load(handle)
-            info["kb"] = str(daten.get("kb") or "")
+            if not info["kb"]:
+                info["kb"] = str(daten.get("kb") or "")
             if not info["version"]:
                 info["version"] = datum_als_version(daten.get("releaseDate"))
             if not info["build"]:
@@ -507,13 +509,19 @@ def pruefe(werte, dateien, ziel, ziel_build=""):
         )
 
     build = str(werte.get("build", "")).strip()
-    if not build:
+    kb = str(werte.get("kb", "")).strip().upper()
+    if not build and not kb:
+        # Ohne eines von beiden kann der Client weder entscheiden noch
+        # nachweisen. Welches von beiden, haengt an der Art des Updates:
+        # nur ein Kumulativupdate aendert die Windows-Buildnummer.
         fehler.append(
-            "Es fehlt die Ziel-Buildnummer. Sie steht im Titel des Updates in "
-            "Klammern, z. B. '(26200.8655)', und im Changelog als "
-            "'OS Builds 26200.8655 and ...'."
+            "Es fehlt die Angabe, woran der Client erkennt, ob das Update "
+            "schon drauf ist. Bei einem Kumulativupdate ist das die "
+            "Ziel-Buildnummer aus dem Titel, z. B. '(26200.9168)'. Ein "
+            ".NET-Rollup oder ein Servicing-Stack-Update aendert die "
+            "Buildnummer nicht - dafuer die KB-Nummer eintragen."
         )
-    elif not BUILD_FORM.match(build):
+    elif build and not BUILD_FORM.match(build):
         hinweis = ""
         if build.startswith("10.0."):
             hinweis = (" Die Angabe aus der Registry ('10.0.26200.8655') muss "
@@ -660,9 +668,7 @@ installer = "files/{datei}"
 version   = "{version}"
 
 [detect]
-# Buildnummer, die das Update hinterlaesst. Der Client vergleicht sie
-# vorher (ist das Update noetig?) und nachher (ist es angekommen?).
-targetBuild = "{build}"
+{erkennung}
 
 [install]
 exitCodesOk       = [0]
@@ -690,16 +696,24 @@ registry = []
 
 def aktualisiere_toml(pfad, werte, log):
     """
-    Setzt in einer vorhandenen product.toml genau die drei Werte, die
-    sich von Update zu Update aendern. Prozessliste, Platzbedarf und
-    Properties hat jemand bewusst eingestellt und bleiben unberuehrt.
+    Setzt in einer vorhandenen product.toml genau die Werte, die sich von
+    Update zu Update aendern. Prozessliste, Platzbedarf und Properties
+    hat jemand bewusst eingestellt und bleiben unberuehrt.
     """
     with io.open(pfad, encoding="utf-8") as handle:
         zeilen = handle.read().split("\n")
     zu_setzen = {
         ("source", "installer"): "files/" + werte["datei"],
         ("source", "version"): werte["version"],
-        ("detect", "targetBuild"): werte["build"],
+    }
+    # Ziel-Buildnummer und KB-Nummer sind die beiden moeglichen
+    # Erkennungswege, und ein Produkt hat immer nur einen davon: ein
+    # Kumulativupdate aendert die Windows-Buildnummer, ein .NET-Rollup
+    # nicht. Ergaenzt wird deshalb nur, was in der Datei schon steht -
+    # was dort fehlt, fehlt mit Absicht.
+    optional = {
+        ("detect", "targetBuild"): werte.get("build", ""),
+        ("detect", "kb"): werte.get("kb", ""),
     }
     sektion = ""
     geaendert = []
@@ -712,9 +726,16 @@ def aktualisiere_toml(pfad, werte, log):
         if not treffer:
             continue
         schluessel = (sektion, treffer.group(2))
-        if schluessel not in zu_setzen:
+        if schluessel in optional:
+            neu = optional.pop(schluessel)
+            if not neu:
+                # Der Eintrag steht in der Datei, wir haben aber nichts
+                # dafuer. Stehen lassen statt leeren.
+                continue
+        elif schluessel in zu_setzen:
+            neu = zu_setzen.pop(schluessel)
+        else:
             continue
-        neu = zu_setzen.pop(schluessel)
         rumpf = treffer.group(1) + '"' + neu + '"'
         # Kommentar hinter dem Wert erhalten, samt Ausrichtung.
         kommentar = ""
@@ -829,16 +850,46 @@ def uebernehmen(produkt_id, eintraege, werte, log=print):
         if os.path.isfile(voll):
             groesse += os.path.getsize(voll)
 
+    build = str(werte.get("build", "")).strip()
+    kb = str(werte.get("kb", "")).strip().upper()
+
+    # Der Erkennungsweg. Ein Kumulativupdate hinterlaesst eine neue
+    # Windows-Buildnummer und wird daran erkannt. Jede andere .msu -
+    # .NET-Rollup, Servicing-Stack-Update, Defender-Plattform - aendert
+    # sie nicht; dort wird gefragt, ob DISM dieses Paket als installiert
+    # fuehrt. Beides zugleich waere widerspruechlich, deshalb steht
+    # immer genau eines in der Datei.
+    if build:
+        erkennung = (
+            "# Buildnummer, die das Update hinterlaesst. Der Client "
+            "vergleicht sie\n"
+            "# vorher (ist das Update noetig?) und nachher (ist es "
+            "angekommen?).\n"
+            'targetBuild = "' + build + '"'
+        )
+    else:
+        erkennung = (
+            "# Dieses Update aendert die Windows-Buildnummer nicht. Erkannt "
+            "wird es\n"
+            "# daran, ob DISM das Paket mit dieser KB-Nummer als installiert "
+            "fuehrt.\n"
+            'kb = "' + kb + '"'
+        )
+
     vorlage_werte = {
         "pid": produkt_id,
         "name": werte.get("name") or produkt_id,
         "beschreibung": str(werte.get("beschreibung", "")).replace('"', "'"),
         "datei": ziel_datei,
         "version": werte["version"],
-        "build": werte["build"],
+        "build": build,
+        "kb": kb,
+        "erkennung": erkennung,
         # Die Zahl vor dem Punkt ist die Kennung der Windows-Ausgabe
-        # (26200 = 25H2). Aelteres darf das Update nicht bekommen.
-        "min_build": werte["build"].split(".")[0],
+        # (26200 = 25H2). Aelteres darf das Update nicht bekommen. Ohne
+        # Zielbuild gibt es diese Schranke nicht - ein .NET-Rollup
+        # bringt seine Anforderungen selbst mit.
+        "min_build": build.split(".")[0] if build else "",
         "platz": max(20000, int(groesse // 1048576) * 3),
     }
 
@@ -856,8 +907,12 @@ def uebernehmen(produkt_id, eintraege, werte, log=print):
     log("  version.json geschrieben (Pruefsummen, Groessen, Signaturstatus).")
 
     log("")
-    log("Uebernommen: " + produkt_id + "  Version " + werte["version"]
-        + ", Ziel-Build " + werte["build"])
+    if build:
+        log("Uebernommen: " + produkt_id + "  Version " + werte["version"]
+            + ", Ziel-Build " + build)
+    else:
+        log("Uebernommen: " + produkt_id + "  Version " + werte["version"]
+            + ", erkannt ueber " + kb)
     log("Naechste Schritte: Analysieren, Hochladen, Paket bauen.")
     return produkt_id
 

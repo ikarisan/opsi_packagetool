@@ -209,6 +209,26 @@ class PruefungTest(unittest.TestCase):
 
         self.assertTrue(any('opsi-Produkt-ID' in f for f in fehler))
 
+    def test_kb_nummer_ersetzt_die_buildnummer(self):
+        """
+        Nur ein Kumulativupdate aendert die Windows-Buildnummer. Ein
+        .NET-Rollup kommt genauso als .msu und tut es nicht - fuer das
+        eine Buildnummer zu verlangen hiess, nach etwas zu suchen, das
+        dieses Update gar nicht anfasst.
+        """
+        werte = dict(self.BASIS, build='', kb='KB5120708')
+
+        self.assertEqual(
+            MSU.pruefe(werte, ['/pfad/' + MSU_NAME], MSU_NAME), [])
+
+    def test_ohne_build_und_ohne_kb_bleibt_es_ein_fehler(self):
+        werte = dict(self.BASIS, build='', kb='')
+        fehler = MSU.pruefe(werte, ['/pfad/' + MSU_NAME], MSU_NAME)
+
+        self.assertEqual(len(fehler), 1)
+        self.assertIn('Ziel-Buildnummer', fehler[0])
+        self.assertIn('KB-Nummer', fehler[0])
+
 
 class VorschlagTest(unittest.TestCase):
     def test_vorschlag_nennt_die_herkunft_je_feld(self):

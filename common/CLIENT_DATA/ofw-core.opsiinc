@@ -56,14 +56,15 @@ Set $LocalFilesDir$ = "%opsiTmpDir%\" + $ProductId$ + "\files"
 Set $CopiedToLocal$ = "false"
 
 ; Stufe eines zweistufigen Updates. Wird hier schon gelesen und nicht
-; erst in Sub_ofw_decide_by_build, weil der Preflight sie braucht: nach
+; erst in Sub_ofw_decide_staged, weil der Preflight sie braucht: nach
 ; dem Neustart wird nichts mehr installiert, und dann darf die
 ; Platzforderung fuer das Einspielen den Nachweis nicht scheitern lassen
 ; - ausgerechnet der Platz ist danach ja belegt.
 Set $Stage$          = ""
 Set $StageAttempt$   = "0"
+Set $DetectedBefore$ = ""
 Set $RebootBlockedBy$ = ""
-if $DetectMode$ = "osbuild"
+if $VerifyAfterReboot$ = "true"
 	Set $Stage$ = GetRegistryStringValue64("[" + $MarkerKey$ + "] Stage")
 	Set $OfwTmp$ = GetRegistryStringValue64("[" + $MarkerKey$ + "] Attempt")
 	if not($OfwTmp$ = "")
@@ -97,9 +98,19 @@ comment "Installer    : " + $InstallerFile$ + "   Typ: " + $InstallerType$
 comment "Features     : " + $EffectiveFeatures$
 if $DetectMode$ = "osbuild"
 	comment "Erkennung    : Windows-Buildnummer, Ziel " + $DetectTargetBuild$
-	comment "Stufe        : " + $Stage$ + "   (Versuch " + $StageAttempt$ + ")"
 else
-	comment "Erkennung    : " + $DetectDisplayName$ + "   (Modus: " + $DetectMatchMode$ + ")"
+	if $DetectMode$ = "kb"
+		comment "Erkennung    : DISM-Paketliste, gesucht wird " + $DetectKb$
+	else
+		if not($DetectVersionCommand$ = "")
+			comment "Erkennung    : Versionsbefehl aus product.toml"
+		else
+			comment "Erkennung    : " + $DetectDisplayName$ + "   (Modus: " + $DetectMatchMode$ + ")"
+		endif
+	endif
+endif
+if $VerifyAfterReboot$ = "true"
+	comment "Stufe        : " + $Stage$ + "   (Versuch " + $StageAttempt$ + ")"
 endif
 comment "Property existing_install = " + $PropExistingInstall$
 comment "Property copy_to_local    = " + $PropCopyToLocal$
@@ -522,6 +533,9 @@ set "InstalledBy"    = "opsi"
 set "Stage"          = "$Stage$"
 set "Attempt"        = "$StageAttempt$"
 set "TargetBuild"    = "$DetectTargetBuild$"
+; Der Stand VOR dem Einspielen. Nach dem Neustart der Massstab dafuer,
+; ob sich ueberhaupt etwas geaendert hat.
+set "DetectedBefore" = "$DetectedBefore$"
 
 [Sub_ofw_remove_marker]
 Registry_ofw_remove_marker /64Bit

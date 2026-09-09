@@ -22,6 +22,18 @@ if $DetectMode$ = "osbuild"
 	Sub_ofw_detect_osbuild
 endif
 
+; --- 0a. Erkennung ueber die KB-Nummer -------------------------------
+; Fuer jedes .msu, das KEIN Kumulativupdate ist: .NET-Rollups,
+; Servicing-Stack-Updates, die Defender-Plattform. Sie aendern die
+; Windows-Buildnummer nicht, und ihre eigene Versionsangabe ist
+; entweder unauffindbar oder bewegt sich nicht - ein
+; .NET-Sicherheitsrollup laesst die Release-Nummer unter NDP\v4\Full
+; unveraendert. Die einzige Angabe, die sich verlaesslich aendert, ist
+; die Anwesenheit des Pakets selbst.
+if $DetectMode$ = "kb"
+	Sub_ofw_detect_kb
+endif
+
 ; --- 0b. Erkennung ueber einen Versionsbefehl ------------------------
 ; Fuer Produkte, die keinen Uninstall-Eintrag hinterlassen, deren
 ; Version sich aber abfragen laesst - Defender-Signaturen etwa. Der
@@ -136,99 +148,74 @@ endif
 ; ---------------------------------------------------------------------
 ; Sub_ofw_detect_osbuild
 ; Ermittelt den Patchstand von Windows als "<Build>.<Revision>", also
-; z. B. "26200.8655" - dieselbe Skala wie $DetectTargetBuild$ aus
+; z. B. "26200.9168" - dieselbe Skala wie $DetectTargetBuild$ aus
 ; product.toml.
 ;
-; Warum nicht einfach UBR: dieser Wert kann HOEHER stehen als der
-; tatsaechliche Kernel, wenn eine Updatesequenz abgebrochen ist. Genau
-; das ist der dokumentierte Fall "staged, aber nie installiert"
-; (0x800F0922) - und ausgerechnet der ist der Grund, warum es diese
-; Nachpruefung ueberhaupt gibt. Ein Update wuerde sich sonst selbst
-; bescheinigen, angekommen zu sein.
+; Massgeblich ist CurrentBuild + UBR. Das ist der Wert, den auch winver
+; und jedes Inventarwerkzeug anzeigen; wenn das Skript etwas anderes
+; meldet als der Anwender auf dem Bildschirm sieht, ist das Skript
+; falsch, nicht der Bildschirm.
 ;
-; Verlaesslich ist LCUVer: der Wert stammt von dem Kumulativupdate, das
-; zuletzt WIRKLICH durchgelaufen ist. Zur Gegenkontrolle wird die
-; Dateiversion von ntoskrnl.exe protokolliert - weichen die beiden ab,
-; steht das im Log und man muss nicht raten.
+; LCUVer ist NICHT massgeblich, sondern nur Rueckfallebene und
+; Gegenprobe. Er ist nicht auf jedem System gesetzt und kann nach einem
+; Kumulativupdate hinterherhinken - dann bescheinigt er einem korrekt
+; gepatchten Client faelschlich den alten Stand.
+;
+; Fruehere Fassung, absichtlich entfernt: sie zog LCUVer vor, sobald
+; RebootPending oder PendingFileRenameOperations gesetzt war ("staged,
+; aber nicht angewendet"). Beide Merker stehen nach dem Neustart eines
+; Kumulativupdates aber fast immer noch - PendingFileRenameOperations
+; setzt jeder Installer, der eine benutzte Datei ersetzt. Die Regel
+; feuerte damit im Normalfall statt im Ausnahmefall und liess die
+; Nachpruefung jedes erfolgreiche Update als Fehlschlag melden.
+;
+; Der Fall, den sie abfangen sollte, faellt ohnehin an der richtigen
+; Stelle: Sub_ofw_verify_after_reboot vergleicht mit dem Stand VOR dem
+; Einspielen. Rollt ein Update beim Anwenden zurueck, bleibt der Build
+; stehen - und genau das wird dort zum Fehler.
 ; ---------------------------------------------------------------------
 [Sub_ofw_detect_osbuild]
 Set $FoundVersion$ = ""
 
-; Vorzug: der aktuelle Betriebssystem-Build aus CurrentBuild + UBR.
-; LCUVer dient nur noch als Gegenkontrolle / Fallback, weil er nach
-; einer abgebrochenen Update-Sequenz veraltet sein kann und dann den
-; effektiven Build des laufenden Systems falsch widerspiegelt.
+; UBR ist ein DWORD, deshalb ueber PowerShell und nicht ueber
+; GetRegistryStringValue64.
 Set $CurrentBuildVersion$ = takeString(0, powershellCall('$k = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"; "$($k.CurrentBuild).$($k.UBR)"'))
 Set $CurrentBuildVersion$ = trim($CurrentBuildVersion$)
+if $CurrentBuildVersion$ = "."
+	Set $CurrentBuildVersion$ = ""
+endif
 
 Set $LcuVersion$ = GetRegistryStringValue64("[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion] LCUVer")
 if not($LcuVersion$ = "")
+	; "10.0.26200.9168" -> "26200.9168"
 	Set $OfwList$ = splitString($LcuVersion$, ".")
 	if count($OfwList$) = "4"
 		Set $LcuVersion$ = takeString(2, $OfwList$) + "." + takeString(3, $OfwList$)
 	else
-		Set $LcuVersion$ = ""
 		LogWarning "ofw: LCUVer hat eine unerwartete Form (" + $LcuVersion$ + ") und wird nicht ausgewertet."
+		Set $LcuVersion$ = ""
 	endif
 endif
 
-comment "ofw: Windows-Build-Quellen: CurrentBuild+UBR=" + $CurrentBuildVersion$ + ", LCUVer=" + $LcuVersion$ + "."
-if $CurrentBuildVersion$ = ""
-	LogWarning "ofw: CurrentBuild+UBR war leer. Es gibt keine aktuelle Buildbasis aus CurrentVersion."
-endif
-if $LcuVersion$ = ""
-	LogWarning "ofw: LCUVer war leer oder nicht nutzbar. Der Build wird nur aus CurrentBuild+UBR ermittelt."
-endif
+comment "Windows-Build laut CurrentBuild+UBR: " + $CurrentBuildVersion$
+comment "Windows-Build laut LCUVer          : " + $LcuVersion$
 
-if not($CurrentBuildVersion$ = "") and not($CurrentBuildVersion$ = ".")
+if not($CurrentBuildVersion$ = "")
+	Set $FoundVersion$ = $CurrentBuildVersion$
+	Set $FoundSource$  = "Registry CurrentBuild + UBR"
+	; Gegenprobe, rein zur Protokollierung. Weichen die beiden ab, steht
+	; das im Log und man muss nicht raten.
 	if not($LcuVersion$ = "")
-		if CompareDotSeparatedNumbers($CurrentBuildVersion$, ">", $LcuVersion$)
-			; Sonderfall: Die Maschine wurde noch nicht komplett aktiviert,
-			; obwohl CurrentBuild + UBR bereits weitergezaehlt hat. Dann
-			; ist das Update aus Sicht von Windows "staged-but-not-applied"
-			; und der Ablauf darf nicht auf den neuen Build als fertig
-			; akzeptieren, solange noch ein Neustart oder ein Pending-Set
-			; auf dem System liegt.
-			if RegKeyExists("HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending", "64bit") or RegVarExists("HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager", "PendingFileRenameOperations", "64bit")
-				Set $FoundVersion$ = $LcuVersion$
-				Set $FoundSource$  = "Registry LCUVer (staged-but-not-applied fallback)"
-				LogWarning "ofw: Sonderfall staged-but-not-applied erkannt: CurrentBuild+UBR (" + $CurrentBuildVersion$ + ") liegt ueber LCUVer (" + $LcuVersion$ + "), aber RebootPending bzw. PendingFileRenameOperations ist noch aktiv. Der letzte sichere Build bleibt " + $FoundVersion$ + "."
-			else
-				Set $FoundVersion$ = $CurrentBuildVersion$
-				Set $FoundSource$  = "Registry CurrentBuild + UBR"
-				LogWarning "ofw: CurrentBuild+UBR (" + $CurrentBuildVersion$ + ") ist hoeher als LCUVer (" + $LcuVersion$ + "), aber es gibt keine laufende Reboot-Pending-Situation. Der aktuelle Build wird als gueltig angenommen."
-			endif
-		else
-			if CompareDotSeparatedNumbers($LcuVersion$, ">", $CurrentBuildVersion$)
-				Set $FoundVersion$ = $LcuVersion$
-				Set $FoundSource$  = "Registry LCUVer (UBR fallback)"
-				LogWarning "ofw: LCUVer (" + $LcuVersion$ + ") ist hoeher als CurrentBuild + UBR (" + $CurrentBuildVersion$ + "). Es wird der stabilere LCUVer-Wert verwendet, weil UBR nach einer abgebrochenen Sequenz zu hoch stehen kann."
-			else
-				Set $FoundVersion$ = $CurrentBuildVersion$
-				Set $FoundSource$  = "Registry CurrentBuild + UBR"
-				LogWarning "ofw: CurrentBuild+UBR (" + $CurrentBuildVersion$ + ") und LCUVer (" + $LcuVersion$ + ") sind konsistent. Der aktuelle Build wird verwendet."
-			endif
+		if not($LcuVersion$ = $CurrentBuildVersion$)
+			LogWarning "ofw: LCUVer (" + $LcuVersion$ + ") weicht von CurrentBuild+UBR (" + $CurrentBuildVersion$ + ") ab. Gerechnet wird mit CurrentBuild+UBR - das ist der Stand, den auch winver anzeigt. Steht LCUVer niedriger, hinkt er nur hinterher; steht er hoeher, lohnt ein Blick in C:\Windows\Logs\CBS\CBS.log."
 		endif
-	else
-		Set $FoundVersion$ = $CurrentBuildVersion$
-		Set $FoundSource$  = "Registry CurrentBuild + UBR"
-		LogWarning "ofw: LCUVer fehlt, daher wird der aktuelle Build aus CurrentBuild+UBR verwendet: " + $FoundVersion$ + "."
 	endif
 else
 	if not($LcuVersion$ = "")
 		Set $FoundVersion$ = $LcuVersion$
-		Set $FoundSource$  = "Registry LCUVer (" + $LcuVersion$ + ")"
-		LogWarning "ofw: CurrentBuild+UBR war leer, daher faellt der Build auf LCUVer zurueck: " + $FoundVersion$ + "."
-	else
-		LogWarning "ofw: Weder CurrentBuild+UBR noch LCUVer lieferten einen nutzbaren Windows-Build."
+		Set $FoundSource$  = "Registry LCUVer (CurrentBuild+UBR war nicht lesbar)"
+		LogWarning "ofw: CurrentBuild+UBR liess sich nicht lesen. Ersatzweise wird LCUVer verwendet: " + $FoundVersion$ + "."
 	endif
-endif
-
-if $FoundVersion$ = ""
-	LogWarning "ofw: Der Patchstand von Windows liess sich nicht ermitteln. Das Update wird sicherheitshalber eingespielt."
-else
-	Set $FoundAny$         = "true"
-	Set $FoundDisplayName$ = "Windows-Patchstand " + $FoundVersion$
 endif
 
 ; Gegenprobe, rein zur Protokollierung.
@@ -243,6 +230,41 @@ if $FoundVersion$ = ""
 else
 	Set $FoundAny$         = "true"
 	Set $FoundDisplayName$ = "Windows-Patchstand " + $FoundVersion$
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_detect_kb
+; Fragt DISM, ob das Paket mit dieser KB-Nummer online installiert ist.
+;
+; Der allgemeine Weg fuer jedes .msu, das kein Kumulativupdate ist. Er
+; braucht keinen von Hand eingetragenen Zielwert und funktioniert auch
+; dort, wo sich schlicht keine Versionsnummer aendert.
+;
+; Gezaehlt wird ausdruecklich nur der Zustand "Installed".
+; Get-WindowsPackage kennt daneben "Install Pending" und "Staged" -
+; genau der Zwischenzustand, um den es beim zweistufigen Ablauf geht.
+; Ein abgelegtes, aber nicht angewendetes Paket gilt hier also als
+; nicht vorhanden, und das ist richtig so.
+;
+; NOCH ZU KLAEREN, siehe docs/windows-updates.md: wie lange
+; Get-WindowsPackage -Online auf den Clients braucht. Es zaehlt alle
+; installierten Pakete auf.
+; ---------------------------------------------------------------------
+[Sub_ofw_detect_kb]
+comment "Erkennung ueber die KB-Nummer " + $DetectKb$ + " (DISM-Paketliste)."
+Set $OfwTmp$ = takeString(0, powershellCall('@(Get-WindowsPackage -Online | Where-Object { $_.PackageName -like "*' + $DetectKb$ + '*" -and $_.PackageState -eq "Installed" }).Count'))
+Set $OfwTmp$ = trim($OfwTmp$)
+if $OfwTmp$ = ""
+	LogWarning "ofw: Get-WindowsPackage lieferte keine Antwort. Ob " + $DetectKb$ + " installiert ist, laesst sich nicht sagen."
+else
+	if $OfwTmp$ = "0"
+		comment $DetectKb$ + " ist auf diesem Client nicht als installiertes Paket eingetragen."
+	else
+		Set $FoundAny$         = "true"
+		Set $FoundVersion$     = $ProductVersion$
+		Set $FoundDisplayName$ = $ProductName$
+		Set $FoundSource$      = "DISM-Paketliste (" + $DetectKb$ + ", Zustand Installed)"
+	endif
 endif
 
 ; ---------------------------------------------------------------------
@@ -334,18 +356,23 @@ endif
 Set $DoInstall$     = "false"
 Set $DoRemoveFirst$ = "false"
 
-; Betriebssystem-Updates gehen einen eigenen Weg: verglichen wird die
-; Buildnummer, nicht die Produktversion, und der Ablauf hat zwei Stufen.
-if $DetectMode$ = "osbuild"
-	Sub_ofw_decide_by_build
+; Updates, die erst nach dem Neustart wirken, gehen einen eigenen Weg:
+; der Ablauf hat zwei Stufen, und in der zweiten wird nichts mehr
+; installiert, sondern nachgewiesen.
+;
+; Das haengt am Installertyp, NICHT am Erkennungsweg: ein .NET-Rollup
+; wird genauso erst beim Booten angewendet wie ein Kumulativupdate, nur
+; erkennt man es anders.
+if $VerifyAfterReboot$ = "true"
+	Sub_ofw_decide_staged
 endif
 
-if ($DetectMode$ = "") and ($FoundAny$ = "false")
+if ($VerifyAfterReboot$ = "false") and ($FoundAny$ = "false")
 	comment "Entscheidung: Neuinstallation."
 	Set $DoInstall$ = "true"
 endif
 
-if ($DetectMode$ = "") and ($FoundAny$ = "true")
+if ($VerifyAfterReboot$ = "false") and ($FoundAny$ = "true")
 	if $PropExistingInstall$ = "keep"
 		Set $OfwSkipped$ = "true"
 		Set $SkipReason$ = "existing_install=keep und Version " + $FoundVersion$ + " ist bereits vorhanden"
@@ -363,12 +390,26 @@ if ($DetectMode$ = "") and ($FoundAny$ = "true")
 	endif
 endif
 
-; ---------------------------------------------------------------------
-; Sub_ofw_decide_by_build
-; Entscheidung fuer Betriebssystem-Updates. Zwei Stufen:
+; Produkte, die sich nicht entfernen lassen, werden ueberinstalliert.
 ;
-;   Lauf 1  Merker leer          -> Buildnummer vergleichen, ggf.
-;                                   einspielen, danach neu starten
+; Eine einzige Stelle, weil $DoRemoveFirst$ oben an drei verschiedenen
+; gesetzt wird. Ohne diesen Riegel brach jede Aktualisierung solcher
+; Produkte im Schritt "vorher entfernen" ab: Sub_ofw_uninstall_existing
+; findet keinen Weg und meldet einen Fehler - obwohl gar nichts zu
+; entfernen war, sondern nur darueber zu installieren.
+if ($DoRemoveFirst$ = "true") and ($UninstallPossible$ = "false")
+	comment "Die Vorversion wird NICHT entfernt: dieses Produkt laesst sich nur ueberinstallieren. Der Installer bringt den Client selbst auf den neuen Stand."
+	Set $DoRemoveFirst$ = "false"
+	Set $DoInstall$     = "true"
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_decide_staged
+; Entscheidung fuer Updates, die erst nach dem Neustart wirken. Zwei
+; Stufen:
+;
+;   Lauf 1  Merker leer            -> pruefen, ggf. einspielen, danach
+;                                     neu starten
 ;   Lauf 2  Merker awaiting-reboot -> nachpruefen, ob es angekommen ist
 ;
 ; Lauf 2 kommt zustande, weil Sub_ofw_finish bei reboot_style=immediate
@@ -376,15 +417,15 @@ endif
 ; stehen, opsi-script nimmt das unterbrochene Skript nach dem Neustart
 ; wieder auf.
 ; ---------------------------------------------------------------------
-[Sub_ofw_decide_by_build]
+[Sub_ofw_decide_staged]
 Set $Stage$        = GetRegistryStringValue64("[" + $MarkerKey$ + "] Stage")
 Set $StageAttempt$ = GetRegistryStringValue64("[" + $MarkerKey$ + "] Attempt")
 if $StageAttempt$ = ""
 	Set $StageAttempt$ = "0"
 endif
 
-if $DetectTargetBuild$ = ""
-	Set $OfwFailMsg$ = "Im Paket fehlt die Ziel-Buildnummer. In product.toml gehoert unter [detect] ein Eintrag targetBuild, z. B. targetBuild = ""26200.8655"". Ohne ihn laesst sich weder entscheiden noch nachweisen, ob das Update noetig war."
+if ($DetectMode$ = "osbuild") and ($DetectTargetBuild$ = "")
+	Set $OfwFailMsg$ = "Im Paket fehlt die Ziel-Buildnummer. In product.toml gehoert unter [detect] ein Eintrag targetBuild, z. B. targetBuild = ""26200.9168"". Ohne ihn laesst sich weder entscheiden noch nachweisen, ob das Update noetig war."
 	Sub_ofw_fail
 else
 	if $Stage$ = "awaiting-reboot"
@@ -394,7 +435,28 @@ else
 	endif
 endif
 
+; ---------------------------------------------------------------------
+; Sub_ofw_decide_first_run
+; Der erste Durchgang. Wonach entschieden wird, haengt am
+; Erkennungsweg - und der haengt am Produkt, nicht am Dateityp.
+; ---------------------------------------------------------------------
 [Sub_ofw_decide_first_run]
+; Was jetzt vorgefunden wird, ist nach dem Neustart der Massstab. Ohne
+; diesen Wert liesse sich bei Produkten ohne festen Zielwert gar nicht
+; nachweisen, dass sich etwas geaendert hat.
+Set $DetectedBefore$ = $FoundVersion$
+
+if $DetectMode$ = "osbuild"
+	Sub_ofw_decide_first_run_build
+else
+	if $DetectMode$ = "kb"
+		Sub_ofw_decide_first_run_kb
+	else
+		Sub_ofw_decide_first_run_marker
+	endif
+endif
+
+[Sub_ofw_decide_first_run_build]
 if $FoundVersion$ = ""
 	LogWarning "ofw: Der Patchstand ist unbekannt. Das Update wird eingespielt; DISM entscheidet dann selbst, ob etwas zu tun ist."
 	Set $DoInstall$ = "true"
@@ -409,6 +471,39 @@ else
 	endif
 endif
 
+[Sub_ofw_decide_first_run_kb]
+if $FoundAny$ = "true"
+	Set $OfwSkipped$ = "true"
+	Set $SkipReason$ = $DetectKb$ + " ist bereits als Paket installiert"
+	comment "Entscheidung: nichts zu tun - " + $SkipReason$ + "."
+else
+	comment "Entscheidung: " + $DetectKb$ + " fehlt - Update wird eingespielt."
+	Set $DoInstall$ = "true"
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_decide_first_run_marker
+; Weder Buildnummer noch KB-Nummer: dann entscheidet, was zuletzt
+; ausgerollt wurde. Der Vergleich laeuft ueber den opsi-Marker und nicht
+; ueber $FoundVersion$, weil ein Versionsbefehl hier etwas ganz anderes
+; zurueckgibt als die Paketversion - eine .NET-Release-Nummer laesst
+; sich mit einem Erscheinungsdatum nicht vergleichen.
+; ---------------------------------------------------------------------
+[Sub_ofw_decide_first_run_marker]
+Set $OfwTmp$ = GetRegistryStringValue64("[" + $MarkerKey$ + "] ProductVersion")
+if $OfwTmp$ = $ProductVersion$
+	Set $OfwSkipped$ = "true"
+	Set $SkipReason$ = "Version " + $ProductVersion$ + " wurde bereits ausgerollt (laut opsi-Marker)"
+	comment "Entscheidung: nichts zu tun - " + $SkipReason$ + "."
+else
+	if $OfwTmp$ = ""
+		comment "Entscheidung: dieses Paket wurde hier noch nie ausgerollt - wird eingespielt."
+	else
+		comment "Entscheidung: zuletzt ausgerollt wurde " + $OfwTmp$ + ", das Paket bringt " + $ProductVersion$ + " - wird eingespielt."
+	endif
+	Set $DoInstall$ = "true"
+endif
+
 ; ---------------------------------------------------------------------
 ; Sub_ofw_verify_after_reboot
 ; Der Nachweis. Er ist der Grund fuer den ganzen zweistufigen Aufbau:
@@ -417,13 +512,18 @@ endif
 ; genau dem Fall "installiert".
 ; ---------------------------------------------------------------------
 [Sub_ofw_verify_after_reboot]
+Set $DetectedBefore$ = GetRegistryStringValue64("[" + $MarkerKey$ + "] DetectedBefore")
 comment "Nachpruefung nach dem Neustart (Versuch " + $StageAttempt$ + ")."
-comment "  erwartet: Build " + $DetectTargetBuild$ + "   vorgefunden: " + $FoundVersion$
 
+; $OfwTmp2$ = ja | nein, $OfwFailMsg$ traegt im Fehlerfall die Begruendung.
 Set $OfwTmp2$ = "nein"
-if not($FoundVersion$ = "")
-	if not(CompareDotSeparatedNumbers($FoundVersion$, "<", $DetectTargetBuild$))
-		Set $OfwTmp2$ = "ja"
+if $DetectMode$ = "osbuild"
+	Sub_ofw_verify_reboot_build
+else
+	if $DetectMode$ = "kb"
+		Sub_ofw_verify_reboot_kb
+	else
+		Sub_ofw_verify_reboot_changed
 	endif
 endif
 
@@ -436,12 +536,12 @@ else
 	if ($OfwTmp$ = "true") and ($StageAttempt$ = "1")
 		; Windows verteilt die Arbeit gelegentlich auf zwei Startvorgaenge.
 		; Genau einmal wird das zugestanden, danach ist es ein Fehler.
-		LogWarning "ofw: Nach dem Neustart steht Windows weiterhin auf Build " + $FoundVersion$ + ", es ist aber noch ein Neustart offen. Es wird ein zweites Mal neu gestartet."
+		LogWarning "ofw: Nach dem Neustart ist das Update noch nicht nachweisbar, es ist aber noch ein Neustart offen. Es wird ein zweites Mal neu gestartet."
 		Set $StageAttempt$   = "2"
 		Set $Stage$          = "awaiting-reboot"
 		Set $RebootRequired$ = "true"
 	else
-		Set $OfwFailMsg$ = "Das Update wurde eingespielt und der Rechner neu gestartet, aber Windows steht weiterhin auf Build " + $FoundVersion$ + " statt " + $DetectTargetBuild$ + ". Das Update wurde also abgelegt, aber nicht angewendet. Ursache steht in C:\Windows\Logs\CBS\CBS.log; haeufig sind es fehlende Optional Features, ein deaktivierter HTTP-Dienst oder ein beschaedigter Komponentenspeicher (DISM /Online /Cleanup-Image /RestoreHealth)."
+		Set $OfwFailMsg$ = $OfwFailMsg$ + " Das Update wurde also abgelegt, aber nicht angewendet. Die Ursache steht in C:\Windows\Logs\CBS\CBS.log; haeufig sind es fehlende Optional Features, ein deaktivierter HTTP-Dienst oder ein beschaedigter Komponentenspeicher (DISM /Online /Cleanup-Image /RestoreHealth)."
 		Sub_ofw_dump_installer_log
 		Sub_ofw_fail
 	endif
@@ -451,6 +551,38 @@ endif
 ; das laeuft nur bei $DoInstall$ = "true", und in Lauf 2 wird nichts
 ; installiert.
 Registry_ofw_write_stage /64Bit
+
+[Sub_ofw_verify_reboot_build]
+comment "  erwartet: Build " + $DetectTargetBuild$ + "   vorgefunden: " + $FoundVersion$ + "   vor dem Einspielen: " + $DetectedBefore$
+if not($FoundVersion$ = "")
+	if not(CompareDotSeparatedNumbers($FoundVersion$, "<", $DetectTargetBuild$))
+		Set $OfwTmp2$ = "ja"
+	endif
+endif
+Set $OfwFailMsg$ = "Das Update wurde eingespielt und der Rechner neu gestartet, aber Windows steht weiterhin auf Build " + $FoundVersion$ + " statt " + $DetectTargetBuild$ + "."
+
+[Sub_ofw_verify_reboot_kb]
+comment "  erwartet: " + $DetectKb$ + " als installiertes Paket   gefunden: " + $FoundSource$
+if $FoundAny$ = "true"
+	Set $OfwTmp2$ = "ja"
+endif
+Set $OfwFailMsg$ = "Das Update wurde eingespielt und der Rechner neu gestartet, aber " + $DetectKb$ + " ist weiterhin nicht als installiertes Paket eingetragen."
+
+; ---------------------------------------------------------------------
+; Sub_ofw_verify_reboot_changed
+; Kein fester Zielwert vorhanden: dann ist der Nachweis, dass sich der
+; abgefragte Wert ueberhaupt bewegt hat. Weniger scharf als ein
+; Sollwert, aber immer noch ein echter Nachweis - ein zurueckgerolltes
+; Update laesst ihn unveraendert.
+; ---------------------------------------------------------------------
+[Sub_ofw_verify_reboot_changed]
+comment "  vor dem Einspielen: " + $DetectedBefore$ + "   jetzt: " + $FoundVersion$
+if not($FoundVersion$ = "")
+	if not($FoundVersion$ = $DetectedBefore$)
+		Set $OfwTmp2$ = "ja"
+	endif
+endif
+Set $OfwFailMsg$ = "Das Update wurde eingespielt und der Rechner neu gestartet, aber der abgefragte Wert steht unveraendert auf " + $FoundVersion$ + "."
 
 [Registry_ofw_write_stage]
 openKey [$MarkerKey$]
@@ -526,10 +658,10 @@ Message "Pruefe das Ergebnis der Installation ..."
 if $InstallerType$ = "files"
 	Sub_ofw_verify_payload
 else
-	if $DetectMode$ = "osbuild"
+	if $VerifyAfterReboot$ = "true"
 		; Hier ist im selben Durchgang nichts nachzuweisen: das Update
 		; ist abgelegt, wirksam wird es beim Neustart, und bis dahin
-		; meldet Windows unveraendert den alten Build. Ein Vergleich
+		; meldet Windows unveraendert den alten Stand. Ein Vergleich
 		; wuerde also jede erfolgreiche Installation als Fehlschlag
 		; ausweisen. Den Nachweis fuehrt Sub_ofw_verify_after_reboot im
 		; zweiten Durchgang.

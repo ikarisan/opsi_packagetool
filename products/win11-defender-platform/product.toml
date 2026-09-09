@@ -46,7 +46,11 @@ blockingProcesses = []   # TODO: Programme, die vorher nicht
 minSpaceMB        = 200   # geschaetzt
 
 [uninstall]
-command = 'cmd.exe /c "exit /b 0"'   # Update ohne Registry-Deinstallation; kein echtes Entfernen moeglich
+# Die Defender-Plattform kann nur installiert und aktualisiert werden.
+# Damit entfaellt beim Aktualisieren der Schritt "Vorversion entfernen":
+# der Installer legt sich ueber die vorhandene Fassung.
+possible = false
+note     = "Die Defender-Plattform wird von Windows selbst verwaltet; ein Zurueckziehen sieht Microsoft nicht vor."
 
 [post]
 icon_name        = ""   # optional: Desktop-Verknuepfung

@@ -202,9 +202,22 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     # auf, und zwar nach dem Neustart.
     felder.append(
         {"schluessel": "targetBuild", "sektion": "detect",
-         "beschriftung": "Ziel-Buildnummer (z. B. 26200.8655)",
+         "beschriftung": "Ziel-Buildnummer (z. B. 26200.9168)",
          "bisher": str(detect.get("targetBuild", "")),
          "vorschlag": str(detect.get("targetBuild", "")),
+         "nur_bei_typ": typen_mit("detect_mode", "osbuild")}
+    )
+
+    # Die Alternative dazu, und fuer jedes .msu ausser dem
+    # Kumulativupdate der richtige Weg: ein .NET-Rollup, ein
+    # Servicing-Stack-Update oder die Defender-Plattform aendern die
+    # Windows-Buildnummer nicht. Gefragt wird dann, ob DISM dieses Paket
+    # als installiert fuehrt.
+    felder.append(
+        {"schluessel": "kb", "sektion": "detect",
+         "beschriftung": "KB-Nummer (statt Ziel-Buildnummer)",
+         "bisher": str(detect.get("kb", "")),
+         "vorschlag": str(detect.get("kb", "")),
          "nur_bei_typ": typen_mit("detect_mode", "osbuild")}
     )
 
@@ -255,16 +268,34 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     # nachweisen. Die Form wird mitgeprueft, weil ein Wert wie
     # "10.0.26200.8655" oder "26200" sich erst auf dem Client als falsch
     # zeigen wuerde - und dann als Fehlschlag nach dem Neustart.
+    ziel = str(detect.get("targetBuild", "")).strip()
+    kb = str(detect.get("kb", "")).strip()
     if typ_spec(typ_effektiv).get("detect_mode") == "osbuild":
-        ziel = str(detect.get("targetBuild", "")).strip()
-        if not ziel:
-            melde(FEHLER, "Es fehlt die Ziel-Buildnummer. Sie steht im Titel des "
-                          "Updates in Klammern, z. B. '(26200.8655)'.")
-        elif not re.fullmatch(r"\d{5}\.\d+", ziel):
+        if not ziel and not kb:
+            melde(FEHLER, "Es fehlt die Angabe, woran der Client erkennt, ob das "
+                          "Update schon drauf ist. Bei einem Kumulativupdate ist "
+                          "das die Ziel-Buildnummer; sie steht im Titel in "
+                          "Klammern, z. B. '(26200.9168)'. Jede andere .msu - "
+                          "ein .NET-Rollup, ein Servicing-Stack-Update, die "
+                          "Defender-Plattform - aendert die Buildnummer nicht "
+                          "und braucht stattdessen die KB-Nummer.")
+        elif ziel and not re.fullmatch(r"\d{5}\.\d+", ziel):
             melde(FEHLER, "Die Ziel-Buildnummer '{0}' hat nicht die erwartete Form "
-                          "<Build>.<Revision>, z. B. 26200.8655. Die Angabe "
-                          "'10.0.26200.8655' aus der Registry muss ohne das "
+                          "<Build>.<Revision>, z. B. 26200.9168. Die Angabe "
+                          "'10.0.26200.9168' aus der Registry muss ohne das "
                           "fuehrende '10.0.' eingetragen werden.".format(ziel))
+
+    if kb and not re.fullmatch(r"KB\d{6,8}", kb):
+        melde(FEHLER, "Die KB-Nummer '{0}' hat nicht die erwartete Form KB "
+                      "gefolgt von Ziffern, z. B. KB5120708.".format(kb))
+
+    if ziel and kb:
+        melde(WARNUNG, "Es sind Ziel-Buildnummer und KB-Nummer eingetragen. Der "
+                       "Client vergleicht dann die Buildnummer; die KB-Nummer "
+                       "bleibt ungenutzt. Bei einem Kumulativupdate ist das "
+                       "richtig - bei allem anderen gehoert die Buildnummer "
+                       "geleert, sonst wird nach etwas gesucht, das dieses "
+                       "Update gar nicht veraendert.")
 
     # Ohne jede Erkennung baut das Paket zwar, scheitert aber auf jedem
     # Client - die Nachverifikation findet nichts und meldet "Der
@@ -294,6 +325,33 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
               "wuerde das als eigene Variable lesen; der Bau bricht deshalb "
               "ab. PowerShell-Schreibweisen ohne abschliessendes Dollar "
               "($_, $($x.y)) sind in Ordnung.")
+
+    # Ein Deinstallationsbefehl, der nichts tut, ist eine Notloesung aus
+    # der Zeit vor [uninstall] possible. Er hat einen echten Zweck
+    # erfuellt - ohne ihn brach jede Aktualisierung solcher Produkte im
+    # Schritt "Vorversion entfernen" ab -, meldet opsi aber
+    # "deinstalliert", ohne dass etwas geschehen ist.
+    uninstall = cfg.get("uninstall", {})
+    befehl = str(uninstall.get("command", "")).strip().lower()
+    if befehl and re.search(r"exit\s*/b\s*0|(^|\s)(rem|true)(\s|$)", befehl):
+        melde(WARNUNG,
+              "[uninstall] command tut nichts ('{0}'). Das war frueher noetig, "
+              "damit das Aktualisieren nicht am Schritt 'Vorversion entfernen' "
+              "scheitert. Dafuer gibt es jetzt [uninstall] possible = false: "
+              "damit wird ueberinstalliert statt entfernt, und eine "
+              "angeforderte Deinstallation meldet ehrlich einen Fehlschlag "
+              "statt stillen Erfolg. Den Befehl dabei loeschen - beides "
+              "zugleich laesst den Bau abbrechen."
+              .format(str(uninstall.get("command", "")).strip()))
+
+    if uninstall.get("possible") is False and not str(
+            uninstall.get("note", "")).strip():
+        if not typ_spec(typ_effektiv).get("removal_note"):
+            melde(HINWEIS,
+                  "[uninstall] possible = false ist gesetzt, aber ohne note. "
+                  "Wer die Deinstallation trotzdem anfordert, liest im Log "
+                  "nur, dass es nicht geht - nicht warum. Ein Satz unter "
+                  "[uninstall] note reicht.")
 
     # Bei generic ist [install] command Pflicht, weil es keinen
     # vordefinierten Schalter-Satz gibt.
@@ -710,7 +768,8 @@ def uebernehmen(product_id, werte, log=print):
     sektionen = {"name": "product", "description": "product",
                  "type": "source", "version": "source",
                  "displayName": "detect", "command": "install",
-                 "targetBuild": "detect", "versionCommand": "detect"}
+                 "targetBuild": "detect", "versionCommand": "detect",
+                 "kb": "detect"}
     geaendert = 0
     vorher = lade_toml(product_id)
     for schluessel, wert in werte.items():

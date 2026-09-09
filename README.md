@@ -164,9 +164,16 @@ Typen, die davon abweichen:
 | `detect_mode` | `""` | `"osbuild"` schaltet auf Erkennung über die Windows-Buildnummer |
 | `reboot_style` | `"end"` | `"immediate"` lässt den ActionRequest stehen, damit das Skript nach dem Neustart nachprüfen kann |
 | `version_required` | `False` | die Datei trägt keine Version, `[source] version` ist Pflicht |
+| `removable` | `True` | `False` für Produkte, die sich nur installieren und aktualisieren lassen: dann wird überinstalliert statt vorher entfernt, und eine angeforderte Deinstallation meldet ehrlich einen Fehlschlag |
+| `removal_note` | `""` | die Begründung, die dabei im Log steht |
 
 Damit steht auch die *Bedeutung* der Rückgabewerte und das Verhalten beim Neustart in
 derselben Tabelle wie die Schalter, statt im opsi-Skript fest verdrahtet zu sein.
+
+Die letzten fünf sind **Vorbelegungen, keine Festlegungen** — `[detect]` und `[uninstall]`
+in `product.toml` entscheiden. Der Dateityp sagt eben nicht alles: eine `.msu` kann ein
+Kumulativupdate sein oder ein .NET-Rollup, und die Defender-Plattform ist eine gewöhnliche
+selbstentpackende EXE, die sich trotzdem nicht entfernen lässt.
 
 Drei Typen nutzen das:
 
@@ -432,18 +439,19 @@ vom Browser bis zum Zabbix-Agenten.
 echter Hardware gelaufen. Sie sind der erste Typ, der zwei Dinge braucht, die das
 Framework vorher nicht kannte:
 
-* eine Erkennung, die **nicht** über die Uninstall-Registry geht, sondern über die
-  Windows-Buildnummer (`detect_mode = "osbuild"`) — ein Update steht in keinem
-  Uninstall-Schlüssel;
-* einen **zweistufigen Ablauf**: ein Kumulativupdate wirkt erst nach dem Neustart, also
+* eine Erkennung, die **nicht** über die Uninstall-Registry geht — ein Update steht in
+  keinem Uninstall-Schlüssel. Beim Kumulativupdate ist es die Windows-Buildnummer
+  (`detect.targetBuild`), bei jeder anderen `.msu` die KB-Nummer (`detect.kb`): ein
+  .NET-Rollup oder ein Servicing-Stack-Update ändert den Windows-Build nicht;
+* einen **zweistufigen Ablauf**: ein solches Update wirkt erst nach dem Neustart, also
   läuft das Skript danach ein zweites Mal und weist nach, dass es angekommen ist.
 
 Dazu gehört `bin/win/msuimport.py` und das Fenster *MSU-Update verwalten*: es übernimmt
-die `.msu` samt Erscheinungsdatum, Ziel-Buildnummer und Prüfsumme aus den Begleitdateien
+die `.msu` samt Erscheinungsdatum, Erkennungsangabe und Prüfsumme aus den Begleitdateien
 neben der Datei. Wer daran arbeitet, sollte zuerst
 [docs/windows-updates.md](docs/windows-updates.md) lesen — dort steht, warum DISM und
-nicht `wusa`, warum `LCUVer` und nicht `UBR`, und was der erste Lauf auf echter Hardware
-noch klären muss.
+nicht `wusa`, warum der Patchstand aus `CurrentBuild`+`UBR` kommt und nicht aus `LCUVer`,
+und was der erste Lauf auf echter Hardware noch klären muss.
 
 **Defender-Updates** (Signaturen und Plattform) haben denselben Punkt an anderer Stelle
 sichtbar gemacht: sie hinterlassen ebenfalls keinen Uninstall-Eintrag, ihre Version lässt

@@ -1930,6 +1930,7 @@ def run_gui():
 
         version_var = tk.StringVar()
         build_var = tk.StringVar()
+        kb_var = tk.StringVar()
         name_var = tk.StringVar()
 
         ttk.Label(angaben, text="Version (Erscheinungsdatum):").grid(
@@ -1940,18 +1941,33 @@ def run_gui():
                   text="JJJJ.MM.TT, z. B. 2026.06.09").grid(
             row=0, column=2, sticky="w", padx=(8, 0))
 
+        # Zwei Wege, dasselbe zu erkennen, und ein Produkt braucht genau
+        # einen davon. Nur ein Kumulativupdate hinterlaesst eine neue
+        # Windows-Buildnummer; ein .NET-Rollup oder ein
+        # Servicing-Stack-Update aendert sie nicht. Fuer die wird
+        # gefragt, ob DISM das Paket als installiert fuehrt.
         ttk.Label(angaben, text="Ziel-Buildnummer:").grid(
             row=1, column=0, sticky="w", pady=3)
         ttk.Entry(angaben, textvariable=build_var, width=20).grid(
             row=1, column=1, sticky="w", pady=3)
         ttk.Label(angaben, foreground="#555555",
-                  text="z. B. 26200.8655 - steht im Titel des Updates in "
-                       "Klammern").grid(row=1, column=2, sticky="w", padx=(8, 0))
+                  text="nur beim Kumulativupdate, z. B. 26200.9168 - steht "
+                       "im Titel in Klammern").grid(
+            row=1, column=2, sticky="w", padx=(8, 0))
+
+        ttk.Label(angaben, text="oder KB-Nummer:").grid(
+            row=2, column=0, sticky="w", pady=3)
+        ttk.Entry(angaben, textvariable=kb_var, width=20).grid(
+            row=2, column=1, sticky="w", pady=3)
+        ttk.Label(angaben, foreground="#555555",
+                  text=".NET-Rollup, Servicing Stack, Defender-Plattform - "
+                       "sie aendern den Windows-Build nicht").grid(
+            row=2, column=2, sticky="w", padx=(8, 0))
 
         ttk.Label(angaben, text="Anzeigename:").grid(
-            row=2, column=0, sticky="w", pady=3)
+            row=3, column=0, sticky="w", pady=3)
         ttk.Entry(angaben, textvariable=name_var, width=44).grid(
-            row=2, column=1, columnspan=2, sticky="we", pady=3)
+            row=3, column=1, columnspan=2, sticky="we", pady=3)
 
         befund_var = tk.StringVar()
         befund = ttk.Label(rahmen, textvariable=befund_var, foreground="#8a1f1f",
@@ -1963,9 +1979,9 @@ def run_gui():
         # neu hinzugefuegten Datei ueberschrieben werden - schliesslich
         # bringt ein neues Update eine neue Version und Buildnummer mit -,
         # eine Eingabe von Hand dagegen nie.
-        feld_quelle = {"version": "", "build": "", "name": ""}
+        feld_quelle = {"version": "", "build": "", "kb": "", "name": ""}
         stille_setzung = {"aktiv": False}
-        nebenwerte = {"kb": "", "beschreibung": ""}
+        nebenwerte = {"beschreibung": ""}
 
         def setze(var, feld, wert, quelle):
             stille_setzung["aktiv"] = True
@@ -1985,15 +2001,17 @@ def run_gui():
             """
             pfade = [e["quelle"] for e in dateien.values() if e["quelle"]]
             vorgabe = msuimport_mod.vorschlag(pfade, manifest)
+            kb_vorschlag = ""
             for pfad in pfade:
                 info = msuimport_mod.wissen_ueber(pfad, manifest)
-                for feld, schluessel in (("kb", "kb"),
-                                         ("beschreibung", "beschreibung")):
-                    if not nebenwerte[feld] and info.get(schluessel):
-                        nebenwerte[feld] = info[schluessel]
+                if not nebenwerte["beschreibung"] and info.get("beschreibung"):
+                    nebenwerte["beschreibung"] = info["beschreibung"]
+                if not kb_vorschlag and info.get("kb"):
+                    kb_vorschlag = info["kb"]
             for feld, var, wert in (
                     ("version", version_var, vorgabe["version"]),
                     ("build", build_var, vorgabe["build"]),
+                    ("kb", kb_var, kb_vorschlag),
                     ("name", name_var, vorgabe["name"])):
                 if not wert:
                     continue
@@ -2003,16 +2021,16 @@ def run_gui():
                 produkt_var.set(vorgabe["produkt_id"])
 
         def aktuelle_werte():
-            # kb und beschreibung haben kein Eingabefeld - sie werden
-            # nicht bearbeitet, sondern nur weitergereicht. Ohne sie
-            # blieben in der version.json des Produkts zwei Felder leer,
-            # die die Quelle sehr wohl kennt.
+            # beschreibung hat kein Eingabefeld - sie wird nicht
+            # bearbeitet, sondern nur weitergereicht. Ohne sie bliebe in
+            # der version.json des Produkts ein Feld leer, das die Quelle
+            # sehr wohl kennt.
             return {
                 "produkt_id": produkt_var.get().strip().lower(),
                 "version": version_var.get().strip(),
                 "build": build_var.get().strip(),
+                "kb": kb_var.get().strip().upper(),
                 "name": name_var.get().strip(),
-                "kb": nebenwerte["kb"],
                 "beschreibung": nebenwerte["beschreibung"],
             }
 
@@ -2031,7 +2049,8 @@ def run_gui():
             pruefe_eingaben()
 
         for feld, var in (("version", version_var), ("build", build_var),
-                          ("name", name_var), ("", produkt_var)):
+                          ("kb", kb_var), ("name", name_var),
+                          ("", produkt_var)):
             var.trace_add("write",
                           lambda *_a, _f=feld: bei_eingabe(_f))
 
@@ -2114,11 +2133,11 @@ def run_gui():
                 if aktueller in dateien:
                     ziel_name["wert"] = aktueller
 
-            nebenwerte["kb"] = bekannt.get("kb", "") or ""
             nebenwerte["beschreibung"] = bekannt.get("beschreibung", "") or ""
 
             for feld, var, wert in (("version", version_var, bekannt.get("version")),
                                     ("build", build_var, bekannt.get("build")),
+                                    ("kb", kb_var, bekannt.get("kb")),
                                     ("name", name_var, bekannt.get("name"))):
                 setze(var, feld, wert or "", "produkt" if wert else "")
             zeichne_liste()
@@ -2126,10 +2145,9 @@ def run_gui():
         def leere_form():
             dateien.clear()
             ziel_name["wert"] = ""
-            nebenwerte["kb"] = ""
             nebenwerte["beschreibung"] = ""
             for feld, var in (("version", version_var), ("build", build_var),
-                               ("name", name_var)):
+                              ("kb", kb_var), ("name", name_var)):
                 setze(var, feld, "", "")
             zeichne_liste()
 

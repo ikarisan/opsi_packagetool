@@ -23,7 +23,9 @@ DefVar $DetectMatchMode$
 DefVar $DetectExePath$
 DefVar $DetectMode$
 DefVar $DetectTargetBuild$
+DefVar $DetectKb$
 DefVar $DetectVersionCommand$
+DefVar $VerifyAfterReboot$
 DefVar $BlockingProcesses$
 DefVar $RebootBlockingProcesses$
 DefVar $RebootStyle$
@@ -35,6 +37,10 @@ DefVar $MinSpaceMB$
 DefVar $CopySpaceMB$
 DefVar $MinOsBuild$
 DefVar $UninstallCommand$
+; "false" = das Produkt laesst sich nur installieren und aktualisieren,
+; nie entfernen. Windows-Updates und geflashte Firmware sind so.
+DefVar $UninstallPossible$
+DefVar $UninstallNote$
 DefVar $CleanupPaths$
 DefVar $CleanupRegistry$
 DefVar $AutoupdateServices$
@@ -79,6 +85,9 @@ DefVar $UninstallSilentArgs$
 DefVar $Stage$
 DefVar $StageAttempt$
 DefVar $RebootBlockedBy$
+; Der vor dem Einspielen vorgefundene Wert. Nach dem Neustart ist er der
+; Vergleichsmassstab fuer Produkte, die keinen festen Zielwert haben.
+DefVar $DetectedBefore$
 
 ; --- Ergebnis der Erkennung -----------------------------------------
 DefVar $FoundAny$

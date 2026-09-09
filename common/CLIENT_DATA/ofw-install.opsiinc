@@ -55,8 +55,19 @@ if ($OfwFailed$ = "false") and not($InstallCmdPrefix$ = "")
 	; der Pfad auf die lokale Kopie umgebogen. Beide Seiten des Ersatzes
 	; werden beim Set gleich aufgeloest, deshalb passen sie zusammen.
 	if $CopiedToLocal$ = "true"
+		; Zuerst die doppelte Schreibweise. In einer TOML-Zeile mit
+		; einfachen Anfuehrungszeichen bleibt "\\" woertlich stehen, und
+		; ein von Hand geschriebenes [install] command enthaelt dann
+		; %ScriptPath%\\files\\. Windows kommt damit zurecht, dieser
+		; Ersatz aber nicht - die Installation liefe unbemerkt weiter von
+		; der Freigabe, obwohl kopiert wurde. Genau das ist bei einem
+		; .msu der dokumentierte Fehler 0x800F0922.
+		Set $InstallCommandLine$ = stringReplace($InstallCommandLine$, "%ScriptPath%\\files\\", $LocalFilesDir$ + "\")
 		Set $InstallCommandLine$ = stringReplace($InstallCommandLine$, "%ScriptPath%\files\", $LocalFilesDir$ + "\")
 		comment "Installation laeuft aus dem lokalen Verzeichnis."
+		if not(strPos($InstallCommandLine$, "%ScriptPath%") = "0")
+			LogWarning "ofw: Der Aufruf verweist trotz copy_to_local weiterhin auf %ScriptPath%. Die lokale Kopie wird also gar nicht benutzt. Betroffen ist der Aufruf: " + $InstallCommandLine$
+		endif
 	endif
 
 	comment "Installertyp: " + $InstallerType$
@@ -82,7 +93,7 @@ if ($OfwFailed$ = "false") and not($InstallCmdPrefix$ = "")
 	; sich erst nach dem Neustart. Deshalb wird hier vermerkt, dass ein
 	; zweiter Durchgang noch etwas nachzupruefen hat - der Merker wird in
 	; Sub_ofw_write_marker geschrieben, bevor Sub_ofw_finish neu startet.
-	if ($OfwFailed$ = "false") and ($DetectMode$ = "osbuild")
+	if ($OfwFailed$ = "false") and ($VerifyAfterReboot$ = "true")
 		Set $Stage$        = "awaiting-reboot"
 		Set $StageAttempt$ = "1"
 		Set $RebootRequired$ = "true"

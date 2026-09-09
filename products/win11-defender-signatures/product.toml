@@ -46,7 +46,10 @@ blockingProcesses = []   # TODO: Programme, die vorher nicht
 minSpaceMB        = 650   # geschaetzt
 
 [uninstall]
-command = 'cmd.exe /c "exit /b 0"'   # Update ohne Registry-Deinstallation; kein echtes Entfernen moeglich
+# Signaturen koennen nur eingespielt werden. Damit entfaellt beim
+# Aktualisieren der Schritt "Vorversion entfernen".
+possible = false
+note     = "Virensignaturen werden vom Defender selbst verwaltet und nicht zurueckgenommen."
 
 [post]
 icon_name        = ""   # optional: Desktop-Verknuepfung

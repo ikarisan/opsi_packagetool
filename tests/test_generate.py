@@ -138,5 +138,174 @@ class PackageForTheWebTest(unittest.TestCase):
         self.assertNotIn('$', befehl)
 
 
+class ErkennungswegTest(unittest.TestCase):
+    """
+    Der Erkennungsweg gehoert zum Produkt, nicht zum Installertyp.
+
+    Anlass: win11-dotnet-framework-4 ist eine .msu und wurde deshalb
+    ueber die Windows-Buildnummer gesucht. Ein .NET-Rollup aendert die
+    aber nicht. Die Erkennung fand nie etwas, die Nachpruefung nach dem
+    Neustart schlug jedes Mal fehl - und das Produkt liess sich nur
+    retten, indem man den Typ auf "generic" stellte und den
+    DISM-Aufruf von Hand schrieb. Damit gingen Checkpoint-Kette,
+    zweistufige Nachpruefung und copy_to_local mit verloren.
+    """
+
+    MSU = GEN.INSTALLER_TYPES['msu']
+    MSI = GEN.INSTALLER_TYPES['msi']
+
+    def test_msu_mit_zielbuild_vergleicht_die_buildnummer(self):
+        self.assertEqual(
+            GEN.resolve_detect_mode(self.MSU, {'targetBuild': '26200.9168'}),
+            'osbuild')
+
+    def test_msu_mit_kb_nummer_fragt_die_paketliste(self):
+        """Der Fall, an dem es scheiterte."""
+        self.assertEqual(
+            GEN.resolve_detect_mode(self.MSU, {'kb': 'KB5120708'}), 'kb')
+
+    def test_msu_mit_versionsbefehl_nimmt_die_registry_kaskade(self):
+        self.assertEqual(
+            GEN.resolve_detect_mode(self.MSU, {'versionCommand': '(x).Y'}), '')
+
+    def test_zielbuild_schlaegt_kb_nummer(self):
+        """
+        Beides zugleich ist widerspruechlich; review.py warnt davor. Der
+        Bau muss trotzdem eindeutig entscheiden.
+        """
+        self.assertEqual(
+            GEN.resolve_detect_mode(
+                self.MSU, {'targetBuild': '26200.9168', 'kb': 'KB5120708'}),
+            'osbuild')
+
+    def test_ohne_angabe_bleibt_es_bei_der_typvorgabe(self):
+        """Dann faellt es beim Bauen auf, nicht auf dem Client."""
+        self.assertEqual(GEN.resolve_detect_mode(self.MSU, {}), 'osbuild')
+
+    def test_explizite_angabe_gewinnt_immer(self):
+        self.assertEqual(
+            GEN.resolve_detect_mode(
+                self.MSU, {'mode': 'kb', 'targetBuild': '26200.9168'}), 'kb')
+
+    def test_unbekannter_modus_bricht_ab(self):
+        with self.assertRaises(GEN.BuildError):
+            GEN.resolve_detect_mode(self.MSU, {'mode': 'raten'})
+
+    def test_andere_typen_bleiben_bei_der_registry_kaskade(self):
+        for detect in ({}, {'kb': 'KB5120708'}, {'displayName': 'X*'}):
+            self.assertEqual(GEN.resolve_detect_mode(self.MSI, detect), '')
+
+
+class ZweistufigTest(unittest.TestCase):
+    """
+    "Wirkt erst nach dem Neustart" und "wird an der Buildnummer
+    erkannt" sind zwei verschiedene Aussagen. Sie hingen an derselben
+    Bedingung, weshalb ein .NET-Rollup ohne Buildnummern-Erkennung auch
+    seine Nachpruefung verlor.
+    """
+
+    def test_zweistufig_haengt_am_typ_nicht_am_erkennungsweg(self):
+        zweistufig = [n for n, s in GEN.INSTALLER_TYPES.items()
+                      if s['reboot_style'] == 'immediate']
+
+        self.assertEqual(zweistufig, ['msu'])
+
+    def test_das_framework_fragt_nach_verifyafterreboot(self):
+        import io
+        import os as _os
+        basis = _os.path.join(_os.path.dirname(__file__), '..', 'common',
+                              'CLIENT_DATA')
+        for name in ('ofw-core.opsiinc', 'ofw-install.opsiinc',
+                     'ofw-detect.opsiinc'):
+            with io.open(_os.path.join(basis, name), encoding='utf-8') as h:
+                text = h.read()
+            self.assertIn('$VerifyAfterReboot$', text, name)
+
+
+class NichtEntfernbarTest(unittest.TestCase):
+    """
+    Manche Produkte lassen sich nur installieren und aktualisieren, nie
+    entfernen: Windows-Updates, geflashte Firmware, die
+    Defender-Plattform.
+
+    Das war bisher eine Notloesung in product.toml - ein
+    [uninstall] command, der nichts tut. Der Grund dafuer war NICHT die
+    Aktion "uninstall", sondern das Aktualisieren: bei einer neueren
+    Paketversion setzt Sub_ofw_decide $DoRemoveFirst$, und
+    Sub_ofw_uninstall_existing findet dann keinen Weg zum Entfernen und
+    bricht ab. Das Update scheiterte also an einem Schritt, den es gar
+    nicht braucht.
+    """
+
+    def spec(self, name):
+        return GEN.INSTALLER_TYPES[name]
+
+    def test_die_meisten_typen_lassen_sich_entfernen(self):
+        for name in ('msi', 'inno', 'nsis', 'generic', 'selfextract'):
+            self.assertTrue(self.spec(name)['removable'], name)
+
+    def test_windows_update_und_firmware_nicht(self):
+        for name in ('msu', 'delldup'):
+            self.assertFalse(self.spec(name)['removable'], name)
+            self.assertTrue(self.spec(name)['removal_note'], name)
+
+    def test_typvorgabe_gilt_ohne_angabe(self):
+        self.assertEqual(
+            GEN.resolve_uninstall(self.spec('msu'), {})[0], False)
+        self.assertEqual(
+            GEN.resolve_uninstall(self.spec('selfextract'), {})[0], True)
+
+    def test_produkt_uebersteuert_den_typ(self):
+        """
+        Die Defender-Plattform ist eine gewoehnliche selbstentpackende
+        EXE - am Installertyp ist ihr nicht anzusehen, dass sie sich
+        nicht entfernen laesst.
+        """
+        moeglich, _ = GEN.resolve_uninstall(
+            self.spec('selfextract'), {'possible': False})
+
+        self.assertFalse(moeglich)
+
+    def test_auch_andersherum(self):
+        moeglich, _ = GEN.resolve_uninstall(
+            self.spec('msu'), {'possible': True})
+
+        self.assertTrue(moeglich)
+
+    def test_eigene_begruendung_schlaegt_die_des_typs(self):
+        _, note = GEN.resolve_uninstall(
+            self.spec('msu'), {'note': 'Weil ich es sage.'})
+
+        self.assertEqual(note, 'Weil ich es sage.')
+
+    def test_ohne_eigene_begruendung_kommt_die_des_typs(self):
+        _, note = GEN.resolve_uninstall(self.spec('delldup'), {})
+
+        self.assertIn('Firmware', note)
+
+    def test_befehl_und_possible_false_zugleich_bricht_ab(self):
+        """
+        Genau die Kombination, die beim Umstellen entsteht, wenn jemand
+        die alte Notloesung stehen laesst. Sie ist widerspruechlich:
+        der Befehl liefe nie.
+        """
+        with self.assertRaises(GEN.BuildError):
+            GEN.resolve_uninstall(
+                self.spec('selfextract'),
+                {'possible': False, 'command': 'cmd.exe /c "exit /b 0"'})
+
+    def test_possible_muss_ein_wahrheitswert_sein(self):
+        with self.assertRaises(GEN.BuildError):
+            GEN.resolve_uninstall(self.spec('msi'), {'possible': 'false'})
+
+    def test_begruendung_enthaelt_keine_anfuehrungszeichen(self):
+        """
+        o_str() muesste sonst auf einfache Anfuehrungszeichen
+        ausweichen, und die doppelten stuenden woertlich im Log.
+        """
+        for name, s in GEN.INSTALLER_TYPES.items():
+            self.assertNotIn('"', s['removal_note'], name)
+
+
 if __name__ == '__main__':
     unittest.main()

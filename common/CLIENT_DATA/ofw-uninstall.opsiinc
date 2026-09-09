@@ -11,25 +11,33 @@ Message "Entferne vorhandene Installation ..."
 Set $OfwTmp$   = "unhandled"
 Set $ExitCode$ = "0"
 
-; --- 0. Paket ohne Installer: die ausgerollten Dateien entfernen -----
-; Nur die Dateien, die dieses Paket abgelegt hat - die Liste entsteht
-; beim Bauen. Das Zielverzeichnis bleibt bestehen, denn dort koennen
-; auch fremde Dateien liegen (etwa weitere Plugins).
-if $InstallerType$ = "files"
-	Sub_ofw_remove_payload
+; --- 0. Produkte, die sich nur installieren lassen -------------------
+; Windows-Updates, geflashte Firmware, die Defender-Plattform: sie
+; kennen kein Zurueck. Solche Produkte werden aktualisiert, indem man
+; sie ueberinstalliert - siehe den Riegel in Sub_ofw_decide, der genau
+; deshalb $DoRemoveFirst$ zuruecknimmt. Hierher kommt der Ablauf also
+; nur noch, wenn jemand die Aktion "uninstall" gesetzt hat.
+;
+; Bewusst ein Fehlschlag und keine stille Zustimmung: wuerde dieses
+; Skript "erfolgreich" melden, stuende in opsi "deinstalliert", ohne
+; dass irgendetwas geschehen waere. Das ist dieselbe Luege wie ein
+; "installed" nach einer gescheiterten Installation, nur andersherum.
+;
+; Steht vor allen anderen Zweigen: die Angabe ist eine ausdrueckliche
+; Aussage ueber das Produkt und darf nicht davon abhaengen, ob zufaellig
+; ein anderer Weg gefunden wird.
+if $UninstallPossible$ = "false"
+	Set $OfwFailMsg$ = "Das Produkt " + $ProductName$ + " laesst sich nicht deinstallieren - es kann nur installiert und aktualisiert werden. " + $UninstallNote$
+	Sub_ofw_fail
 	Set $OfwTmp$ = "handled"
 endif
 
-; --- 0b. Betriebssystem-Update: wird nicht entfernt ------------------
-; Bewusst ein Fehlschlag und keine stille Zustimmung. Ein
-; Kumulativupdate laesst sich nur ueber DISM /Remove-Package und den
-; Paketnamen aus DISM /Online /Get-Packages zurueckziehen; das ist eine
-; Entscheidung, die jemand treffen muss, und sie laesst den Client
-; ungepatcht zurueck. Wuerde dieses Skript hier "erfolgreich" melden,
-; stuende in opsi "deinstalliert", ohne dass irgendetwas geschehen waere.
-if ($OfwTmp$ = "unhandled") and ($DetectMode$ = "osbuild") and ($UninstallCommand$ = "")
-	Set $OfwFailMsg$ = "Ein Windows-Update wird von diesem Framework nicht deinstalliert. Zurueckziehen liesse es sich nur von Hand: den Paketnamen mit ""DISM /Online /Get-Packages"" ermitteln und mit ""DISM /Online /Remove-Package /PackageName:..."" entfernen. Achtung, der Client ist danach nicht mehr auf dem aktuellen Patchstand."
-	Sub_ofw_fail
+; --- 0b. Paket ohne Installer: die ausgerollten Dateien entfernen ----
+; Nur die Dateien, die dieses Paket abgelegt hat - die Liste entsteht
+; beim Bauen. Das Zielverzeichnis bleibt bestehen, denn dort koennen
+; auch fremde Dateien liegen (etwa weitere Plugins).
+if ($OfwTmp$ = "unhandled") and ($InstallerType$ = "files")
+	Sub_ofw_remove_payload
 	Set $OfwTmp$ = "handled"
 endif
 

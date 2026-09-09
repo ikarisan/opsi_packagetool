@@ -281,7 +281,21 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
     else:
         zeilen.append("minSpaceMB        = {0}   # geschaetzt".format(platz))
 
+    # Nicht jedes Produkt laesst sich entfernen. Bei einem Windows-Update
+    # oder einer Firmware ist das die Vorgabe des Typs; bei allem anderen
+    # muss es jemand wissen - die Defender-Plattform etwa ist eine
+    # gewoehnliche selbstentpackende EXE und trotzdem nicht entfernbar.
+    # Ohne den Eintrag scheitert dort spaeter jede AKTUALISIERUNG, weil
+    # das Framework zuerst die Vorversion entfernen will.
     zeilen += [
+        "",
+        "[uninstall]",
+        'command  = ""   # optional: eigene Deinstallation statt der',
+        "                # automatisch ermittelten",
+        "# possible = false   # setzen, wenn sich das Produkt NUR installieren",
+        "#                    # und aktualisieren laesst. Dann wird",
+        "#                    # ueberinstalliert statt vorher entfernt.",
+        '# note     = "Begruendung, die dann im Log steht."',
         "",
         "[post]",
         'icon_name        = ""   # optional: Desktop-Verknuepfung',

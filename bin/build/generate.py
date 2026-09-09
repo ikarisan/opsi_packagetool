@@ -51,10 +51,13 @@ import tomllib
 #                   Windows-Updates: DISM loest die Checkpoint-Kette
 #                   auf, indem es im Verzeichnis der Zieldatei nach den
 #                   noetigen Vorgaengern sucht.
-# detect_mode       wie erkannt wird, ob schon installiert ist. Vorgabe
-#                   leer = die Registry-Kaskade aus ofw-detect. Ein
-#                   Kumulativupdate steht dort nicht - "osbuild"
-#                   vergleicht stattdessen die Windows-Buildnummer.
+# detect_mode       die VORGABE dafuer, wie erkannt wird, ob schon
+#                   installiert ist. Nur eine Vorgabe: das letzte Wort
+#                   hat [detect] in product.toml, siehe
+#                   resolve_detect_mode(). Ein .msu kann ein
+#                   Kumulativupdate sein (Windows-Buildnummer) oder ein
+#                   .NET-Rollup (die aendert es gar nicht) - der Typ der
+#                   Datei sagt darueber nichts aus.
 # reboot_style      "end"       ExitWindows /Reboot am Skriptende; opsi
 #                               verbucht das Produkt als erledigt.
 #                   "immediate" ExitWindows /ImmediateReboot; der
@@ -64,6 +67,15 @@ import tomllib
 #                               beim Booten wirksames Update ankam.
 # version_required  ob [source] version in product.toml stehen MUSS,
 #                   weil sich aus der Datei keine lesen laesst.
+# removable         ob sich das Produkt ueberhaupt entfernen laesst.
+#                   Vorgabe ja. Ein Windows-Update und eine geflashte
+#                   Firmware lassen sich nur einspielen, nie
+#                   zurueckziehen - solche Produkte werden aktualisiert,
+#                   indem man sie ueberinstalliert. Auch das ist nur eine
+#                   Vorgabe: [uninstall] possible in product.toml
+#                   entscheidet.
+# removal_note      Begruendung, die im Log steht, wenn jemand es doch
+#                   versucht. [uninstall] note uebersteuert sie.
 #
 # WICHTIG - siehe check_no_variables(): der gerenderte Aufruf darf
 # ausschliesslich Konstanten (%ScriptPath%, %opsiLogDir%) und Literale
@@ -180,6 +192,12 @@ INSTALLER_TYPES = {
         "uninstall_args": "",       # ein BIOS laesst sich nicht deinstallieren
         "reboot_codes": (2, 6, 14),
         "skip_codes": (3,),
+        "removable": False,
+        "removal_note": "Eine geflashte Firmware laesst sich nicht "
+                        "zurueckrollen. Der einzige Weg zurueck ist, ein "
+                        "aelteres Dell Update Package einzuspielen - und ob "
+                        "der Hersteller das zulaesst, entscheidet er, nicht "
+                        "dieses Framework.",
     },
     # Windows-Update-Paket (.msu) - Kumulativupdates, .NET-Rollups.
     #
@@ -200,7 +218,7 @@ INSTALLER_TYPES = {
     # Kein /Quiet-Aequivalent fuer "bereits installiert": DISM gibt in
     # dem Fall einen HRESULT zurueck (0x800f081e, CBS_E_NOT_APPLICABLE),
     # und wie opsi-script den durchreicht, ist unbekannt. Deshalb faellt
-    # dieser Fall eine Stufe frueher, in Sub_ofw_decide_by_build: die
+    # dieser Fall eine Stufe frueher, in Sub_ofw_decide_first_run: die
     # Buildnummer wird VOR dem Aufruf verglichen.
     #
     # NOCH ZU KLAEREN, siehe docs/windows-updates.md:
@@ -218,6 +236,14 @@ INSTALLER_TYPES = {
         "detect_mode": "osbuild",
         "reboot_style": "immediate",
         "version_required": True,
+        "removable": False,
+        # Ohne Anfuehrungszeichen formuliert: o_str() muesste sonst auf
+        # einfache ausweichen, und die doppelten stuenden woertlich im Log.
+        "removal_note": "Zurueckziehen liesse es sich nur von Hand: den "
+                        "Paketnamen mit DISM /Online /Get-Packages ermitteln "
+                        "und mit DISM /Online /Remove-Package "
+                        "/PackageName:... entfernen. Achtung, der Client ist "
+                        "danach nicht mehr auf dem aktuellen Patchstand.",
     },
     # Kein Installer, sondern reines Ausrollen von Dateien aus payload/.
     # Version, Erkennung und Deinstallation laufen ueber den opsi-Marker
@@ -241,8 +267,94 @@ for _spec in INSTALLER_TYPES.values():
     _spec.setdefault("detect_mode", "")
     _spec.setdefault("reboot_style", "end")
     _spec.setdefault("version_required", False)
+    _spec.setdefault("removable", True)
+    _spec.setdefault("removal_note", "")
 
 VALID_TYPES = tuple(INSTALLER_TYPES)
+
+# Erkennungswege. Welcher gilt, haengt am Produkt, NICHT am Installertyp:
+# eine .msu kann ein Kumulativupdate sein, ein .NET-Rollup, ein
+# Servicing-Stack-Update oder die Defender-Plattform. Nur das erste
+# aendert die Windows-Buildnummer.
+#
+#   "osbuild"  Windows-Buildnummer gegen [detect] targetBuild.
+#              Nur fuer Kumulativupdates.
+#   "kb"       Ist die KB-Nummer aus [detect] kb online als Paket
+#              installiert? Der allgemeine Weg fuer jede andere .msu:
+#              er braucht keinen von Hand eingetragenen Zielwert und
+#              funktioniert auch dort, wo sich gar keine Versionsnummer
+#              aendert - ein .NET-Sicherheitsrollup laesst die
+#              Release-Nummer unter NDP\v4\Full unangetastet.
+#   ""         die Registry-Kaskade aus ofw-detect (Uninstall-Eintrag,
+#              Programmdatei, opsi-Marker), ggf. vorweg
+#              [detect] versionCommand.
+DETECT_MODES = ("", "osbuild", "kb")
+
+
+def resolve_detect_mode(spec, detect):
+    """
+    Legt fest, wie auf dem Client erkannt wird, ob schon installiert ist.
+
+    Reihenfolge: [detect] mode aus product.toml gewinnt immer. Sonst gilt
+    die Vorgabe des Installertyps - aber nur, solange product.toml sie
+    nicht widerlegt. Genau das war der Fehler: win11-dotnet-framework-4
+    ist eine .msu und wurde deshalb ueber die Windows-Buildnummer
+    gesucht, obwohl ein .NET-Rollup die gar nicht anfasst. Die Erkennung
+    fand nie etwas.
+    """
+    explizit = str(detect.get("mode", "")).strip()
+    if explizit:
+        if explizit not in DETECT_MODES:
+            raise BuildError(
+                "[detect] mode = \"" + explizit + "\" ist unbekannt. "
+                "Moeglich sind: " + ", ".join(
+                    m or '""  (Registry-Kaskade)' for m in DETECT_MODES) + "."
+            )
+        return explizit
+
+    mode = spec["detect_mode"]
+    if mode == "osbuild" and not str(detect.get("targetBuild", "")).strip():
+        # Kein Zielbuild angegeben - dann ist es kein Kumulativupdate.
+        # Was product.toml stattdessen anbietet, entscheidet.
+        if str(detect.get("kb", "")).strip():
+            return "kb"
+        if str(detect.get("versionCommand", "")).strip():
+            return ""
+    return mode
+
+
+def resolve_uninstall(spec, uninstall, product_id="<produkt>"):
+    """
+    Laesst sich das Produkt entfernen, und mit welcher Begruendung nicht?
+
+    Der Installertyp gibt die Vorgabe - ein Windows-Update und eine
+    geflashte Firmware kennen kein Zurueck -, [uninstall] possible in
+    product.toml entscheidet. Es gibt naemlich auch Programme, deren
+    Installer sich nicht am Typ erkennen laesst: die Defender-Plattform
+    ist eine gewoehnliche selbstentpackende EXE und trotzdem nicht
+    entfernbar.
+
+    Rueckgabe: (moeglich, begruendung)
+    """
+    moeglich = uninstall.get("possible", spec["removable"])
+    if not isinstance(moeglich, bool):
+        raise BuildError(
+            "[uninstall] possible muss true oder false sein, nicht "
+            + repr(moeglich) + "."
+        )
+    if uninstall.get("command") and not moeglich:
+        raise BuildError(
+            "In products/{0}/product.toml stehen [uninstall] possible = false "
+            "und\n[uninstall] command zugleich. Das widerspricht sich: "
+            "entweder es gibt einen Weg\nzum Entfernen, dann gehoert der "
+            "Befehl dorthin, oder es gibt keinen.\n\n"
+            "War der Befehl nur eine Notloesung, damit das Aktualisieren "
+            "durchlaeuft, kann er\njetzt weg - possible = false erledigt das "
+            "von sich aus, und zwar ohne dabei\neine Deinstallation "
+            "vorzutaeuschen.".format(product_id)
+        )
+    return moeglich, (str(uninstall.get("note", "")).strip()
+                      or spec["removal_note"])
 
 FRAMEWORK_FILES = (
     "setup.opsiscript",
@@ -1018,6 +1130,57 @@ def build(root, product_id):
             "in Ordnung."
         )
 
+    # Erkennungsweg. Haengt am Produkt, nicht am Installertyp - siehe
+    # resolve_detect_mode(). Beide Fehler unten wuerden sonst erst auf dem
+    # Client auffallen, und dort als Fehlschlag NACH dem Neustart.
+    detect_mode = resolve_detect_mode(spec, detect)
+    detect_kb = str(detect.get("kb", "")).strip().upper()
+
+    # Laesst sich das Produkt entfernen? Der Typ gibt eine Vorgabe, das
+    # Produkt entscheidet. Zwei Dinge haengen daran:
+    #
+    #   1. Die Deinstallation schlaegt mit Begruendung fehl, statt still
+    #      Erfolg zu melden. Ein Paket darf nie "deinstalliert" melden,
+    #      wenn nichts geschehen ist - dieselbe Regel wie bei "installed".
+    #   2. Wichtiger im Alltag: eine Aktualisierung entfernt die
+    #      Vorversion NICHT mehr, sondern installiert darueber. Ohne das
+    #      brach jedes Update dieser Produkte im Schritt "vorher
+    #      entfernen" ab, weil es keinen Weg zum Entfernen gibt.
+    uninstall_possible, removal_note = resolve_uninstall(
+        spec, uninstall, product_id)
+
+    if detect_mode == "osbuild" and not str(detect.get("targetBuild", "")).strip():
+        raise BuildError(
+            "Der Erkennungsweg ist \"osbuild\" (Vergleich der "
+            "Windows-Buildnummer), aber\n[detect] targetBuild fehlt.\n\n"
+            "Ist es ein Kumulativupdate, gehoert die Zielbuildnummer nach "
+            "products/{0}/product.toml:\n"
+            "    [detect]\n"
+            '    targetBuild = "26200.9168"    # steht im Titel des Updates '
+            "in Klammern\n\n"
+            "Ist es etwas anderes - ein .NET-Rollup, ein "
+            "Servicing-Stack-Update, die\nDefender-Plattform -, dann aendert "
+            "es die Windows-Buildnummer nicht. Dann statt\ndessen die "
+            "KB-Nummer eintragen:\n"
+            "    [detect]\n"
+            '    kb = "KB5120708"'.format(product_id)
+        )
+
+    if detect_mode == "kb" and not detect_kb:
+        raise BuildError(
+            "Der Erkennungsweg ist \"kb\", aber [detect] kb fehlt.\n"
+            "Bitte in products/{0}/product.toml eintragen:\n"
+            "    [detect]\n"
+            '    kb = "KB5120708"    # so, wie sie im Dateinamen des '
+            "Updates steht".format(product_id)
+        )
+
+    if detect_kb and not re.fullmatch(r"KB\d{6,8}", detect_kb):
+        raise BuildError(
+            "[detect] kb = \"" + detect_kb + "\" hat nicht die erwartete "
+            "Form KB gefolgt von Ziffern,\nzum Beispiel KB5120708."
+        )
+
     install_cmd = ""
     if braucht_installer:
         install_cmd = render_install_command(
@@ -1042,6 +1205,10 @@ def build(root, product_id):
         set_line("DefaultFeatures", features_default),
         set_line("InstallerArgs", install.get("args", "")),
         set_line("UninstallCommand", uninstall.get("command", "")),
+        # "false" = nur installieren und aktualisieren, nie entfernen.
+        set_line("UninstallPossible",
+                 "true" if uninstall_possible else "false"),
+        set_line("UninstallNote", removal_note),
         "",
         "; Fester Teil des Installeraufrufs, zusammengesetzt aus",
         "; INSTALLER_TYPES in bin/build/generate.py. Die von den",
@@ -1056,10 +1223,12 @@ def build(root, product_id):
         set_line("DetectExePath", detect.get("exePath", "")),
         # Leer = Registry-Kaskade (Uninstall-Schluessel, Programmdatei,
         # opsi-Marker). "osbuild" = Vergleich der Windows-Buildnummer
-        # gegen DetectTargetBuild; ein Kumulativupdate steht in keinem
-        # Uninstall-Schluessel.
-        set_line("DetectMode", spec["detect_mode"]),
+        # gegen DetectTargetBuild; "kb" = ist diese KB online als Paket
+        # installiert. Was gilt, entscheidet resolve_detect_mode() aus
+        # product.toml - nicht der Installertyp.
+        set_line("DetectMode", detect_mode),
         set_line("DetectTargetBuild", str(detect.get("targetBuild", ""))),
+        set_line("DetectKb", detect_kb),
         # PowerShell-Zeile, die die installierte Version ausgibt. Fuer
         # Produkte, die keinen Uninstall-Eintrag hinterlassen - etwa
         # Defender-Signaturen. Leer = die Registry-Kaskade entscheidet.
@@ -1078,6 +1247,13 @@ def build(root, product_id):
                  ",".join(normalize_processes(
                      install.get("rebootBlockingProcesses", [])))),
         set_line("RebootStyle", spec["reboot_style"]),
+        # Wirkt das Paket erst nach dem Neustart? Dann laeuft es zweimal:
+        # einspielen, neu starten, nachweisen. Das haengt am Installertyp
+        # (ein .msu wird immer erst beim Booten angewendet) und ist
+        # unabhaengig davon, WIE nachgewiesen wird - genau deshalb eine
+        # eigene Variable und nicht laenger $DetectMode$ = "osbuild".
+        set_line("VerifyAfterReboot",
+                 "true" if spec["reboot_style"] == "immediate" else "false"),
         set_line("MinSpaceMB", str(install.get("minSpaceMB", 500))),
         set_line("CopySpaceMB", copy_space_mb),
         set_line("MinOsBuild", str(product.get("min_os_build", ""))),

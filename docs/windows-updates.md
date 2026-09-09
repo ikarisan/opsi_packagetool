@@ -56,12 +56,13 @@ Panel → *MSU-Update verwalten* → Arbeitsweise **Neu anlegen**.
 Bei 5 GB dauert das einige Minuten: kopieren, SHA256 prüfen, `product.toml` schreiben,
 `version.json` ablegen, analysieren. Der Fortschritt steht im Protokollfenster.
 
-### 1.3 Die drei Felder
+### 1.3 Die Felder
 
 | Feld | Beispiel | Wozu |
 |---|---|---|
 | **Version** | `2026.06.09` | das Erscheinungsdatum. Das ist es, was opsi zwischen zwei Ausgaben vergleicht — die Datei selbst trägt keine Version |
-| **Ziel-Buildnummer** | `26200.8655` | daran entscheidet der Client, ob das Update nötig ist, und daran weist er nach dem Neustart nach, dass es ankam |
+| **Ziel-Buildnummer** | `26200.9168` | nur beim Kumulativupdate. Daran entscheidet der Client, ob das Update nötig ist, und daran weist er nach dem Neustart nach, dass es ankam |
+| **oder KB-Nummer** | `KB5120708` | für jede andere `.msu` — siehe unten |
 | **Anzeigename** | | wie das Produkt in opsi heißt |
 
 *Übernehmen* bleibt gesperrt, solange etwas fehlt oder die Form nicht stimmt; der Grund
@@ -71,18 +72,44 @@ fiele beim Bauen nicht auf, sondern erst auf jedem Client, und zwar nach dem Neu
 Die Buildnummer findest du im Titel des Updates in Klammern:
 
 ```
-# 2026-06 Cumulative Update for Windows 11, version 25H2 ... (KB5094126) (26200.8655)
+# 2026-06 Cumulative Update for Windows 11, version 25H2 ... (KB5094126) (26200.9168)
 ```
 
-und im Changelog als „OS Builds 26200.8655 and …". Die Angabe aus der Registry
-(`10.0.26200.8655`) muss **ohne** das führende `10.0.` eingetragen werden; das Fenster
+und im Changelog als „OS Builds 26200.9168 and …". Die Angabe aus der Registry
+(`10.0.26200.9168`) muss **ohne** das führende `10.0.` eingetragen werden; das Fenster
 sagt das auch.
+
+#### Buildnummer oder KB-Nummer — welches von beiden
+
+Genau eines, nie beide. Die Frage ist nicht, wie die Datei heißt, sondern was sie am
+System verändert:
+
+| Was du hast | Erkennung | Warum |
+|---|---|---|
+| Kumulativupdate (LCU) | **Ziel-Buildnummer** | nur das ändert `CurrentBuild`/`UBR` |
+| .NET-Rollup | **KB-Nummer** | lässt die Windows-Buildnummer unberührt |
+| Servicing-Stack-Update (SSU) | **KB-Nummer** | dito |
+| Defender-Plattform | **KB-Nummer** | dito |
+
+Bei der KB-Nummer fragt der Client `Get-WindowsPackage -Online`, ob das Paket mit dieser
+Nummer im Zustand `Installed` geführt wird. Der Weg braucht keinen von Hand eingetragenen
+Zielwert und funktioniert auch dort, wo sich schlicht **gar keine** Versionsnummer bewegt —
+ein .NET-Sicherheitsrollup lässt die Release-Nummer unter `NDP\v4\Full` unverändert, die
+bezeichnet nämlich die .NET-Fassung (4.8.1) und nicht den Patchstand.
+
+Gezählt wird ausdrücklich nur `Installed`. `Get-WindowsPackage` kennt daneben
+`Install Pending` und `Staged` — genau den Zwischenzustand, um den es beim zweistufigen
+Ablauf geht. Ein abgelegtes, aber nicht angewendetes Paket gilt hier also als nicht
+vorhanden, und das ist richtig so.
+
+Die KB-Nummer wird aus dem Dateinamen vorbelegt
+(`windows11.0-kb5120708-x64-ndp481.msu` → `KB5120708`).
 
 ### 1.4 Was dabei entsteht
 
 ```
 products/win11-25h2-cumulative/
-    product.toml      Typ msu, Version, targetBuild, Properties
+    product.toml      Typ msu, Version, targetBuild bzw. kb, Properties
     probe.json        aus dem Analysieren
     version.json      Pruefsumme, Groesse, KB-Nummer
     files/
@@ -98,7 +125,7 @@ installer = "files/windows11.0-kb5094126-x64.msu"
 version   = "2026.06.09"
 
 [detect]
-targetBuild = "26200.8655"
+targetBuild = "26200.9168"   # beim Kumulativupdate; sonst: kb = "KB5120708"
 
 [install]
 minSpaceMB              = 20000
@@ -119,12 +146,9 @@ Rechne mit Zeit und Platz: `opsi-makepackage` braucht entsprechend Raum im
 Temp-Verzeichnis (`--temp-directory`, Vorgabe `/var/lib/opsi/tmp`), und zstd auf bereits
 komprimierten Inhalt bringt fast nichts — die Zeit geht trotzdem drauf.
 
-**Fang mit dem kleinen Fall an.** Das .NET-Rollup (`KB5087051`, 96 MB) benutzt denselben
-Typ und denselben Weg, ist aber in Minuten durch statt in Stunden. Ein Vorbehalt: ein
-.NET-Update ändert die **Windows**-Buildnummer nicht, `targetBuild` gibt es dafür also
-nicht — die Vorbelegung bleibt leer. Für einen reinen Ablauftest kannst du den Wert von
-Hand auf den aktuellen Build des Testclients setzen; ein echtes .NET-Produkt bräuchte
-später einen eigenen Erkennungsweg (Registry `Release` unter `NDP\v4\Full`).
+**Fang mit dem kleinen Fall an.** Das .NET-Rollup (96 MB) benutzt denselben Typ, denselben
+Weg und dieselbe zweistufige Nachprüfung, ist aber in Minuten durch statt in Stunden. Es
+wird über die KB-Nummer erkannt statt über die Buildnummer — sonst ändert sich nichts.
 
 ---
 
@@ -152,8 +176,11 @@ Bei einem vorhandenen Produkt schreibt das Werkzeug **nur drei Einträge** neu:
 |---|---|
 | `[source] installer` | Prozesslisten |
 | `[source] version` | `minSpaceMB` |
-| `[detect] targetBuild` | alle Properties |
+| `[detect] targetBuild` **oder** `[detect] kb` | alle Properties |
 | | Beschreibung, `advice`, Abhängigkeiten |
+
+Welcher der beiden Erkennungseinträge ersetzt wird, entscheidet die `product.toml`: was
+dort steht, wird nachgezogen; was dort fehlt, fehlt mit Absicht und wird nicht ergänzt.
 
 Was du von Hand eingetippt hast, bleibt ebenfalls stehen — überschrieben werden nur Werte,
 die vorher aus dem Produkt vorbelegt waren.
@@ -195,6 +222,10 @@ Begründung in Abschnitt 8.
 
 **`[detect] targetBuild` von Hand**, außer du weißt genau, welchen Build die Datei
 hinterlässt. Der Wert ist der Angelpunkt der ganzen Nachprüfung.
+
+**`[detect] targetBuild` und `[detect] kb` zugleich.** Der Client vergleicht dann die
+Buildnummer und lässt die KB-Nummer liegen. Bei allem außer einem Kumulativupdate sucht er
+damit nach etwas, das dieses Update gar nicht verändert. Das Review warnt davor.
 
 ### Dateien hinzufügen oder entfernen
 
@@ -311,7 +342,7 @@ Jedes Feld hat eine Wirkung — es steht keines auf Vorrat in der Liste:
 
 | Feld | Wirkung | Fehlt es, dann … |
 |---|---|---|
-| `targetBuild` | `[detect] targetBuild`. **Der wichtigste Wert überhaupt** | muss getippt werden |
+| `targetBuild` | `[detect] targetBuild`. **Der wichtigste Wert überhaupt** — bei einem Kumulativupdate | muss getippt werden, oder es ist keines und dann greift `kb` |
 | `releaseDate` | wird zu `[source] version` als `JJJJ.MM.TT` | muss getippt werden |
 | `files[].name` | ordnet die übrigen Angaben der richtigen Datei zu; nötig, sobald mehrere `.msu` im Ordner liegen | die Datei-Angaben greifen nicht |
 | `files[].size` | wird **vor** dem Kopieren geprüft. Ein abgebrochener Download fällt so in einer Sekunde auf statt nach mehreren Gigabyte | keine Frühprüfung |
@@ -320,11 +351,12 @@ Jedes Feld hat eine Wirkung — es steht keines auf Vorrat in der Liste:
 | `description` | `[product] description` beim erstmaligen Anlegen | bleibt leer |
 | `productId` | wählt das Zielprodukt im Fenster vor | muss ausgewählt werden |
 | `files[].signature` | löst die Warnung aus, wenn der Status nicht `Valid` lautet | keine Warnung |
-| `kb` | nur Protokoll und Anzeige | wird aus dem Dateinamen gelesen |
+| `kb` | `[detect] kb`, sobald kein `targetBuild` gesetzt ist — dann **der** Erkennungsweg; sonst Protokoll und Anzeige | wird aus dem Dateinamen gelesen |
 
 **Nicht gebraucht** und deshalb bitte nicht mitschleppen: Catalog-GUID, Changelog-Adresse,
 Architektur, Zielprodukt, Downloadzeitpunkt. Die Architektur steckt im Dateinamen, und
-`min_os_build` wird aus der Zahl vor dem Punkt in `targetBuild` gebildet (`26200` = 25H2).
+`min_os_build` wird aus der Zahl vor dem Punkt in `targetBuild` gebildet (`26200` = 25H2) —
+ohne `targetBuild` bleibt es leer, ein .NET-Rollup bringt seine Anforderungen selbst mit.
 
 ### Was nachgetragen wird
 
@@ -381,29 +413,36 @@ Anders als bei jedem anderen Paket läuft das Skript **zweimal**:
 ```
 Lauf 1  (Merker Stage leer)
   Preflight      64 Bit, min_os_build, minSpaceMB, ausstehender Neustart
-  Erkennung      LCUVer < targetBuild ?   nein -> uebersprungen, fertig
+  Erkennung      Build bzw. KB-Nummer -> schon drauf? dann uebersprungen, fertig
   copy_to_local  Pflicht
   DISM /Online /Add-Package ...   -> Exitcode 0 oder 3010
-  Merker         Stage="awaiting-reboot", TargetBuild=..., Attempt=1
+  Merker         Stage="awaiting-reboot", Attempt=1,
+                 TargetBuild=..., DetectedBefore=<Stand vor dem Einspielen>
   Neustart       ExitWindows /ImmediateReboot
                  -> ActionRequest bleibt stehen
 
 Lauf 2  (Merker Stage="awaiting-reboot", laeuft nach dem Neustart von selbst)
-  Erkennung      LCUVer >= targetBuild ?
+  Nachweis       osbuild: CurrentBuild+UBR >= targetBuild ?
+                 kb     : KB im Zustand Installed ?
+                 sonst  : Wert ungleich DetectedBefore ?
      ja      ->  Merker Stage="done", Erfolg
      nein    ->  steht noch ein Neustart aus und Attempt < 2 ?
                     ja   -> Attempt=2, noch einmal neu starten
                     nein -> Fehlschlag mit Verweis auf CBS.log
 ```
 
-Der Grund: ein Kumulativupdate wirkt erst nach dem Neustart. Bis dahin meldet Windows
-unverändert den alten Build — eine Prüfung im selben Lauf würde jede erfolgreiche
+Der Grund: ein Update dieser Art wirkt erst nach dem Neustart. Bis dahin meldet Windows
+unverändert den alten Stand — eine Prüfung im selben Lauf würde jede erfolgreiche
 Installation als Fehlschlag ausweisen.
 
 `ExitWindows /Reboot` beendet das Skript regulär, opsi verbucht das Produkt als erledigt
 und der ActionRequest ist weg. `ExitWindows /ImmediateReboot` bricht das Skript ab und
 **lässt den ActionRequest stehen** — opsi-script nimmt es nach dem Neustart wieder auf. Das
 ist Lauf 2. Gesteuert wird es über den Typschlüssel `reboot_style`.
+
+Der zweistufige Ablauf hängt am **Installertyp**, der Nachweis am **Erkennungsweg**. Beide
+hingen einmal an derselben Bedingung — mit der Folge, dass ein .NET-Rollup ohne
+Buildnummern-Erkennung auch seine Nachprüfung verlor.
 
 **Gegen eine Neustartschleife wirken zwei Bremsen:** `Attempt` deckelt bei 2, und ein
 Fehlschlag in Lauf 2 räumt den ActionRequest ohnehin ab und stellt das Produkt rot.
@@ -430,19 +469,35 @@ nicht nur Zeit.
 nächsten Neustart ist der Client **nicht** gepatcht, und Lauf 2 findet erst dann statt. Das
 Log warnt deutlich. Dasselbe gilt für `reboot_policy = "suppress"`.
 
-### Deinstallieren geht nicht
+### Nur installieren, nie entfernen
 
-*Deinstallieren* schlägt bei einem Update-Produkt mit Begründung fehl. Das ist Absicht: ein
-Kumulativupdate lässt sich nur über `DISM /Online /Remove-Package` zurückziehen, und der
-Client ist danach nicht mehr auf dem aktuellen Patchstand. Diese Entscheidung soll jemand
-bewusst treffen, statt sie einem Knopf zu überlassen.
+Update-Produkte sind mit `[uninstall] possible = false` gebaut — beim Typ `msu` ist das die
+Vorgabe. Das hat zwei Wirkungen.
 
-Von Hand ginge es so:
+**Beim Aktualisieren entfällt der Schritt „Vorversion entfernen".** Der neue Installer legt
+sich über den alten. Das ist die wichtigere der beiden: ohne sie bricht jedes Update daran
+ab, dass es keinen Weg zum Entfernen gibt — an einem Schritt, den es gar nicht braucht.
+
+**Eine angeforderte Deinstallation schlägt mit Begründung fehl.** Absicht, und keine stille
+Zustimmung: würde das Skript hier Erfolg melden, stünde in opsi „deinstalliert", ohne dass
+irgendetwas geschehen wäre. Das ist dieselbe Lüge wie ein `installed` nach einer
+gescheiterten Installation, nur andersherum.
+
+Von Hand ginge es so — der Client ist danach nicht mehr auf dem aktuellen Patchstand:
 
 ```
 DISM /Online /Get-Packages
-DISM /Online /Remove-Package /PackageName:Package_for_RollupFix~31bf3856ad364e35~amd64~~26200.8655.1.10
+DISM /Online /Remove-Package /PackageName:Package_for_RollupFix~31bf3856ad364e35~amd64~~26200.9168.1.10
 ```
+
+Willst du das Produkt nur nicht mehr auf einem Client verwalten, ist die Deinstallation
+ohnehin das falsche Werkzeug — dann gehört der `ProductOnClient`-Eintrag weg, nicht das
+Update vom Rechner.
+
+Der Fall ist nicht auf Windows-Updates beschränkt. Die Defender-Plattform ist eine
+gewöhnliche selbstentpackende EXE und trotzdem nicht entfernbar, Firmware erst recht.
+Deshalb ist `possible` eine Angabe des **Produkts**; der Installertyp gibt nur die
+Vorbelegung.
 
 ---
 
@@ -455,8 +510,10 @@ DISM /Online /Remove-Package /PackageName:Package_for_RollupFix~31bf3856ad364e35
 | „…gehört laut ihrer Begleitdatei zu Build X, eingetragen ist Y" | falsche Datei als Ziel markiert | *Als Ziel markieren* auf der richtigen |
 | „ist N Byte gross, angekuendigt waren M" | Download abgebrochen | neu laden; die Prüfung greift vor dem Kopieren |
 | „Die Pruefsumme der Kopie stimmt nicht" | Kopiervorgang abgebrochen oder Quelldatei beschädigt | die Kopie wurde bereits gelöscht; erneut übernehmen |
-| Client: „kein Weg, die Installation zu erkennen" | `targetBuild` fehlt | in `product.toml` unter `[detect]` nachtragen |
+| Bau bricht ab: „Erkennungsweg ist osbuild, aber `[detect] targetBuild` fehlt" | eine `.msu`, die kein Kumulativupdate ist | statt `targetBuild` die `kb` eintragen — siehe 1.3 |
 | Client bleibt nach dem Neustart auf dem alten Build | das Update wurde abgelegt, aber nicht angewendet | `C:\Windows\Logs\CBS\CBS.log` — häufig fehlende Optional Features, ein deaktivierter HTTP-Dienst oder ein beschädigter Komponentenspeicher (`DISM /Online /Cleanup-Image /RestoreHealth`) |
+| Client meldet den alten Build, obwohl PC-Info den neuen zeigt | war ein Fehler des Frameworks, behoben — siehe „Warum CurrentBuild + UBR" | Paket neu bauen und ausrollen |
+| Log: „verweist trotz copy_to_local weiterhin auf %ScriptPath%" | handgeschriebenes `[install] command` mit `\\` statt `\` | den Aufruf entfernen und den Typ `msu` benutzen |
 | Client ist nicht gepatcht, Log sagt „Neustart unterbleibt" | ein Prozess aus `rebootBlockingProcesses` lief | Neustart von Hand, oder die Liste anpassen |
 
 ### Exitcodes von DISM
@@ -477,7 +534,7 @@ DISM /Online /Remove-Package /PackageName:Package_for_RollupFix~31bf3856ad364e35
 protokolliert; `Sub_ofw_explain_exitcode` bekommt die Deutung nach dem ersten echten Lauf.
 
 Der Fall „ist schon installiert" landet bewusst **nicht** hier: er fällt eine Stufe früher,
-in `Sub_ofw_decide_by_build`, über den Vergleich der Buildnummer. Damit hängt nichts an
+in `Sub_ofw_decide_first_run`, über den Vergleich der Buildnummer. Damit hängt nichts an
 einem mehrdeutigen HRESULT.
 
 ### Logs
@@ -504,21 +561,35 @@ wird auf `DISM /Remove-Package`.
 **3. `/Add-Package` nimmt `.msu` auf einem laufenden System** — ab Windows 11 21H2. Für
 ältere Windows bliebe nur der Weg über ein Offline-Image; hier kein Hindernis.
 
-### Warum LCUVer und nicht UBR
+### Warum CurrentBuild + UBR und nicht LCUVer
 
-Naheliegend wäre, den Patchstand aus `CurrentBuild` + `UBR` unter
-`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion` zu bilden. Das ist falsch.
+Der Patchstand kommt aus `CurrentBuild` + `UBR` unter
+`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`. Das ist der Wert, den auch `winver`
+und jedes Inventarwerkzeug anzeigt. Zeigt das Skript etwas anderes als der Bildschirm, ist
+das Skript falsch — nicht der Bildschirm.
 
-`UBR` kann **höher** stehen als der tatsächliche Kernel, wenn eine Updatesequenz abgebrochen
-ist. Dokumentiert ist genau der Fall, um den es hier geht: `UBR` = 8246, `LCUVer` =
-`10.0.26100.6899`, `ntoskrnl.exe` = 10.0.26100.6899. Ein Nachweis über `UBR` hätte dem
-Update bescheinigt, angekommen zu sein — obwohl es zurückgerollt war.
+`LCUVer` ist nur Rückfallebene und Gegenprobe: er ist nicht auf jedem System gesetzt, und
+er kann nach einem Kumulativupdate hinterherhinken. Weicht er ab, steht das als Warnung im
+Log; gerechnet wird trotzdem mit `CurrentBuild` + `UBR`. Zusätzlich wird die Dateiversion
+von `ntoskrnl.exe` protokolliert.
 
-`LCUVer` stammt von dem Kumulativupdate, das zuletzt *wirklich* durchgelaufen ist. Die
-Erkennung nimmt ihn und protokolliert zusätzlich die Dateiversion von `ntoskrnl.exe` als
-Gegenprobe. Fehlt `LCUVer` (ältere Systeme), gibt es die Rückfallebene über
-`CurrentBuild` + `UBR` — mit einer Warnung im Log, dass der unzuverlässigere Weg genommen
-wurde.
+**Das war einmal umgekehrt, und genau daran ist es gescheitert.** Die frühere Fassung zog
+`LCUVer` vor, sobald `RebootPending` oder `PendingFileRenameOperations` gesetzt war — die
+Vermutung „das Update ist abgelegt, aber nicht angewendet". Der Gedanke stammte aus einem
+dokumentierten Fall, in dem `UBR` höher stand als der tatsächliche Kernel (`UBR` = 8246,
+`LCUVer` = `10.0.26100.6899`, `ntoskrnl.exe` = 10.0.26100.6899).
+
+Nur: beide Merker stehen nach dem Neustart eines Kumulativupdates fast immer noch.
+`PendingFileRenameOperations` setzt jeder Installer, der eine benutzte Datei ersetzt. Die
+Regel feuerte damit im Normalfall statt im Ausnahmefall, lieferte den alten Build zurück,
+und die Nachprüfung meldete **jedes erfolgreiche Update als Fehlschlag** — gemessen an
+einem Client, den PC-Info längst auf `26200.9168` zeigte.
+
+Der Fall, den die Regel abfangen sollte, fällt ohnehin an der richtigen Stelle. Vor dem
+Einspielen wird der vorgefundene Stand als `DetectedBefore` in den opsi-Marker geschrieben;
+rollt das Update beim Anwenden zurück, steht der Build nach dem Neustart unverändert da,
+und *das* ist der Fehler. Ein Nachweis braucht keine Heuristik, wenn er den Vorher-Wert
+kennt.
 
 Verglichen wird gegen `[detect] targetBuild`, **nicht** gegen `$ProductVersion$`. Die
 Produktversion ist das Erscheinungsdatum (`2026.06.09`) — was opsi zwischen zwei Ausgaben
@@ -573,9 +644,12 @@ Nichts davon lässt sich ohne einen Windows-Client entscheiden:
 
 1. **Welchen Zahlenwert `getLastExitCode` für die DISM-HRESULTs liefert.** Danach die
    Tabelle in Abschnitt 7 und `Sub_ofw_explain_exitcode` ergänzen.
-2. **Ob `LCUVer` auf den 25H2-Clients gesetzt ist.** Wenn nicht, greift die Rückfallebene —
-   dann ist im Log zu vergleichen, ob `CurrentBuild`+`UBR` und `ntoskrnl.exe`
-   übereinstimmen.
+2. **Ob `LCUVer` und `CurrentBuild`+`UBR` auf den Clients auseinanderlaufen.** Beide stehen
+   samt `ntoskrnl.exe` im Log; weichen sie ab, gibt es eine Warnung. Gerechnet wird
+   trotzdem mit `CurrentBuild`+`UBR`.
+   Und: **wie lange `Get-WindowsPackage -Online` braucht.** Es zählt alle installierten
+   Pakete auf und wird bei jedem Produkt mit KB-Erkennung zweimal aufgerufen, einmal je
+   Lauf.
 3. **Wie lange `DISM /Add-Package` mit der 5-GB-Datei braucht** und ob dabei ein Zeitlimit
    von opsi greift.
 4. **Ob nach dem Neustart ein zweiter nötig ist.** Dafür ist `Attempt` bis 2 vorgesehen;

@@ -137,8 +137,18 @@ Wiederherstellungsschlüssel-Prompt.
 Modelle mitliefern — bei fehlendem Internet auf den Clients ein paar hundert MB pro Gerät
 für nichts. Dass manche UEFI-Pakete für mehrere Modelle gelten, ist später zu klären.
 
-**Keine Deinstallation.** `uninstall_args` ist leer und bleibt es. Ein BIOS lässt sich nicht
-zurücknehmen; ein Downgrade wäre ein eigener Vorgang mit `/f` und eigenem Produkt.
+**Keine Deinstallation.** Der Typ `delldup` ist mit `removable = False` eingetragen. Das hat
+zwei Wirkungen, und die zweite ist im Alltag die wichtigere:
+
+1. Eine angeforderte Deinstallation schlägt mit Begründung fehl, statt stillen Erfolg zu
+   melden. Ein BIOS lässt sich nicht zurücknehmen; ein Downgrade wäre ein eigener Vorgang
+   mit `/f` und eigenem Produkt.
+2. Beim **Aktualisieren** entfällt der Schritt „Vorversion entfernen". Ohne das bräche
+   jedes Firmware-Update daran ab, dass es keinen Weg zum Entfernen gibt — an einem
+   Schritt also, den es gar nicht braucht.
+
+Braucht ein einzelnes Produkt es anders, entscheidet `[uninstall] possible` in
+`product.toml`; der Typ gibt nur die Vorgabe.
 
 ### Zwei Stolpersteine, die ein Probelauf schon gezeigt hat
 

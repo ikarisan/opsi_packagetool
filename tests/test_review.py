@@ -51,17 +51,67 @@ class TypenMitTest(unittest.TestCase):
 
 
 class OsBuildErkennungTest(unittest.TestCase):
-    def test_staged_but_not_applied_ist_im_framework_vermerkt(self):
+    """
+    Der Patchstand von Windows wird aus CurrentBuild + UBR gebildet -
+    dem Wert, den auch winver und jedes Inventarwerkzeug anzeigen.
+
+    Eine fruehere Fassung zog stattdessen LCUVer vor, sobald
+    RebootPending oder PendingFileRenameOperations gesetzt war ("staged,
+    aber nicht angewendet"). Gemessen hat sich das als falsch erwiesen:
+    beide Merker stehen nach dem Neustart eines Kumulativupdates fast
+    immer noch - PendingFileRenameOperations setzt jeder Installer, der
+    eine benutzte Datei ersetzt. Die Regel feuerte damit im Normalfall,
+    lieferte den alten Build zurueck, und die Nachpruefung meldete jedes
+    erfolgreiche Update als Fehlschlag.
+
+    Diese Tests halten die Ecke fest, damit die Heuristik nicht
+    versehentlich zurueckkommt.
+    """
+
+    def setUp(self):
         pfad = os.path.join(
             os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA',
             'ofw-detect.opsiinc'
         )
         with io.open(pfad, encoding='utf-8') as handle:
-            text = handle.read()
+            self.text = handle.read()
+        self.block = self.text.split('[Sub_ofw_detect_osbuild]', 1)[1]
+        self.block = self.block.split('\n[Sub_', 1)[0]
 
-        self.assertIn('staged-but-not-applied', text)
-        self.assertIn('CurrentBuild + UBR', text)
-        self.assertIn('LcuVersion', text)
+    def test_currentbuild_und_ubr_sind_die_quelle(self):
+        self.assertIn('CurrentBuild + UBR', self.block)
+        self.assertIn('$k.CurrentBuild).$($k.UBR)', self.block)
+
+    def test_lcuver_bleibt_als_rueckfallebene(self):
+        self.assertIn('LcuVersion', self.block)
+
+    def test_erkennung_haengt_nicht_an_einem_ausstehenden_neustart(self):
+        """
+        Der Kern des Fehlers. Ob ein Neustart aussteht, sagt nichts
+        darueber, welchen Build das System hat - und ist deshalb in der
+        ERKENNUNG nichts verloren. Geprueft wird das an der richtigen
+        Stelle, in Sub_ofw_verify_after_reboot.
+        """
+        self.assertNotIn('RebootPending', self.block)
+        self.assertNotIn('PendingFileRenameOperations', self.block)
+
+    def test_der_block_steht_nur_einmal_da(self):
+        """
+        Er stand zweimal in der Datei, wortgleich, durch die
+        ntoskrnl-Gegenprobe getrennt.
+        """
+        self.assertEqual(
+            self.block.count('Set $FoundDisplayName$ = "Windows-Patchstand'), 1)
+
+    def test_warnung_nennt_den_wert_den_sie_beanstandet(self):
+        """
+        Die Warnung ueber eine unerwartete LCUVer-Form stand NACH dem
+        Leeren der Variablen - sie gab immer "()" aus, also gerade das,
+        was man haette sehen muessen.
+        """
+        stelle = self.block.index('LCUVer hat eine unerwartete Form')
+        davor = self.block[:stelle]
+        self.assertNotIn('Set $LcuVersion$ = ""', davor.rsplit('endif', 1)[-1])
 
 
 class ProduktKulisse(unittest.TestCase):
@@ -377,6 +427,211 @@ class ProductCodeBefundTest(ProduktKulisse):
                                                   version_trusted=True), gleich)
 
         self.assertFalse([b for b in pruefung['befunde'] if 'Code' in b['text']])
+
+
+MSU_KOPF = '''\
+[product]
+id   = "update"
+name = "Update"
+
+[source]
+installer = "files/windows11.0-{kb}-x64.msu"
+type      = "msu"
+version   = "2026.08.11"
+
+[detect]
+{erkennung}
+'''
+
+
+class MsuErkennungswegTest(ProduktKulisse):
+    """
+    Eine .msu sagt nichts darueber, woran man das Update erkennt.
+
+    Ein Kumulativupdate hinterlaesst eine neue Windows-Buildnummer. Ein
+    .NET-Rollup, ein Servicing-Stack-Update oder die Defender-Plattform
+    kommen ebenfalls als .msu und aendern sie nicht - fuer die wurde
+    trotzdem nach der Buildnummer gesucht, weshalb die Erkennung nie
+    etwas fand und jede Installation als Fehlschlag endete.
+    """
+
+    def _lege_an(self, erkennung, kb='kb5120708'):
+        return self.lege_an('update', MSU_KOPF.format(kb=kb,
+                                                      erkennung=erkennung))
+
+    def test_kumulativupdate_mit_buildnummer_ist_in_ordnung(self):
+        self._lege_an('targetBuild = "26200.9168"')
+
+        self.assertEqual(self.fehler('update'), [])
+
+    def test_dotnet_rollup_mit_kb_nummer_ist_in_ordnung(self):
+        """Der Fall, der vorher als Fehler gemeldet wurde."""
+        self._lege_an('kb = "KB5120708"')
+
+        self.assertEqual(self.fehler('update'), [])
+
+    def test_ohne_beides_bleibt_es_ein_fehler(self):
+        self._lege_an('displayName = ""')
+        fehler = self.fehler('update')
+
+        self.assertEqual(len(fehler), 1)
+        self.assertIn('Ziel-Buildnummer', fehler[0])
+        self.assertIn('KB-Nummer', fehler[0])
+
+    def test_registry_schreibweise_der_buildnummer_faellt_auf(self):
+        self._lege_an('targetBuild = "10.0.26200.9168"')
+        fehler = self.fehler('update')
+
+        self.assertEqual(len(fehler), 1)
+        self.assertIn('10.0.', fehler[0])
+
+    def test_unbrauchbare_kb_nummer_faellt_auf(self):
+        self._lege_an('kb = "5120708"')
+        fehler = self.fehler('update')
+
+        self.assertEqual(len(fehler), 1)
+        self.assertIn('KB', fehler[0])
+
+    def test_beides_zugleich_ist_eine_warnung(self):
+        """
+        Widerspruchsfrei ist nur eines von beiden. Der Client vergleicht
+        dann die Buildnummer - bei allem ausser einem Kumulativupdate
+        also etwas, das dieses Update gar nicht anfasst.
+        """
+        self._lege_an('targetBuild = "26200.9168"\nkb = "KB5120708"')
+        pruefung = REVIEW.sammle('update', {})
+        warnungen = [b['text'] for b in pruefung['befunde']
+                     if b['stufe'] == REVIEW.WARNUNG]
+
+        self.assertEqual(self.fehler('update'), [])
+        self.assertTrue([w for w in warnungen if 'KB-Nummer' in w])
+
+    def test_das_kb_feld_steht_im_fenster(self):
+        self._lege_an('kb = "KB5120708"')
+        felder = self.felder('update')
+
+        self.assertIn('kb', felder)
+        self.assertEqual(felder['kb']['bisher'], 'KB5120708')
+        self.assertIn('msu', felder['kb']['nur_bei_typ'])
+
+
+NUR_INSTALLIERBAR = '''\
+[product]
+id   = "plattform"
+name = "Plattform"
+
+[source]
+installer = "files/setup.exe"
+type      = "selfextract"
+version   = "1.0"
+
+[detect]
+versionCommand = "(Get-MpComputerStatus).AMProductVersion"
+
+{uninstall}
+'''
+
+
+class NichtEntfernbarTest(ProduktKulisse):
+    """
+    Die Notloesung, die es zu ersetzen galt: ein [uninstall] command,
+    der nichts tut. Er meldet opsi eine Deinstallation, die nie
+    stattgefunden hat - dieselbe Luege wie ein "installed" nach einer
+    gescheiterten Installation, nur andersherum.
+    """
+
+    def _lege_an(self, uninstall):
+        return self.lege_an(
+            'plattform', NUR_INSTALLIERBAR.format(uninstall=uninstall))
+
+    def _warnungen(self, product_id='plattform'):
+        pruefung = REVIEW.sammle(product_id, {})
+        return [b['text'] for b in pruefung['befunde']
+                if b['stufe'] == REVIEW.WARNUNG]
+
+    def test_leerer_deinstallationsbefehl_wird_beanstandet(self):
+        self._lege_an('[uninstall]\ncommand = \'cmd.exe /c "exit /b 0"\'')
+        warnungen = self._warnungen()
+
+        self.assertEqual(len(warnungen), 1)
+        self.assertIn('possible = false', warnungen[0])
+
+    def test_echter_deinstallationsbefehl_bleibt_unbeanstandet(self):
+        self._lege_an('[uninstall]\ncommand = \'"%ProgramFiles%\\\\x\\\\uninst.exe" /S\'')
+
+        self.assertEqual(self._warnungen(), [])
+
+    def test_possible_false_ist_der_richtige_weg(self):
+        self._lege_an('[uninstall]\npossible = false\nnote     = "Von Windows verwaltet."')
+
+        self.assertEqual(self._warnungen(), [])
+        self.assertEqual(self.fehler('plattform'), [])
+
+    def test_ohne_begruendung_gibt_es_einen_hinweis(self):
+        """
+        Wer die Deinstallation trotzdem anfordert, soll im Log lesen,
+        WARUM es nicht geht - nicht nur, dass es nicht geht.
+        """
+        self._lege_an('[uninstall]\npossible = false')
+        pruefung = REVIEW.sammle('plattform', {})
+        hinweise = [b['text'] for b in pruefung['befunde']
+                    if b['stufe'] == REVIEW.HINWEIS]
+
+        self.assertTrue([h for h in hinweise if 'note' in h])
+
+
+class UeberinstallierenTest(unittest.TestCase):
+    """
+    Der Riegel in Sub_ofw_decide. Ohne ihn scheitert die Aktualisierung
+    eines nicht entfernbaren Produkts im Schritt "Vorversion entfernen"
+    - an einem Schritt also, den es gar nicht braucht.
+    """
+
+    def setUp(self):
+        basis = os.path.join(os.path.dirname(__file__), '..', 'common',
+                             'CLIENT_DATA')
+        with io.open(os.path.join(basis, 'ofw-detect.opsiinc'),
+                     encoding='utf-8') as handle:
+            self.detect = handle.read()
+        with io.open(os.path.join(basis, 'ofw-uninstall.opsiinc'),
+                     encoding='utf-8') as handle:
+            self.uninstall = handle.read()
+
+    def test_doremovefirst_wird_zurueckgenommen(self):
+        self.assertIn(
+            'if ($DoRemoveFirst$ = "true") and ($UninstallPossible$ = "false")',
+            self.detect)
+
+    def test_stattdessen_wird_installiert(self):
+        stelle = self.detect.index('$UninstallPossible$ = "false")')
+        block = self.detect[stelle:stelle + 600]
+
+        self.assertIn('Set $DoRemoveFirst$ = "false"', block)
+        self.assertIn('Set $DoInstall$     = "true"', block)
+
+    def test_deinstallation_scheitert_mit_begruendung(self):
+        self.assertIn('if $UninstallPossible$ = "false"', self.uninstall)
+        self.assertIn('$UninstallNote$', self.uninstall)
+
+    def test_die_pruefung_steht_vor_allen_anderen_zweigen(self):
+        """
+        Eine ausdrueckliche Aussage ueber das Produkt darf nicht davon
+        abhaengen, ob zufaellig ein anderer Weg gefunden wird.
+        """
+        block = self.uninstall.split('[Sub_ofw_uninstall_existing]', 1)[1]
+        zuerst = block.index('$UninstallPossible$')
+
+        for spaeter in ('$InstallerType$ = "files"', '$UninstallCommand$',
+                        '$FoundMsiCode$', '$FoundQuietUninstallCmd$'):
+            self.assertLess(zuerst, block.index(spaeter), spaeter)
+
+    def test_haengt_nicht_mehr_am_installertyp(self):
+        """
+        Die Regel galt nur fuer type = "msu". Ein .NET-Rollup rutschte
+        durch, und die Defender-Plattform - eine gewoehnliche EXE -
+        erst recht.
+        """
+        self.assertNotIn('($InstallerType$ = "msu")', self.uninstall)
 
 
 if __name__ == '__main__':

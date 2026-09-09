@@ -2,8 +2,8 @@
 # .NET Framework Update (Windows 11 25H2)
 # ---------------------------------------------------------------------
 # Angelegt von bin/win/msuimport.py. Beim naechsten Update erneut
-# uebernehmen: dann werden installer, version und targetBuild
-# ausgetauscht, alles andere bleibt so, wie Sie es eingestellt haben.
+# uebernehmen: dann werden installer, version und die Erkennungsangabe
+# ausgetauscht, alles andere bleibt so, wie du es eingestellt hast.
 #
 # Warum dieses Paket anders funktioniert als die uebrigen:
 # docs/windows-updates.md
@@ -24,27 +24,28 @@ min_os_build    = "26200"
 version = 1
 
 [source]
-type      = "generic"
+type      = "msu"
 installer = "files/windows11.0-kb5120708-x64-ndp481.msu"
 # Erscheinungsdatum des Updates. Das ist es, was opsi zwischen zwei
 # Ausgaben vergleicht - die Datei selbst traegt keine Version.
 version   = "2026.08.11"
 
 [detect]
-# Dieses Update aendert nicht den Windows-Build, sondern die installierte
-# .NET Framework-Version. Deshalb wird nach der .NET-Release-Nummer statt
-# nach targetBuild geprueft.
-versionCommand = "(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full' -ErrorAction SilentlyContinue).Release"
+# Dieses Update aendert die Windows-Buildnummer nicht - deshalb steht
+# hier kein targetBuild. Erkannt wird es daran, ob DISM das Paket mit
+# dieser KB-Nummer als installiert fuehrt.
+#
+# Nicht ueber die .NET-Release-Nummer unter NDP\v4\Full: die bezeichnet
+# die .NET-Fassung (4.8.1) und bleibt bei einem monatlichen
+# Sicherheitsrollup unveraendert. Der Nachweis nach dem Neustart haette
+# damit nie etwas zu vergleichen gehabt.
+kb = "KB5120708"
 
 [install]
-command          = 'DISM /Online /Add-Package /PackagePath:"%ScriptPath%\\files\\windows11.0-kb5120708-x64-ndp481.msu" /IgnoreCheck /NoRestart'
-exitCodesOk      = [0, 3010, 1641]
+exitCodesOk       = [0]
 blockingProcesses = []
 rebootBlockingProcesses = ["OUTLOOK", "WINWORD", "EXCEL"]
-minSpaceMB       = 20000
-
-[uninstall]
-command = 'cmd.exe /c "exit /b 0"'   # Update ohne Registry-Deinstallation; kein echtes Entfernen moeglich
+minSpaceMB        = 20000
 
 [property_defaults]
 # Von einer Netzwerkfreigabe schlaegt das Einspielen auf Clients ohne

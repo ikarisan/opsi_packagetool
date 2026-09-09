@@ -310,8 +310,8 @@ und Feature-Liste.
 **Danach erscheint ein Fenster mit den gelesenen Angaben.** Bearbeitbar sind Anzeigename,
 Beschreibung, Installertyp, Version, Erkennungsmuster und Versionsbefehl. Zwei weitere
 Felder erscheinen nur, wenn der gewählte Typ sie braucht: *Installationsbefehl* bei
-`generic` und *Ziel-Buildnummer* bei `msu`. Sie tauchen sofort auf, wenn du den Typ im
-Fenster umstellst.
+`generic` sowie *Ziel-Buildnummer* und *KB-Nummer* bei `msu`. Sie tauchen sofort auf, wenn
+du den Typ im Fenster umstellst.
 
 *Übernehmen und weiter* schreibt Änderungen zurück in `product.toml`; Kommentare und
 Spaltenausrichtung bleiben erhalten. Wer nichts ändert, bestätigt nur — dann wird nichts
@@ -603,13 +603,15 @@ bei einem vorhandenen Produkt aus diesem selbst.
 | Feld | Beispiel | Wozu |
 |---|---|---|
 | Version | `2026.06.09` | das Erscheinungsdatum. Das ist es, was opsi zwischen zwei Ausgaben vergleicht — die Datei selbst trägt keine Version |
-| Ziel-Buildnummer | `26200.8655` | daran entscheidet der Client, ob das Update nötig ist, und daran weist er nach dem Neustart nach, dass es ankam |
+| Ziel-Buildnummer | `26200.9168` | **nur beim Kumulativupdate.** Daran entscheidet der Client, ob das Update nötig ist, und daran weist er nach dem Neustart nach, dass es ankam |
+| oder KB-Nummer | `KB5120708` | für jede andere `.msu` — ein .NET-Rollup, ein Servicing-Stack-Update oder die Defender-Plattform ändern die Windows-Buildnummer nicht. Gefragt wird dann, ob DISM das Paket als installiert führt |
 | Anzeigename | | wie das Produkt in opsi heißen soll |
 
 *Übernehmen* bleibt gesperrt, solange etwas fehlt oder die Form nicht stimmt; der Grund
 steht darunter im Klartext. Die Buildnummer findest du im Titel des Updates in Klammern
-und im Changelog als „OS Builds 26200.8655 and …". Die Angabe aus der Registry
-(`10.0.26200.8655`) muss ohne das führende `10.0.` eingetragen werden.
+und im Changelog als „OS Builds 26200.9168 and …". Die Angabe aus der Registry
+(`10.0.26200.9168`) muss ohne das führende `10.0.` eingetragen werden. Die KB-Nummer wird
+aus dem Dateinamen vorbelegt.
 
 Damit die zentrale `manifest.json` gefunden wird, trägst du sie in `bin/win/config.toml`
 ein:
@@ -831,7 +833,9 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `detect.msiProductCode` | übersteuert den Code aus `probe.json` |
 | `detect.exePath` | Rückfallebene, wenn kein Registry-Eintrag existiert |
 | `detect.versionCommand` | PowerShell-Zeile, die die installierte Version ausgibt. Für Programme **ohne** Uninstall-Eintrag — Defender-Updates etwa. Wird vor der Registry-Kaskade befragt. Darf nichts der Form `$Name$` enthalten, das läse opsi-script als eigene Variable |
-| `detect.targetBuild` | nur bei `type = "msu"`: Windows-Buildnummer, die das Update hinterlässt, z. B. `26200.8655` |
+| `detect.targetBuild` | nur beim Kumulativupdate: Windows-Buildnummer, die das Update hinterlässt, z. B. `26200.9168` |
+| `detect.kb` | die Alternative dazu, für jede `.msu`, die den Windows-Build nicht ändert: `KB5120708`. Der Client fragt `Get-WindowsPackage -Online`, ob dieses Paket im Zustand `Installed` steht |
+| `detect.mode` | übersteuert den Erkennungsweg von Hand: `osbuild`, `kb` oder leer. Normalerweise unnötig — er ergibt sich aus `targetBuild` bzw. `kb` |
 | `install.msiProperties` | zusätzliche MSI-Eigenschaften, z. B. `ALLUSERS=1` |
 | `install.addLocal` | Vorgabe-Featureset (`ADDLOCAL`) |
 | `install.args` | zusätzliche Kommandozeilenargumente |
@@ -841,6 +845,8 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `install.rebootBlockingProcesses` | Programme, bei denen **nie** automatisch neu gestartet wird. Sticht jede `reboot_policy`. Nicht zu verwechseln mit der Zeile darüber: diese hier verhindert nur den **Neustart**, nicht die Installation |
 | `install.minSpaceMB` | geforderter freier Speicher |
 | `uninstall.command` | eigene Deinstallation statt der automatisch ermittelten |
+| `uninstall.possible` | `false` für Produkte, die sich nur installieren und aktualisieren lassen — Windows-Updates, geflashte Firmware, die Defender-Plattform. Dann wird beim Aktualisieren **überinstalliert** statt vorher entfernt, und eine angeforderte Deinstallation meldet einen Fehlschlag statt stillen Erfolg. Vorbelegt aus dem Installertyp (`msu` und `delldup` sind `false`) |
+| `uninstall.note` | die Begründung, die dabei im Log steht. Ohne sie liest man nur, *dass* es nicht geht |
 | `[[dependency]]` | Abhängigkeit von einem anderen Produkt; Felder siehe Abschnitt 5. Beliebig oft |
 | `[[payload]]` `from` / `to` | Quell-Unterverzeichnis unter `payload/` und Zielpfad auf dem Client; beliebig oft |
 | `post.services` / `post.tasks` | Dienste und geplante Aufgaben, die abgeschaltet werden |
