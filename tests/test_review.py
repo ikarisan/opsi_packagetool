@@ -706,7 +706,8 @@ class FeldkatalogTest(unittest.TestCase):
             self.assertTrue(immer, gruppe + ' haette keinen festen Inhalt')
 
     def test_jede_art_ist_bekannt(self):
-        erlaubt = ('text', 'auswahl', 'zahl', 'liste', 'ja_nein_leer')
+        erlaubt = ('text', 'auswahl', 'zahl', 'liste', 'ja_nein_leer',
+                   'datei')
         for feld in REVIEW.FELDER:
             self.assertIn(feld['art'], erlaubt, feld['schluessel'])
 
@@ -1006,6 +1007,85 @@ class RundlaufTest(ProduktKulisse):
             'note     = "Von Windows verwaltet."\n')
 
         self.assertEqual(self._rundlauf(inhalt), 0)
+
+
+class SkalierungsfaktorTest(unittest.TestCase):
+    """
+    Der Bruch, mit dem Tk ein Symbol genau auf 160x160 bringt.
+
+    Rein rechnerisch und deshalb ohne Tk testbar - das ist der Grund,
+    warum die Funktion in review.py steht und nicht im Panel.
+    """
+
+    def test_uebliche_symbolgroessen(self):
+        from fractions import Fraction
+        for kante, erwartet in ((512, Fraction(5, 16)),
+                                (1024, Fraction(5, 32)),
+                                (300, Fraction(8, 15)),
+                                (320, Fraction(1, 2)),
+                                (256, Fraction(5, 8))):
+            self.assertEqual(REVIEW.skalierungsfaktor(kante), erwartet, kante)
+
+    def test_der_bruch_trifft_genau(self):
+        """Kein Rundungsrest: kante mal Bruch ergibt exakt die Zielkante."""
+        ziel = REVIEW.icon_kante()
+        for kante in (512, 1024, 300, 320, 256, 200):
+            faktor = REVIEW.skalierungsfaktor(kante)
+
+            self.assertEqual(kante * faktor, ziel, kante)
+
+    def test_passende_groesse_wird_nicht_angefasst(self):
+        self.assertIsNone(REVIEW.skalierungsfaktor(REVIEW.icon_kante()))
+
+    def test_kleinere_bilder_werden_nicht_aufgeblasen(self):
+        """Vergroessern durch Punktabtastung saehe klobig aus."""
+        self.assertIsNone(REVIEW.skalierungsfaktor(128))
+        self.assertIsNone(REVIEW.skalierungsfaktor(100))
+
+    def test_krumme_kantenlaenge_wird_abgelehnt(self):
+        """
+        Der Test, der die Explosion des Zwischenbildes verhindert. Bei
+        161 waere der Bruch 160/161 - Tk muesste erst auf 25 760 Punkte
+        hochzoomen, ueber 600 Megapunkte fuer ein Symbol.
+        """
+        self.assertIsNone(REVIEW.skalierungsfaktor(161))
+        self.assertIsNone(REVIEW.skalierungsfaktor(337))
+
+    def test_das_zwischenbild_bleibt_im_rahmen(self):
+        """Was durchkommt, muss auch bezahlbar sein."""
+        for kante in range(161, 4200):
+            faktor = REVIEW.skalierungsfaktor(kante)
+            if faktor is None:
+                continue
+
+            self.assertLessEqual(kante * faktor.numerator,
+                                 REVIEW.MAX_ZWISCHENKANTE, kante)
+
+
+class BildfeldTest(unittest.TestCase):
+    def test_das_bild_steht_im_katalog(self):
+        feld = REVIEW.katalog_feld('product.icon')
+
+        self.assertIsNotNone(feld)
+        self.assertEqual(feld['art'], 'datei')
+        self.assertEqual(feld['gruppe'], 'Produkt')
+
+    def test_endungen_kommen_aus_der_typtabelle(self):
+        """Keine zweite Liste - die stand hier schon einmal doppelt."""
+        self.assertIn('.png', REVIEW.icon_endungen())
+        self.assertIn('.bmp', REVIEW.icon_endungen())
+
+    def test_erlaubte_endungen_werden_angenommen(self):
+        feld = {'art': 'datei', 'beschriftung': 'Bild'}
+        for name in ('icon.png', 'logo.BMP', 'x.jpeg', ''):
+            self.assertEqual(REVIEW.pruefe_feldwert(feld, name), '', name)
+
+    def test_falsche_endung_wird_abgelehnt(self):
+        feld = {'art': 'datei', 'beschriftung': 'Bild'}
+        meldung = REVIEW.pruefe_feldwert(feld, 'icon.ico')
+
+        self.assertIn('.ico', meldung)
+        self.assertIn('.png', meldung)
 
 
 if __name__ == '__main__':

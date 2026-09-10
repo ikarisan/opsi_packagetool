@@ -15,6 +15,7 @@
 id              = "firefox"
 name            = "Mozilla Firefox"
 description     = "Mozilla Firefox in der normalen Edition (kein ESR)"
+icon            = "files/firefox.png"
 advice          = """Maschineninstallation fuer alle Benutzer.
 Die Selbstaktualisierung ist abgeschaltet (Dienst MozillaMaintenance und Richtlinie),
 weil Updates ueber opsi verteilt werden und die Clients kein Internet haben.
@@ -31,20 +32,6 @@ installer = "files/FirefoxSetup-x64.msi"
 type      = "msi"
 url       = ""
 
-# ACHTUNG, hier ist die Version von Hand zu pflegen.
-#
-# Der Firefox-Installer ist ein selbstentpackender 7-Zip-Rahmen. Seine
-# Dateimetadaten melden 18.05 - das ist die Version des Rahmens, nicht
-# die von Firefox. probe.py erkennt das (InternalName 7zS.sfx) und der
-# Build bricht ab, solange hier nichts steht.
-#
-# Die richtige Version steht in der Ziel-URL der Weiterleitung, z.B.
-#   .../releases/140.14.0esr/win64/de/Firefox Setup 140.14.0esr.exe
-#
-# Massgeblich ist aber, was auf dem Client als DisplayVersion in der
-# Uninstall-Registry landet. Weicht der Wert ab, meldet das Paket das
-# nach der ersten Testinstallation im Log im Klartext - dann diesen
-# Wert hier eintragen.
 version   = ""
 
 [detect]

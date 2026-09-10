@@ -1,0 +1,17 @@
+{
+  "declared_type": "inno",
+  "detected_type": "inno",
+  "features": [],
+  "installer": "visualstudio-code-x64.exe",
+  "internal_name": "",
+  "original_filename": "",
+  "probed_at": "2026-09-10T09:23:56",
+  "product_code": "",
+  "product_name": "Visual Studio Code",
+  "size": 235072728,
+  "version": "1.137.0",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "ProductVersion",
+  "version_trusted": true
+}

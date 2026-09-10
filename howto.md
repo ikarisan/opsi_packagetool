@@ -285,9 +285,45 @@ erscheint, damit am Client erkennbar ist, was gerade läuft:
 icon = "icon.png"
 ```
 
-Die Datei liegt neben `product.toml` im Produktverzeichnis. PNG, BMP oder JPG; opsi
-empfiehlt **160×160** — bei abweichender Größe baut das Paket trotzdem, es gibt nur eine
-Warnung. Ohne Eintrag bleibt das Fenster wie bisher.
+Die Datei liegt neben `product.toml` im Produktverzeichnis. Ohne Eintrag bleibt das
+Fenster wie bisher.
+
+**Einfacher geht es über das Bestätigungsfenster** — dort gibt es auf der Registerkarte
+*Produkt* einen Knopf *Auswählen …*. Er kopiert die Datei beim Übernehmen ins
+Produktverzeichnis und trägt den Namen ein; du musst nichts von Hand verschieben.
+
+#### Warum 160×160
+
+opsi verlangt genau diese Größe:
+
+> „The images must be as BMP, JPG or PNG files in the format 160 x 160 pixels."
+> — [opsi-Dokumentation 4.3][opsi-bild]
+
+Das ist **keine Frage der Bildschirmauflösung.** Das Bild landet im opsi-Notifier, und
+dessen Skin hat einen fest gelayouteten Platz dieser Größe — auf einem 4K-Schirm genauso
+wie auf einem alten. opsi-script skaliert nicht hinein.
+
+Damit du trotzdem eine 512×512-Vorlage benutzen kannst, **verkleinert das Panel beim
+Übernehmen selbst**:
+
+| Deine Vorlage | Was passiert |
+|---|---|
+| PNG, 160×160 | wird unverändert übernommen |
+| PNG, quadratisch, größer | wird auf 160×160 verkleinert; die Vorschau zeigt schon das Ergebnis |
+| PNG, kleiner als 160 | unverändert, mit Hinweis — Vergrößern sähe klobig aus |
+| PNG, nicht quadratisch | unverändert, mit Hinweis. Zuschneiden ist deine Entscheidung |
+| BMP oder JPG | unverändert. tkinter kann sie nicht laden, deshalb keine Vorschau — nur die Maße |
+| krumme Kantenlänge (161, 337 …) | unverändert, mit Hinweis. Der Zwischenschritt würde ausarten |
+
+Das Verkleinern ist **Punktabtastung, keine geglättete Skalierung** — mehr ist ohne
+Fremdbibliothek nicht zu haben, und das Projekt kommt bewusst ohne aus. Bei einem flächigen
+Logo fällt es nicht auf; bei feinen Details liefert ein Bildbearbeitungsprogramm ein
+besseres 160×160-PNG. Die Bildunterschrift im Fenster sagt es dazu.
+
+Wer die `product.toml` von Hand pflegt, bekommt bei abweichender Größe wie bisher eine
+Warnung im Befund — gebaut wird trotzdem.
+
+[opsi-bild]: https://docs.opsi.org/opsi-docs-de/4.3/clients/windows-client/softwareintegration.html
 
 > Nicht verwechseln mit `post.icon_name`: das ist die **Desktop-Verknüpfung** auf dem
 > Client, also etwas völlig anderes.
@@ -313,7 +349,7 @@ dort, wo es auch in der Datei steht:
 
 | Registerkarte | Felder |
 |---|---|
-| Produkt | Anzeigename, Beschreibung, Installertyp, Version, *Installationsbefehl* (nur `generic`) |
+| Produkt | Anzeigename, Beschreibung, Bild im Installationsfenster, Installertyp, Version, *Installationsbefehl* (nur `generic`) |
 | Erkennung | Erkennungsmuster, Versionsbefehl, *Ziel-Buildnummer* und *KB-Nummer* (nur `msu`) |
 | Installation | Programme, die die Installation verhindern; Programme, die den automatischen Neustart verhindern; benötigter freier Platz; beim Aktualisieren überinstallieren |
 | Deinstallation | Lässt sich deinstallieren, Begründung, eigener Deinstallationsbefehl, Reste zum Aufräumen |
@@ -321,12 +357,14 @@ dort, wo es auch in der Datei steht:
 *Kursive* Felder erscheinen nur beim passenden Installertyp — und zwar sofort, wenn du den
 Typ im Fenster umstellst.
 
-Drei Feldarten sind keine reinen Textfelder:
+Vier Feldarten sind keine reinen Textfelder:
 
 * **Listen** (Prozesse, Aufräumpfade) werden mit Komma getrennt eingegeben:
   `OUTLOOK, WINWORD`. In der `product.toml` steht danach `["OUTLOOK", "WINWORD"]`.
 * **Zahlen** (freier Platz) müssen ganze Zahlen sein. Etwas anderes wird beim Übernehmen
   abgelehnt, das Fenster bleibt offen und nennt den Grund.
+* **Das Bild** hat einen Knopf *Auswählen …* und darunter eine Vorschau. Sie zeigt nicht
+  deine Vorlage, sondern **das Ergebnis** — also das, was am Client ankommt.
 * ***Lässt sich deinstallieren*** und ***Beim Aktualisieren überinstallieren*** haben je
   drei Zustände: `(Vorgabe des Installertyps)`, `ja`, `nein`. Der erste heißt „nichts
   eingetragen" — dann entscheidet der Typ.
@@ -857,7 +895,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 |---|---|
 | `product.id` | opsi-Produkt-ID, muss dem Verzeichnisnamen entsprechen |
 | `product.min_os_build` | kleinste Windows-Buildnummer, z. B. `19045`. Leer = keine Prüfung |
-| `product.icon` | Bild, das **während der Installation** im opsi-Fenster erscheint. PNG, BMP oder JPG, empfohlen 160×160, relativ zum Produktverzeichnis. Leer = keines. Nicht zu verwechseln mit `post.icon_name` — das ist die Desktop-Verknüpfung |
+| `product.icon` | Bild, das **während der Installation** im opsi-Fenster erscheint. PNG, BMP oder JPG, **160×160** (opsi verlangt das), relativ zum Produktverzeichnis. Leer = keines. Im Fenster auswählbar; größere PNG werden beim Übernehmen verkleinert. Nicht zu verwechseln mit `post.icon_name` — das ist die Desktop-Verknüpfung |
 | `package.version` | Paketversion; erhöht sich mit `--bump` bzw. dem Haken im Panel |
 | `source.installer` | Pfad zur Datei, relativ zum Produktverzeichnis |
 | `source.type` | siehe die Tabelle unter 11.2 |

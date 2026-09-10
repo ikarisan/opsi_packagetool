@@ -13,6 +13,7 @@ advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false
 min_os_build    = "19045"
+icon = "files/icon.png"
 
 [package]
 version = 1

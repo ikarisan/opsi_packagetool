@@ -22,6 +22,7 @@ import json
 import os
 import re
 import sys
+from fractions import Fraction
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -40,6 +41,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # ein umgebogenes ROOT still die Typtabelle unauffindbar macht.
 BUILD_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build")
+
+# Grenzen fuer das Verkleinern eines Produktbildes, siehe
+# skalierungsfaktor(). Tk zoomt erst hoch und tastet dann unter; ohne
+# Deckel entstuende bei krummen Kantenlaengen ein absurdes Zwischenbild.
+MAX_ZOOM = 8
+MAX_ZWISCHENKANTE = 8192
 
 # Stufen, nach Dringlichkeit
 FEHLER = "fehler"
@@ -129,7 +136,7 @@ def _muster_passt(muster, name):
 #
 # schluessel    der Name in product.toml
 # sektion       die Tabelle, in der er steht
-# art           text | auswahl | zahl | liste | ja_nein_leer
+# art           text | auswahl | zahl | liste | ja_nein_leer | datei
 # gruppe        Registerkarte im Fenster; die Reihenfolge steht in GRUPPEN
 # aus_probe     optional: Feld aus probe.json, das einspringt, solange in
 #               product.toml nichts steht
@@ -161,6 +168,13 @@ FELDER = (
      "aus_probe": "product_name"},
     {"schluessel": "description", "sektion": "product", "art": "text",
      "gruppe": "Produkt", "beschriftung": "Beschreibung"},
+    # Das Bild, das opsi-script waehrend der Installation am Client
+    # zeigt. Bis hierher war es das einzige Feld, das nur von Hand ging -
+    # Datei ins Produktverzeichnis legen, Namen eintippen, und ob es
+    # taugt sah man erst auf einem Client. Entsprechend war es in allen
+    # Produkten leer.
+    {"schluessel": "icon", "sektion": "product", "art": "datei",
+     "gruppe": "Produkt", "beschriftung": "Bild im Installationsfenster"},
 
     {"schluessel": "type", "sektion": "source", "art": "auswahl",
      "gruppe": "Produkt", "beschriftung": "Installertyp",
@@ -327,7 +341,91 @@ def pruefe_feldwert(feld, text):
     if art == "ja_nein_leer" and text not in JA_NEIN:
         return "{0}: '{1}' ist keine der Moeglichkeiten {2}.".format(
             feld["beschriftung"], text, ", ".join(JA_NEIN))
+    if art == "datei" and text:
+        erlaubt = icon_endungen()
+        if erlaubt and not text.lower().endswith(erlaubt):
+            return ("{0}: '{1}' hat keine der moeglichen Endungen {2}."
+                    .format(feld["beschriftung"], text, ", ".join(erlaubt)))
     return ""
+
+
+def icon_endungen():
+    """
+    Die Endungen, die generate.py fuer das Bild zulaesst. Von dort
+    gelesen und nicht abgeschrieben - eine zweite Liste waere genau die
+    Art Doppelpflege, die hier schon einmal danebengegangen ist.
+    """
+    pfad = BUILD_DIR
+    if pfad not in sys.path:
+        sys.path.insert(0, pfad)
+    try:
+        import generate
+        return tuple(generate.ICON_ENDUNGEN)
+    except Exception:  # noqa: BLE001 - ohne Bauwerkzeug keine Aussage
+        return ()
+
+
+def bildmasse(pfad):
+    """(breite, hoehe) eines Bildes - die Auswertung steht in generate.py."""
+    verz = BUILD_DIR
+    if verz not in sys.path:
+        sys.path.insert(0, verz)
+    try:
+        import generate
+        return generate.bildmasse(pfad)
+    except Exception:  # noqa: BLE001
+        return (0, 0)
+
+
+def icon_kante():
+    """Die Kantenlaenge, die opsi verlangt. Ebenfalls aus generate.py."""
+    pfad = BUILD_DIR
+    if pfad not in sys.path:
+        sys.path.insert(0, pfad)
+    try:
+        import generate
+        return int(generate.ICON_KANTE)
+    except Exception:  # noqa: BLE001
+        return 160
+
+
+def skalierungsfaktor(kante):
+    """
+    Der Bruch, mit dem sich ein quadratisches Bild genau auf die von
+    opsi verlangte Kantenlaenge bringen laesst - oder None, wenn das
+    nicht sinnvoll geht.
+
+    Tk kann nur ganzzahlig zoomen und unterabtasten. Beides
+    nacheinander ergibt aber jedes rationale Verhaeltnis: 512 mal 5,
+    dann jeden 16. Punkt, macht genau 160.
+
+    Wichtig ist die Reihenfolge, und sie kostet den Zwischenschritt:
+    gemessen wendet Tk in EINEM copy-Aufruf zuerst das Unterabtasten an.
+    Aus 512 wuerden damit erst 32 Punkte und daraus wieder 160 - ein
+    Bild, das nur noch aus Kloetzen besteht. Deshalb erst zoomen, dann
+    in einem zweiten Aufruf unterabtasten. Das Zwischenbild ist dabei
+    kante * zaehler Punkte breit, und genau darauf zielt die Deckelung
+    unten.
+
+    None bedeutet: Finger weg. Zwei Gruende dafuer.
+
+      * kante <= der Zielkante. Vergroessern durch Punktabtastung sieht
+        klobig aus, und ein zu kleines Bild ist am Client harmlos.
+      * Zaehler groesser als MAX_ZOOM oder ein zu grosses
+        Zwischenbild. Bei 161 waere der Bruch 160/161, das Zwischenbild
+        also 25 760 Punkte breit - ueber 600 Megapunkte fuer ein Symbol.
+        Solche Kantenlaengen kommen bei Symbolen nicht vor; 512, 256,
+        1024 und 128 schon.
+    """
+    ziel = icon_kante()
+    if kante <= ziel:
+        return None
+    faktor = Fraction(ziel, int(kante))
+    if faktor.numerator > MAX_ZOOM:
+        return None
+    if kante * faktor.numerator > MAX_ZWISCHENKANTE:
+        return None
+    return faktor
 
 
 def pruefe_felder(werte):

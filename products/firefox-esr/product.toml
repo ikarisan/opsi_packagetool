@@ -9,8 +9,11 @@
 id              = "firefox-esr"
 name            = "Mozilla Firefox ESR"
 description     = "Mozilla Firefox in der Extended Service Release"
-icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
-advice          = "Maschineninstallation fuer alle Benutzer."
+icon            = "files/firefox-esr.png"
+advice          = """Maschineninstallation fuer alle Benutzer.
+Die Selbstaktualisierung ist abgeschaltet (Dienst MozillaMaintenance und Richtlinie),
+weil Updates ueber opsi verteilt werden und die Clients kein Internet haben.
+Die Datei distribution/policies.json wird mit ausgerollt."""
 priority        = 0
 licenseRequired = false
 min_os_build    = "19045"
@@ -43,9 +46,26 @@ blockingProcesses = []   # TODO: Programme, die vorher nicht
 minSpaceMB        = 250   # geschaetzt
 
 [post]
-icon_name        = ""   # optional: Desktop-Verknuepfung
-icon_target      = ""
-icon_working_dir = ""
+payload_target   = "%ProgramFiles64Dir%\\Mozilla Firefox\\distribution"
+services         = ["MozillaMaintenance"]
+tasks            = []
+icon_name        = "Mozilla Firefox"
+icon_target      = "%ProgramFiles64Dir%\\Mozilla Firefox\\firefox.exe"
+icon_working_dir = "%ProgramFiles64Dir%\\Mozilla Firefox"
+
+# Zusaetzlich zur policies.json als Richtlinie, damit die
+# Aktualisierung auch dann aus bleibt, wenn die Datei verloren geht.
+[[post.registry]]
+key   = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Mozilla\\Firefox"
+name  = "DisableAppUpdate"
+type  = "dword"
+value = "1"
+
+[[post.registry]]
+key   = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Mozilla\\Firefox"
+name  = "DontCheckDefaultBrowser"
+type  = "dword"
+value = "1"
 
 [cleanup]
 paths    = []   # TODO: Reste, die der Deinstaller stehen laesst

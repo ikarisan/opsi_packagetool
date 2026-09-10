@@ -9,8 +9,8 @@
 [product]
 id              = "win11-defender-platform"
 name            = "Microsoft Defender Platform"
-description     = ""            # TODO: kurze Beschreibung
-icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
+description     = "Update für die Defender Platform"           
+icon            = "files/windows-defender.png"       
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false

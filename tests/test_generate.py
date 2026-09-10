@@ -11,6 +11,7 @@ enthalten kann.
 
 import importlib.util
 import os
+import tempfile
 import unittest
 
 
@@ -359,6 +360,76 @@ class EdgeUeberinstallierenTest(unittest.TestCase):
         # Beides zugleich waere widerspruechlich und wuerde den Bau
         # abbrechen.
         self.assertNotIn('possible = false', text)
+
+
+class BildmasseTest(unittest.TestCase):
+    """
+    Die Masse kommen aus dem Dateikopf, ohne Bibliothek - das Projekt
+    hat bis heute keine einzige Fremdabhaengigkeit, und fuer eine
+    Groessenangabe soll das so bleiben.
+
+    Gelesen werden nur die ersten 32 Byte. Eine gueltige Bilddatei
+    braucht es dafuer nicht, was diese Tests angenehm klein macht.
+    """
+
+    import struct as _struct
+
+    def _png(self, breite, hoehe):
+        return (b'\x89PNG\r\n\x1a\n' + self._struct.pack('>I', 13) + b'IHDR'
+                + self._struct.pack('>II', breite, hoehe))
+
+    def _bmp(self, breite, hoehe):
+        return (b'BM' + b'\x00' * 16
+                + breite.to_bytes(4, 'little')
+                + hoehe.to_bytes(4, 'little') + b'\x00' * 8)
+
+    def _mit(self, inhalt, name='x'):
+        pfad = os.path.join(self.ordner.name, name)
+        with open(pfad, 'wb') as handle:
+            handle.write(inhalt)
+        return pfad
+
+    def setUp(self):
+        self.ordner = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.ordner.cleanup()
+
+    def test_png(self):
+        self.assertEqual(GEN.bildmasse(self._mit(self._png(512, 512))),
+                         (512, 512))
+
+    def test_bmp(self):
+        self.assertEqual(GEN.bildmasse(self._mit(self._bmp(160, 160))),
+                         (160, 160))
+
+    def test_bmp_mit_negativer_hoehe(self):
+        """Bei einem BMP von oben nach unten ist die Hoehe negativ."""
+        kopf = (b'BM' + b'\x00' * 16 + (160).to_bytes(4, 'little')
+                + (-160).to_bytes(4, 'little', signed=True) + b'\x00' * 8)
+
+        self.assertEqual(GEN.bildmasse(self._mit(kopf)), (160, 160))
+
+    def test_unbekanntes_format_liefert_null(self):
+        self.assertEqual(GEN.bildmasse(self._mit(b'\xff\xd8\xff' * 12)), (0, 0))
+
+    def test_fehlende_datei_liefert_null(self):
+        self.assertEqual(GEN.bildmasse('/gibt/es/nicht.png'), (0, 0))
+
+    def test_warnung_nur_bei_abweichender_groesse(self):
+        self.assertEqual(
+            GEN.pruefe_bildgroesse(self._mit(self._png(160, 160), 'a.png')), [])
+        meldungen = GEN.pruefe_bildgroesse(
+            self._mit(self._png(512, 512), 'b.png'))
+
+        self.assertEqual(len(meldungen), 1)
+        self.assertIn('512x512', meldungen[0])
+        self.assertIn('160x160', meldungen[0])
+
+    def test_unlesbares_bild_meldet_nichts(self):
+        """Keine Groesse, keine Aussage - und schon gar kein Abbruch."""
+        self.assertEqual(
+            GEN.pruefe_bildgroesse(self._mit(b'kein Bild', 'c.jpg')), [])
 
 
 if __name__ == '__main__':

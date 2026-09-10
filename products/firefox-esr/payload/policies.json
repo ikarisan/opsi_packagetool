@@ -1,0 +1,16 @@
+{
+  "policies": {
+    "DisableAppUpdate": true,
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisableProfileImport": false,
+    "DontCheckDefaultBrowser": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "DisableDeveloperTools": false,
+    "PromptForDownloadLocation": true,
+    "Homepage": {
+      "StartPage": "previous-session"
+    }
+  }
+}

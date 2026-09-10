@@ -10,7 +10,7 @@
 id              = "win11-defender-signatures"
 name            = "Microsoft Defender Antivirus"
 description     = "Virensignatur für den Microsoft Defender Antivirus"
-icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
+icon            = "files/windows-defender.png"      
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false

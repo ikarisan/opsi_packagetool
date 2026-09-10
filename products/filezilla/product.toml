@@ -9,11 +9,12 @@
 id              = "filezilla"
 name            = "FileZilla"
 description     = "Kostenloser SFTP Client"
-icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
+icon            = "files/filezilla.png"
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false
 min_os_build    = "19045"
+
 
 [package]
 version = 1

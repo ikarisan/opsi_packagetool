@@ -10,7 +10,7 @@
 id              = "brother-ptouch-editor6"
 name            = "P-touch Editor v6"
 description     = "Brother P-touch Editor in der Version 6.x"
-icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
+icon            = "files/icon.png"            # optional: Bild im Installationsfenster (PNG, 160x160)
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false
@@ -20,8 +20,8 @@ min_os_build    = "19045"
 version = 1
 
 [source]
-installer = "files/brother-ptouch-editor6-x64.exe"
-type      = "installshield-pftw"
+installer = "files/ptedit6.msi"
+type      = "msi"
 version   = ""   # leer = Wert aus probe.json (6.12.10)
 transform = ""
 url       = ""   # optional: Adresse fuer "Von URL laden"
@@ -50,3 +50,5 @@ icon_working_dir = ""
 paths    = []   # TODO: Reste, die der Deinstaller stehen laesst
 registry = []
 
+[uninstall]
+possible = true

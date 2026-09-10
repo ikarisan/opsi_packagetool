@@ -509,35 +509,56 @@ def sanitize_version(raw):
     return clean
 
 
-def pruefe_bildgroesse(pfad):
-    """
-    Warnt, wenn das Bild nicht 160x160 gross ist - die von opsi
-    empfohlene Groesse fuer das Installationsfenster.
+# Das Bild im Installationsfenster. Beides an genau einer Stelle, weil
+# auch das Bestaetigungsfenster im Panel danach fragt.
+#
+# Die 160x160 sind keine Schaetzung und keine Frage der
+# Bildschirmaufloesung: das Bild landet im opsi-Notifier, dessen Skin
+# einen fest gelayouteten Platz dieser Groesse hat, und opsi-script
+# skaliert nicht hinein. Die opsi-4.3-Dokumentation schreibt dazu "The
+# images must be as BMP, JPG or PNG files in the format 160 x 160
+# pixels".
+ICON_ENDUNGEN = (".png", ".bmp", ".jpg", ".jpeg")
+ICON_KANTE = 160
 
-    Nur eine Warnung, kein Abbruch: ein zu grosses Bild wird angezeigt,
-    es sieht nur womoeglich nicht gut aus. Und nur fuer PNG und BMP -
-    deren Kopf laesst sich in wenigen Zeilen lesen. Fuer JPEG waere ein
-    Parser noetig, den dieses Projekt sich fuer eine Schoenheitswarnung
-    nicht einhandelt.
+
+def bildmasse(pfad):
+    """
+    (breite, hoehe) aus dem Dateikopf, (0, 0) wenn nicht lesbar.
+
+    Nur fuer PNG und BMP - deren Kopf laesst sich in wenigen Zeilen
+    lesen. Fuer JPEG waere ein Parser noetig, den dieses Projekt sich
+    fuer eine Groessenangabe nicht einhandelt.
     """
     try:
         with open(pfad, "rb") as handle:
             kopf = handle.read(32)
     except OSError:
-        return []
+        return (0, 0)
 
-    breite = hoehe = 0
     if kopf[:8] == b"\x89PNG\r\n\x1a\n" and kopf[12:16] == b"IHDR":
-        breite = int.from_bytes(kopf[16:20], "big")
-        hoehe = int.from_bytes(kopf[20:24], "big")
-    elif kopf[:2] == b"BM" and len(kopf) >= 26:
-        breite = int.from_bytes(kopf[18:22], "little", signed=True)
-        hoehe = abs(int.from_bytes(kopf[22:26], "little", signed=True))
+        return (int.from_bytes(kopf[16:20], "big"),
+                int.from_bytes(kopf[20:24], "big"))
+    if kopf[:2] == b"BM" and len(kopf) >= 26:
+        return (int.from_bytes(kopf[18:22], "little", signed=True),
+                abs(int.from_bytes(kopf[22:26], "little", signed=True)))
+    return (0, 0)
 
-    if breite and (breite, hoehe) != (160, 160):
-        return ["Das Bild {0} ist {1}x{2} gross. opsi empfiehlt 160x160 fuer "
+
+def pruefe_bildgroesse(pfad):
+    """
+    Warnt, wenn das Bild nicht 160x160 gross ist.
+
+    Nur eine Warnung, kein Abbruch: ein abweichendes Bild wird gebaut,
+    es sieht am Client nur womoeglich nicht aus wie gedacht. Das
+    Panel verkleinert groessere Vorlagen beim Uebernehmen von selbst;
+    wer die product.toml von Hand pflegt, bekommt hier den Hinweis.
+    """
+    breite, hoehe = bildmasse(pfad)
+    if breite and (breite, hoehe) != (ICON_KANTE, ICON_KANTE):
+        return ["Das Bild {0} ist {1}x{2} gross. opsi verlangt {3}x{3} fuer "
                 "das Installationsfenster.".format(
-                    os.path.basename(pfad), breite, hoehe)]
+                    os.path.basename(pfad), breite, hoehe, ICON_KANTE)]
     return []
 
 
@@ -1120,7 +1141,7 @@ def build(root, product_id):
                 "Produktverzeichnis, zum Beispiel icon = \"icon.png\"."
             )
         endung = os.path.splitext(icon_src)[1].lower()
-        if endung not in (".png", ".bmp", ".jpg", ".jpeg"):
+        if endung not in ICON_ENDUNGEN:
             raise BuildError(
                 "Als Bild im Installationsfenster kann opsi-script nur PNG, BMP "
                 "oder JPG anzeigen, nicht '" + endung + "'."

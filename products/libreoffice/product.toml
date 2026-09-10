@@ -10,6 +10,7 @@ id              = "libreoffice"
 name            = "LibreOffice"
 description     = ""            # TODO: kurze Beschreibung
 advice          = "Maschineninstallation fuer alle Benutzer."
+icon            = "files/libreoffice.png"
 priority        = 0
 licenseRequired = false
 min_os_build    = "19045"

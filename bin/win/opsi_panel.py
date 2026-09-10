@@ -22,6 +22,7 @@ ohne Bildschirm automatisieren.
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -512,6 +513,8 @@ class Runner:
         geaendert = self.review_hook(pruefung)
         if geaendert is None:          # verworfen
             raise Uebersprungen()
+        for zeile in geaendert.pop(BILD_MELDUNGEN, []):
+            self.log(zeile)
         if geaendert:
             self.log("  in product.toml uebernommen:")
             # Die Abhaengigkeit ist ein Tabellenblock, kein Einzelwert -
@@ -903,6 +906,89 @@ def zeige_loeschen(parent, befunde):
     return ergebnis["wert"]
 
 
+# Reservierter Schluessel im Rueckgabewert von zeige_review(): kein
+# Feld der product.toml, sondern die Protokollzeilen des Bildschreibens.
+# Dasselbe Muster wie "dependency".
+BILD_MELDUNGEN = "__bildmeldungen__"
+
+
+def bild_verkleinern(tk, foto, faktor):
+    """
+    Verkleinert ein PhotoImage exakt auf das Verhaeltnis "faktor".
+
+    In ZWEI Schritten, und das ist keine Umstaendlichkeit: Tk wendet in
+    einem einzigen copy-Aufruf zuerst das Unterabtasten an. Aus einem
+    512er Bild wuerden damit erst 32 Punkte und daraus wieder 160 - ein
+    Ergebnis, das nur noch aus Kloetzen besteht. Gemessen an einem
+    Streifenmuster kam dabei eine einfarbige Flaeche heraus.
+
+    Erst zoomen, dann unterabtasten, liefert die uebliche
+    Punktabtastung: das Muster bleibt erhalten, wenn auch ohne
+    Glaettung. Mehr ist ohne Fremdbibliothek nicht zu haben, und fuer
+    ein flaechiges Symbol reicht es.
+    """
+    mittel = tk.PhotoImage()
+    mittel.tk.call(mittel, "copy", foto,
+                   "-zoom", faktor.numerator, faktor.numerator)
+    klein = tk.PhotoImage()
+    klein.tk.call(klein, "copy", mittel,
+                  "-subsample", faktor.denominator, faktor.denominator)
+    return klein
+
+
+def bild_fuer_produkt(tk, pfad):
+    """
+    Laedt das Bild und bringt es auf die Groesse, die opsi verlangt.
+
+    Rueckgabe: (foto, meldung). foto ist None, wenn sich nichts anzeigen
+    laesst - dann sagt die Meldung, warum. Die Meldung ist auch bei
+    Erfolg gefuellt: sie nennt die Masse und, falls verkleinert wurde,
+    dass verkleinert wurde.
+    """
+    ziel = review_mod.icon_kante()
+    breite, hoehe = review_mod.bildmasse(pfad)
+    masse = "{0}x{1}".format(breite, hoehe) if breite else ""
+
+    if not pfad.lower().endswith(".png"):
+        # Tk laedt nur PNG (und GIF/PPM). BMP und JPG bleiben erlaubt,
+        # wandern aber unveraendert ins Produkt.
+        teile = [t for t in (masse, "Vorschau nur fuer PNG.") if t]
+        if breite and (breite, hoehe) != (ziel, ziel):
+            teile.append("opsi verlangt {0}x{0}.".format(ziel))
+        return None, "  ".join(teile)
+
+    try:
+        foto = tk.PhotoImage(file=pfad)
+    except tk.TclError as fehler:
+        return None, "Das Bild laesst sich nicht anzeigen: " + str(fehler)
+
+    breite, hoehe = foto.width(), foto.height()
+    if (breite, hoehe) == (ziel, ziel):
+        return foto, "{0}x{0} - genau richtig.".format(ziel)
+
+    if breite != hoehe:
+        return foto, ("{0}x{1} und nicht quadratisch. opsi verlangt {2}x{2}; "
+                      "was zu tun ist, entscheidest besser du - das Bild "
+                      "wandert unveraendert ins Produkt."
+                      .format(breite, hoehe, ziel))
+
+    faktor = review_mod.skalierungsfaktor(breite)
+    if faktor is None:
+        if breite < ziel:
+            return foto, ("{0}x{0} - kleiner als die von opsi verlangten "
+                          "{1}x{1}. Es wandert unveraendert ins Produkt."
+                          .format(breite, ziel))
+        return foto, ("{0}x{0} - laesst sich nicht sauber auf {1}x{1} "
+                      "bringen. Bitte vorher anpassen; unveraendert wuerde "
+                      "es am Client nicht passen.".format(breite, ziel))
+
+    klein = bild_verkleinern(tk, foto, faktor)
+    return klein, ("{0}x{0} - wird beim Uebernehmen auf {1}x{1} verkleinert. "
+                   "Punktabtastung, keine Glaettung: bei feinen Details "
+                   "sieht ein Bildbearbeitungsprogramm besser aus."
+                   .format(breite, ziel))
+
+
 def zeige_review(parent, pruefung):
     """
     Zeigt die aus der Datei gelesenen Angaben zur Bestaetigung.
@@ -914,7 +1000,7 @@ def zeige_review(parent, pruefung):
     Laeuft ausschliesslich im Tk-Hauptthread.
     """
     import tkinter as tk
-    from tkinter import ttk
+    from tkinter import filedialog, ttk
 
     fenster = tk.Toplevel(parent)
     fenster.title("Analyse: " + pruefung["produkt"])
@@ -992,6 +1078,16 @@ def zeige_review(parent, pruefung):
             gewaehlt = [dep_liste.get(i) for i in dep_liste.curselection()]
             if gewaehlt != list(pruefung["dependency"]):
                 geaendert["dependency"] = gewaehlt
+
+        # Das Bild wird HIER geschrieben, im Tk-Faden: das Verkleinern
+        # laeuft ueber PhotoImage, und Tk ist nicht threadsicher. Nach
+        # draussen geht nur der Protokolltext - genauso wie bei
+        # "dependency" ein reservierter Schluessel, kein Feld.
+        meldungen = []
+        uebernimm_bild(meldungen.append)
+        if meldungen:
+            geaendert[BILD_MELDUNGEN] = meldungen
+
         ergebnis["wert"] = geaendert
         fenster.destroy()
 
@@ -1033,6 +1129,72 @@ def zeige_review(parent, pruefung):
     # Installertyps ein- und auszublenden.
     typ_abhaengig = []
     typ_variable = {"wert": None}
+
+    # Das Bild im Installationsfenster. "quelle" ist der Pfad der
+    # gewaehlten Vorlage, solange sie noch ausserhalb des Produkts
+    # liegt; "foto" haelt die Referenz auf das angezeigte PhotoImage.
+    # Ohne die raeumt Python es ab und das Bild verschwindet wieder -
+    # der Klassiker bei tkinter.
+    bildzustand = {"quelle": "", "bild": None, "text": None, "foto": None}
+    produkt_dir = os.path.join(ROOT, "products", pruefung["produkt"])
+
+    def zeige_bild(pfad):
+        """Vorschau auffrischen. Sie zeigt das Ergebnis, nicht die Vorlage."""
+        if bildzustand["bild"] is None:
+            return
+        bildzustand["bild"].configure(image="")
+        bildzustand["foto"] = None
+        if not pfad:
+            bildzustand["text"].configure(text="Kein Bild hinterlegt.")
+            return
+        if not os.path.isfile(pfad):
+            bildzustand["text"].configure(
+                text="Die Datei fehlt: " + pfad + "  Der Bau bricht damit ab.")
+            return
+        foto, meldung = bild_fuer_produkt(tk, pfad)
+        bildzustand["text"].configure(text=meldung)
+        if foto is not None:
+            bildzustand["bild"].configure(image=foto)
+            bildzustand["foto"] = foto
+
+    def waehle_bild(variable):
+        pfad = filedialog.askopenfilename(
+            parent=fenster, title="Bild fuer das Installationsfenster",
+            filetypes=[("PNG-Bilder", "*.png"),
+                       ("Alle Dateien", "*.*")])
+        if not pfad:
+            return
+        bildzustand["quelle"] = pfad
+        # Im Feld steht der Zielname, nicht der Quellpfad: geschrieben
+        # wird immer PNG, wenn wir das Bild selbst erzeugen, sonst die
+        # Endung der Vorlage.
+        endung = os.path.splitext(pfad)[1].lower()
+        variable.set("icon" + (".png" if endung == ".png" else endung))
+        zeige_bild(pfad)
+
+    def uebernimm_bild(log):
+        """
+        Legt das gewaehlte Bild im Produktverzeichnis ab. Laeuft erst
+        beim Uebernehmen - wer das Fenster verwirft, hinterlaesst nichts.
+        """
+        quelle = bildzustand["quelle"]
+        if not quelle or not os.path.isfile(quelle):
+            return
+        name = eingaben["product.icon"].get().strip()
+        if not name:
+            return
+        ziel = os.path.join(produkt_dir, name)
+        if os.path.abspath(quelle) == os.path.abspath(ziel):
+            return
+        foto, _meldung = bild_fuer_produkt(tk, quelle)
+        kante = review_mod.icon_kante()
+        if foto is not None and (foto.width(), foto.height()) == (kante, kante) \
+                and review_mod.bildmasse(quelle) != (kante, kante):
+            foto.write(ziel, format="png")
+            log("  Bild auf {0}x{0} verkleinert: {1}".format(kante, name))
+        else:
+            shutil.copy2(quelle, ziel)
+            log("  Bild uebernommen: " + name)
 
     nach_gruppe = {}
     for feld in pruefung["felder"]:
@@ -1076,6 +1238,13 @@ def zeige_review(parent, pruefung):
                 widget = ttk.Combobox(blatt, textvariable=variable,
                                       values=list(review_mod.JA_NEIN),
                                       state="readonly")
+            elif art == "datei":
+                widget = ttk.Frame(blatt)
+                ttk.Entry(widget, textvariable=variable).pack(
+                    side="left", fill="x", expand=True)
+                ttk.Button(widget, text="Auswählen …",
+                           command=lambda v=variable: waehle_bild(v)).pack(
+                    side="left", padx=(6, 0))
             else:
                 widget = ttk.Entry(blatt, textvariable=variable)
             widget.grid(row=zeile, column=2, sticky="ew", pady=4)
@@ -1084,6 +1253,20 @@ def zeige_review(parent, pruefung):
             karten_felder.append((feld, widgets))
             if feld.get("nur_bei_typ"):
                 typ_abhaengig.append((feld, widgets))
+
+        # Die Vorschau steht unter dem Raster, nicht daneben: 160 Punkte
+        # Hoehe wuerden die Zeilenhoehe der ganzen Karte sprengen.
+        if any(f.get("art") == "datei" for f in nach_gruppe[gruppe]):
+            vorschau = ttk.Frame(blatt)
+            vorschau.grid(row=len(nach_gruppe[gruppe]) + 1, column=1,
+                          columnspan=2, sticky="w", pady=(10, 0))
+            bildzustand["bild"] = ttk.Label(vorschau, relief="solid",
+                                            borderwidth=1)
+            bildzustand["bild"].pack(side="left")
+            bildzustand["text"] = ttk.Label(vorschau, foreground="#555",
+                                            wraplength=420, justify="left")
+            bildzustand["text"].pack(side="left", padx=(10, 0), anchor="n")
+
         karten.append((blatt, karten_felder))
 
     def zeige_typabhaengige(*_e):
@@ -1117,6 +1300,13 @@ def zeige_review(parent, pruefung):
     if typ_variable["wert"] is not None:
         typ_variable["wert"].trace_add("write", zeige_typabhaengige)
     zeige_typabhaengige()
+
+    # Steht schon ein Bild in der product.toml, gleich zeigen. Fehlt die
+    # Datei, sagt die Unterschrift das - generate.py bricht in dem Fall
+    # ab, und das soll man vorher sehen und nicht erst beim Bauen.
+    if "product.icon" in eingaben:
+        vorhanden = eingaben["product.icon"].get().strip()
+        zeige_bild(os.path.join(produkt_dir, vorhanden) if vorhanden else "")
 
     if pruefung["features"]:
         ttk.Label(rahmen, foreground="#555", wraplength=900,
@@ -1785,6 +1975,8 @@ def run_gui():
                                                      neu_angelegt=True)
                         review_mod.protokolliere(pruefung, emit)
                         geaendert = review_anfrage(pruefung)
+                        for zeile in (geaendert or {}).pop(BILD_MELDUNGEN, []):
+                            emit(zeile)
                         if geaendert:
                             emit("in product.toml uebernommen:")
                             review_mod.uebernehmen(produkt, geaendert, emit)

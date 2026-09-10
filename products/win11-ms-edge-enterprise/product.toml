@@ -9,7 +9,7 @@
 id              = "win11-ms-edge-enterprise"
 name            = "Microsoft Edge"
 description     = "Der Webbrowser von Microsoft"
-icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
+icon            = "files/edge.png"
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false
@@ -23,7 +23,7 @@ installer = "files/win11-ms-edge-enterprise-x64.msi"
 type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (152.0.4191.66)
 transform = ""
-url       = ""   # optional: Adresse fuer "Von URL laden"
+url       = "http://go.microsoft.com/fwlink/?LinkID=2093437"   # optional: Adresse fuer "Von URL laden"
 
 [detect]
 displayName    = "Microsoft Edge*"   # aus der MSI abgeleitet
