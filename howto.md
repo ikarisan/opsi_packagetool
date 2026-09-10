@@ -343,24 +343,31 @@ python bin\win\probe.py notepadplusplus
 Das schreibt `products/notepadplusplus/probe.json` mit Version, — bei MSI — ProductCode
 und Feature-Liste.
 
-**Danach erscheint ein Fenster mit den gelesenen Angaben.** Die Felder liegen auf vier
+**Danach erscheint ein Fenster mit den gelesenen Angaben.** Die Felder liegen auf fünf
 Registerkarten, weitgehend nach den Sektionen der `product.toml` — du findest ein Feld
 dort, wo es auch in der Datei steht:
 
 | Registerkarte | Felder |
 |---|---|
-| Produkt | Anzeigename, Beschreibung, Bild im Installationsfenster, Installertyp, Version, *Installationsbefehl* (nur `generic`) |
+| Produkt | Anzeigename, Beschreibung, Bild im Installationsfenster, Installertyp, Version |
 | Erkennung | Erkennungsmuster, Versionsbefehl, *Ziel-Buildnummer* und *KB-Nummer* (nur `msu`) |
+| Installeraufruf | *Installationsbefehl* (nur `generic`), *MSI-Eigenschaften* (nur `msi`, `advancedmsi`), *Features* (`msi`, `advancedmsi`, `inno`), *zusätzliche Argumente* (jeder Typ mit Installeraufruf außer `generic`) — darunter die **Vorschau des Aufrufs** |
 | Installation | Programme, die die Installation verhindern; Programme, die den automatischen Neustart verhindern; benötigter freier Platz; beim Aktualisieren überinstallieren |
 | Deinstallation | Lässt sich deinstallieren, Begründung, eigener Deinstallationsbefehl, Reste zum Aufräumen |
 
 *Kursive* Felder erscheinen nur beim passenden Installertyp — und zwar sofort, wenn du den
-Typ im Fenster umstellst.
+Typ im Fenster umstellst. Die Karte *Installeraufruf* fehlt bei `files` ganz: dort wird kein
+Installer aufgerufen.
 
-Vier Feldarten sind keine reinen Textfelder:
+Einige Felder sind keine reinen Textfelder:
 
 * **Listen** (Prozesse, Aufräumpfade) werden mit Komma getrennt eingegeben:
   `OUTLOOK, WINWORD`. In der `product.toml` steht danach `["OUTLOOK", "WINWORD"]`.
+* **MSI-Eigenschaften** stehen dagegen **eine je Zeile** — ein Wert darf selbst ein Komma
+  enthalten: `INSTALLDIR="C:\Programme\A,B"`.
+* **Features** sind eine Auswahlliste aus der Datei, mit Suchfeld; ein Klick wählt an oder
+  ab. Nichts ausgewählt heißt: der Standardumfang des Installers. Nennt die Datei keine
+  Features — bei Inno die Regel —, ist es ein Textfeld mit Komma.
 * **Zahlen** (freier Platz) müssen ganze Zahlen sein. Etwas anderes wird beim Übernehmen
   abgelehnt, das Fenster bleibt offen und nennt den Grund.
 * **Das Bild** hat einen Knopf *Auswählen …* und darunter eine Vorschau. Sie zeigt nicht
@@ -385,6 +392,40 @@ unangetastet.
 
 Beides zugleich auf `nein` ist ein Widerspruch — dann soll vorher entfernt werden, ohne dass
 es einen Weg dahin gibt. Das Fenster meldet es, bevor es schließt; der Bau bricht sonst ab.
+
+**Wie der Installer aufgerufen wird**, bestimmen bei allen Typen außer `generic` drei Felder
+auf der Karte *Installeraufruf*. Sie greifen zu verschiedenen Zeitpunkten:
+
+| Feld | Wann | Was daraus wird |
+|---|---|---|
+| MSI-Eigenschaften (`install.msiProperties`) | beim Bauen, fest im Paket | `ALLUSERS=1 REBOOT=ReallySuppress` hinter den festen Schaltern |
+| Features (`install.addLocal`) | am Client | Vorgabe der Property `features`, daraus `ADDLOCAL=…` (MSI) bzw. `/COMPONENTS="…"` (Inno). In configed je Client änderbar, ohne neu zu bauen |
+| Zusätzliche Argumente (`install.args`) | am Client | unverändert ans Ende gehängt |
+
+Darunter zeigt die Karte **die fertige Zeile**, wie sie am Client ankommt, und frischt sie
+bei jeder Eingabe auf — bei einer MSI etwa:
+
+```
+msiexec /i "%ScriptPath%\files\setup.msi" /qn /norestart /l*v "%opsiLogDir%\app.installer.log" ALLUSERS=1 ADDLOCAL=Main
+```
+
+Steht ein Schalter doppelt da, sagt sie es. Lässt sich der Aufruf gar nicht bilden, steht
+dort der Grund, mit dem auch der Bau abbrechen würde.
+
+Beim Übernehmen abgelehnt wird:
+
+* eine MSI-Eigenschaft mit Kleinbuchstaben im Namen. msiexec übernimmt von der
+  Kommandozeile nur öffentliche Eigenschaften, und die sind großgeschrieben — `allusers=1`
+  würde **still verworfen**;
+* ein Wert mit Leerzeichen ohne doppelte Anführungszeichen — msiexec läse nur den Teil bis
+  zum ersten Leerzeichen;
+* `ADDLOCAL` oder `TRANSFORMS` unter den Eigenschaften. Dafür gibt es das Feld *Features*
+  bzw. `[source] transform`;
+* Argumente mit einfachen **und** doppelten Anführungszeichen — opsi-script kann das nicht
+  darstellen.
+
+Ein Wert, der beim eingetragenen Typ nicht wirkt — `msiProperties` bei einem NSIS-Installer
+etwa —, wurde früher beim Bauen still übergangen. Der Abgleich meldet es jetzt als Warnung.
 
 *Übernehmen und weiter* schreibt Änderungen zurück in `product.toml`; Kommentare und
 Spaltenausrichtung bleiben erhalten. Wer nichts ändert, bestätigt nur — dann wird nichts
@@ -909,9 +950,9 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `detect.targetBuild` | nur beim Kumulativupdate: Windows-Buildnummer, die das Update hinterlässt, z. B. `26200.9168` |
 | `detect.kb` | die Alternative dazu, für jede `.msu`, die den Windows-Build nicht ändert: `KB5120708`. Der Client fragt `Get-WindowsPackage -Online`, ob dieses Paket im Zustand `Installed` steht |
 | `detect.mode` | übersteuert den Erkennungsweg von Hand: `osbuild`, `kb` oder leer. Normalerweise unnötig — er ergibt sich aus `targetBuild` bzw. `kb` |
-| `install.msiProperties` | zusätzliche MSI-Eigenschaften, z. B. `ALLUSERS=1` |
-| `install.addLocal` | Vorgabe-Featureset (`ADDLOCAL`) |
-| `install.args` | zusätzliche Kommandozeilenargumente |
+| `install.msiProperties` | MSI-Eigenschaften, z. B. `ALLUSERS=1`. Nur bei `msi` und `advancedmsi`; beim Bauen fest in den Aufruf. Namen großgeschrieben, sonst verwirft msiexec sie |
+| `install.addLocal` | Vorgabe der Property `features`; am Client `ADDLOCAL=…` (MSI) bzw. `/COMPONENTS="…"` (Inno). Leer = Standardumfang des Installers |
+| `install.args` | am Client unverändert ans Ende des Aufrufs gehängt. Bei jedem Typ mit Installeraufruf außer `generic` — dort ist `command` schon die ganze Zeile. Gilt nur für die Installation; die Deinstallation übersteuert `uninstall.command` |
 | `install.command` | vollständige Kommandozeile bei `type = "generic"` |
 | `install.exitCodesOk` | Exitcodes, die als Erfolg gelten |
 | `install.blockingProcesses` | Programme, die vorher nicht laufen dürfen (`.exe` optional) — sie verhindern die **Installation** |

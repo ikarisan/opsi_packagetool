@@ -341,7 +341,7 @@ seine Fortsetzungszeilen, die sonst unter einem gesetzten Wert etwas Falsches be
 
 **Was im Bestätigungsfenster steht, beschreibt der Feldkatalog `FELDER` in `review.py` —
 einmal.** Er nennt je Feld die Sektion, die Art (`text`, `auswahl`, `zahl`, `liste`,
-`ja_nein_leer`, `datei`), die Registerkarte im Fenster und bei Bedarf die Installertypen, zu
+`zeilen`, `features`, `ja_nein_leer`, `datei`), die Registerkarte im Fenster und bei Bedarf die Installertypen, zu
 denen es gehört. Daraus baut `sammle()` die Liste, die Oberfläche wählt danach ihr Bedienelement,
 und `uebernehmen()` schlägt darin nach, wie der Wert zu schreiben ist. Vorher stand das
 doppelt da — als Liste in `sammle()` und als Dictionary in `uebernehmen()`; wer nur eines

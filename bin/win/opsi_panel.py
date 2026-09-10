@@ -906,6 +906,163 @@ def zeige_loeschen(parent, befunde):
     return ergebnis["wert"]
 
 
+def bei_aenderung(variable, rueckruf):
+    """Ruft rueckruf() bei jeder Aenderung - an einer StringVar wie an
+    den Feldern unten, die nur so tun, als waeren sie eine."""
+    if hasattr(variable, "beobachte"):
+        variable.beobachte(rueckruf)
+    else:
+        variable.trace_add("write", lambda *_a: rueckruf())
+
+
+class ZeilenFeld:
+    """
+    Ein mehrzeiliges Eingabefeld mit der Schnittstelle einer StringVar:
+    get(), set() und beobachte(). Das Bestaetigungsfenster behandelt
+    damit alle Felder gleich, egal welches Bedienelement dahintersteht.
+
+    Fuer msiProperties: ein Eintrag je Zeile. Als Komma-Liste wie bei den
+    Prozessen zerfiele INSTALLDIR="C:\\A,B" in zwei Teile.
+    """
+
+    def __init__(self, eltern, wert):
+        import tkinter as tk
+        self._rueckrufe = []
+        # Zwei Zeilen reichen fuer den Alltag (ALLUSERS, REBOOT); mehr
+        # rollt. Hoeher hiesse: das ganze Fenster waechst mit.
+        self.widget = tk.Text(eltern, height=2, width=40, wrap="none",
+                              undo=True, font="TkDefaultFont")
+        self.set(wert)
+        self.widget.bind("<<Modified>>", self._geaendert)
+
+    def get(self):
+        return self.widget.get("1.0", "end-1c")
+
+    def set(self, wert):
+        self.widget.delete("1.0", "end")
+        self.widget.insert("1.0", wert or "")
+        self.widget.edit_modified(False)
+
+    def beobachte(self, rueckruf):
+        self._rueckrufe.append(rueckruf)
+
+    def _geaendert(self, _ereignis=None):
+        # <<Modified>> kommt nur, wenn der Merker umschlaegt. Ohne das
+        # Zuruecksetzen gaebe es genau ein Ereignis und danach keines mehr.
+        if not self.widget.edit_modified():
+            return
+        self.widget.edit_modified(False)
+        for rueckruf in self._rueckrufe:
+            rueckruf()
+
+
+class FeatureAuswahl:
+    """
+    Die Features aus probe.json als Mehrfachauswahl, ebenfalls mit der
+    Schnittstelle einer StringVar - get() liefert "A, B" wie ein
+    Listenfeld.
+
+    Eine Liste mit Suchfeld und keine Haekchen: LibreOffice bringt 1680
+    Features mit. Die Auswahl lebt deshalb unabhaengig davon, was die
+    Liste gerade zeigt; sonst verloere jedes Filtern die Auswahl der
+    ausgeblendeten Eintraege.
+
+    Ein eingetragenes Feature, das die Datei nicht mehr kennt, bleibt
+    ausgewaehlt und steht rot da. Stillschweigend verschwinden darf es
+    nicht - abwaehlen ist eine Entscheidung.
+    """
+
+    def __init__(self, eltern, namen, titel, vorwahl):
+        import tkinter as tk
+        from tkinter import ttk
+        self._rueckrufe = []
+        self._titel = titel or {}
+        self._unbekannt = [n for n in vorwahl if n not in namen]
+        self._namen = list(namen) + self._unbekannt
+        # Das Eingetragene in seiner Reihenfolge. Sortiert nach der
+        # Datei saehe jedes Oeffnen nach einer Aenderung aus.
+        self._gewaehlt = list(vorwahl)
+        self._sichtbar = []
+
+        self.widget = ttk.Frame(eltern)
+        kopf = ttk.Frame(self.widget)
+        kopf.pack(fill="x")
+        ttk.Label(kopf, text="Suchen:").pack(side="left")
+        self._suche = tk.StringVar()
+        ttk.Entry(kopf, textvariable=self._suche, width=24).pack(
+            side="left", padx=(4, 8))
+        ttk.Button(kopf, text="Auswahl leeren",
+                   command=self._leeren).pack(side="left")
+        self._zaehler = ttk.Label(kopf, foreground="#555")
+        self._zaehler.pack(side="left", padx=(10, 0))
+
+        kasten = ttk.Frame(self.widget)
+        kasten.pack(fill="both", expand=True, pady=(4, 0))
+        self._liste = tk.Listbox(kasten, selectmode="multiple", height=4,
+                                 exportselection=False, activestyle="none")
+        leiste = ttk.Scrollbar(kasten, orient="vertical",
+                               command=self._liste.yview)
+        self._liste.configure(yscrollcommand=leiste.set)
+        self._liste.pack(side="left", fill="both", expand=True)
+        leiste.pack(side="right", fill="y")
+
+        self._liste.bind("<<ListboxSelect>>", self._auswahl_geaendert)
+        self._suche.trace_add("write", lambda *_a: self._fuelle())
+        self._fuelle()
+
+    def get(self):
+        return ", ".join(self._gewaehlt)
+
+    def beobachte(self, rueckruf):
+        self._rueckrufe.append(rueckruf)
+
+    def _anzeige(self, name):
+        titel = self._titel.get(name, "")
+        text = name if not titel or titel == name else name + "  –  " + titel
+        if name in self._unbekannt:
+            text += "   (nicht in dieser Datei)"
+        return text
+
+    def _fuelle(self):
+        muster = self._suche.get().strip().lower()
+        self._sichtbar = [n for n in self._namen
+                          if not muster or muster in self._anzeige(n).lower()]
+        self._liste.delete(0, "end")
+        for index, name in enumerate(self._sichtbar):
+            self._liste.insert("end", self._anzeige(name))
+            if name in self._unbekannt:
+                self._liste.itemconfigure(index, foreground="#b00000")
+            if name in self._gewaehlt:
+                self._liste.selection_set(index)
+        self._zaehle()
+
+    def _auswahl_geaendert(self, _ereignis=None):
+        markiert = set(self._liste.curselection())
+        for index, name in enumerate(self._sichtbar):
+            if index in markiert and name not in self._gewaehlt:
+                self._gewaehlt.append(name)
+            elif index not in markiert and name in self._gewaehlt:
+                self._gewaehlt.remove(name)
+        self._melde()
+
+    def _leeren(self):
+        self._gewaehlt = []
+        self._liste.selection_clear(0, "end")
+        self._melde()
+
+    def _melde(self):
+        self._zaehle()
+        for rueckruf in self._rueckrufe:
+            rueckruf()
+
+    def _zaehle(self):
+        anzahl = len(self._gewaehlt)
+        text = "{0} von {1} ausgewählt".format(anzahl, len(self._namen))
+        if not anzahl:
+            text += " – der Installer nimmt seinen Standardumfang"
+        self._zaehler.configure(text=text)
+
+
 # Reservierter Schluessel im Rueckgabewert von zeige_review(): kein
 # Feld der product.toml, sondern die Protokollzeilen des Bildschreibens.
 # Dasselbe Muster wie "dependency".
@@ -1137,6 +1294,10 @@ def zeige_review(parent, pruefung):
     # der Klassiker bei tkinter.
     bildzustand = {"quelle": "", "bild": None, "text": None, "foto": None}
     produkt_dir = os.path.join(ROOT, "products", pruefung["produkt"])
+    # Die Vorschau des Installeraufrufs auf der Karte Installation. Nicht
+    # "vorschau" - so heisst in der Kartenschleife schon der Rahmen der
+    # Bildvorschau, und der ueberschrieb dieses Dictionary.
+    aufruf_vorschau = {"text": None, "meldung": None}
 
     def zeige_bild(pfad):
         """Vorschau auffrischen. Sie zeigt das Ergebnis, nicht die Vorlage."""
@@ -1215,21 +1376,45 @@ def zeige_review(parent, pruefung):
 
         karten_felder = []
         for zeile, feld in enumerate(nach_gruppe[gruppe], start=1):
+            art = feld.get("art", "text")
+            # Mehrzeilige Bedienelemente: Beschriftung oben, nicht mittig.
+            oben = art in ("zeilen", "features")
             beschriftung = ttk.Label(blatt, text=feld["beschriftung"] + ":")
-            beschriftung.grid(row=zeile, column=0, sticky="w", pady=4,
-                              padx=(0, 10))
+            beschriftung.grid(row=zeile, column=0, sticky="nw" if oben else "w",
+                              pady=4, padx=(0, 10))
             if not ist_neu:
                 abweichung = str(feld["bisher"]) != str(feld["vorschlag"])
                 bisher_label = ttk.Label(
                     blatt, text=feld["bisher"] or "-", width=28,
+                    wraplength=240, justify="left",
                     foreground="#b06000" if abweichung else "#777",
                 )
-                bisher_label.grid(row=zeile, column=1, sticky="w", padx=(0, 10))
+                bisher_label.grid(row=zeile, column=1, padx=(0, 10), pady=4,
+                                  sticky="nw" if oben else "w")
             else:
                 bisher_label = None
             variable = tk.StringVar(value=feld["vorschlag"])
-            art = feld.get("art", "text")
-            if art == "auswahl":
+            if art == "zeilen":
+                variable = ZeilenFeld(blatt, feld["vorschlag"])
+                widget = variable.widget
+            elif art == "features" and pruefung["features"]:
+                variable = FeatureAuswahl(
+                    blatt, pruefung["features"],
+                    pruefung.get("feature_titel", {}),
+                    review_mod.aus_text("features", feld["vorschlag"]))
+                widget = variable.widget
+            elif art == "features":
+                # Die Datei nennt keine Features. Bei Inno ist das die
+                # Regel - dessen Komponenten stehen in keiner Tabelle, die
+                # sich auslesen liesse.
+                widget = ttk.Frame(blatt)
+                ttk.Entry(widget, textvariable=variable).pack(fill="x")
+                ttk.Label(widget, foreground="#555", wraplength=520,
+                          justify="left",
+                          text="Die Datei nennt keine Features. Namen von Hand, "
+                               "mit Komma getrennt - bei Inno die "
+                               "Komponenten.").pack(anchor="w")
+            elif art == "auswahl":
                 widget = ttk.Combobox(blatt, textvariable=variable,
                                       values=typen)
                 if feld["schluessel"] == "source.type":
@@ -1267,6 +1452,24 @@ def zeige_review(parent, pruefung):
                                             wraplength=420, justify="left")
             bildzustand["text"].pack(side="left", padx=(10, 0), anchor="n")
 
+        # Was aus den Feldern dieser Karte am Client wird. Wer Argumente
+        # blind eintippt, sieht sonst erst im Log des Clients, dass ein
+        # Schalter doppelt dasteht oder ein Anfuehrungszeichen fehlt.
+        if any(f["schluessel"] == "install.args" for f in nach_gruppe[gruppe]):
+            aufruf = ttk.LabelFrame(
+                blatt, text="So wird der Installer am Client aufgerufen",
+                padding=8)
+            aufruf.grid(row=len(nach_gruppe[gruppe]) + 1, column=0,
+                        columnspan=3, sticky="ew", pady=(10, 0))
+            aufruf_vorschau["text"] = tk.Text(
+                aufruf, height=3, width=40, wrap="char", relief="flat",
+                font="TkFixedFont",
+                background=ttk.Style().lookup("TFrame", "background") or "#f0f0f0")
+            aufruf_vorschau["text"].pack(fill="x")
+            aufruf_vorschau["meldung"] = ttk.Label(aufruf, wraplength=880,
+                                                   justify="left")
+            aufruf_vorschau["meldung"].pack(anchor="w", pady=(4, 0))
+
         karten.append((blatt, karten_felder))
 
     def zeige_typabhaengige(*_e):
@@ -1285,10 +1488,10 @@ def zeige_review(parent, pruefung):
                     widget.grid()
                 else:
                     widget.grid_remove()
-        # Eine Karte, von der nichts uebrig ist, verschwindet mit. Kommt
-        # bei den heutigen Feldern nicht vor - jede Karte hat mindestens
-        # ein typunabhaengiges Feld -, aber ein spaeter ergaenztes Feld
-        # soll keine leere Karte hinterlassen. "hidden" statt forget():
+        # Eine Karte, von der nichts uebrig ist, verschwindet mit. Das
+        # betrifft die Karte Installeraufruf bei einem Typ, der keinen
+        # Installer aufruft (files) - und jede Karte, die ein spaeter
+        # ergaenztes Feld sonst leer hinterliesse. "hidden" statt forget():
         # es behaelt die Position, forget() haenge die Karte beim
         # Zurueckholen ans Ende.
         for blatt, karten_felder in karten:
@@ -1308,11 +1511,26 @@ def zeige_review(parent, pruefung):
         vorhanden = eingaben["product.icon"].get().strip()
         zeige_bild(os.path.join(produkt_dir, vorhanden) if vorhanden else "")
 
-    if pruefung["features"]:
-        ttk.Label(rahmen, foreground="#555", wraplength=900,
-                  text="Features in der Datei: "
-                       + ", ".join(pruefung["features"])).pack(
-            anchor="w", pady=(8, 0))
+    def aktualisiere_vorschau():
+        if aufruf_vorschau["text"] is None:
+            return
+        werte = {kennung: v.get() for kennung, v in eingaben.items()}
+        zeile, meldung = review_mod.vorschau_aufruf(
+            werte.get("source.type", "").strip(), pruefung.get("installer", ""),
+            pruefung["produkt"], werte, pruefung.get("transform", ""))
+        feld = aufruf_vorschau["text"]
+        feld.configure(state="normal")
+        feld.delete("1.0", "end")
+        feld.insert("1.0", zeile or "-")
+        feld.configure(state="disabled")
+        aufruf_vorschau["meldung"].configure(
+            text=meldung, foreground="#555" if zeile else "#b00000")
+
+    for kennung in ("source.type", "install.command", "install.msiProperties",
+                    "install.addLocal", "install.args"):
+        if kennung in eingaben:
+            bei_aenderung(eingaben[kennung], aktualisiere_vorschau)
+    aktualisiere_vorschau()
 
     # --- Abhaengigkeiten ----------------------------------------------
     abh = ttk.LabelFrame(rahmen, text="Setzt voraus", padding=8)

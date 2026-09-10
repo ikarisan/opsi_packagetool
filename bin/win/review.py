@@ -136,15 +136,23 @@ def _muster_passt(muster, name):
 #
 # schluessel    der Name in product.toml
 # sektion       die Tabelle, in der er steht
-# art           text | auswahl | zahl | liste | ja_nein_leer | datei
+# art           text | auswahl | zahl | liste | zeilen | features |
+#               ja_nein_leer | datei
+#               "liste" trennt mit Komma, "zeilen" mit Zeilenumbruch - fuer
+#               Eintraege, die selbst ein Komma enthalten koennen
+#               (INSTALLDIR="C:\A,B"). "features" ist eine Liste, die das
+#               Fenster als Auswahl aus probe.json zeigt.
 # gruppe        Registerkarte im Fenster; die Reihenfolge steht in GRUPPEN
 # aus_probe     optional: Feld aus probe.json, das einspringt, solange in
 #               product.toml nichts steht
+# form          optional: eine inhaltliche Regel ueber die Art hinaus,
+#               siehe pruefe_feldwert()
 # nur_bei_typ   optional: Tupel von Installertypen, bei denen das Feld zu
 #               sehen ist
 # nur_bei_regel optional: dasselbe, aber aus der Typtabelle abgeleitet -
-#               (schluessel, wert) fuer typen_mit(). Ein neuer Typ mit
-#               derselben Eigenschaft erscheint damit von selbst.
+#               (schluessel, wert) fuer typen_mit(), oder ein Tupel
+#               mehrerer solcher Paare, von denen eines genuegt. Ein neuer
+#               Typ mit derselben Eigenschaft erscheint damit von selbst.
 
 # Die Auswahl fuer ja_nein_leer. Bewusst dreiwertig und keine
 # Ankreuzflaeche: [uninstall] possible kennt drei Zustaende - nicht
@@ -160,7 +168,15 @@ JA_NEIN = (VORGABE, "ja", "nein")
 # und [source] bilden zusammen "Produkt", [uninstall] und [cleanup]
 # zusammen "Deinstallation" (Aufraeumen heisst hier: was der Deinstaller
 # stehen laesst).
-GRUPPEN = ("Produkt", "Erkennung", "Installation", "Deinstallation")
+#
+# [install] ist dagegen geteilt. Was den Installeraufruf bildet, hat eine
+# eigene Karte samt Vorschau der fertigen Zeile. Zusammen mit den
+# uebrigen Installationsfeldern haette diese eine Karte das ganze Fenster
+# ueber die Bildschirmhoehe gehoben - es ist so hoch wie seine hoechste
+# Karte. Sie ist auch die einzige, die ganz verschwinden darf: bei einem
+# Typ ohne Installeraufruf (files) steht darauf nichts.
+GRUPPEN = ("Produkt", "Erkennung", "Installeraufruf", "Installation",
+           "Deinstallation")
 
 FELDER = (
     {"schluessel": "name", "sektion": "product", "art": "text",
@@ -193,7 +209,7 @@ FELDER = (
     # sein"), und das Feld erschien erst beim naechsten Analysieren. Bei
     # probe.py-Ergebnissen ohne erkannten Typ ist das der Normalfall.
     {"schluessel": "command", "sektion": "install", "art": "text",
-     "gruppe": "Produkt", "beschriftung": "Installationsbefehl",
+     "gruppe": "Installeraufruf", "beschriftung": "Installationsbefehl",
      "nur_bei_typ": ("generic",)},
 
     {"schluessel": "displayName", "sektion": "detect", "art": "text",
@@ -219,6 +235,35 @@ FELDER = (
      "gruppe": "Erkennung",
      "beschriftung": "KB-Nummer (statt Ziel-Buildnummer)",
      "nur_bei_regel": ("detect_mode", "osbuild")},
+
+    # Die drei Felder, die den Installeraufruf verlaengern. Sie greifen zu
+    # verschiedenen Zeitpunkten und bei verschiedenen Typen - deshalb
+    # jedes mit eigener Regel aus der Typtabelle und nicht mit einer
+    # Typliste von Hand:
+    #
+    #   msiProperties  beim Bauen fest in den Aufruf, nur wo die Vorlage
+    #                  den Platzhalter {msi_properties} hat
+    #   addLocal       Vorgabe der Property "features"; am Client zu
+    #                  ADDLOCAL= (MSI) bzw. /COMPONENTS= (Inno)
+    #   args           am Client unveraendert ans Ende gehaengt
+    #
+    # Bei jedem anderen Typ wirkt der Wert nicht, und das Fenster blendet
+    # das Feld aus. Was die drei zusammen ergeben, zeigt die Vorschau auf
+    # derselben Karte - siehe vorschau_aufruf().
+    {"schluessel": "msiProperties", "sektion": "install", "art": "zeilen",
+     "gruppe": "Installeraufruf",
+     "beschriftung": "MSI-Eigenschaften (je Zeile NAME=Wert)",
+     "form": "msi_eigenschaft",
+     "nur_bei_regel": ("platzhalter", "msi_properties")},
+    {"schluessel": "addLocal", "sektion": "install", "art": "features",
+     "gruppe": "Installeraufruf",
+     "beschriftung": "Features (leer = Standardumfang)",
+     "nur_bei_regel": (("runtime_args", "addlocal"),
+                       ("runtime_args", "components"))},
+    {"schluessel": "args", "sektion": "install", "art": "text",
+     "gruppe": "Installeraufruf", "beschriftung": "Zusaetzliche Argumente",
+     "form": "argumente",
+     "nur_bei_regel": ("runtime_args", "extra")},
 
     {"schluessel": "blockingProcesses", "sektion": "install", "art": "liste",
      "gruppe": "Installation",
@@ -289,9 +334,13 @@ def als_text(art, wert):
     jedes Oeffnen nach einer Aenderung aus: in product.toml ist
     blockingProcesses eine Liste, im Fenster "OUTLOOK, WINWORD".
     """
-    if art == "liste":
+    if art in ("liste", "features"):
         if isinstance(wert, (list, tuple)):
             return ", ".join(str(x) for x in wert)
+        return str(wert or "")
+    if art == "zeilen":
+        if isinstance(wert, (list, tuple)):
+            return "\n".join(str(x) for x in wert)
         return str(wert or "")
     if art == "ja_nein_leer":
         if wert is True:
@@ -310,8 +359,10 @@ def aus_text(art, text):
     "der Eintrag gehoert aus der Datei entfernt".
     """
     text = (text or "").strip()
-    if art == "liste":
+    if art in ("liste", "features"):
         return [teil.strip() for teil in text.split(",") if teil.strip()]
+    if art == "zeilen":
+        return [teil.strip() for teil in text.splitlines() if teil.strip()]
     if art == "ja_nein_leer":
         if text == "ja":
             return True
@@ -346,6 +397,64 @@ def pruefe_feldwert(feld, text):
         if erlaubt and not text.lower().endswith(erlaubt):
             return ("{0}: '{1}' hat keine der moeglichen Endungen {2}."
                     .format(feld["beschriftung"], text, ", ".join(erlaubt)))
+    form = feld.get("form", "")
+    if form == "msi_eigenschaft":
+        for eintrag in aus_text("zeilen", text):
+            fehler = _pruefe_msi_eigenschaft(eintrag)
+            if fehler:
+                return "{0}: {1}".format(feld["beschriftung"], fehler)
+    if form == "argumente" and '"' in text and "'" in text:
+        # Dieselbe Grenze wie o_str() in generate.py, nur frueher: dort
+        # bricht der Bau ab, lange nachdem das Fenster zu ist.
+        return ("{0}: enthaelt einfache UND doppelte Anfuehrungszeichen. "
+                "opsi-script kann einen solchen Wert nicht darstellen - bitte "
+                "nur eine der beiden Sorten verwenden.".format(
+                    feld["beschriftung"]))
+    return ""
+
+
+# Name einer MSI-Eigenschaft. Windows Installer uebernimmt von der
+# Kommandozeile nur OEFFENTLICHE Eigenschaften, und oeffentlich ist eine
+# Eigenschaft genau dann, wenn ihr Name keine Kleinbuchstaben enthaelt.
+_MSI_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
+
+
+def _pruefe_msi_eigenschaft(eintrag):
+    """
+    Klartextfehler fuer einen Eintrag aus msiProperties, oder "".
+
+    Jede dieser Regeln steht fuer einen Aufruf, der sich bauen laesst und
+    am Client still etwas anderes tut als gemeint.
+    """
+    if eintrag.startswith("/"):
+        return ("'{0}' ist ein Schalter, keine Eigenschaft. Schalter gehoeren "
+                "in 'Zusaetzliche Argumente'.".format(eintrag))
+    name, gleich, wert = eintrag.partition("=")
+    if not gleich or not _MSI_NAME.fullmatch(name):
+        return ("'{0}' hat nicht die Form NAME=Wert, z. B. ALLUSERS=1."
+                .format(eintrag))
+    if name != name.upper():
+        return ("'{0}': msiexec uebernimmt von der Kommandozeile nur "
+                "oeffentliche Eigenschaften, und deren Name ist durchgehend "
+                "grossgeschrieben. '{1}' wuerde still verworfen - gemeint "
+                "ist vermutlich {2}.".format(eintrag, name, name.upper()))
+    if name.upper() == "ADDLOCAL":
+        return ("ADDLOCAL gehoert nicht hierher, sondern ins Feld Features. "
+                "Nur von dort wird es zur Property 'features', die sich je "
+                "Client aendern laesst; hier stuende es ein zweites Mal im "
+                "Aufruf.")
+    if name.upper() == "TRANSFORMS":
+        return ("TRANSFORMS gehoert nicht hierher: das Framework setzt es "
+                "selbst aus [source] transform.")
+    if "'" in wert or "$" in wert:
+        return ("'{0}': einfache Anfuehrungszeichen und '$' sind in einer "
+                "MSI-Eigenschaft nicht moeglich. Der Aufruf steht in "
+                "opsi-script in einer Zeichenkette, die das eine als Ende "
+                "und das andere als Variable liest.".format(eintrag))
+    if re.search(r"\s", wert) and not (len(wert) >= 2 and wert[0] == wert[-1] == '"'):
+        return ("'{0}': ein Wert mit Leerzeichen gehoert in doppelte "
+                "Anfuehrungszeichen, sonst liest msiexec nur den Teil bis zum "
+                "ersten Leerzeichen: {1}=\"{2}\"".format(eintrag, name, wert))
     return ""
 
 
@@ -468,6 +577,87 @@ def pruefe_felder(werte):
     return fehler
 
 
+def vorschau_aufruf(typ, installer, product_id, werte, transform=""):
+    """
+    Die Kommandozeile, mit der der Installer am Client aufgerufen wird -
+    fuer die Vorschau im Bestaetigungsfenster.
+
+    Rueckgabe (zeile, meldung). Laesst sich kein Aufruf bilden, ist zeile
+    leer und meldung sagt warum; sonst ist meldung ein Hinweis oder "".
+
+    "werte" ist dasselbe Dictionary wie fuer uebernehmen().
+
+    Der feste Teil kommt aus generate.render_install_command() - also
+    genau das, was beim Bauen entsteht, samt dessen Abbruechen. Die
+    Bestandteile dahinter setzt erst ofw-install.opsiinc am Client
+    zusammen; hier werden sie in derselben Reihenfolge nachgebildet, wie
+    runtime_args sie nennt. Dass beide Seiten dieselben Bestandteile
+    kennen, haelt ein Test fest.
+
+    ADDLOCAL bzw. /COMPONENTS stehen hier mit der Vorgabe aus dem Feld
+    Features. Ist die Property "features" an einem Client anders gesetzt,
+    gewinnt dort die Property.
+    """
+    spec = typ_spec(typ)
+    if not spec:
+        return "", ("Unbekannter Installertyp '{0}'.".format(typ) if typ
+                    else "Noch kein Installertyp gesetzt.")
+    if not spec.get("install"):
+        return "", "Dieser Typ ruft keinen Installer auf."
+    pfad = BUILD_DIR
+    if pfad not in sys.path:
+        sys.path.insert(0, pfad)
+    try:
+        import generate
+    except Exception:  # noqa: BLE001
+        return "", "Das Bauwerkzeug ist nicht erreichbar."
+
+    install_cfg = {
+        "msiProperties": aus_text("zeilen", werte.get("install.msiProperties", "")),
+        "command": str(werte.get("install.command", "")).strip(),
+    }
+    name = os.path.basename(str(installer or "").replace("\\", "/")) or "<installer>"
+    try:
+        # Das Praefix steckt im Namen des Installer-Logs.
+        prefix = (generate.load_framework(ROOT).get("products", {})
+                  .get("prefix") or "").strip()
+        fest = generate.render_install_command(typ, name, prefix + product_id,
+                                               install_cfg)
+        generate.o_str(fest)
+    except generate.BuildError as fehler:
+        return "", str(fehler)
+
+    features = aus_text("features", werte.get("install.addLocal", ""))
+    args = str(werte.get("install.args", "")).strip()
+    teile = [fest]
+    for slot in spec.get("runtime_args", ()):
+        if slot == "addlocal" and features:
+            teile.append("ADDLOCAL=" + ",".join(features))
+        elif slot == "components" and features:
+            teile.append('/COMPONENTS="' + ",".join(features) + '"')
+        elif slot == "transform" and transform:
+            teile.append('TRANSFORMS="%ScriptPath%\\files\\'
+                         + os.path.basename(transform.replace("\\", "/")) + '"')
+        elif slot == "extra" and args:
+            try:
+                generate.o_str(args)
+            except generate.BuildError as fehler:
+                return "", str(fehler)
+            teile.append(args)
+
+    # Ein Schalter, den die Vorlage schon setzt, steht sonst doppelt da.
+    # Meist harmlos, aber bei Widerspruechen (/qb gegen /qn) entscheidet
+    # der Installer, und nicht jeder gleich.
+    hinweis = ""
+    if args:
+        vorhanden = {t.lower() for t in fest.split()}
+        doppelt = [t for t in args.split() if t.lower() in vorhanden]
+        if doppelt:
+            hinweis = ("Steht schon im festen Teil des Aufrufs: "
+                       + ", ".join(doppelt))
+    return " ".join(teile), hinweis
+
+
 def _toml_string(wert):
     return '"' + str(wert).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -480,7 +670,7 @@ def toml_wert(art, wert):
     generate.py nicht rechnet, und possible = "false", was den Bau
     abbricht - resolve_uninstall() verlangt einen echten Wahrheitswert.
     """
-    if art == "liste":
+    if art in ("liste", "zeilen", "features"):
         if not wert:
             return "[]"
         return "[" + ", ".join(_toml_string(x) for x in wert) + "]"
@@ -551,10 +741,12 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
             "bisher": bisher,
             "vorschlag": vorschlag,
         }
+        if "form" in muster:
+            feld["form"] = muster["form"]
         if "nur_bei_typ" in muster:
             feld["nur_bei_typ"] = muster["nur_bei_typ"]
         elif "nur_bei_regel" in muster:
-            feld["nur_bei_typ"] = typen_mit(*muster["nur_bei_regel"])
+            feld["nur_bei_typ"] = typen_fuer_regel(muster["nur_bei_regel"])
         felder.append(feld)
 
     # --- Abhaengigkeit ------------------------------------------------
@@ -712,15 +904,53 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
         melde(FEHLER, "Bei source.type = 'generic' fehlt [install] command. "
               "Ohne diesen Aufruf kann das Paket nicht gebaut werden.")
 
+    # --- Felder, die beim eingetragenen Typ nichts bewirken -----------
+    # msiProperties bei einem NSIS-Installer, args bei generic: generate.py
+    # uebergeht beides ohne ein Wort. Wer den Wert eingetragen hat, meint
+    # aber etwas damit.
+    if typ_spec(typ_effektiv):
+        for feld in felder:
+            typen = feld.get("nur_bei_typ")
+            if not typen or typ_effektiv in typen:
+                continue
+            wert = cfg.get(feld["sektion"], {}).get(
+                feld["schluessel"].split(".", 1)[1])
+            if wert in (None, "", [], ()):
+                continue
+            melde(WARNUNG,
+                  "[{0}] {1} ist gesetzt, wirkt beim Installertyp '{2}' aber "
+                  "nicht - der Wert wird beim Bauen uebergangen. Gilt nur "
+                  "fuer: {3}.".format(feld["sektion"],
+                                      feld["schluessel"].split(".", 1)[1],
+                                      typ_effektiv, ", ".join(typen)))
+
+    # Dieselben inhaltlichen Regeln wie im Fenster, fuer von Hand
+    # gepflegte Werte.
+    for muster in FELDER:
+        if "form" not in muster:
+            continue
+        vorhanden = cfg.get(muster["sektion"], {})
+        if muster["schluessel"] not in vorhanden:
+            continue
+        text = pruefe_feldwert(
+            muster, als_text(muster["art"], vorhanden[muster["schluessel"]]))
+        if text:
+            melde(FEHLER, text)
+
     # --- Features -----------------------------------------------------
     gewuenscht = install.get("addLocal", [])
     if gewuenscht and features:
         fehlend = [f for f in gewuenscht if f not in features]
         if fehlend:
+            # Nicht alle aufzaehlen: LibreOffice hat 1680 Features, und
+            # die Auswahl im Fenster zeigt sie ohnehin.
+            vorhanden = ", ".join(features[:20])
+            if len(features) > 20:
+                vorhanden += " ... ({0} insgesamt)".format(len(features))
             melde(FEHLER,
                   "In install.addLocal stehen Features, die es in dieser Datei "
                   "nicht gibt: " + ", ".join(fehlend)
-                  + ". Vorhanden sind: " + ", ".join(features)
+                  + ". Vorhanden sind: " + vorhanden
                   + ". Ein ADDLOCAL mit unbekanntem Feature endet auf dem Client "
                     "in einem schwer deutbaren Fehler.")
     alte_features = [f["name"] for f in alt.get("features", [])]
@@ -789,6 +1019,12 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
         "felder": felder,
         "befunde": befunde,
         "features": features,
+        # Die Titel sagen oft mehr als die Namen - "gm_p_Wrt" ist Writer.
+        "feature_titel": {f["name"]: f.get("title", "")
+                          for f in neu.get("features", []) if f.get("name")},
+        # Fuer die Vorschau des Installeraufrufs.
+        "installer": source.get("installer", ""),
+        "transform": source.get("transform", ""),
         # Abhaengigkeit: nur der Alltagsfall ist hier bearbeitbar.
         "dependency": dep_ziel,
         "dependency_einfach": dep_einfach,
@@ -961,9 +1197,41 @@ def typen_mit(schluessel, wert):
     try:
         import generate
         return tuple(sorted(name for name, spec in generate.INSTALLER_TYPES.items()
-                            if spec.get(schluessel) == wert))
+                            if _typ_hat(spec, schluessel, wert)))
     except Exception:  # noqa: BLE001
         return ()
+
+
+def _typ_hat(spec, schluessel, wert):
+    """
+    Ob ein Eintrag der Typtabelle eine Eigenschaft hat.
+
+      * ein Tupel wie runtime_args: wert ist darin enthalten
+      * "platzhalter": die Installationsvorlage enthaelt {wert} - so
+        steht nirgends eine Liste der Typen, die msiProperties verstehen,
+        die mit der Vorlage auseinanderlaufen koennte
+      * sonst: Gleichheit, etwa detect_mode == "osbuild"
+    """
+    if schluessel == "platzhalter":
+        return "{" + wert + "}" in str(spec.get("install", ""))
+    vorhanden = spec.get(schluessel)
+    if isinstance(vorhanden, (list, tuple)):
+        return wert in vorhanden
+    return vorhanden == wert
+
+
+def typen_fuer_regel(regel):
+    """
+    Die Typen zu "nur_bei_regel": ein Paar (schluessel, wert) oder ein
+    Tupel solcher Paare, von denen eines genuegt. addLocal braucht das -
+    es wirkt bei MSI als ADDLOCAL und bei Inno als /COMPONENTS.
+    """
+    if regel and isinstance(regel[0], str):
+        regel = (regel,)
+    typen = set()
+    for schluessel, wert in regel:
+        typen.update(typen_mit(schluessel, wert))
+    return tuple(sorted(typen))
 
 
 def braucht_installer(product_id):

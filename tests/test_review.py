@@ -697,17 +697,40 @@ class FeldkatalogTest(unittest.TestCase):
         Oberflaeche blendet sie dann zwar aus, aber eine Karte, die je
         nach Typ ganz verschwindet, ist eine Gliederung, auf die man sich
         nicht verlassen kann.
+
+        Einzige Ausnahme ist die Karte Installeraufruf - siehe den
+        naechsten Test.
         """
         for gruppe in REVIEW.GRUPPEN:
+            if gruppe == 'Installeraufruf':
+                continue
             immer = [f for f in REVIEW.FELDER
                      if f['gruppe'] == gruppe
                      and 'nur_bei_typ' not in f and 'nur_bei_regel' not in f]
 
             self.assertTrue(immer, gruppe + ' haette keinen festen Inhalt')
 
+    def test_installeraufruf_verschwindet_nur_ohne_aufruf(self):
+        """
+        Die Karte Installeraufruf besteht nur aus typabhaengigen Feldern
+        und darf deshalb verschwinden - aber nur bei einem Typ, der gar
+        keinen Installer aufruft. Bei jedem anderen verschwaende mit ihr
+        auch die Vorschau des Aufrufs.
+        """
+        felder = [f for f in REVIEW.FELDER if f['gruppe'] == 'Installeraufruf']
+
+        for typ in REVIEW.bekannte_typen():
+            sichtbar = [f for f in felder
+                        if typ in (f.get('nur_bei_typ')
+                                   or REVIEW.typen_fuer_regel(f['nur_bei_regel']))]
+            if REVIEW.typ_spec(typ).get('install'):
+                self.assertTrue(sichtbar, typ + ' haette keine Aufrufkarte')
+            else:
+                self.assertFalse(sichtbar, typ)
+
     def test_jede_art_ist_bekannt(self):
-        erlaubt = ('text', 'auswahl', 'zahl', 'liste', 'ja_nein_leer',
-                   'datei')
+        erlaubt = ('text', 'auswahl', 'zahl', 'liste', 'zeilen', 'features',
+                   'ja_nein_leer', 'datei')
         for feld in REVIEW.FELDER:
             self.assertIn(feld['art'], erlaubt, feld['schluessel'])
 
@@ -951,6 +974,20 @@ class SchreiberTest(ProduktKulisse):
         self.assertTrue([m for m in meldungen if 'NICHT uebernommen' in m])
 
 
+    def test_zeilen_werden_eine_liste(self):
+        """Ein Komma im Wert bleibt, wo es ist - deshalb Zeilen."""
+        self.schreibe({'install.msiProperties':
+                       'ALLUSERS=1\nINSTALLDIR="C:\\A,B"'})
+
+        self.assertEqual(self.gelesen()['install']['msiProperties'],
+                         ['ALLUSERS=1', 'INSTALLDIR="C:\\A,B"'])
+
+    def test_features_werden_eine_liste(self):
+        self.schreibe({'install.addLocal': 'Main, Extra'})
+
+        self.assertEqual(self.gelesen()['install']['addLocal'],
+                         ['Main', 'Extra'])
+
     def test_auskommentierter_vorschlag_weicht_dem_echten_wert(self):
         """
         newproduct.py legt [uninstall] possible als auskommentierten
@@ -1007,6 +1044,226 @@ class RundlaufTest(ProduktKulisse):
             'note     = "Von Windows verwaltet."\n')
 
         self.assertEqual(self._rundlauf(inhalt), 0)
+
+    def test_produkt_mit_installeraufruf(self):
+        """
+        Die Features stehen absichtlich nicht in der Reihenfolge der
+        Datei, und eine Eigenschaft enthaelt ein Komma - beides darf beim
+        blossen Bestaetigen nichts umschreiben.
+        """
+        inhalt = MSI_PRODUKT + (
+            '\n[install]\n'
+            'msiProperties = ["ALLUSERS=1", "INSTALLDIR=\\"C:\\\\A,B\\""]\n'
+            'addLocal      = ["Zweites", "Erstes"]\n'
+            'args          = "/L*v x"\n')
+
+        self.assertEqual(self._rundlauf(inhalt), 0)
+
+
+class InstalleraufrufFelderTest(ProduktKulisse):
+    """
+    msiProperties, addLocal und args verlaengern alle drei den
+    Installeraufruf, wirken aber bei verschiedenen Typen. Bei den uebrigen
+    hat generate.py sie still uebergangen.
+    """
+
+    def test_msi_eigenschaften_nur_wo_die_vorlage_sie_einsetzt(self):
+        self.assertEqual(REVIEW.typen_mit('platzhalter', 'msi_properties'),
+                         ('advancedmsi', 'msi'))
+
+    def test_features_bei_msi_und_inno(self):
+        felder = self.felder(self.lege_an('beispiel', MSI_PRODUKT))
+
+        self.assertEqual(felder['install.addLocal']['nur_bei_typ'],
+                         ('advancedmsi', 'inno', 'msi'))
+
+    def test_argumente_ueberall_wo_etwas_angehaengt_wird(self):
+        typen = self.felder(self.lege_an('beispiel', MSI_PRODUKT))[
+            'install.args']['nur_bei_typ']
+
+        for typ in ('msi', 'inno', 'nsis', 'selfextract', 'msu'):
+            self.assertIn(typ, typen)
+        # generic: command ist schon die ganze Zeile. files: kein Aufruf.
+        self.assertNotIn('generic', typen)
+        self.assertNotIn('files', typen)
+
+    def warnungen(self, inhalt):
+        pruefung = REVIEW.sammle(self.lege_an('beispiel', inhalt), {})
+        return [b['text'] for b in pruefung['befunde']
+                if b['stufe'] == REVIEW.WARNUNG]
+
+    def test_wirkungsloser_wert_wird_gemeldet(self):
+        inhalt = MSI_PRODUKT.replace('type      = "msi"', 'type      = "nsis"') + (
+            '\n[install]\nmsiProperties = ["ALLUSERS=1"]\n')
+
+        self.assertTrue([w for w in self.warnungen(inhalt)
+                         if 'msiProperties' in w and "'nsis'" in w])
+
+    def test_leerer_wert_bleibt_unerwaehnt(self):
+        """newproduct.py schreibt msiProperties = [] und args = "" in jedes Produkt."""
+        inhalt = MSI_PRODUKT.replace('type      = "msi"', 'type      = "nsis"') + (
+            '\n[install]\nmsiProperties = []\nargs = ""\n')
+
+        self.assertFalse([w for w in self.warnungen(inhalt)
+                          if 'wirkt beim Installertyp' in w])
+
+    def test_von_hand_eingetragene_kleinschreibung_ist_ein_fehler(self):
+        inhalt = MSI_PRODUKT + '\n[install]\nmsiProperties = ["allusers=1"]\n'
+
+        self.assertTrue([f for f in self.fehler(self.lege_an('beispiel', inhalt))
+                         if 'ALLUSERS' in f])
+
+
+class MsiEigenschaftTest(unittest.TestCase):
+    """Jede Regel steht fuer einen Aufruf, der baut und am Client still etwas anderes tut."""
+
+    FELD = REVIEW.katalog_feld('install.msiProperties')
+
+    def pruefe(self, text):
+        return REVIEW.pruefe_feldwert(self.FELD, text)
+
+    def test_uebliche_eintraege(self):
+        self.assertEqual(self.pruefe('ALLUSERS=1\nREBOOT=ReallySuppress'), '')
+
+    def test_wert_mit_leerzeichen_in_anfuehrungszeichen(self):
+        self.assertEqual(self.pruefe('INSTALLDIR="C:\\Program Files\\App"'), '')
+
+    def test_komma_im_wert_zerfaellt_nicht(self):
+        self.assertEqual(REVIEW.aus_text('zeilen', 'INSTALLDIR="C:\\A,B"\n\nALLUSERS=1'),
+                         ['INSTALLDIR="C:\\A,B"', 'ALLUSERS=1'])
+
+    def test_kleinbuchstaben_werden_abgelehnt(self):
+        """Private Eigenschaften verwirft msiexec ohne Meldung."""
+        self.assertIn('ALLUSERS', self.pruefe('allusers=1'))
+
+    def test_schalter_gehoert_zu_den_argumenten(self):
+        self.assertIn('Zusaetzliche Argumente', self.pruefe('/qn'))
+
+    def test_ohne_gleichheitszeichen(self):
+        self.assertIn('NAME=Wert', self.pruefe('ALLUSERS'))
+
+    def test_leerzeichen_ohne_anfuehrungszeichen(self):
+        self.assertIn('doppelte', self.pruefe('INSTALLDIR=C:\\Program Files\\App'))
+
+    def test_addlocal_gehoert_ins_featurefeld(self):
+        self.assertIn('Features', self.pruefe('ADDLOCAL=Main'))
+
+    def test_einfaches_anfuehrungszeichen_geht_nicht(self):
+        self.assertTrue(self.pruefe("NAME='x'"))
+
+
+class ArgumenteTest(unittest.TestCase):
+    FELD = REVIEW.katalog_feld('install.args')
+
+    def test_eine_sorte_anfuehrungszeichen_geht(self):
+        self.assertEqual(REVIEW.pruefe_feldwert(self.FELD, '/DIR="C:\\App"'), '')
+
+    def test_beide_sorten_werden_abgelehnt(self):
+        self.assertTrue(REVIEW.pruefe_feldwert(self.FELD, '/DIR="C:\\App" /X=\'y\''))
+
+
+class VorschauAufrufTest(ProduktKulisse):
+    """
+    Die Zeile, die das Fenster als Vorschau zeigt. Sie muss dem
+    entsprechen, was am Client ankommt - sonst ist sie schlimmer als
+    keine.
+    """
+
+    def test_msi_in_der_reihenfolge_des_clients(self):
+        zeile, meldung = REVIEW.vorschau_aufruf(
+            'msi', 'files/setup.msi', 'beispiel',
+            {'install.msiProperties': 'ALLUSERS=1\nREBOOT=ReallySuppress',
+             'install.addLocal': 'Main, Extra',
+             'install.args': 'MYPROP=1'},
+            transform='files/firma.mst')
+
+        self.assertEqual(
+            zeile,
+            'msiexec /i "%ScriptPath%\\files\\setup.msi" /qn /norestart '
+            '/l*v "%opsiLogDir%\\beispiel.installer.log" '
+            'ALLUSERS=1 REBOOT=ReallySuppress ADDLOCAL=Main,Extra '
+            'TRANSFORMS="%ScriptPath%\\files\\firma.mst" MYPROP=1')
+        self.assertEqual(meldung, '')
+
+    def test_inno_bekommt_komponenten(self):
+        zeile, _ = REVIEW.vorschau_aufruf(
+            'inno', 'files/setup.exe', 'beispiel', {'install.addLocal': 'main, help'})
+
+        self.assertTrue(zeile.endswith('/COMPONENTS="main,help"'), zeile)
+
+    def test_nsis_uebergeht_msi_eigenschaften(self):
+        zeile, _ = REVIEW.vorschau_aufruf(
+            'nsis', 'files/setup.exe', 'beispiel',
+            {'install.msiProperties': 'ALLUSERS=1', 'install.args': '/D=C:\\App'})
+
+        self.assertEqual(zeile, '"%ScriptPath%\\files\\setup.exe" /S /D=C:\\App')
+
+    def test_generic_zeigt_den_befehl(self):
+        befehl = '"%ScriptPath%\\files\\setup.exe" /quiet'
+        zeile, _ = REVIEW.vorschau_aufruf(
+            'generic', 'files/setup.exe', 'beispiel',
+            {'install.command': befehl, 'install.args': '/wirkt-nicht'})
+
+        self.assertEqual(zeile, befehl)
+
+    def test_doppelter_schalter_wird_benannt(self):
+        zeile, meldung = REVIEW.vorschau_aufruf(
+            'msi', 'files/setup.msi', 'beispiel', {'install.args': '/QN'})
+
+        self.assertTrue(zeile)
+        self.assertIn('/QN', meldung)
+
+    def test_unbaubarer_aufruf_liefert_den_grund(self):
+        zeile, meldung = REVIEW.vorschau_aufruf(
+            'msi', 'files/setup.msi', 'beispiel',
+            {'install.msiProperties': "NAME='x'"})
+
+        self.assertEqual(zeile, '')
+        self.assertIn('Anfuehrungszeichen', meldung)
+
+    def test_dateipaket_ruft_nichts_auf(self):
+        zeile, meldung = REVIEW.vorschau_aufruf('files', '', 'beispiel', {})
+
+        self.assertEqual(zeile, '')
+        self.assertTrue(meldung)
+
+    def test_unbekannter_typ(self):
+        self.assertEqual(REVIEW.vorschau_aufruf('gibtesnicht', '', 'b', {})[0], '')
+
+    def test_praefix_steht_im_lognamen(self):
+        with io.open(os.path.join(REVIEW.ROOT, 'framework.toml'), 'w',
+                     encoding='utf-8') as handle:
+            handle.write('[products]\nprefix = "firma-"\n')
+
+        zeile, _ = REVIEW.vorschau_aufruf('nsis', 'files/setup.exe', 'beispiel', {})
+        zeile, _ = REVIEW.vorschau_aufruf('msi', 'files/setup.msi', 'beispiel', {})
+
+        self.assertIn('firma-beispiel.installer.log', zeile)
+
+
+class LaufzeitbestandteileTest(unittest.TestCase):
+    """
+    Die Vorschau bildet nach, was ofw-install.opsiinc am Client an den
+    festen Aufruf haengt. Kommt ein Bestandteil in runtime_args hinzu,
+    muessen es beide Seiten kennen - sonst zeigt die Vorschau etwas
+    anderes als der Client tut.
+    """
+
+    def test_client_und_vorschau_kennen_dieselben_bestandteile(self):
+        bestandteile = set()
+        for typ in REVIEW.bekannte_typen():
+            bestandteile.update(REVIEW.typ_spec(typ).get('runtime_args', ()))
+        wurzel = os.path.join(os.path.dirname(__file__), '..')
+        with io.open(os.path.join(wurzel, 'common', 'CLIENT_DATA',
+                                  'ofw-install.opsiinc'), encoding='utf-8') as handle:
+            client = handle.read()
+        with io.open(MODULE_PATH, encoding='utf-8') as handle:
+            vorschau = handle.read()
+
+        self.assertTrue(bestandteile)
+        for teil in bestandteile:
+            self.assertIn('"%ofwslot%" = "' + teil + '"', client, teil)
+            self.assertIn('slot == "' + teil + '"', vorschau, teil)
 
 
 class SkalierungsfaktorTest(unittest.TestCase):
