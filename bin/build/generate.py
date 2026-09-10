@@ -171,29 +171,42 @@ INSTALLER_TYPES = {
     # Anders als bei einem Programminstaller flasht die EXE nicht selbst:
     # sie legt die Firmware bereit, geflasht wird beim naechsten POST,
     # vor Windows. Deshalb ist der Erfolgsfall nicht 0, sondern 2
-    # (REBOOT_REQUIRED) - und deshalb kann die Nachverifikation des
-    # Frameworks hier nicht im selben Lauf greifen: unmittelbar nach dem
-    # Staging meldet Win32_BIOS noch die alte Version.
+    # (REBOOT_REQUIRED) - und deshalb laeuft der Nachweis wie beim
+    # Kumulativupdate in zwei Stufen: bereitstellen, neu starten, dann
+    # Win32_BIOS gegen [source] version vergleichen (detect_mode "bios").
+    # Unmittelbar nach dem Bereitstellen meldet Win32_BIOS noch die alte
+    # Version.
     #
-    # Kein /r: der Neustart bleibt Sache der reboot_policy. "/s" allein
-    # staged und startet nicht neu - genau das, was fuer Arbeitsplaetze
-    # gebraucht wird, an denen ein Neustart nicht erzwungen werden soll.
+    # Kein /r. Damit startete der DUP neu, waehrend opsi-script noch
+    # laeuft: das Skript wuerde mitten im Lauf beendet, opsi bekaeme kein
+    # Ergebnis, niemand pruefte nach, und andere Produkte in derselben
+    # Warteschlange wuerden mit unterbrochen. Den Neustart loest das
+    # Framework aus, gesteuert ueber die Property reboot_policy: "allow"
+    # startet sofort neu und prueft danach, "suppress" ueberlaesst das
+    # Flashen dem naechsten Neustart des Anwenders.
     #
     # Code 5 (QUAL_HARD_ERROR) heisst: das DUP passt nicht zu diesem
     # Modell. Es bricht dann ab, ohne zu flashen, und laesst sich laut
     # Dell auch mit /f nicht dazu ueberreden. Eine versehentliche
-    # Zuweisung an das falsche Geraet scheitert also gefahrlos.
+    # Zuweisung an das falsche Geraet scheitert also gefahrlos - und wird
+    # als Fehler gemeldet, nicht als uebersprungen.
+    #
+    # version_required: probe.py liest aus der EXE die Version des
+    # DUP-Rahmens, nicht die des BIOS. Die BIOS-Version steht auf der
+    # Dell-Downloadseite und gehoert nach [source] version.
     #
     # NOCH ZU KLAEREN, siehe docs/dell-bios.md:
-    #   - ob "/l=" Anfuehrungszeichen um den Pfad akzeptiert
     #   - ob bei gesetztem BIOS-Administratorkennwort "/p=" noetig ist
-    #     und ob die Abfrage stattdessen beim POST erscheint
+    #     (Code 7) und ob die Abfrage stattdessen beim POST erscheint
     "delldup": {
         "install": '"{installer}" /s /l="{log}"',
         "runtime_args": ("extra",),
         "uninstall_args": "",       # ein BIOS laesst sich nicht deinstallieren
         "reboot_codes": (2, 6, 14),
         "skip_codes": (3,),
+        "detect_mode": "bios",
+        "reboot_style": "immediate",
+        "version_required": True,
         "removable": False,
         "removal_note": "Eine geflashte Firmware laesst sich nicht "
                         "zurueckrollen. Der einzige Weg zurueck ist, ein "
@@ -287,10 +300,15 @@ VALID_TYPES = tuple(INSTALLER_TYPES)
 #              funktioniert auch dort, wo sich gar keine Versionsnummer
 #              aendert - ein .NET-Sicherheitsrollup laesst die
 #              Release-Nummer unter NDP\v4\Full unangetastet.
+#   "bios"     die Version der laufenden Firmware (Win32_BIOS) gegen
+#              [source] version. Fuer BIOS/UEFI-Updates: eine Firmware
+#              steht in keinem Uninstall-Schluessel. Der Sollwert ist die
+#              Paketversion selbst, ein eigener Eintrag wie targetBuild
+#              ist nicht noetig.
 #   ""         die Registry-Kaskade aus ofw-detect (Uninstall-Eintrag,
 #              Programmdatei, opsi-Marker), ggf. vorweg
 #              [detect] versionCommand.
-DETECT_MODES = ("", "osbuild", "kb")
+DETECT_MODES = ("", "osbuild", "kb", "bios")
 
 
 def resolve_detect_mode(spec, detect):
@@ -1019,6 +1037,21 @@ def build(root, product_id):
     # probe.json als Versionsquelle gar nicht erst befragt, damit nicht
     # aus Versehen irgendein Rest daraus die Paketversion bestimmt.
     if spec["version_required"] and not source.get("version"):
+        if spec["detect_mode"] == "bios":
+            # Die Datei traegt schon eine Version - aber die des
+            # Update-Rahmens. Gegen die Paketversion prueft der Client nach
+            # dem Neustart, was Win32_BIOS meldet.
+            raise BuildError(
+                'Bei source.type = "' + installer_type + '" ist die Version in '
+                "der Datei die des Update-Rahmens,\nnicht die des BIOS.\n"
+                "Bitte in products/{0}/product.toml eintragen:\n"
+                "    [source]\n"
+                '    version = "1.28.0"    # BIOS-Version von der '
+                "Dell-Downloadseite\n\n"
+                "Gegen diesen Wert prueft der Client nach dem Neustart, was "
+                "Win32_BIOS meldet.\nEr muss deshalb genau so aussehen, wie das "
+                "BIOS-Setup die Version anzeigt.".format(product_id)
+            )
         raise BuildError(
             'Bei source.type = "' + installer_type + '" traegt die Datei selbst '
             "keine Version.\n"

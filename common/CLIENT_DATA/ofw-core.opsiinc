@@ -34,6 +34,8 @@ Set $FoundIsOpsiManaged$ = "false"
 Set $FoundSource$      = ""
 Set $ExitCode$         = "0"
 Set $ExitStatus$       = "ok"
+Set $ExitNothingToDo$  = "false"
+Set $BiosCompare$      = ""
 
 Set $PropExistingInstall$   = GetProductProperty("existing_install", "version_check")
 Set $PropDesktopIcon$       = GetProductProperty("desktop_icon", "false")
@@ -102,10 +104,14 @@ else
 	if $DetectMode$ = "kb"
 		comment "Erkennung    : DISM-Paketliste, gesucht wird " + $DetectKb$
 	else
-		if not($DetectVersionCommand$ = "")
-			comment "Erkennung    : Versionsbefehl aus product.toml"
+		if $DetectMode$ = "bios"
+			comment "Erkennung    : BIOS-Version laut Win32_BIOS, Ziel " + $ProductVersion$
 		else
-			comment "Erkennung    : " + $DetectDisplayName$ + "   (Modus: " + $DetectMatchMode$ + ")"
+			if not($DetectVersionCommand$ = "")
+				comment "Erkennung    : Versionsbefehl aus product.toml"
+			else
+				comment "Erkennung    : " + $DetectDisplayName$ + "   (Modus: " + $DetectMatchMode$ + ")"
+			endif
 		endif
 	endif
 endif
@@ -212,6 +218,14 @@ if ($OfwFailed$ = "false") and not($TransformPath$ = "")
 	endif
 endif
 
+; --- Dell-Firmware ---
+; Nicht im zweiten Durchgang: dort wird nichts mehr bereitgestellt,
+; sondern nachgeprueft - und das soll nicht daran scheitern, dass
+; inzwischen jemand das Netzteil gezogen hat.
+if ($OfwFailed$ = "false") and ($InstallerType$ = "delldup") and not($Stage$ = "awaiting-reboot")
+	Sub_ofw_preflight_dell
+endif
+
 ; --- ausstehender Neustart ---
 if $OfwFailed$ = "false"
 	Sub_ofw_check_pending_reboot
@@ -220,6 +234,60 @@ endif
 ; --- blockierende Prozesse ---
 if $OfwFailed$ = "false"
 	Sub_ofw_check_processes
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_preflight_dell
+; Vorbedingungen fuer ein BIOS-Update. Alle drei wuerden sonst erst beim
+; DUP scheitern - mit einem Code, der ueber den Grund nichts sagt, oder
+; im schlimmsten Fall erst beim naechsten Start.
+; ---------------------------------------------------------------------
+[Sub_ofw_preflight_dell]
+; --- Hersteller ---
+Set $OfwTmp$ = trim(takeString(0, powershellCall('(Get-CimInstance Win32_ComputerSystem).Manufacturer')))
+if not(strPos(lower($OfwTmp$), "dell") = "1")
+	Set $OfwFailMsg$ = "Dieses Paket enthaelt ein BIOS-Update fuer Dell-Geraete, der Hersteller dieses Geraets ist aber '" + $OfwTmp$ + "'. Es wurde nichts ausgefuehrt. Die Zuweisung in opsi pruefen."
+	Sub_ofw_fail
+endif
+
+; --- Netzteil ---
+; Nur, wenn es ueberhaupt einen Akku gibt: eine Workstation hat keinen
+; und soll nicht an einer Pruefung scheitern, die sie nicht betrifft.
+; Ohne Netzteil verweigert das DUP ohnehin; hier bekommt es einen Namen,
+; statt als Code 1 im Log zu stehen. Der Ladestand wird nur protokolliert
+; - eine Schwelle hat Dell nicht dokumentiert.
+if $OfwFailed$ = "false"
+	Set $OfwTmp$  = trim(takeString(0, powershellCall('if (@(Get-CimInstance Win32_Battery).Count -eq 0) { "kein-akku" } else { $s = @(Get-CimInstance -Namespace root\wmi -ClassName BatteryStatus -ErrorAction SilentlyContinue); if ($s.Count -eq 0) { "unbekannt" } elseif (@($s | Where-Object { $_.PowerOnline }).Count -gt 0) { "netzteil" } else { "akku" } }')))
+	Set $OfwTmp2$ = trim(takeString(0, powershellCall('@(Get-CimInstance Win32_Battery | ForEach-Object { $_.EstimatedChargeRemaining }) -join ","')))
+	if $OfwTmp$ = "kein-akku"
+		comment "Kein Akku vorhanden - die Pruefung auf das Netzteil entfaellt."
+	endif
+	if $OfwTmp$ = "netzteil"
+		comment "Netzteil angeschlossen, Ladestand " + $OfwTmp2$ + " %."
+	endif
+	if ($OfwTmp$ = "unbekannt") or ($OfwTmp$ = "")
+		LogWarning "ofw: Ob das Netzteil angeschlossen ist, liess sich nicht feststellen. Das DUP prueft es beim Bereitstellen selbst."
+	endif
+	if $OfwTmp$ = "akku"
+		Set $OfwFailMsg$ = "Das Geraet laeuft auf Akku (Ladestand " + $OfwTmp2$ + " %). Ein BIOS-Update wird nur mit angeschlossenem Netzteil bereitgestellt. Es wurde nichts ausgefuehrt - Netzteil anschliessen und erneut ausfuehren."
+		Sub_ofw_fail
+	endif
+endif
+
+; --- BitLocker ---
+; Wird derzeit nicht genutzt. Ist es auf einem Geraet doch aktiv - ein
+; neues Image, eine geaenderte Richtlinie -, wird NICHT bereitgestellt:
+; ein BIOS-Update aendert die Messwerte des TPM, und ohne vorheriges
+; Aussetzen startet das Geraet in die Abfrage des
+; Wiederherstellungsschluessels. Bewusst kein automatisches Aussetzen,
+; siehe docs/dell-bios.md.
+if $OfwFailed$ = "false"
+	Set $OfwTmp$ = trim(takeString(0, powershellCall('$v = Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction SilentlyContinue; if ($v) { [string]$v.ProtectionStatus } else { "nicht abfragbar" }')))
+	comment "BitLocker auf der Systempartition: " + $OfwTmp$
+	if $OfwTmp$ = "On"
+		Set $OfwFailMsg$ = "BitLocker schuetzt die Systempartition. Ein BIOS-Update aendert die Messwerte des TPM; ohne vorheriges Aussetzen fragt das Geraet beim naechsten Start nach dem Wiederherstellungsschluessel. Es wurde nichts ausgefuehrt. Siehe docs/dell-bios.md."
+		Sub_ofw_fail
+	endif
 endif
 
 ; ---------------------------------------------------------------------
@@ -348,6 +416,7 @@ delete -sf "$LocalFilesDir$\"
 ; ---------------------------------------------------------------------
 [Sub_ofw_check_exitcode]
 Set $ExitStatus$ = "fatal"
+Set $ExitNothingToDo$ = "false"
 Set $OfwTmp2$    = "no"
 
 ; produktspezifische Freigabeliste aus product.toml
@@ -373,6 +442,7 @@ if not($SkipExitCodes$ = "")
 endif
 if $OfwTmp2$ = "yes"
 	Set $ExitStatus$ = "ok"
+	Set $ExitNothingToDo$ = "true"
 	LogWarning "ofw: Der Installer meldet mit Exitcode " + $ExitCode$ + ", dass nichts zu tun war (bereits vorhandene oder neuere Version)."
 endif
 
@@ -460,6 +530,9 @@ if $InstallerType$ = "delldup"
 	endif
 	if $ExitCode$ = "5"
 		Set $OfwTmp$ = "5 - dieses Update passt nicht zu diesem System (falsches Modell). Es wurde nichts geflasht. Die Zuweisung in opsi pruefen: je Modell ein eigenes Produkt."
+	endif
+	if $ExitCode$ = "7"
+		Set $OfwTmp$ = "7 - das BIOS-Kennwort fehlt oder ist falsch. Das Framework uebergibt bewusst keines: opsi hat keinen Geheimnisspeicher, und eine Property stuende im Klartext in der Datenbank. Siehe docs/dell-bios.md."
 	endif
 	if $ExitCode$ = "9"
 		Set $OfwTmp$ = "9 - die Pruefsumme der DUP-Hilfsprogramme stimmt nicht. Die Datei ist beschaedigt oder manipuliert - neu herunterladen."
@@ -594,7 +667,11 @@ endif
 ; ---------------------------------------------------------------------
 [Sub_ofw_warn_unfinished]
 if $Stage$ = "awaiting-reboot"
-	LogWarning "ofw: ACHTUNG - das Update ist abgelegt, aber noch nicht angewendet. Bis zum naechsten Neustart ist dieser Client NICHT auf Build " + $DetectTargetBuild$ + ". Die Nachpruefung holt das Skript beim naechsten Lauf nach."
+	if $DetectMode$ = "bios"
+		LogWarning "ofw: ACHTUNG - die Firmware ist bereitgestellt, aber noch nicht geflasht. Das geschieht beim naechsten Neustart; bis dahin laeuft weiterhin BIOS " + $DetectedBefore$ + ". Die Nachpruefung holt das Skript beim naechsten Lauf nach."
+	else
+		LogWarning "ofw: ACHTUNG - das Update ist abgelegt, aber noch nicht angewendet. Bis zum naechsten Neustart ist dieser Client NICHT auf Build " + $DetectTargetBuild$ + ". Die Nachpruefung holt das Skript beim naechsten Lauf nach."
+	endif
 endif
 
 ; ---------------------------------------------------------------------

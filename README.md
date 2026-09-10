@@ -499,7 +499,10 @@ keine Schalter nehmen, und **`installshield-pftw`** für PackageForTheWeb-Entpac
 löschen …* — mit Auflistung dessen, was verschwindet, und der Sperre bei betroffenen
 Clients. Auf einem echten Depot ist es noch nicht gelaufen.
 
-Der Installertyp `delldup` für Dell-BIOS-Updates steht ebenfalls, ein BIOS-Produkt gibt es
-noch nicht — siehe [docs/dell-bios.md](docs/dell-bios.md).
+**Dell-BIOS-Updates** laufen über den Typ `delldup` zweistufig wie das Kumulativupdate:
+bereitstellen, neu starten — ob sofort, regelt die Property `reboot_policy` —, dann
+`Win32_BIOS` gegen `source.version` prüfen. Vorher prüft das Skript Hersteller, Netzteil und
+BitLocker. **Auf einem echten Gerät ist das noch nicht gelaufen**; welcher Test vorher auf
+einem entbehrlichen Gerät nötig ist, steht in [docs/dell-bios.md](docs/dell-bios.md).
 
 Vorgesehen, aber noch nicht gebaut: Treiberupdates.

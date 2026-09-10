@@ -100,11 +100,15 @@ class TypentabelleTest(unittest.TestCase):
 
         self.assertEqual(mit_osbuild, ['msu'])
 
-    def test_nur_msu_startet_sofort_neu(self):
-        sofort = [n for n, s in GEN.INSTALLER_TYPES.items()
-                  if s['reboot_style'] == 'immediate']
+    def test_nur_msu_und_delldup_starten_sofort_neu(self):
+        """
+        Beide wirken erst nach dem Neustart: das Windows-Update beim
+        Booten, die Firmware beim POST.
+        """
+        sofort = sorted(n for n, s in GEN.INSTALLER_TYPES.items()
+                        if s['reboot_style'] == 'immediate')
 
-        self.assertEqual(sofort, ['msu'])
+        self.assertEqual(sofort, ['delldup', 'msu'])
 
 
 
@@ -206,10 +210,13 @@ class ZweistufigTest(unittest.TestCase):
     """
 
     def test_zweistufig_haengt_am_typ_nicht_am_erkennungsweg(self):
-        zweistufig = [n for n, s in GEN.INSTALLER_TYPES.items()
-                      if s['reboot_style'] == 'immediate']
+        zweistufig = sorted(n for n, s in GEN.INSTALLER_TYPES.items()
+                            if s['reboot_style'] == 'immediate')
 
-        self.assertEqual(zweistufig, ['msu'])
+        self.assertEqual(zweistufig, ['delldup', 'msu'])
+        # Und die beiden erkennen auf verschiedenen Wegen.
+        self.assertNotEqual(GEN.INSTALLER_TYPES['delldup']['detect_mode'],
+                            GEN.INSTALLER_TYPES['msu']['detect_mode'])
 
     def test_das_framework_fragt_nach_verifyafterreboot(self):
         import io
@@ -221,6 +228,128 @@ class ZweistufigTest(unittest.TestCase):
             with io.open(_os.path.join(basis, name), encoding='utf-8') as h:
                 text = h.read()
             self.assertIn('$VerifyAfterReboot$', text, name)
+
+
+class DellBiosTest(unittest.TestCase):
+    """
+    Das Dell Update Package flasht nicht selbst, es stellt die Firmware
+    fuer den naechsten POST bereit. Daraus folgt der ganze Aufbau: zwei
+    Stufen, Erkennung ueber Win32_BIOS, und den Neustart loest das
+    Framework aus - nicht das DUP.
+    """
+
+    SPEC = GEN.INSTALLER_TYPES['delldup']
+
+    def test_ohne_r(self):
+        """
+        Mit /r startete das DUP neu, waehrend opsi-script noch laeuft -
+        ohne Ergebnis in opsi und ohne Nachpruefung.
+        """
+        teile = GEN.render_install_command(
+            'delldup', 'bios.exe', 'intern_x', {}).split()
+
+        self.assertIn('/s', teile)
+        self.assertNotIn('/r', [t.lower() for t in teile])
+
+    def test_zweistufig_mit_bios_erkennung(self):
+        self.assertEqual(self.SPEC['reboot_style'], 'immediate')
+        self.assertEqual(self.SPEC['detect_mode'], 'bios')
+
+    def test_version_ist_pflicht(self):
+        """probe.py liest die Version des DUP-Rahmens, nicht die des BIOS."""
+        self.assertTrue(self.SPEC['version_required'])
+
+    def test_exitcodes(self):
+        self.assertIn(2, self.SPEC['reboot_codes'])
+        self.assertEqual(self.SPEC['skip_codes'], (3,))
+        # Falsches Modell und fehlendes Kennwort sind Fehler.
+        for code in (5, 7):
+            self.assertNotIn(code, self.SPEC['reboot_codes'])
+            self.assertNotIn(code, self.SPEC['skip_codes'])
+
+    def test_erkennungsweg(self):
+        self.assertIn('bios', GEN.DETECT_MODES)
+        self.assertEqual(GEN.resolve_detect_mode(self.SPEC, {}), 'bios')
+        self.assertEqual(
+            GEN.resolve_detect_mode(GEN.INSTALLER_TYPES['msi'], {'mode': 'bios'}),
+            'bios')
+
+
+class DellBiosBauTest(unittest.TestCase):
+    """
+    Ein BIOS-Produkt einmal ganz bauen - in einem Wegwerfverzeichnis mit
+    einer Kopie von common/, nicht im Repository.
+    """
+
+    TOML = (
+        '[product]\n'
+        'id   = "dell-bios-test"\n'
+        'name = "Dell BIOS Test"\n'
+        '\n'
+        '[source]\n'
+        'installer = "files/bios.exe"\n'
+        'type      = "delldup"\n'
+        '{version}'
+        '\n'
+        '[install]\n'
+        'exitCodesOk = [0]\n'
+    )
+
+    def setUp(self):
+        import json
+        import shutil
+        self._ordner = tempfile.TemporaryDirectory()
+        self.wurzel = self._ordner.name
+        shutil.copytree(os.path.join(os.path.dirname(__file__), '..', 'common'),
+                        os.path.join(self.wurzel, 'common'))
+        self.produkt = os.path.join(self.wurzel, 'products', 'dell-bios-test')
+        os.makedirs(os.path.join(self.produkt, 'files'))
+        with open(os.path.join(self.produkt, 'files', 'bios.exe'), 'wb') as handle:
+            handle.write(b'MZ' + b'\0' * 62)
+        with open(os.path.join(self.produkt, 'probe.json'), 'w',
+                  encoding='utf-8') as handle:
+            # Die Version des Update-Rahmens - genau die, die NICHT gelten darf.
+            json.dump({'installer': 'bios.exe', 'size': 64,
+                       'version': '5.2.1', 'detected_type': ''}, handle)
+
+    def tearDown(self):
+        self._ordner.cleanup()
+
+    def baue(self, version_zeile):
+        with open(os.path.join(self.produkt, 'product.toml'), 'w',
+                  encoding='utf-8') as handle:
+            handle.write(self.TOML.format(version=version_zeile))
+        GEN.build(self.wurzel, 'dell-bios-test')
+        with open(os.path.join(self.wurzel, 'build', 'dell-bios-test',
+                               'CLIENT_DATA', 'product.opsiinc'),
+                  encoding='utf-8') as handle:
+            return handle.read()
+
+    def wert(self, text, name):
+        treffer = GEN.re.search(r'Set \$' + name + r'\$\s+= "([^"]*)"', text)
+        self.assertIsNotNone(treffer, name)
+        return treffer.group(1)
+
+    def test_zweistufig_mit_bios_erkennung(self):
+        text = self.baue('version   = "1.28.0"\n')
+
+        self.assertEqual(self.wert(text, 'DetectMode'), 'bios')
+        self.assertEqual(self.wert(text, 'VerifyAfterReboot'), 'true')
+        self.assertEqual(self.wert(text, 'RebootStyle'), 'immediate')
+        self.assertEqual(self.wert(text, 'UninstallPossible'), 'false')
+
+    def test_sollversion_ist_die_bios_version(self):
+        """Nicht 5.2.1 aus probe.json - das ist der Update-Rahmen."""
+        text = self.baue('version   = "1.28.0"\n')
+
+        self.assertEqual(self.wert(text, 'ProductVersion'), '1.28.0')
+
+    def test_ohne_version_bricht_der_bau_ab_und_sagt_warum(self):
+        with self.assertRaises(GEN.BuildError) as fehler:
+            self.baue('')
+
+        self.assertIn('Update-Rahmens', str(fehler.exception))
+        self.assertIn('Dell-Downloadseite', str(fehler.exception))
 
 
 class NichtEntfernbarTest(unittest.TestCase):

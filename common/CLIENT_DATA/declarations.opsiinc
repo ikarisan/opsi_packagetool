@@ -93,6 +93,8 @@ DefVar $RebootBlockedBy$
 ; Der vor dem Einspielen vorgefundene Wert. Nach dem Neustart ist er der
 ; Vergleichsmassstab fuer Produkte, die keinen festen Zielwert haben.
 DefVar $DetectedBefore$
+; Ergebnis von Sub_ofw_compare_bios_version: lt | eq | gt | unknown.
+DefVar $BiosCompare$
 
 ; --- Ergebnis der Erkennung -----------------------------------------
 DefVar $FoundAny$
@@ -118,6 +120,9 @@ DefVar $RebootRequired$
 ; --- Arbeitsvariablen ------------------------------------------------
 DefVar $ExitCode$
 DefVar $ExitStatus$
+; "true", wenn der Installer mit einem skip_code "nichts zu tun" meldet -
+; dann wird auch bei zweistufigen Typen nicht neu gestartet.
+DefVar $ExitNothingToDo$
 DefVar $CurrentBuildVersion$
 DefVar $LcuVersion$
 DefVar $OfwTmp$

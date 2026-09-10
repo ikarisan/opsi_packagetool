@@ -1266,6 +1266,103 @@ class LaufzeitbestandteileTest(unittest.TestCase):
             self.assertIn('slot == "' + teil + '"', vorschau, teil)
 
 
+class DellBiosSkriptTest(unittest.TestCase):
+    """
+    Der Ablauf eines BIOS-Updates in den opsi-Skripten. Auf einem echten
+    Geraet ist er noch nicht gelaufen; diese Tests halten fest, was die
+    Skripte tun sollen, damit es beim Umbauen nicht verloren geht.
+    """
+
+    @staticmethod
+    def lies(name):
+        pfad = os.path.join(os.path.dirname(__file__), '..', 'common',
+                            'CLIENT_DATA', name)
+        with io.open(pfad, encoding='utf-8') as handle:
+            return handle.read()
+
+    @staticmethod
+    def block(text, sektion):
+        return text.split('[' + sektion + ']', 1)[1].split('\n[', 1)[0]
+
+    def test_erkennung_liest_die_laufende_firmware(self):
+        block = self.block(self.lies('ofw-detect.opsiinc'), 'Sub_ofw_detect_bios')
+
+        self.assertIn('SMBIOSBIOSVersion', block)
+
+    def test_vergleich_enthaelt_keine_fremden_opsi_variablen(self):
+        """
+        powershellCall schreibt eine Sektion, und darin ersetzt
+        opsi-script alles der Form $Name$. Erlaubt sind nur die
+        Variablen, die bewusst eingesetzt werden.
+        """
+        block = self.block(self.lies('ofw-detect.opsiinc'),
+                           'Sub_ofw_compare_bios_version')
+        gefunden = set(__import__('re').findall(r'\$\w+\$', block))
+
+        self.assertTrue(gefunden <= {'$BiosCompare$', '$FoundVersion$',
+                                     '$ProductVersion$'}, gefunden)
+
+    def test_kein_zweiter_neustart_fuer_firmware(self):
+        """Die Windows-Merker sagen ueber eine Firmware nichts."""
+        block = self.block(self.lies('ofw-detect.opsiinc'),
+                           'Sub_ofw_verify_after_reboot')
+
+        self.assertIn('if $DetectMode$ = "bios"\n\t\tSet $OfwTmp$ = "false"\n'
+                      '\tendif\n\tif ($OfwTmp$ = "true") and ($StageAttempt$ = "1")',
+                      block)
+
+    def test_vorbedingungen(self):
+        text = self.lies('ofw-core.opsiinc')
+        block = self.block(text, 'Sub_ofw_preflight_dell')
+
+        for teil in ('Manufacturer', 'Win32_Battery', 'PowerOnline',
+                     'ProtectionStatus'):
+            self.assertIn(teil, block)
+        # Nicht in der zweiten Stufe: dort wird nur nachgeprueft.
+        self.assertIn('($InstallerType$ = "delldup") and not($Stage$ = '
+                      '"awaiting-reboot")', text)
+
+    def test_kennwortfehler_wird_erklaert(self):
+        self.assertIn('if $ExitCode$ = "7"', self.lies('ofw-core.opsiinc'))
+
+    def test_nichts_zu_tun_startet_nicht_neu(self):
+        """Code 3 hiess vorher: Neustart und eine Nachpruefung, die scheitert."""
+        self.assertIn('($VerifyAfterReboot$ = "true") and ($ExitNothingToDo$ = "false")',
+                      self.lies('ofw-install.opsiinc'))
+
+    def test_neue_variablen_sind_deklariert(self):
+        text = self.lies('declarations.opsiinc')
+
+        for name in ('$BiosCompare$', '$ExitNothingToDo$'):
+            self.assertIn('DefVar ' + name, text)
+
+
+class DellBiosVorlageTest(unittest.TestCase):
+    """Was newproduct.py fuer ein Dell Update Package vorschreibt."""
+
+    def setUp(self):
+        import sys
+        import tomllib
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'bin', 'win'))
+        import newproduct
+        text = newproduct.render_toml(
+            'dell-test', {'detected_type': 'delldup', 'version': '5.2.1',
+                          'version_trusted': True, 'size': 1000},
+            'dell-test-x64.exe', '', [])
+        self.cfg = tomllib.loads(text)
+
+    def test_version_bleibt_leer(self):
+        """Die Version aus der Datei ist die des Update-Rahmens."""
+        self.assertEqual(self.cfg['source']['version'], '')
+
+    def test_keine_windows_installer_codes(self):
+        self.assertEqual(self.cfg['install']['exitCodesOk'], [0])
+
+    def test_neustart_ueber_die_property(self):
+        self.assertEqual(self.cfg['property_defaults']['reboot_policy'], 'allow')
+        self.assertIn('rebootBlockingProcesses', self.cfg['install'])
+
+
 class SkalierungsfaktorTest(unittest.TestCase):
     """
     Der Bruch, mit dem Tk ein Symbol genau auf 160x160 bringt.

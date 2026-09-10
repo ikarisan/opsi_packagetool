@@ -202,7 +202,12 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
             zeile += " " + name + ","
         zeilen.append(zeile.rstrip(","))
 
-    if typ == "msu":
+    if typ == "delldup":
+        zeilen.append('version   = ""   # TODO: BIOS-Version von der Dell-')
+        zeilen.append("                 # Downloadseite, z. B. 1.28.0 - so, wie das")
+        zeilen.append("                 # BIOS-Setup sie anzeigt. Die Version in der")
+        zeilen.append("                 # EXE ist die des Update-Rahmens.")
+    elif typ == "msu":
         zeilen.append('version   = ""   # TODO: Erscheinungsdatum des Updates als')
         zeilen.append("                 # JJJJ.MM.TT, z. B. 2026.06.09. Ein")
         zeilen.append("                 # Windows-Update traegt keine eigene Version.")
@@ -226,7 +231,11 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
         zeilen.append('url       = ""   # optional: Adresse fuer "Von URL laden"')
 
     zeilen += ["", "[detect]"]
-    if typ == "msu":
+    if typ == "delldup":
+        # Eine Firmware steht in keinem Uninstall-Schluessel. Erkannt wird
+        # sie ueber Win32_BIOS, verglichen mit [source] version.
+        zeilen.append('displayName    = ""   # bei delldup nicht benutzt')
+    elif typ == "msu":
         # Ein Windows-Update steht in keinem Uninstall-Schluessel.
         # Erkannt wird es ueber die Buildnummer, die das Update
         # hinterlaesst - sie steht im Titel des Updates in Klammern.
@@ -242,9 +251,9 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
         zeilen.append("                      # Apps & Features steht, mit * am Ende.")
         zeilen.append("                      # Aus einer EXE nicht ableitbar - einmal")
         zeilen.append("                      # von Hand installieren und nachsehen.")
-    if typ == "msu":
-        zeilen.append('msiProductCode = ""   # bei msu nicht benutzt')
-        zeilen.append('exePath        = ""   # bei msu nicht benutzt')
+    if typ in ("msu", "delldup"):
+        zeilen.append('msiProductCode = ""   # bei ' + typ + ' nicht benutzt')
+        zeilen.append('exePath        = ""   # bei ' + typ + ' nicht benutzt')
     else:
         zeilen.append('msiProductCode = ""   # leer = Wert aus probe.json')
         zeilen.append('exePath        = ""   # optional: Rueckfallebene, z.B.')
@@ -263,15 +272,21 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
         zeilen.append('command           = ""   # TODO: volle Kommandozeile, z.B.')
         zeilen.append('                         # "\\"%ScriptPath%\\\\files\\\\setup.exe\\" /quiet /norestart"')
     zeilen.append('args              = ""')
-    zeilen.append("exitCodesOk       = [0, 3010, 1641]")
+    if typ == "delldup":
+        # 3010 und 1641 sind Windows-Installer-Codes, die ein DUP nie
+        # zurueckgibt. Neustart- und Skip-Codes kommen aus der Typtabelle.
+        zeilen.append("exitCodesOk       = [0]")
+    else:
+        zeilen.append("exitCodesOk       = [0, 3010, 1641]")
     zeilen.append('blockingProcesses = []   # TODO: Programme, die vorher nicht')
     zeilen.append("                         # laufen duerfen, z.B. [\"app.exe\"]")
-    if typ == "msu":
+    if typ in ("msu", "delldup"):
         # Zwei verschiedene Listen, absichtlich getrennt: die obere
         # verhindert die Installation, diese hier nur den Neustart.
         zeilen.append("rebootBlockingProcesses = []   # TODO: Programme, bei denen")
         zeilen.append('                               # NIE von allein neu gestartet')
         zeilen.append('                               # wird, z.B. ["OUTLOOK"]')
+    if typ == "msu":
         # Ein Windows-Update braucht neben der lokalen Kopie noch
         # Arbeitsraum fuer den Komponentenspeicher. Die uebliche
         # Schaetzung aus der Dateigroesse reicht dafuer nicht.
@@ -280,6 +295,19 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
         zeilen.append("                         # den Komponentenspeicher")
     else:
         zeilen.append("minSpaceMB        = {0}   # geschaetzt".format(platz))
+
+    if typ == "delldup":
+        # Den Neustart nach dem Bereitstellen loest das Framework aus, nicht
+        # das DUP (kein /r) - siehe docs/dell-bios.md.
+        zeilen += [
+            "",
+            "[property_defaults]",
+            "# allow    : opsi startet nach dem Bereitstellen sofort neu und",
+            "#            prueft danach, ob das BIOS angekommen ist.",
+            "# suppress : geflasht wird beim naechsten Neustart des Anwenders.",
+            "# Das ist nur die Vorgabe im Paket - je Client in configed aenderbar.",
+            'reboot_policy = "allow"',
+        ]
 
     # Nicht jedes Produkt laesst sich entfernen. Bei einem Windows-Update
     # oder einer Firmware ist das die Vorgabe des Typs; bei allem anderen

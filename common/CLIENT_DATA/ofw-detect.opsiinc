@@ -34,7 +34,14 @@ if $DetectMode$ = "kb"
 	Sub_ofw_detect_kb
 endif
 
-; --- 0b. Erkennung ueber einen Versionsbefehl ------------------------
+; --- 0b. Erkennung ueber die BIOS-Version ----------------------------
+; Eine Firmware steht in keinem Uninstall-Schluessel. Massgeblich ist,
+; was die laufende Firmware ueber sich selbst meldet.
+if $DetectMode$ = "bios"
+	Sub_ofw_detect_bios
+endif
+
+; --- 0c. Erkennung ueber einen Versionsbefehl ------------------------
 ; Fuer Produkte, die keinen Uninstall-Eintrag hinterlassen, deren
 ; Version sich aber abfragen laesst - Defender-Signaturen etwa. Der
 ; Befehl kommt aus detect.versionCommand in product.toml.
@@ -268,6 +275,54 @@ else
 endif
 
 ; ---------------------------------------------------------------------
+; Sub_ofw_detect_bios
+; Die Version der laufenden Firmware, wie sie Win32_BIOS meldet - also
+; das, was auch das BIOS-Setup anzeigt.
+;
+; Direkt nach dem Bereitstellen steht hier noch die alte Version: das DUP
+; flasht nicht selbst, geflasht wird beim naechsten POST. Deshalb wird
+; im ersten Durchgang nur verglichen und nach dem Neustart nachgewiesen.
+;
+; Hersteller und Modell stehen nur im Log. Ob das Update zum Geraet
+; passt, entscheidet das DUP selbst (Code 5). Eine eigene Modellliste
+; muesste fuer jedes Dell-Modell von Hand gepflegt werden - und koennte
+; sich irren, wo das DUP es nicht tut.
+; ---------------------------------------------------------------------
+[Sub_ofw_detect_bios]
+Set $OfwTmp$  = trim(takeString(0, powershellCall('(Get-CimInstance Win32_BIOS).SMBIOSBIOSVersion')))
+Set $OfwTmp2$ = trim(takeString(0, powershellCall('$c = Get-CimInstance Win32_ComputerSystem; "$($c.Manufacturer) | $($c.Model) | SKU $($c.SystemSKUNumber)"')))
+comment "Geraet laut Win32_ComputerSystem: " + $OfwTmp2$
+if $OfwTmp$ = ""
+	LogWarning "ofw: Die BIOS-Version liess sich nicht lesen. Das Update wird bereitgestellt; ist es nicht noetig, meldet das DUP das selbst (Code 3)."
+else
+	Set $FoundVersion$     = $OfwTmp$
+	Set $FoundAny$         = "true"
+	Set $FoundDisplayName$ = "BIOS " + $OfwTmp$
+	Set $FoundSource$      = "Win32_BIOS.SMBIOSBIOSVersion"
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_compare_bios_version
+; Vergleicht $FoundVersion$ mit $ProductVersion$. Ergebnis in
+; $BiosCompare$: lt | eq | gt | unknown.
+;
+; Nicht ueber CompareDotSeparatedNumbers: aeltere Dell-Modelle melden
+; Versionen wie "A15", und daran scheitert ein Zahlenvergleich. Rein
+; numerische Angaben werden als Version verglichen - auf vier Stellen
+; aufgefuellt, sonst waere 1.28 kleiner als 1.28.0 -, alles andere nur
+; auf Gleichheit.
+;
+; Die PowerShell-Zeile enthaelt bewusst nichts der Form $Name$: das
+; laese opsi-script beim Ausfuehren als eigene Variable.
+; ---------------------------------------------------------------------
+[Sub_ofw_compare_bios_version]
+Set $BiosCompare$ = trim(takeString(0, powershellCall('$v1 = "' + $FoundVersion$ + '"; $v2 = "' + $ProductVersion$ + '"; function N([string]$s) { $s = $s.Trim(); if ($s -notmatch "^\d+(\.\d+){0,3}$") { return $null }; while ($s.Split(".").Count -lt 4) { $s += ".0" }; return [version]$s }; $n1 = N $v1; $n2 = N $v2; if ($n1 -and $n2) { if ($n1 -lt $n2) { "lt" } elseif ($n1 -gt $n2) { "gt" } else { "eq" } } elseif ($v1.Trim() -ieq $v2.Trim()) { "eq" } else { "unknown" }')))
+if $BiosCompare$ = ""
+	Set $BiosCompare$ = "unknown"
+endif
+comment "BIOS-Vergleich: vorgefunden " + $FoundVersion$ + ", Paket " + $ProductVersion$ + " -> " + $BiosCompare$
+
+; ---------------------------------------------------------------------
 ; Sub_ofw_probe_uninstall_entry
 ; Prueft einen einzelnen Uninstall-Schluessel gegen das Suchmuster.
 ; Der erste Treffer gewinnt.
@@ -459,7 +514,11 @@ else
 	if $DetectMode$ = "kb"
 		Sub_ofw_decide_first_run_kb
 	else
-		Sub_ofw_decide_first_run_marker
+		if $DetectMode$ = "bios"
+			Sub_ofw_decide_first_run_bios
+		else
+			Sub_ofw_decide_first_run_marker
+		endif
 	endif
 endif
 
@@ -485,6 +544,27 @@ if $FoundAny$ = "true"
 	comment "Entscheidung: nichts zu tun - " + $SkipReason$ + "."
 else
 	comment "Entscheidung: " + $DetectKb$ + " fehlt - Update wird eingespielt."
+	Set $DoInstall$ = "true"
+endif
+
+[Sub_ofw_decide_first_run_bios]
+Sub_ofw_compare_bios_version
+if $BiosCompare$ = "eq"
+	Set $OfwSkipped$ = "true"
+	Set $SkipReason$ = "das BIOS steht bereits auf " + $FoundVersion$
+	comment "Entscheidung: nichts zu tun - " + $SkipReason$ + "."
+endif
+if $BiosCompare$ = "gt"
+	Set $OfwSkipped$ = "true"
+	Set $SkipReason$ = "das BIOS steht auf " + $FoundVersion$ + " und ist damit neuer als " + $ProductVersion$
+	LogWarning "ofw: Das BIOS (" + $FoundVersion$ + ") ist NEUER als das im Paket (" + $ProductVersion$ + "). Es wird nichts geaendert - ein Downgrade waere ein eigener Vorgang."
+endif
+if $BiosCompare$ = "lt"
+	comment "Entscheidung: BIOS " + $FoundVersion$ + " ist aelter als " + $ProductVersion$ + " - das Update wird bereitgestellt."
+	Set $DoInstall$ = "true"
+endif
+if $BiosCompare$ = "unknown"
+	LogWarning "ofw: Die BIOS-Versionen '" + $FoundVersion$ + "' und '" + $ProductVersion$ + "' lassen sich nicht vergleichen. Das Update wird bereitgestellt; ist es nicht noetig, meldet das DUP das selbst (Code 3)."
 	Set $DoInstall$ = "true"
 endif
 
@@ -530,7 +610,11 @@ else
 	if $DetectMode$ = "kb"
 		Sub_ofw_verify_reboot_kb
 	else
-		Sub_ofw_verify_reboot_changed
+		if $DetectMode$ = "bios"
+			Sub_ofw_verify_reboot_bios
+		else
+			Sub_ofw_verify_reboot_changed
+		endif
 	endif
 endif
 
@@ -540,6 +624,11 @@ if $OfwTmp2$ = "ja"
 	Set $OfwSkipped$ = "false"
 else
 	Sub_ofw_reboot_still_pending
+	; Die Merker gehoeren zu Windows und sagen ueber eine Firmware nichts.
+	; Ein zweiter Neustart wuerde ein gescheitertes Flashen nur verzoegern.
+	if $DetectMode$ = "bios"
+		Set $OfwTmp$ = "false"
+	endif
 	if ($OfwTmp$ = "true") and ($StageAttempt$ = "1")
 		; Windows verteilt die Arbeit gelegentlich auf zwei Startvorgaenge.
 		; Genau einmal wird das zugestanden, danach ist es ein Fehler.
@@ -548,7 +637,11 @@ else
 		Set $Stage$          = "awaiting-reboot"
 		Set $RebootRequired$ = "true"
 	else
-		Set $OfwFailMsg$ = $OfwFailMsg$ + " Das Update wurde also abgelegt, aber nicht angewendet. Die Ursache steht in C:\Windows\Logs\CBS\CBS.log; haeufig sind es fehlende Optional Features, ein deaktivierter HTTP-Dienst oder ein beschaedigter Komponentenspeicher (DISM /Online /Cleanup-Image /RestoreHealth)."
+		if $DetectMode$ = "bios"
+			Set $OfwFailMsg$ = $OfwFailMsg$ + " Die Firmware wurde also bereitgestellt, aber nicht geflasht. Haeufige Ursachen: eine Kennwortabfrage beim Start, das Netzteil war beim Neustart getrennt, oder das Flashen wurde abgebrochen. Das DUP-Log folgt."
+		else
+			Set $OfwFailMsg$ = $OfwFailMsg$ + " Das Update wurde also abgelegt, aber nicht angewendet. Die Ursache steht in C:\Windows\Logs\CBS\CBS.log; haeufig sind es fehlende Optional Features, ein deaktivierter HTTP-Dienst oder ein beschaedigter Komponentenspeicher (DISM /Online /Cleanup-Image /RestoreHealth)."
+		endif
 		Sub_ofw_dump_installer_log
 		Sub_ofw_fail
 	endif
@@ -574,6 +667,25 @@ if $FoundAny$ = "true"
 	Set $OfwTmp2$ = "ja"
 endif
 Set $OfwFailMsg$ = "Das Update wurde eingespielt und der Rechner neu gestartet, aber " + $DetectKb$ + " ist weiterhin nicht als installiertes Paket eingetragen."
+
+; ---------------------------------------------------------------------
+; Sub_ofw_verify_reboot_bios
+; Angekommen ist das Update, wenn das BIOS jetzt mindestens auf der
+; Paketversion steht. Bei Versionsangaben, die sich nicht vergleichen
+; lassen, genuegt es, dass sich die Version gegenueber dem Stand vor dem
+; Bereitstellen bewegt hat - mit Warnung.
+; ---------------------------------------------------------------------
+[Sub_ofw_verify_reboot_bios]
+Sub_ofw_compare_bios_version
+comment "  erwartet: BIOS " + $ProductVersion$ + "   vorgefunden: " + $FoundVersion$ + "   vor dem Bereitstellen: " + $DetectedBefore$
+if ($BiosCompare$ = "eq") or ($BiosCompare$ = "gt")
+	Set $OfwTmp2$ = "ja"
+endif
+if ($BiosCompare$ = "unknown") and not($FoundVersion$ = "") and not($FoundVersion$ = $DetectedBefore$)
+	LogWarning "ofw: Die BIOS-Version hat sich von " + $DetectedBefore$ + " auf " + $FoundVersion$ + " geaendert, laesst sich mit " + $ProductVersion$ + " aber nicht vergleichen. Gewertet wird das als angekommen; bitte [source] version so eintragen, wie Win32_BIOS sie meldet."
+	Set $OfwTmp2$ = "ja"
+endif
+Set $OfwFailMsg$ = "Die Firmware wurde bereitgestellt und der Rechner neu gestartet, aber das BIOS steht weiterhin auf " + $FoundVersion$ + " statt " + $ProductVersion$ + "."
 
 ; ---------------------------------------------------------------------
 ; Sub_ofw_verify_reboot_changed

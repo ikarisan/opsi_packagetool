@@ -949,7 +949,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `detect.versionCommand` | PowerShell-Zeile, die die installierte Version ausgibt. Für Programme **ohne** Uninstall-Eintrag — Defender-Updates etwa. Wird vor der Registry-Kaskade befragt. Darf nichts der Form `$Name$` enthalten, das läse opsi-script als eigene Variable |
 | `detect.targetBuild` | nur beim Kumulativupdate: Windows-Buildnummer, die das Update hinterlässt, z. B. `26200.9168` |
 | `detect.kb` | die Alternative dazu, für jede `.msu`, die den Windows-Build nicht ändert: `KB5120708`. Der Client fragt `Get-WindowsPackage -Online`, ob dieses Paket im Zustand `Installed` steht |
-| `detect.mode` | übersteuert den Erkennungsweg von Hand: `osbuild`, `kb` oder leer. Normalerweise unnötig — er ergibt sich aus `targetBuild` bzw. `kb` |
+| `detect.mode` | übersteuert den Erkennungsweg von Hand: `osbuild`, `kb`, `bios` oder leer. Normalerweise unnötig — er ergibt sich aus `targetBuild` bzw. `kb`, bei `delldup` ist es `bios` (Win32_BIOS gegen `source.version`) |
 | `install.msiProperties` | MSI-Eigenschaften, z. B. `ALLUSERS=1`. Nur bei `msi` und `advancedmsi`; beim Bauen fest in den Aufruf. Namen großgeschrieben, sonst verwirft msiexec sie |
 | `install.addLocal` | Vorgabe der Property `features`; am Client `ADDLOCAL=…` (MSI) bzw. `/COMPONENTS="…"` (Inno). Leer = Standardumfang des Installers |
 | `install.args` | am Client unverändert ans Ende des Aufrufs gehängt. Bei jedem Typ mit Installeraufruf außer `generic` — dort ist `command` schon die ganze Zeile. Gilt nur für die Installation; die Deinstallation übersteuert `uninstall.command` |
@@ -986,7 +986,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `generic` | beliebiger Aufruf, `install.command` ist Pflicht |
 | `files` | kein Installer, rollt nur `payload/` aus — siehe Abschnitt 5 |
 | `msu` | Windows-Update, siehe [docs/windows-updates.md](docs/windows-updates.md) und Abschnitt 7 |
-| `delldup` | Dell Update Package (BIOS/Firmware), siehe [docs/dell-bios.md](docs/dell-bios.md) |
+| `delldup` | Dell Update Package (BIOS/Firmware). Zweistufig: bereitstellen, neu starten nach `reboot_policy`, dann `Win32_BIOS` gegen `source.version` prüfen. `source.version` ist Pflicht. Siehe [docs/dell-bios.md](docs/dell-bios.md) |
 
 Einen neuen Typ aufzunehmen ist ein Eintrag in `INSTALLER_TYPES` in
 `bin/build/generate.py` — die Einzelheiten stehen im [README](README.md).

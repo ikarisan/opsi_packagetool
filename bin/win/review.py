@@ -771,9 +771,19 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     # Datei, sondern die Bauart, und die Meldung waere jedes Mal
     # dieselbe. Verlangt wird trotzdem ein Wert, nur mit passendem Text.
     if typ_spec(typ_effektiv).get("version_required") and not source.get("version"):
-        melde(FEHLER, "Bei source.type = '{0}' traegt die Datei keine Version. "
-                      "Bitte im Feld Version das Erscheinungsdatum eintragen, "
-                      "z. B. 2026.06.09.".format(typ_effektiv))
+        if typ_spec(typ_effektiv).get("detect_mode") == "bios":
+            # Die Datei traegt schon eine Version - aber die des
+            # Update-Rahmens. Gegen die Paketversion prueft der Client nach
+            # dem Neustart, was Win32_BIOS meldet.
+            melde(FEHLER, "Bei source.type = '{0}' ist die Version in der Datei "
+                          "die des Update-Rahmens, nicht die des BIOS. Bitte im "
+                          "Feld Version die BIOS-Version von der Dell-Downloadseite "
+                          "eintragen, z. B. 1.28.0 - genau so, wie das BIOS-Setup "
+                          "sie anzeigt.".format(typ_effektiv))
+        else:
+            melde(FEHLER, "Bei source.type = '{0}' traegt die Datei keine Version. "
+                          "Bitte im Feld Version das Erscheinungsdatum eintragen, "
+                          "z. B. 2026.06.09.".format(typ_effektiv))
     elif not neu.get("version_trusted", True) and not source.get("version"):
         melde(FEHLER, "Die aus der Datei gelesene Version ist nicht verwendbar: "
                       + (neu.get("version_note") or "")

@@ -88,12 +88,21 @@ if ($OfwFailed$ = "false") and not($InstallCmdPrefix$ = "")
 		Set $RebootRequired$ = "true"
 	endif
 
+	; Meldet der Installer "nichts zu tun" - beim Dell-DUP Code 3, gleiche
+	; oder neuere Version -, ist auch nichts abgelegt. Ein Neustart waere
+	; dann reine Stoerung, und die Nachpruefung danach suchte eine
+	; Aenderung, die es nie geben sollte.
+	if ($OfwFailed$ = "false") and ($ExitNothingToDo$ = "true")
+		Set $OfwSkipped$ = "true"
+		Set $SkipReason$ = "der Installer meldet mit Exitcode " + $ExitCode$ + ", dass nichts zu tun war"
+	endif
+
 	; Updates, die erst beim naechsten Start wirksam werden. Der
 	; Installer hat sie nur abgelegt; ob sie wirklich ankommen, zeigt
 	; sich erst nach dem Neustart. Deshalb wird hier vermerkt, dass ein
 	; zweiter Durchgang noch etwas nachzupruefen hat - der Merker wird in
 	; Sub_ofw_write_marker geschrieben, bevor Sub_ofw_finish neu startet.
-	if ($OfwFailed$ = "false") and ($VerifyAfterReboot$ = "true")
+	if ($OfwFailed$ = "false") and ($VerifyAfterReboot$ = "true") and ($ExitNothingToDo$ = "false")
 		Set $Stage$        = "awaiting-reboot"
 		Set $StageAttempt$ = "1"
 		Set $RebootRequired$ = "true"
