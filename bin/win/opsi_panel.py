@@ -239,6 +239,25 @@ def normalize_product_version(version):
     return re.sub(r"-\d+$", "", text)
 
 
+def versionsanzeige(version, paket):
+    """
+    Produkt- und Paketversion so, wie opsi sie schreibt: "8.9.8-2".
+
+    Dieselbe Form in "Version lokal" und "Version Server". Frueher stand
+    links nur die Produktversion - ein mit --bump neu gebautes, aber noch
+    nicht eingespieltes Paket unterschied sich vom Server aber gerade in
+    der Paketversion, und die war links nicht zu sehen.
+
+    Leer, wenn keine der beiden bekannt ist; die Aufrufer setzen dann ihr
+    eigenes Zeichen. Fehlt nur eine, steht an ihrer Stelle "?".
+    """
+    version = str(version or "").strip()
+    paket = str(paket or "").strip()
+    if not version and not paket:
+        return ""
+    return "{0}-{1}".format(version or "?", paket or "?")
+
+
 def compare_versions(left, right):
     """Vergleicht Produktversionen ohne Paketrevisionssuffixe.
 
@@ -305,10 +324,14 @@ def sortier_schluessel(spalte, wert):
             return -1.0
 
     if spalte in ("version", "server"):
+        # (Produktversion, Paketversion): bei gleicher Produktversion
+        # entscheidet die Paketversion, und zwar als Zahl - sonst kaeme
+        # "-10" vor "-2". Getrennt und nicht aneinandergehaengt, sonst
+        # stuende 8.9.8-2 hinter 8.9.8.1-1.
         norm = normalize_product_version(wert)
-        if not norm:
-            return ()
-        return tuple(int(t) for t in re.findall(r"\d+", norm))
+        paket = re.search(r"-(\d+)$", wert)
+        return (tuple(int(t) for t in re.findall(r"\d+", norm)),
+                int(paket.group(1)) if paket else 0)
 
     return wert.lower()
 
@@ -1717,12 +1740,8 @@ def run_gui():
                 # also dasselbe wie bei "gar nicht gefunden" - der
                 # Unterschied ging damit verloren. Der Grund steht im
                 # Protokoll von "Serverstand abrufen".
-                version = eintrag.get("version") or ""
-                paket = eintrag.get("package_version") or ""
-                if version or paket:
-                    info["server"] = "{0}-{1}".format(version, paket)
-                else:
-                    info["server"] = "?"
+                info["server"] = versionsanzeige(
+                    eintrag.get("version"), eintrag.get("package_version")) or "?"
                 info["server_date"] = format_zeit(eintrag.get("mtime", 0))
             else:
                 info["server"] = "-" if abgefragt else ""
@@ -1744,8 +1763,18 @@ def run_gui():
                     if compare_versions(server_version, local_version) < 0:
                         tag = "abweichend"
 
+            # Angezeigt wird Produkt- und Paketversion, in derselben Form
+            # wie in "Version Server". info["version"] bleibt die reine
+            # Produktversion - mit ihr rechnet die Markierung oben. Ist
+            # sie unbekannt, bleibt es beim "-": ein "?-3" saehe nach mehr
+            # Wissen aus, als da ist, und warum, sagt die Spalte probe.json.
+            werte = dict(info)
+            if info["version"] not in ("", "-"):
+                werte["version"] = versionsanzeige(
+                    info["version"],
+                    "" if info["package"] == "-" else info["package"])
             tree.insert("", "end", iid=product_id, text=product_id,
-                        values=tuple(info[name] for name in columns),
+                        values=tuple(werte[name] for name in columns),
                         tags=(tag,) if tag else ())
 
         # Produkte, die es nur auf dem Server gibt
@@ -1753,8 +1782,8 @@ def run_gui():
             eintrag = server[opsi_id]
             werte = {name: "" for name in columns}
             werte["type"] = "nur Server"
-            werte["server"] = "{0}-{1}".format(eintrag.get("version", "?"),
-                                               eintrag.get("package_version", "?"))
+            werte["server"] = versionsanzeige(
+                eintrag.get("version"), eintrag.get("package_version")) or "?"
             werte["server_date"] = format_zeit(eintrag.get("mtime", 0))
             tree.insert("", "end", iid=NUR_SERVER + opsi_id, text=opsi_id,
                         values=tuple(werte[name] for name in columns),
@@ -2732,7 +2761,7 @@ def run_gui():
                 for p in produkte:
                     version = p.get("version") or ""
                     paket = p.get("package_version") or ""
-                    stand = "{0}-{1}".format(version, paket) if version or paket else "?"
+                    stand = versionsanzeige(version, paket) or "?"
                     emit("  {0:<32} {1:<16} {2}".format(
                         p["id"], stand, format_zeit(p.get("mtime", 0))))
                     if p.get("problem"):

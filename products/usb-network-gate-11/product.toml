@@ -25,10 +25,7 @@ transform = ""
 url       = "https://cdn.electronic.us/products/usb-over-ethernet/windows/download/usb_network_gate.exe"
 
 [detect]
-displayName    = ""   # TODO: so, wie das Programm in
-                      # Apps & Features steht, mit * am Ende.
-                      # Aus einer EXE nicht ableitbar - einmal
-                      # von Hand installieren und nachsehen.
+displayName    = "USB Network Gate 11.*"
 msiProductCode = ""   # leer = Wert aus probe.json
 exePath        = ""   # optional: Rueckfallebene, z.B.
                       # "%ProgramFiles64Dir%\\Programm\\app.exe"

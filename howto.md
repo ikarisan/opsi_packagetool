@@ -801,14 +801,18 @@ Serververbindung, und das Panel soll auch ohne benutzbar bleiben. Er setzt ein v
 Gefragt wird `opsi-cli package list` — dieselbe Quelle, aus der auch die WebGUI ihre Liste
 zieht. Die Zahl im Protokoll sagt, wie viele Produkte mit deinem Präfix gefunden wurden.
 
-Danach zeigt die Liste vier Fälle:
+Beide Versionsspalten zeigen Produkt- **und** Paketversion, so wie opsi sie schreibt:
+`8.9.8-2`. Lokal kommt die Paketversion aus `[package] version` in `product.toml`.
+
+Danach zeigt die Liste fünf Fälle:
 
 | Anzeige | Bedeutung |
 |---|---|
 | Version lokal und Version Server gleich | alles im Takt |
+| gleiche Produktversion, andere Paketversion — lokal `8.9.8-3`, Server `8.9.8-2` | lokal neu gebaut (etwa mit *Paketversion erhöhen*), aber noch nicht eingespielt. Nicht farbig markiert: die Produktversion ist dieselbe |
 | Version Server = `-` | lokal vorhanden, aber noch nie veröffentlicht |
 | Zeile mit Typ *nur Server*, grau | auf dem Depot vorhanden, in diesem Repository nicht — typischerweise von einem anderen Rechner veröffentlicht oder ein Überbleibsel |
-| Versionen weichen ab, Zeile blau | dein Stand ist ein anderer als der auf dem Depot |
+| Zeile orange | auf dem Depot liegt eine **ältere Produktversion** als dein Stand |
 
 > **Nicht wundern:** Produkte, die es lokal *und* auf dem Server gibt, bekommen **keine**
 > zusätzliche Zeile. Ihr Serverstand erscheint in der Spalte *Version Server* der

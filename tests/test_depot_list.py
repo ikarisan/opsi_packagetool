@@ -120,6 +120,50 @@ class VersionComparisonTest(unittest.TestCase):
         self.assertGreater(PANEL.compare_versions('8.9.9', '8.9.8'), 0)
 
 
+class VersionsanzeigeTest(unittest.TestCase):
+    """
+    "Version lokal" und "Version Server" in derselben Form. Links stand
+    frueher nur die Produktversion - ein neu gebautes Paket unterschied
+    sich vom Server aber gerade in der Paketversion.
+    """
+
+    def test_produkt_und_paketversion(self):
+        self.assertEqual(PANEL.versionsanzeige('8.9.8', '2'), '8.9.8-2')
+        self.assertEqual(PANEL.versionsanzeige('2026.08.11', 1), '2026.08.11-1')
+
+    def test_nichts_bekannt_bleibt_leer(self):
+        """Das eigene Zeichen setzt der Aufrufer: "?" oder "-"."""
+        self.assertEqual(PANEL.versionsanzeige('', None), '')
+
+    def test_eine_haelfte_fehlt(self):
+        self.assertEqual(PANEL.versionsanzeige('8.9.8', ''), '8.9.8-?')
+        self.assertEqual(PANEL.versionsanzeige(None, '3'), '?-3')
+
+    def test_markierung_rechnet_weiter_ohne_paketversion(self):
+        """Ein neuer Paketstand allein ist keine abweichende Produktversion."""
+        self.assertEqual(PANEL.compare_versions('8.9.8-1', '8.9.8-2'), 0)
+
+
+class VersionsSortierungTest(unittest.TestCase):
+    def schluessel(self, wert):
+        return PANEL.sortier_schluessel('version', wert)
+
+    def test_paketversion_entscheidet_bei_gleicher_produktversion(self):
+        self.assertLess(self.schluessel('8.9.8-2'), self.schluessel('8.9.8-10'))
+
+    def test_produktversion_geht_vor(self):
+        self.assertLess(self.schluessel('8.9.8-10'), self.schluessel('8.10.0-1'))
+        self.assertLess(self.schluessel('8.9.8-2'), self.schluessel('8.9.8.1-1'))
+
+    def test_unbekannt_steht_vorn_und_bleibt_vergleichbar(self):
+        for wert in ('-', '?', ''):
+            self.assertLess(self.schluessel(wert), self.schluessel('1.0-1'))
+
+    def test_beide_spalten_sortieren_gleich(self):
+        self.assertEqual(PANEL.sortier_schluessel('server', '8.9.8-2'),
+                         self.schluessel('8.9.8-2'))
+
+
 class ProjektVersionsinfoTest(unittest.TestCase):
     class Ergebnis:
         def __init__(self, stdout):
