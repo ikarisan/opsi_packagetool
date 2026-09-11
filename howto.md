@@ -494,8 +494,8 @@ mögliche Voraussetzungen. Daraus ergibt sich meist sofort der richtige Typ.
 
 ### 3.5 Bauen
 
-Im Panel *Alles ausführen*. Das erledigt Hochladen → Paket bauen → Paket abholen.
-Das fertige Paket liegt danach in `dist/`.
+Im Panel *Alles ausführen*. Das erledigt *Von URL laden* → *Analysieren* → *Hochladen* →
+*Paket bauen* → *Paket abholen*. Das fertige Paket liegt danach in `dist/`.
 
 Nur bauen, ohne Panel, direkt auf dem Server:
 
@@ -506,7 +506,7 @@ Nur bauen, ohne Panel, direkt auf dem Server:
 ### 3.6 Einspielen
 
 Im Panel *Auf Depot einspielen* (die Property-Politik `keep` erhält bestehende
-Einstellungen auf dem Server).
+Einstellungen auf dem Server), oder alles in einem Zug mit *Alles ausführen und einspielen*.
 
 ### 3.7 Auf einem Testclient prüfen
 
@@ -722,8 +722,8 @@ Dann:
 Bei 5 GB dauert das einige Minuten — kopieren, SHA256 prüfen, `product.toml` schreiben,
 analysieren. Der Fortschritt steht im Protokollfenster.
 
-**Drittens**, wie bei jedem Produkt: *Hochladen* → *Paket bauen*, mit *Paketversion
-erhöhen*.
+**Drittens**, wie bei jedem Produkt: Haken *Paketversion beim Hochladen erhöhen* setzen, dann
+*Hochladen* → *Paket bauen*.
 
 ### 7.2 Was das Fenster von dir will
 
@@ -964,6 +964,7 @@ Rückfrage.
 | `rsync: connection unexpectedly closed`, Code 255 | Schluesselrechte: WSL sieht Windows-Dateien als 0777 | wird automatisch behoben (`wsl_key_copy`); sonst `transport = "scp"` |
 | `Service address undefined` beim Publish | opsi-Dienst nicht erreichbar bzw. Benutzer nicht angemeldet | auf dem Server `opsi-package-manager` einmal von Hand pruefen |
 | `Auf dem Server gibt es bin/build/... noch nicht` | neues Serverskript, aber seit dem Update kein *Hochladen* | einmal *Hochladen* ausführen |
+| `opsi-build.sh hat keine Ergebniszeile geliefert` | auf dem Server liegt noch die alte Fassung des Skripts, oder es ist vorher abgebrochen | einmal *Hochladen*; sonst die Zeilen darüber im Protokoll |
 | Client meldet `failed`, Log zeigt „Produkt ist danach nicht auffindbar" | `detect.displayName` passt nicht | Uninstall-Registry auf dem Client |
 | Client meldet `failed` mit Exitcode 1603 | Vorversion nicht sauber entfernt, oder Programm lief noch | MSI-Log, siehe unten |
 | Client bleibt auf `installed`, obwohl nichts passiert ist | kann nicht vorkommen — das Paket verifiziert nach der Installation | — |
@@ -1085,8 +1086,12 @@ python bin\win\opsi_panel.py --cli --products 7zip --all-steps --publish
 ```
 
 ```bash
-./bin/build/opsi-build.sh 7zip --bump --publish
+./bin/build/opsi-build.sh 7zip putty --publish
 ```
+
+Direkt auf dem Server. `--bump` gibt es dort auch, es erhöht aber nur die Kopie auf dem
+Server — das nächste Hochladen aus dem Panel überschreibt sie wieder. Die letzte Zeile
+(`OFW-ERGEBNIS erfolgreich=… fehlgeschlagen=…`) ist für das Panel bestimmt.
 
 ```bash
 python -m unittest discover -s tests

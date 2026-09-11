@@ -269,16 +269,20 @@ der Filter für die Depot-Abfrage aus derselben Quelle kommen und nie auseinande
 und ein Wechsel des Präfixes ist eine Zeile statt einer Umbenennungsaktion. In derselben
 Datei stehen auch Projektname und Version, die das Panel im Fenstertitel zeigt.
 
-**Der Serverstand kommt von `opsi-cli`, das Datum aus dem Dateisystem.**
-`bin/build/depot-list.py` fragt `opsi-cli --output-format json package list` ab und filtert
-auf das Präfix. Das ist die Quelle, die auch die WebGUI benutzt — eine frühere Fassung las
-stattdessen `/var/lib/opsi/depot/<id>/OPSI/control.toml`, was an Leserechten scheitern
-konnte und den Unterschied zwischen „nicht da" und „nicht lesbar" verschluckte.
+**Der Serverstand kommt aus zwei Quellen.** Für das Depot fragt `bin/build/depot-list.py`
+`opsi-cli --output-format json package list` ab und filtert auf das Präfix. Das ist die
+Quelle, die auch die WebGUI benutzt — eine frühere Fassung las stattdessen
+`/var/lib/opsi/depot/<id>/OPSI/control.toml`, was an Leserechten scheitern konnte und den
+Unterschied zwischen „nicht da" und „nicht lesbar" verschluckte. Dazu liest es das per
+*Hochladen* übertragene Repository auf dem Server, nach derselben Regel wie das Panel. Die
+Produktliste zeigt so drei Stände nebeneinander — lokal, Server, Depot — und dazwischen je
+ein farbiges Zeichen, wie der linke zum rechten steht. Eingefärbt wird nur die Zelle; das
+kann erst Tk 9 (`tag cell`).
 
-Das **Datum** kommt weiterhin aus dem Dateisystem, und zwar zwangsläufig: `ProductOnDepot`
-kennt ausschließlich `productId`, `productType`, `productVersion`, `packageVersion`,
-`depotId` und `locked`. Einen Zeitstempel hat opsis Datenmodell nicht. Angezeigt wird
-deshalb die Änderungszeit des Produktverzeichnisses auf dem Depot.
+Das **Datum**, wann zuletzt eingespielt wurde, steht im Protokoll und kommt zwangsläufig aus
+dem Dateisystem: `ProductOnDepot` kennt ausschließlich `productId`, `productType`,
+`productVersion`, `packageVersion`, `depotId` und `locked`. Einen Zeitstempel hat opsis
+Datenmodell nicht; genommen wird die Änderungszeit des Produktverzeichnisses auf dem Depot.
 
 **`ofwhttp.py` heißt nicht `http.py`.** Ein Modul namens `http` im selben Verzeichnis würde
 das gleichnamige Standardbibliotheksmodul überschatten und `urllib` zerbrechen.
@@ -290,6 +294,21 @@ nur Umgebungsvariablen aus und würde einen gesetzten Systemproxy ignorieren.
 **`BatchMode=yes` und `PasswordAuthentication=no` bei jedem SSH-Aufruf.** Eine GUI hat kein
 TTY; ohne diese Optionen würde `ssh` unsichtbar auf eine Passworteingabe warten und die
 Aktion schiene zu hängen. So kommt sofort eine lesbare Meldung.
+
+**Eine SSH-Verbindung je Phase, nicht je Produkt.** Hochladen, Bauen und Einspielen, Abholen
+und Aufräumen laufen für alle ausgewählten Produkte jeweils in einem Aufruf. Eine offene
+Verbindung wiederzuverwenden (`ControlMaster`) kann das Windows-OpenSSH nicht — deshalb
+wird gebündelt: das Archiv geht über die Standardeingabe der Verbindung, die es auspackt,
+die Pakete kommen als tar-Strom zurück, und `opsi-build.sh` bekommt alle Produkte auf einmal
+und meldet in seiner letzten Zeile (`OFW-ERGEBNIS erfolgreich=… fehlgeschlagen=…`), welche
+geklappt haben. Der Merkzettel der Werkzeuge reist als letzter Archiveintrag bzw. mit
+`rsync --delay-updates` mit und kommt so nie vor dem an, was er beschreibt.
+
+**Die Paketversion wird lokal erhöht, vor dem Hochladen.** `opsi-build.sh --bump` änderte
+die Kopie auf dem Server, und das nächste Hochladen überschrieb sie wieder. Ein Lauf hält
+außerdem eine feste Reihenfolge ein: erst alles auf dem Windows-Rechner für alle Produkte,
+dann einmal hochladen, dann der Server. Vorher lief das Hochladen vorweg, und eine gerade
+geladene Datei erreichte den Server erst beim nächsten Mal.
 
 **Die Oberfläche fasst kein Widget aus einem Arbeitsthread an.** Arbeitsthreads schieben
 ausschließlich Nachrichten in eine `queue.Queue`; ein `after`-Ticker im Hauptthread leert
@@ -390,11 +409,14 @@ Umlaute enthalten.
 
 Was tatsächlich verifiziert ist — und was nicht.
 
-**Automatisierte Prüfungen:** `python -m unittest discover -s tests` — derzeit 106 Tests
-in sieben Dateien: `generate.py` (Typtabelle, Invariante), `probe.py` (Typerkennung in
+**Automatisierte Prüfungen:** `python -m unittest discover -s tests` — derzeit 323 Tests
+in neun Dateien: `generate.py` (Typtabelle, Invariante), `probe.py` (Typerkennung in
 beiden Kodierungen, Blockgrenze), `review.py` (Befunde, Zurückschreiben, Merkposten),
-`msuimport.py` (Begleitdateien, Quellenreihenfolge, Prüfsummen), `transport.py`,
-`depot-list.py` und `product-remove.py` (die Sperren beim Löschen). Dazu
+`msuimport.py` (Begleitdateien, Quellenreihenfolge, Prüfsummen), `transport.py` (auch die
+gebündelten Archive und Befehle), das Panel (Ablauf eines Laufs, Paketversion,
+Versionsvergleich), `depot-list.py`, `product-remove.py` (die Sperren beim Löschen) und
+`opsi-build.sh` selbst — mit `--no-package` in einem Wegwerf-Repository, sofern `bash` und
+`python3` da sind. Dazu
 `generate.py --selftest`, das jeden Installertyp rendert und die `$`-Invariante prüft.
 
 **Verifiziert gegen echte opsi-Werkzeuge** (opsi-utils 4.3.30.7 in WSL Ubuntu 24.04,
@@ -413,12 +435,19 @@ echten Hersteller-Downloads, alle Abbruchpfade von `generate.py`, beide Transpor
 Oberfläche. Die Fenster für Analyse, MSU-Übernahme und Löschen wurden im laufenden Panel
 bedient und ihre Zustände abgefragt.
 
-**Verifiziert gegen einen echten SSH-Server** (WSL `Ubuntu-24.04`, Benutzer `claude`):
+**Verifiziert gegen einen echten SSH-Server** (WSL `Ubuntu-24.04`, Benutzer `claude`),
+zuletzt nach dem Bündeln der Verbindungen, mit zwei Produkten:
 
-- der komplette Rundlauf Sync → Build → Zurückholen über **beide** Transportwege,
-  scp/tar in 3 s und rsync in 6 s
-- `opsi-package-manager -i` wird korrekt aufgerufen und scheitert erwartungsgemäß mit
-  „Service address undefined", weil kein opsi-Dienst läuft — die Kommandozeile stimmt
+- Hochladen, Bauen und Abholen per scp in 3 s mit **drei** SSH-Verbindungen für beide
+  Produkte zusammen. Die Pakete (`.opsi`, `.md5`, `.zsync`) kommen als tar-Strom zurück,
+  der Merkzettel auf dem Server stimmt mit dem lokalen überein
+- Hochladen per rsync samt Merkzettel in einem Aufruf; eine veraltete Datei auf dem Server
+  wird entfernt
+- `opsi-build.sh --publish` und `--only-publish` rufen `opsi-package-manager -i` korrekt auf
+  und scheitern erwartungsgemäß mit „Service address undefined", weil kein opsi-Dienst
+  läuft. Die Ergebniszeile meldet die Produkte als fehlgeschlagen, abgeholt wird nichts
+- Werkzeugabgleich mit einer Verbindung zum Übertragen und einer zum Nachsehen, Aufräumen
+  aller Produkte mit einer
 
 **Nicht verifiziert:**
 
@@ -426,6 +455,7 @@ bedient und ihre Zustände abgefragt.
   Das ist das verbleibende Hauptrisiko; der erste Testclient-Lauf ist die eigentliche
   Bewährungsprobe.
 - das Löschen auf dem Server gegen ein echtes Depot
+- *Serverstand abrufen* gegen den Testserver — dort fehlt `opsi-cli`
 - die Silent-Schalter der Typen `msu`, `delldup`, `selfextract` und `installshield-pftw`.
   Sie sind aus Herstellerdokumentation und dem Dateiinhalt hergeleitet, aber nicht gelaufen.
 
@@ -445,6 +475,13 @@ WSL fährt eine untätige Instanz herunter und nimmt sshd mit; vor einem Test da
 
 ```bash
 wsl -d Ubuntu-24.04 -u claude -e bash -lc 'sudo systemctl start ssh'
+```
+
+Das kann schon zwischen zwei Schritten passieren — dann endet jeder Aufruf mit
+Rückgabewert 255. Ein zweites Fenster hält die Instanz während des Tests wach:
+
+```bash
+wsl -d Ubuntu-24.04 -u claude -e sleep 1800
 ```
 
 Wieder entfernen:
