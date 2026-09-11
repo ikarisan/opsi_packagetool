@@ -43,7 +43,14 @@ def product_config(product_id):
         raise FetchError("product.toml ist fehlerhaft: " + str(exc))
 
 
-def fetch_product(product_id, cfg=None, log=print):
+def fetch_product(product_id, cfg=None, log=print, erinnern=True):
+    """
+    Laedt die Installerdatei von [source] url.
+
+    Rueckgabe: Pfad der Datei, None ohne hinterlegte Adresse.
+    erinnern: am Ende auf probe.py hinweisen. Das Panel schaltet das ab,
+    weil es danach selbst analysiert.
+    """
     product = product_config(product_id)
     source = product.get("source", {})
     url = (source.get("url") or "").strip()
@@ -70,7 +77,8 @@ def fetch_product(product_id, cfg=None, log=print):
         log("  Die Datei ist unveraendert geblieben (gleiche Groesse).")
     elif previous:
         log("  Die Datei wurde ersetzt ({0} -> {1} Byte).".format(previous, now))
-    log("  Nicht vergessen: probe.py ausfuehren, sonst bricht der Build ab.")
+    if erinnern:
+        log("  Nicht vergessen: probe.py ausfuehren, sonst bricht der Build ab.")
     return dest
 
 

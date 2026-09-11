@@ -16,7 +16,7 @@ min_os_build    = "19045"
 icon = "files/7-zip.png"
 
 [package]
-version = 1
+version = 2
 
 [source]
 # Datei nach products/7zip/files/ legen und danach probe.py ausfuehren.

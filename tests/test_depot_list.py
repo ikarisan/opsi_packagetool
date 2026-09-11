@@ -76,6 +76,66 @@ class DepotListReadControlTest(unittest.TestCase):
         self.assertIn('syntaktisch fehlerhaft', result['problem'])
 
 
+class DepotListHomeTest(unittest.TestCase):
+    """
+    Was per Hochladen im Repository auf dem Server liegt. "Serverstand
+    abrufen" kannte frueher nur das Depot - ein hochgeladenes, aber noch
+    nicht eingespieltes Paket war damit nicht zu erkennen.
+    """
+
+    def setUp(self):
+        self._ordner = tempfile.TemporaryDirectory()
+        self.wurzel = self._ordner.name
+
+    def tearDown(self):
+        self._ordner.cleanup()
+
+    def produkt(self, name, toml, probe=None):
+        verzeichnis = os.path.join(self.wurzel, 'products', name)
+        _schreibe(verzeichnis, 'product.toml', toml)
+        if probe is not None:
+            _schreibe(verzeichnis, 'probe.json', probe)
+
+    def test_version_aus_product_toml(self):
+        self.produkt('a', '[source]\nversion = "1.2"\n\n[package]\nversion = 3\n')
+
+        eintrag = MODULE.read_home(self.wurzel, 'intern_')[0]
+
+        self.assertEqual(
+            (eintrag['id'], eintrag['version'], eintrag['package_version'],
+             eintrag['problem']),
+            ('intern_a', '1.2', '3', ''))
+
+    def test_version_aus_probe_json(self):
+        self.produkt('b', '[source]\nversion = ""\n\n[package]\nversion = 1\n',
+                     '{"version": "8.9.8"}')
+
+        self.assertEqual(MODULE.read_home(self.wurzel, '')[0]['version'], '8.9.8')
+
+    def test_kaputte_product_toml_wird_benannt(self):
+        self.produkt('c', '[package\nversion = ')
+
+        self.assertIn('fehlerhaft', MODULE.read_home(self.wurzel, '')[0]['problem'])
+
+    def test_ohne_repository_leer(self):
+        self.assertEqual(MODULE.read_home(self.wurzel, ''), [])
+
+    def test_dateien_unter_products_sind_keine_produkte(self):
+        """Im Panel stand sonst ein Produkt "intern_.gitkeep"."""
+        _schreibe(os.path.join(self.wurzel, 'products'), '.gitkeep', '')
+        _schreibe(os.path.join(self.wurzel, 'products'), 'LIESMICH.txt', 'x')
+        os.makedirs(os.path.join(self.wurzel, 'products', '.versteckt'))
+        self.produkt('a', '[source]\nversion = "1.2"\n\n[package]\nversion = 3\n')
+
+        self.assertEqual([e['id'] for e in MODULE.read_home(self.wurzel, 'intern_')],
+                         ['intern_a'])
+
+    def test_verzeichnis_ohne_product_toml_ist_kein_produkt(self):
+        os.makedirs(os.path.join(self.wurzel, 'products', 'leer'))
+
+        self.assertEqual(MODULE.read_home(self.wurzel, ''), [])
+
+
 class OpsiCliPackageListParseTest(unittest.TestCase):
     def test_parses_cli_package_list_output(self):
         payload = [
@@ -144,6 +204,67 @@ class VersionsanzeigeTest(unittest.TestCase):
         self.assertEqual(PANEL.compare_versions('8.9.8-1', '8.9.8-2'), 0)
 
 
+class VergleichTest(unittest.TestCase):
+    """
+    Die schmalen Spalten zwischen den Versionsspalten: wie der linke Stand
+    zum rechten steht. Die Staende folgen aufeinander - lokal, Server,
+    Depot -, links soll also nie aelter sein als rechts.
+
+    Anlass: win11-defender-platform lokal und auf dem Server -3, im Depot
+    noch -1.
+    """
+
+    def test_der_fall_aus_dem_panel(self):
+        self.assertEqual(PANEL.vergleich('4.18.26080.3-3', '4.18.26080.3-3'),
+                         ('✓', 'v_gleich'))
+        self.assertEqual(PANEL.vergleich('4.18.26080.3-3', '4.18.26080.3-1'),
+                         ('⯈', 'v_neuer'))
+
+    def test_links_neuer_in_der_produktversion(self):
+        self.assertEqual(PANEL.vergleich('4.19.1.0-1', '4.18.26080.3-9'),
+                         ('⯈', 'v_neuer'))
+
+    def test_links_aelter(self):
+        self.assertEqual(PANEL.vergleich('8.9.8-1', '8.9.8-2'), ('⯇', 'v_aelter'))
+        self.assertEqual(PANEL.vergleich('8.9.7-5', '8.9.8-1'), ('⯇', 'v_aelter'))
+
+    def test_paketversion_wird_als_zahl_verglichen(self):
+        self.assertEqual(PANEL.vergleich('8.9.8-10', '8.9.8-9'), ('⯈', 'v_neuer'))
+
+    def test_rechts_nicht_vorhanden(self):
+        self.assertEqual(PANEL.vergleich('8.9.8-1', '-'), ('✗', 'v_fehlt'))
+
+    def test_leer_solange_nichts_abgefragt_ist(self):
+        self.assertEqual(PANEL.vergleich('8.9.8-1', ''), ('', ''))
+
+    def test_leer_ohne_linken_stand(self):
+        self.assertEqual(PANEL.vergleich('-', '8.9.8-1'), ('', ''))
+        self.assertEqual(PANEL.vergleich('-', '-'), ('', ''))
+
+    def test_unlesbare_version(self):
+        self.assertEqual(PANEL.vergleich('8.9.8-1', '?'), ('?', ''))
+        self.assertEqual(PANEL.vergleich('8.9.8-?', '8.9.8-1'), ('?', ''))
+
+    def test_sortiert_nach_zustand(self):
+        for spalte in ('lokal_server', 'server_depot'):
+            schluessel = [PANEL.sortier_schluessel(spalte, z)
+                          for z in ('✗', '⯇', '⯈', '?', '✓', '')]
+
+            self.assertEqual(schluessel, sorted(schluessel), spalte)
+
+    def test_zeile_nur_bei_lokalen_problemen(self):
+        """Die Versionen zeigen die Zeichen, Zelle fuer Zelle - nicht die Zeile."""
+        ok = {'braucht_installer': True, 'installer': '3.0 MB', 'probe': 'aktuell'}
+        ohne_datei = {'braucht_installer': True, 'installer': 'fehlt', 'probe': 'fehlt'}
+        veraltet = {'braucht_installer': True, 'installer': '1.0 MB', 'probe': 'veraltet'}
+        dateipaket = {'braucht_installer': False, 'installer': '-', 'probe': '-'}
+
+        self.assertEqual(PANEL.zeilen_markierung(ok), '')
+        self.assertEqual(PANEL.zeilen_markierung(ohne_datei), 'missing')
+        self.assertEqual(PANEL.zeilen_markierung(veraltet), 'stale')
+        self.assertEqual(PANEL.zeilen_markierung(dateipaket), '')
+
+
 class VersionsSortierungTest(unittest.TestCase):
     def schluessel(self, wert):
         return PANEL.sortier_schluessel('version', wert)
@@ -159,9 +280,10 @@ class VersionsSortierungTest(unittest.TestCase):
         for wert in ('-', '?', ''):
             self.assertLess(self.schluessel(wert), self.schluessel('1.0-1'))
 
-    def test_beide_spalten_sortieren_gleich(self):
-        self.assertEqual(PANEL.sortier_schluessel('server', '8.9.8-2'),
-                         self.schluessel('8.9.8-2'))
+    def test_alle_versionsspalten_sortieren_gleich(self):
+        for spalte in ('server', 'depot'):
+            self.assertEqual(PANEL.sortier_schluessel(spalte, '8.9.8-2'),
+                             self.schluessel('8.9.8-2'), spalte)
 
 
 class ProjektVersionsinfoTest(unittest.TestCase):
@@ -245,44 +367,349 @@ class ServerCleanupCommandTest(unittest.TestCase):
         self.assertNotIn('rm -rf -- "/home/adminuser/opsi-framework/products/7zip"', command)
 
 
-class RunnerShellCommandTest(unittest.TestCase):
-    class Server:
-        remote = '/srv/opsi repo; touch /tmp/unerwuenscht'
-        depot = '/var/lib/opsi/depot; touch /tmp/unerwuenscht'
+class RunnerAblaufTest(unittest.TestCase):
+    """
+    Erst lokal, dann einmal hochladen, dann der Server - und die
+    Paketversion wird lokal erhoeht, bevor hochgeladen wird.
 
-        def __init__(self):
-            self.befehle = []
+    Beides war vorher falsch herum: das Hochladen lief vor Laden und
+    Analysieren, und --bump aenderte nur die Kopie auf dem Server, die das
+    naechste Hochladen wieder ueberschrieb.
+    """
+
+    TOML = '[product]\nid = "{0}"\n\n[package]\nversion = 4   # Paketversion\n'
+
+    class Server:
+        target = 'user@server'
+        remote = '/srv/repo'
+        depot = ''
+        mode = 'scp'
+
+        def __init__(self, protokoll, lies):
+            self.protokoll = protokoll
+            self.lies = lies
+
+        def sync_up(self, log=print, products=None):
+            # Festhalten, welche Paketversion beim Hochladen in der Datei steht.
+            self.protokoll.append(('sync', tuple(products or ()), self.lies()))
+
+        fehlschlag = ()
+        ohne_ergebniszeile = False
+        optionen = None
 
         def ssh(self, befehl, **kwargs):
-            self.befehle.append((befehl, kwargs))
+            self.protokoll.append(('ssh', befehl))
+            self.optionen = kwargs
+            if 'opsi-build.sh' not in befehl:
+                return 0, ''
+            if self.ohne_ergebniszeile:
+                return 127, 'bash: bin/build/opsi-build.sh: No such file or directory'
+            produkte, ueberspringen = [], False
+            for wort in shlex.split(befehl.split('opsi-build.sh', 1)[1]):
+                if ueberspringen:
+                    ueberspringen = False
+                elif wort in ('--properties', '--depot'):
+                    ueberspringen = True
+                elif not wort.startswith('-'):
+                    produkte.append(wort)
+            gut = [p for p in produkte if p not in self.fehlschlag]
+            schlecht = [p for p in produkte if p in self.fehlschlag]
+            return 0, ('Fertig\nOFW-ERGEBNIS erfolgreich=' + ','.join(gut)
+                       + ' fehlgeschlagen=' + ','.join(schlecht))
 
-    def _runner(self):
-        runner = PANEL.Runner(properties='keep; touch /tmp/unerwuenscht')
-        runner._server = self.Server()
+    def setUp(self):
+        self._ordner = tempfile.TemporaryDirectory()
+        self._alte_wurzel = PANEL.ROOT
+        PANEL.ROOT = self._ordner.name
+        for pid in ('a', 'b'):
+            os.makedirs(os.path.join(PANEL.ROOT, 'products', pid))
+            with open(self.pfad(pid), 'w', encoding='utf-8') as handle:
+                handle.write(self.TOML.format(pid))
+        self.protokoll = []
+
+    def tearDown(self):
+        PANEL.ROOT = self._alte_wurzel
+        self._ordner.cleanup()
+
+    def pfad(self, pid):
+        return os.path.join(PANEL.ROOT, 'products', pid, 'product.toml')
+
+    def paketversion(self, pid):
+        import tomllib
+        with open(self.pfad(pid), 'rb') as handle:
+            return tomllib.load(handle)['package']['version']
+
+    def runner(self, bump):
+        runner = PANEL.Runner(log=lambda _zeile: None, bump=bump)
+        runner._server = self.Server(self.protokoll, lambda: self.paketversion('a'))
+        runner.step_fetch = lambda pid: self.protokoll.append(('fetch', pid))
+        runner.step_probe = lambda pid: self.protokoll.append(('probe', pid))
+        runner.step_abholen = lambda produkte: (
+            self.protokoll.append(('retrieve', tuple(produkte))), list(produkte))[1]
         return runner
 
-    def test_build_quotiert_remote_pfad_und_produkt_id(self):
-        runner = self._runner()
-        produkt_id = 'x; touch /tmp/unerwuenscht'
+    def test_bauen_und_einspielen_in_einer_verbindung(self):
+        """Frueher je Produkt eine fuers Bauen und eine fuers Einspielen."""
+        runner = self.runner(bump=False)
 
-        runner.step_build(produkt_id)
+        ok, failed = runner.run(['a', 'b'], ['sync', 'build', 'publish', 'retrieve'])
 
-        command, _kwargs = runner._server.befehle[0]
-        self.assertIn('cd ' + shlex.quote(runner._server.remote) + ' &&', command)
-        self.assertIn('opsi-build.sh ' + shlex.quote(produkt_id), command)
+        server = [e[1] for e in self.protokoll if e[0] == 'ssh']
+        self.assertEqual(len(server), 1)
+        self.assertIn('--publish', server[0])
+        self.assertTrue(runner._server.optionen['tty'])
+        self.assertEqual([e for e in self.protokoll if e[0] == 'retrieve'],
+                         [('retrieve', ('a', 'b'))])
+        self.assertEqual((ok, failed), (['a', 'b'], []))
 
-    def test_publish_quotiert_alle_uebernommenen_shell_werte(self):
-        runner = self._runner()
-        produkt_id = 'x; touch /tmp/unerwuenscht'
+    def test_fehlgeschlagenes_produkt_wird_nicht_abgeholt(self):
+        runner = self.runner(bump=False)
+        runner._server.fehlschlag = ('a',)
 
-        runner.step_publish(produkt_id)
+        ok, failed = runner.run(['a', 'b'], ['build', 'retrieve'])
 
-        command, kwargs = runner._server.befehle[0]
-        self.assertIn('cd ' + shlex.quote(runner._server.remote) + ' &&', command)
-        self.assertIn('ls -1t ' + shlex.quote('build/' + produkt_id) + '/*.opsi', command)
-        self.assertIn('-p ' + shlex.quote(runner.properties), command)
-        self.assertIn('-d ' + shlex.quote(runner._server.depot), command)
-        self.assertTrue(kwargs['tty'])
+        self.assertEqual([e for e in self.protokoll if e[0] == 'retrieve'],
+                         [('retrieve', ('b',))])
+        self.assertEqual((ok, failed), (['b'], ['a']))
+
+    def test_ohne_ergebniszeile_gilt_nichts_als_gebaut(self):
+        """Etwa, wenn auf dem Server noch die alte Fassung des Skripts liegt."""
+        runner = self.runner(bump=False)
+        runner._server.ohne_ergebniszeile = True
+
+        ok, failed = runner.run(['a', 'b'], ['build', 'retrieve'])
+
+        self.assertNotIn('retrieve', self.arten())
+        self.assertEqual((ok, failed), ([], ['a', 'b']))
+
+    def test_bei_fehler_ganz_abbrechen(self):
+        runner = self.runner(bump=False)
+        runner.stop_on_error = True
+        runner._server.fehlschlag = ('a',)
+
+        ok, failed = runner.run(['a', 'b'], ['build', 'retrieve'])
+
+        self.assertIn('--stop-on-error', [e[1] for e in self.protokoll if e[0] == 'ssh'][0])
+        self.assertNotIn('retrieve', self.arten())
+        self.assertEqual((ok, failed), ([], ['a', 'b']))
+
+    def arten(self):
+        return [eintrag[0] for eintrag in self.protokoll]
+
+    def test_erst_lokal_dann_hochladen_dann_server(self):
+        self.runner(bump=False).run(['a', 'b'], list(PANEL.DEFAULT_STEPS))
+        arten = self.arten()
+
+        hochladen = arten.index('sync')
+        self.assertEqual(arten.count('sync'), 1)
+        self.assertTrue(all(i < hochladen for i, art in enumerate(arten)
+                            if art in ('fetch', 'probe')), arten)
+        self.assertTrue(all(i > hochladen for i, art in enumerate(arten)
+                            if art in ('ssh', 'retrieve')), arten)
+
+    def test_paketversion_steht_beim_hochladen_schon_in_der_datei(self):
+        ok, failed = self.runner(bump=True).run(['a', 'b'], list(PANEL.DEFAULT_STEPS))
+
+        sync = [e for e in self.protokoll if e[0] == 'sync'][0]
+        self.assertEqual(sync[2], 5)
+        self.assertEqual((self.paketversion('a'), self.paketversion('b')), (5, 5))
+        self.assertEqual((sorted(ok), failed), (['a', 'b'], []))
+
+    def test_der_server_erhoeht_nicht_noch_einmal(self):
+        self.runner(bump=True).run(['a'], list(PANEL.DEFAULT_STEPS))
+
+        bauen = [e[1] for e in self.protokoll if e[0] == 'ssh']
+        self.assertTrue(bauen)
+        self.assertTrue(all('--bump' not in befehl for befehl in bauen), bauen)
+
+    def test_nur_hochladen_mit_haken_erhoeht(self):
+        """
+        Der Fall, an dem die erste Fassung scheiterte: Produkte waehlen,
+        Haken setzen, 'Hochladen' - die Paketversion blieb stehen, weil nur
+        erhoeht wurde, wenn im selben Lauf auch gebaut wurde.
+        """
+        self.runner(bump=True).run(['a', 'b'], ['sync'])
+
+        self.assertEqual((self.paketversion('a'), self.paketversion('b')), (5, 5))
+        self.assertEqual(self.arten(), ['sync'])
+        self.assertEqual(self.protokoll[0][2], 5)
+
+    def test_nur_bauen_erhoeht_nicht(self):
+        """
+        Wer erst hochlaedt und dann mit stehendem Haken baut, soll nicht
+        zwei Nummern auf einmal bekommen.
+        """
+        self.runner(bump=True).run(['a'], ['build'])
+
+        self.assertEqual(self.arten(), ['ssh'])
+        self.assertEqual(self.paketversion('a'), 4)
+
+    def test_hochladen_und_danach_bauen_erhoeht_einmal(self):
+        self.runner(bump=True).run(['a'], ['sync'])
+        self.runner(bump=True).run(['a'], ['build'])
+
+        self.assertEqual(self.paketversion('a'), 5)
+
+    def test_ohne_haken_bleibt_die_paketversion(self):
+        self.runner(bump=False).run(['a'], ['sync', 'build'])
+
+        self.assertEqual(self.paketversion('a'), 4)
+
+    def test_ohne_hochladen_wird_nicht_erhoeht(self):
+        self.runner(bump=True).run(['a'], ['probe'])
+
+        self.assertEqual(self.paketversion('a'), 4)
+
+    def test_verworfenes_produkt_wird_weder_erhoeht_noch_gebaut(self):
+        runner = self.runner(bump=True)
+
+        def probe(pid):
+            if pid == 'a':
+                raise PANEL.Uebersprungen()
+        runner.step_probe = probe
+
+        ok, failed = runner.run(['a', 'b'], list(PANEL.DEFAULT_STEPS))
+
+        self.assertEqual((self.paketversion('a'), self.paketversion('b')), (4, 5))
+        self.assertEqual((ok, failed), (['b'], ['a']))
+        sync = [e for e in self.protokoll if e[0] == 'sync'][0]
+        self.assertEqual(sync[1], ('b',))
+        self.assertFalse([e for e in self.protokoll
+                          if e[0] == 'ssh' and "opsi-build.sh a" in e[1]])
+
+    def laden_liefert(self, runner, ergebnis):
+        def fetch(pid):
+            self.protokoll.append(('fetch', pid))
+            if isinstance(ergebnis, Exception):
+                raise ergebnis
+            return ergebnis
+        runner.step_fetch = fetch
+        return runner
+
+    def test_nach_dem_laden_wird_analysiert(self):
+        runner = self.laden_liefert(self.runner(bump=False), 'products/a/files/x.msi')
+
+        ok, failed = runner.run(['a'], ['fetch'])
+
+        self.assertEqual(self.protokoll, [('fetch', 'a'), ('probe', 'a')])
+        self.assertEqual((ok, failed), (['a'], []))
+
+    def test_ohne_geladene_datei_wird_nicht_analysiert(self):
+        """Ohne [source] url liefert "Von URL laden" nichts."""
+        runner = self.laden_liefert(self.runner(bump=False), None)
+
+        runner.run(['a'], ['fetch'])
+
+        self.assertEqual(self.protokoll, [('fetch', 'a')])
+
+    def test_fehlgeschlagenes_laden_wird_nicht_analysiert(self):
+        runner = self.laden_liefert(self.runner(bump=False), RuntimeError('404'))
+
+        ok, failed = runner.run(['a'], ['fetch'])
+
+        self.assertEqual(self.protokoll, [('fetch', 'a')])
+        self.assertEqual((ok, failed), ([], ['a']))
+
+    def test_mit_analysieren_in_den_schritten_nur_einmal(self):
+        runner = self.laden_liefert(self.runner(bump=False), 'products/a/files/x.msi')
+
+        runner.run(['a'], ['fetch', 'probe'])
+
+        self.assertEqual(self.protokoll, [('fetch', 'a'), ('probe', 'a')])
+
+    def test_kommentar_und_zeile_bleiben_erhalten(self):
+        PANEL.erhoehe_paketversion('a', log=lambda _z: None)
+
+        with open(self.pfad('a'), encoding='utf-8') as handle:
+            text = handle.read()
+        self.assertIn('version = 5', text)
+        self.assertIn('# Paketversion', text)
+
+    def test_ohne_paketversion_bleibt_die_datei_unangetastet(self):
+        with open(self.pfad('a'), 'w', encoding='utf-8') as handle:
+            handle.write('[product]\nid = "a"\n')
+
+        self.assertIsNone(PANEL.erhoehe_paketversion('a', log=lambda _z: None))
+        with open(self.pfad('a'), encoding='utf-8') as handle:
+            self.assertEqual(handle.read(), '[product]\nid = "a"\n')
+
+
+class ServerabgleichTest(unittest.TestCase):
+    """
+    Nach Hochladen, Bauen und Einspielen gleicht das Panel die Liste von
+    selbst mit dem Server ab - sonst zeigte sie nach dem Einspielen weiter
+    den alten Depot-Stand.
+    """
+
+    def test_nach_schritten_mit_serverwirkung(self):
+        for steps in (['sync'], ['build'], ['publish'], list(PANEL.DEFAULT_STEPS),
+                      list(PANEL.DEFAULT_STEPS) + ['publish']):
+            self.assertTrue(PANEL.serverabgleich_noetig(steps, ['a']), steps)
+
+    def test_nicht_nach_rein_lokalen_schritten(self):
+        for steps in (['fetch'], ['probe'], ['fetch', 'probe'], ['retrieve']):
+            self.assertFalse(PANEL.serverabgleich_noetig(steps, ['a']), steps)
+
+    def test_nicht_ohne_erfolgreiches_produkt(self):
+        self.assertFalse(PANEL.serverabgleich_noetig(['sync', 'build'], []))
+
+
+class ServerBefehlTest(unittest.TestCase):
+    """
+    Der eine Aufruf von opsi-build.sh je Serverphase. Jeder uebernommene
+    Wert muss ein einziges Shell-Argument bleiben.
+    """
+
+    REMOTE = '/srv/opsi repo; touch /tmp/unerwuenscht'
+    DEPOT = 'depot01; touch /tmp/unerwuenscht'
+    ID = 'x; touch /tmp/unerwuenscht'
+
+    def test_bauen_quotiert_pfad_und_produkt_ids(self):
+        befehl = PANEL.server_befehl(self.REMOTE, [self.ID, 'b'], True, False)
+
+        self.assertIn('cd ' + shlex.quote(self.REMOTE) + ' &&', befehl)
+        self.assertTrue(befehl.endswith('opsi-build.sh ' + shlex.quote(self.ID) + ' b'),
+                        befehl)
+        self.assertNotIn('publish', befehl)
+
+    def test_bauen_und_einspielen_in_einem_aufruf(self):
+        properties = 'keep; touch /tmp/unerwuenscht'
+        befehl = PANEL.server_befehl(self.REMOTE, ['a', 'b'], True, True,
+                                     properties=properties, depot=self.DEPOT)
+
+        self.assertEqual(befehl.count('opsi-build.sh'), 1)
+        self.assertIn('--publish', befehl)
+        self.assertIn('--properties ' + shlex.quote(properties), befehl)
+        self.assertIn('--depot ' + shlex.quote(self.DEPOT), befehl)
+
+    def test_nur_einspielen(self):
+        self.assertIn('--only-publish',
+                      PANEL.server_befehl(self.REMOTE, ['a'], False, True))
+
+    def test_bei_fehler_ganz_abbrechen(self):
+        self.assertIn('--stop-on-error',
+                      PANEL.server_befehl(self.REMOTE, ['a'], True, False,
+                                          stop_on_error=True))
+
+    def test_ergebniszeile(self):
+        ausgabe = ('Produkt: a\nFertig: 2 erfolgreich\n'
+                   'OFW-ERGEBNIS erfolgreich=a,c fehlgeschlagen=b\n')
+
+        self.assertEqual(PANEL.lies_ergebnis(ausgabe), (['a', 'c'], ['b']))
+
+    def test_leere_listen(self):
+        self.assertEqual(PANEL.lies_ergebnis('OFW-ERGEBNIS erfolgreich= fehlgeschlagen=a'),
+                         ([], ['a']))
+
+    def test_ohne_ergebniszeile(self):
+        self.assertIsNone(PANEL.lies_ergebnis('FEHLER: python3 wurde nicht gefunden.'))
+
+    def test_aufraeumen_in_einem_aufruf(self):
+        befehl = PANEL.aufraeum_befehl(['a', 'b'], '/srv/repo')
+
+        self.assertIn('/srv/repo/build/a', befehl)
+        self.assertIn('/srv/repo/build/b', befehl)
+        self.assertNotIn('products/', befehl)
 
 
 if __name__ == '__main__':

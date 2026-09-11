@@ -530,8 +530,25 @@ Das ist der Alltagsfall und geht in drei Schritten.
    danach zeigt, was sich gegenüber der Vorversion geändert hat (siehe 3.4); hier siehst
    du unmittelbar, ob der Hersteller den Installertyp gewechselt oder Features umbenannt
    hat
-3. *Alles ausführen* — mit gesetztem Haken *Paketversion erhöhen*, falls sich die
-   Programmversion nicht geändert hat, wohl aber das Paket
+3. *Alles ausführen* — mit gesetztem Haken *Paketversion beim Hochladen erhöhen*, falls sich die
+   Programmversion nicht geändert hat, wohl aber das Paket. Der Haken ändert
+   `[package] version` in deiner **lokalen** `product.toml`, bevor hochgeladen wird —
+   die Änderung gehört also mit ins Repository
+
+Die Reihenfolge ist dabei immer dieselbe, egal welche Schritte du wählst: erst alles auf
+diesem Rechner (laden, analysieren, Paketversion erhöhen) für alle Produkte, dann einmal
+hochladen, dann bauen, einspielen und abholen auf dem Server. Der Haken wirkt **beim
+Hochladen** — auch wenn du nur *Hochladen* klickst. *Paket bauen* allein erhöht nichts, es
+baut den zuletzt hochgeladenen Stand; so gibt es keine doppelte Erhöhung, wenn du erst
+hochlädst und dann baust.
+
+**Je Phase eine SSH-Verbindung, egal wie viele Produkte ausgewählt sind:** eine zum
+Hochladen (das Archiv bzw. rsync samt Merkzettel), eine für *Paket bauen* und *Auf Depot
+einspielen* aller Produkte zusammen, eine zum Abholen, eine zum Aufräumen. Früher waren es
+bis zu vier je Produkt. Welche Produkte auf dem Server geklappt haben, meldet
+`opsi-build.sh` in seiner letzten Zeile (`OFW-ERGEBNIS erfolgreich=… fehlgeschlagen=…`).
+Mit *bei Fehler ganz abbrechen* hört es nach dem ersten fehlgeschlagenen Produkt auf; die
+übrigen gelten dann als fehlgeschlagen.
 
 Die Produktversion in opsi wird automatisch aus der Datei übernommen. Du musst nirgends
 eine Versionsnummer eintragen.
@@ -793,30 +810,64 @@ Knopf zu überlassen.
 
 ## 8. Was liegt auf dem Server?
 
-*Serverstand abrufen* fragt über SSH ab, welche Produkte mit deinem Präfix auf dem Depot
-liegen — mit Version und Datum. Bewusst ein eigener Knopf: der Abruf braucht eine
-Serververbindung, und das Panel soll auch ohne benutzbar bleiben. Er setzt ein vorheriges
-*Hochladen* voraus, weil das Abfrageskript mit dem Repository auf den Server wandert.
+*Serverstand abrufen* fragt über SSH zweierlei ab: was per *Hochladen* im Repository auf dem
+Server liegt, und welche Produkte mit deinem Präfix auf dem Depot eingespielt sind. Bewusst
+ein eigener Knopf: der Abruf braucht eine Serververbindung, und das Panel soll auch ohne
+benutzbar bleiben. Er setzt ein vorheriges *Hochladen* voraus, weil das Abfrageskript mit
+dem Repository auf den Server wandert.
 
-Gefragt wird `opsi-cli package list` — dieselbe Quelle, aus der auch die WebGUI ihre Liste
-zieht. Die Zahl im Protokoll sagt, wie viele Produkte mit deinem Präfix gefunden wurden.
+**Nach *Hochladen*, *Paket bauen* und *Auf Depot einspielen*** — einzeln oder als Teil von
+*Alles ausführen* — ruft das Panel den Serverstand selbst ab, sobald mindestens ein Produkt
+erfolgreich war. Die Liste zeigt danach also schon den neuen Stand. Nach einem Abbruch
+unterbleibt das; scheitert nur der Abgleich, steht es im Protokoll, der Lauf davor gilt
+trotzdem als gelungen.
 
-Beide Versionsspalten zeigen Produkt- **und** Paketversion, so wie opsi sie schreibt:
-`8.9.8-2`. Lokal kommt die Paketversion aus `[package] version` in `product.toml`.
+Für das Depot gefragt wird `opsi-cli package list` — dieselbe Quelle, aus der auch die
+WebGUI ihre Liste zieht. Die Zahlen im Protokoll sagen, wie viele Produkte auf dem Depot und
+im Repository auf dem Server gefunden wurden.
 
-Danach zeigt die Liste fünf Fälle:
+Alle Versionen stehen mit Produkt- **und** Paketversion da, so wie opsi sie schreibt:
+`8.9.8-2`.
+
+| Spalte | Stand |
+|---|---|
+| *Version lokal* | deine `product.toml`; die Paketversion aus `[package] version` |
+| *(Zeichen)* | lokal gegen Server |
+| *Version Server* | was per *Hochladen* im Repository auf dem Server liegt — **nicht** das Depot |
+| *(Zeichen)* | Server gegen Depot |
+| *Version Depot* | was auf dem Depot eingespielt ist — das, was die Clients bekommen |
+
+Eine Version durchläuft die drei Stände von links nach rechts: lokal → *Hochladen* → Server →
+*Paket bauen* und *Auf Depot einspielen* → Depot. Links soll also nie älter sein als rechts.
+Die schmale Spalte zwischen zwei Ständen zeigt, wie der linke zum rechten steht:
+
+| Zeichen | Bedeutung | Als Nächstes |
+|---|---|---|
+| grüner ✓ | gleich | nichts |
+| oranges ⯈ | links neuer — rechts steht noch aus | zwischen lokal und Server *Hochladen*, zwischen Server und Depot *Paket bauen* und *Auf Depot einspielen* |
+| rotes ⯇ | links **älter** als rechts — ungewöhnlich, etwa von einem anderen Rechner hochgeladen | nachsehen |
+| rotes ✗ | rechts gar nicht vorhanden (`-`) | wie bei ⯈ |
+| `?` | nicht vergleichbar, eine Version ist nicht lesbar | Protokoll von *Serverstand abrufen* |
+
+Verglichen werden Produkt- **und** Paketversion. Beispiel: lokal `4.18.26080.3-3`, Server
+`4.18.26080.3-3`, Depot `4.18.26080.3-1` ergibt ✓ zwischen lokal und Server und ⯈ zwischen
+Server und Depot — hochgeladen, aber noch nicht eingespielt. Ein Klick auf die schmale
+Überschrift sortiert nach Zustand, das Fehlende zuerst.
+
+Farbig ist nur das Zeichen, nicht die Zeile. Die Zeile färbt sich nur bei Problemen mit den
+lokalen Quellen: dunkelrot, wenn die Installerdatei fehlt, braun bei veralteter `probe.json`.
+
+Außerdem:
 
 | Anzeige | Bedeutung |
 |---|---|
-| Version lokal und Version Server gleich | alles im Takt |
-| gleiche Produktversion, andere Paketversion — lokal `8.9.8-3`, Server `8.9.8-2` | lokal neu gebaut (etwa mit *Paketversion erhöhen*), aber noch nicht eingespielt. Nicht farbig markiert: die Produktversion ist dieselbe |
-| Version Server = `-` | lokal vorhanden, aber noch nie veröffentlicht |
-| Zeile mit Typ *nur Server*, grau | auf dem Depot vorhanden, in diesem Repository nicht — typischerweise von einem anderen Rechner veröffentlicht oder ein Überbleibsel |
-| Zeile orange | auf dem Depot liegt eine **ältere Produktversion** als dein Stand |
+| Version Server = `-` | lokal vorhanden, aber noch nie hochgeladen |
+| Version Depot = `-` | noch nie eingespielt — davor das rote ✗ |
+| Zeile mit Typ *nur Server*, grau | auf dem Server vorhanden, in diesem Repository nicht — typischerweise von einem anderen Rechner veröffentlicht oder ein Überbleibsel |
 
 > **Nicht wundern:** Produkte, die es lokal *und* auf dem Server gibt, bekommen **keine**
-> zusätzliche Zeile. Ihr Serverstand erscheint in der Spalte *Version Server* der
-> vorhandenen Zeile. Eigene Zeilen bekommen nur die, die es ausschließlich auf dem Server
+> zusätzliche Zeile. Ihr Serverstand erscheint in den Spalten *Version Server* und *Version
+> Depot* der vorhandenen Zeile. Eigene Zeilen bekommen nur die, die es ausschließlich auf dem Server
 > gibt. Wenn nach dem Abruf nur zwei neue Zeilen auftauchen, heißt das also nicht, dass
 > nur zwei Produkte gefunden wurden.
 
@@ -826,10 +877,11 @@ ausgegraut, sobald ausschließlich solche Zeilen ausgewählt sind. Bei gemischte
 bleiben sie bedienbar — die Server-Zeilen werden dann übersprungen, statt die anderen
 Produkte zu blockieren.
 
-**Zum Datum:** opsis Datenmodell kennt zu einem Produkt auf einem Depot keinen Zeitstempel
-(nur `productId`, `productType`, `productVersion`, `packageVersion`, `depotId`, `locked`).
-Angezeigt wird deshalb das Änderungsdatum des Produktverzeichnisses auf dem Depot — also
-wann es zuletzt eingespielt wurde. Es ändert sich auch, wenn dort jemand von Hand etwas
+**Zum Datum:** Wann ein Produkt zuletzt eingespielt wurde, steht im Protokoll von
+*Serverstand abrufen*, nicht in der Liste. opsis Datenmodell kennt zu einem Produkt auf einem
+Depot keinen Zeitstempel (nur `productId`, `productType`, `productVersion`,
+`packageVersion`, `depotId`, `locked`). Angegeben ist deshalb das Änderungsdatum des
+Produktverzeichnisses auf dem Depot. Es ändert sich auch, wenn dort jemand von Hand etwas
 anfasst.
 
 ---
@@ -941,12 +993,12 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `product.id` | opsi-Produkt-ID, muss dem Verzeichnisnamen entsprechen |
 | `product.min_os_build` | kleinste Windows-Buildnummer, z. B. `19045`. Leer = keine Prüfung |
 | `product.icon` | Bild, das **während der Installation** im opsi-Fenster erscheint. PNG, BMP oder JPG, **160×160** (opsi verlangt das), relativ zum Produktverzeichnis. Leer = keines. Im Fenster auswählbar; größere PNG werden beim Übernehmen verkleinert. Nicht zu verwechseln mit `post.icon_name` — das ist die Desktop-Verknüpfung |
-| `package.version` | Paketversion; erhöht sich mit `--bump` bzw. dem Haken im Panel |
+| `package.version` | Paketversion. Der Haken *Paketversion beim Hochladen erhöhen* im Panel erhöht sie **lokal**, unmittelbar vor dem Hochladen. `opsi-build.sh --bump` direkt auf dem Server ändert dagegen nur die Server-Kopie — das nächste Hochladen aus dem Panel überschreibt sie wieder |
 | `source.installer` | Pfad zur Datei, relativ zum Produktverzeichnis |
 | `source.type` | siehe die Tabelle unter 11.2 |
 | `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json` |
 | `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
-| `source.url` | Download-Adresse für *Von URL laden*. Leer = Datei wird von Hand abgelegt |
+| `source.url` | Download-Adresse für *Von URL laden*. Wurde eine Datei geladen, läuft *Analysieren* danach automatisch. Leer = Datei wird von Hand abgelegt |
 | `detect.displayName` | Suchmuster für die Uninstall-Registry, `*` am Anfang/Ende erlaubt |
 | `detect.msiProductCode` | übersteuert den Code aus `probe.json` |
 | `detect.exePath` | Rückfallebene, wenn kein Registry-Eintrag existiert |

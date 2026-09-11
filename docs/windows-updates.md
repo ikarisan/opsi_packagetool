@@ -166,7 +166,7 @@ Das ist der Weg, den du jeden Monat gehst.
 4. Die alte `.msu` in der Liste **markieren und entfernen**, sofern sie nicht als
    Checkpoint gebraucht wird (Abschnitt 5).
 5. **Übernehmen**.
-6. *Hochladen* → *Paket bauen*, mit gesetztem Haken *Paketversion erhöhen*.
+6. Haken *Paketversion beim Hochladen erhöhen* setzen, dann *Hochladen* → *Paket bauen*.
 
 ### Was ersetzt wird und was bleibt
 

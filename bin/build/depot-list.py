@@ -35,6 +35,9 @@ import tomllib
 
 LEER = {"version": "", "package_version": "", "name": "", "description": ""}
 
+# Das Repository auf dem Server - dieses Skript liegt in bin/build/.
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 
 def fill_package_times(produkte, depot_path):
     """Fuellt fehlende mtime-Felder aus dem Depot-Verzeichnis nach.
@@ -312,6 +315,60 @@ def read_control(product_dir):
     return ergebnis
 
 
+def read_home(root, prefix=""):
+    """
+    Was per "Hochladen" im Repository auf dem Server liegt: je Produkt die
+    Version, mit der gebaut wuerde.
+
+    Frueher kannte "Serverstand abrufen" nur das Depot. Ein hochgeladenes,
+    aber noch nicht eingespieltes Paket liess sich damit nicht erkennen -
+    das Depot zeigte bis zum Einspielen den alten Stand.
+
+    Dieselbe Regel wie im Panel (product_status): [source] version, sonst
+    die Version aus probe.json; die Paketversion aus [package] version.
+    """
+    basis = os.path.join(root, "products")
+    try:
+        namen = sorted(os.listdir(basis))
+    except OSError:
+        return []
+
+    produkte = []
+    for name in namen:
+        # Nur Produktverzeichnisse. Eine Datei wie products/.gitkeep ergab
+        # sonst beim Oeffnen von ".gitkeep/product.toml" einen OSError
+        # "kein Verzeichnis" - der zaehlte als Leseproblem, und im Panel
+        # stand ein Produkt "intern_.gitkeep".
+        if name.startswith(".") or not os.path.isdir(os.path.join(basis, name)):
+            continue
+        roh, problem = lies_datei(os.path.join(basis, name, "product.toml"))
+        if roh is None and not problem:
+            continue
+        eintrag = {"id": prefix + name, "version": "", "package_version": "",
+                   "problem": problem}
+        if roh is not None:
+            try:
+                cfg = tomllib.loads(roh.decode("utf-8", "replace"))
+            except tomllib.TOMLDecodeError as exc:
+                cfg = {}
+                eintrag["problem"] = ("product.toml ist syntaktisch fehlerhaft: "
+                                      + str(exc))
+            version = str(cfg.get("source", {}).get("version") or "")
+            if not version:
+                probe, _ = lies_datei(os.path.join(basis, name, "probe.json"))
+                if probe is not None:
+                    try:
+                        version = str(json.loads(
+                            probe.decode("utf-8", "replace")).get("version") or "")
+                    except (ValueError, AttributeError):
+                        pass
+            paket = cfg.get("package", {}).get("version", "")
+            eintrag["version"] = version
+            eintrag["package_version"] = "" if paket in (None, "") else str(paket)
+        produkte.append(eintrag)
+    return produkte
+
+
 def main(argv):
     if len(argv) < 2:
         sys.stderr.write("Aufruf: depot-list.py <depot-pfad> [praefix]\n")
@@ -327,6 +384,7 @@ def main(argv):
             "prefix": prefix,
             "user": getpass.getuser(),
             "products": produkte,
+            "home": read_home(ROOT, prefix),
         }))
         return 0
 

@@ -171,20 +171,28 @@ def cancel_current():
 # Prozessausfuehrung mit laufender Ausgabe
 # ---------------------------------------------------------------------
 
-def run(cmd, log=print, cwd=None, check=True):
+def run(cmd, log=print, cwd=None, check=True, stdin_pfad=None):
     """
     Fuehrt cmd aus und gibt jede Zeile sofort an log weiter, damit die
     Oberflaeche waehrend eines langen Builds nicht stumm bleibt.
+
+    stdin_pfad: eine Datei als Standardeingabe. So wandert ein Archiv
+    ueber dieselbe SSH-Verbindung, die es auf dem Server auspackt.
+
     Rueckgabe: (returncode, gesammelte Ausgabe)
     """
     log("$ " + " ".join(str(part) for part in cmd))
+    eingabe = open(stdin_pfad, "rb") if stdin_pfad else None
     try:
         proc = subprocess.Popen(
             cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
+            stdin=eingabe if eingabe is not None else subprocess.DEVNULL,
+            text=True, encoding="utf-8",
             errors="replace", bufsize=1, creationflags=NO_WINDOW,
         )
     except FileNotFoundError:
+        if eingabe is not None:
+            eingabe.close()
         raise TransportError("Programm nicht gefunden: " + str(cmd[0]))
 
     global CURRENT
@@ -199,6 +207,8 @@ def run(cmd, log=print, cwd=None, check=True):
         proc.wait()
     finally:
         CURRENT = None
+        if eingabe is not None:
+            eingabe.close()
     if check and proc.returncode != 0:
         raise TransportError(
             "Der Befehl endete mit Rueckgabewert {0}: {1}".format(
@@ -245,6 +255,138 @@ def to_wsl_path(win_path):
     if out.returncode != 0:
         raise TransportError("wslpath konnte den Pfad nicht umsetzen: " + win_path)
     return out.stdout.strip()
+
+
+# ---------------------------------------------------------------------
+# Archive fuer das Uebertragen in einer Verbindung
+# ---------------------------------------------------------------------
+
+# Was beim Abholen zurueckkommt.
+PAKET_ENDUNGEN = (".opsi", ".opsi.md5", ".opsi.zsync")
+
+
+def _repo_filter(wanted):
+    def skip(info):
+        parts = info.name.split("/")
+        # ANY_EXCLUDES gelten ueberall, ROOT_EXCLUDES nur ganz oben -
+        # sonst faellt bin/build/ mit heraus.
+        if any(part in ANY_EXCLUDES for part in parts):
+            return None
+        if parts[0] in ROOT_EXCLUDES:
+            return None
+        if parts[-1] == "config.toml" and "win" in parts:
+            return None  # lokale Zugangsdaten bleiben lokal
+        # Installerdateien nicht benoetigter Produkte weglassen - sonst
+        # wandern bei jedem Sync alle Installer erneut ueber die Leitung,
+        # auch die des 70-MB-Browsers.
+        if (wanted and len(parts) > 2 and parts[0] == "products"
+                and parts[2] == "files" and parts[1] not in wanted):
+            return None
+        return info
+    return skip
+
+
+def _merkzettel_anhaengen(tar, manifest):
+    """
+    Haengt den Merkzettel als LETZTEN Eintrag an. tar packt der Reihe nach
+    aus: bricht die Uebertragung ab, fehlt er also - und behauptet nie,
+    etwas liege auf dem Server, was dort gar nicht angekommen ist.
+    Frueher schrieb eine eigene SSH-Verbindung ihn hinterher.
+    """
+    ordner = tempfile.mkdtemp(prefix="opsi-merkzettel-")
+    try:
+        pfad = os.path.join(ordner, TOOL_STAMP)
+        with open(pfad, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(manifest, sort_keys=True))
+        tar.add(pfad, arcname=TOOL_STAMP)
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+
+
+def packe_repository(archiv, wanted=None, manifest=None, wurzel=None):
+    """Das Repository als tar.gz fuer das Hochladen per scp, Merkzettel zuletzt."""
+    wurzel = wurzel or ROOT
+    filter_ = _repo_filter(set(wanted or []))
+    # Nur schwach komprimieren: Installer sind bereits gepackt, hoehere
+    # Stufen kosten viel Zeit und bringen nichts.
+    with tarfile.open(archiv, "w:gz", compresslevel=1) as tar:
+        for entry in sorted(os.listdir(wurzel)):
+            if entry in ROOT_EXCLUDES or entry in ANY_EXCLUDES or entry == TOOL_STAMP:
+                continue
+            tar.add(os.path.join(wurzel, entry), arcname=entry, filter=filter_)
+        if manifest is not None:
+            _merkzettel_anhaengen(tar, manifest)
+
+
+def packe_werkzeuge(archiv, manifest, wurzel=None):
+    """Nur die Werkzeuge (bin/, common/, framework.toml), Merkzettel zuletzt."""
+    wurzel = wurzel or ROOT
+    with tarfile.open(archiv, "w:gz", compresslevel=1) as tar:
+        for eintrag in TOOL_PATHS:
+            pfad = os.path.join(wurzel, eintrag)
+            if os.path.exists(pfad):
+                tar.add(pfad, arcname=eintrag,
+                        filter=lambda info: info if _tool_relevant(info.name) else None)
+        _merkzettel_anhaengen(tar, manifest)
+
+
+def rsync_befehl(quelle, merkzettel_quelle, ziel, remote, ssh_remote):
+    """
+    Das Hochladen per rsync samt Merkzettel - in EINER Verbindung.
+
+    Der Merkzettel liegt in einem eigenen, zweiten Quellverzeichnis; rsync
+    legt beide Quellen im Ziel zusammen. --delay-updates stellt die
+    geaenderten Dateien erst am Ende an ihren Platz, alle auf einmal: bricht
+    die Uebertragung ab, bleibt der alte Merkzettel liegen. Er behauptet so
+    nie, etwas sei angekommen, was fehlt.
+
+    Weil der Merkzettel jetzt Teil der Quelle ist, entfaellt die fruehere
+    Ausnahme, mit der --delete ihn verschonen musste.
+    """
+    quellen = [q if q.endswith("/") else q + "/" for q in (quelle, merkzettel_quelle)]
+    cmd = ["wsl", "-e", "rsync", "-az", "--delete", "--delay-updates"]
+    for name in ROOT_EXCLUDES:
+        # fuehrender Schraegstrich verankert das Muster an der Wurzel
+        cmd.extend(["--exclude", "/" + name + "/"])
+    for name in ANY_EXCLUDES:
+        cmd.extend(["--exclude", name])
+    cmd.extend(["-e", ssh_remote])
+    cmd.extend(quellen)
+    cmd.append("{0}:{1}/".format(ziel, remote))
+    return cmd
+
+
+def packe_pakete_aus(strom, dest_dir):
+    """
+    Liest ein tar-Archiv aus einem Datenstrom und legt die Paketdateien
+    flach in dest_dir ab.
+
+    Erwartet werden Namen der Form build/<produkt>/<datei>. Alles andere
+    wird uebergangen, auch ein Name mit "..": geschrieben wird nur unter
+    dem eigenen Dateinamen, nie an einem Pfad aus dem Archiv.
+
+    Rueckgabe: {produkt: [dateinamen]}.
+    """
+    geholt = {}
+    try:
+        tar = tarfile.open(fileobj=strom, mode="r|")
+    except tarfile.ReadError as exc:
+        # Ein ganz leerer Strom ist kein Fehler: dann gab es nichts zu holen.
+        if "empty" in str(exc).lower():
+            return geholt
+        raise
+    with tar:
+        for eintrag in tar:
+            teile = eintrag.name.split("/")
+            if (not eintrag.isfile() or len(teile) != 3 or teile[0] != "build"
+                    or teile[1] in ("", ".", "..")
+                    or not teile[2].endswith(PAKET_ENDUNGEN)):
+                continue
+            quelle = tar.extractfile(eintrag)
+            with open(os.path.join(dest_dir, teile[2]), "wb") as ziel:
+                shutil.copyfileobj(quelle, ziel, 1024 * 1024)
+            geholt.setdefault(teile[1], []).append(teile[2])
+    return geholt
 
 
 # ---------------------------------------------------------------------
@@ -488,16 +630,14 @@ class Server:
         vollstaendig uebertragen wuerde. rsync gleicht ohnehin nur
         Unterschiede ab und bekommt deshalb das ganze Repository.
         """
+        # Ein vollstaendiges Hochladen erneuert auch die Werkzeuge. Der
+        # Merkzettel reist in derselben Verbindung mit - ohne ihn wuerde der
+        # naechste Start die Werkzeuge ein zweites Mal uebertragen.
         manifest = tool_manifest()
         if self.mode == "rsync":
-            self._sync_up_rsync(log)
+            self._sync_up_rsync(log, manifest)
         else:
-            self._sync_up_scp(log, products)
-        # Ein vollstaendiges Hochladen erneuert auch die Werkzeuge. Ohne
-        # das Nachziehen des Merkzettels wuerde der naechste Start sie
-        # ein zweites Mal uebertragen und faelschlich melden, es habe
-        # sich etwas geaendert.
-        self.write_tool_manifest(manifest, log=log)
+            self._sync_up_scp(log, products, manifest)
         return True
 
     # --- Werkzeugabgleich --------------------------------------------
@@ -526,70 +666,33 @@ class Server:
                     return daten
         return {}
 
-    def write_tool_manifest(self, manifest, log=None):
-        """
-        Schreibt den Merkzettel auf den Server.
-
-        Der Inhalt geht ueber die Standardeingabe, nicht als Teil der
-        Kommandozeile. Dort waeren rund 3 KB zwar noch zulaessig, aber
-        die Grenze waechst mit jeder neuen Werkzeugdatei naeher heran -
-        und Anfuehrungszeichen in einem Dateinamen wuerden das Kommando
-        zerlegen. Dasselbe Vorgehen wie beim Spiegeln des SSH-Schluessels.
-        """
-        ruhig = log or (lambda _zeile: None)
-        text = json.dumps(manifest, sort_keys=True)
-        befehl = self.ssh_base() + [
-            'mkdir -p "{0}" && cat > "{0}/{1}"'.format(self.remote, TOOL_STAMP)]
-        ruhig("$ " + " ".join(befehl))
-        ergebnis = subprocess.run(
-            befehl, input=text.encode("utf-8"), capture_output=True,
-            timeout=60, creationflags=NO_WINDOW)
-        if ergebnis.returncode != 0:
-            raise TransportError(
-                "Der Merkzettel liess sich nicht auf dem Server ablegen:\n  "
-                + ergebnis.stderr.decode("utf-8", "replace").strip()
-            )
+    def _auspacken_aus_stdin(self):
+        """Der Befehl, der ein tar.gz von der Standardeingabe im Repository auspackt."""
+        return self.ssh_base() + [
+            "mkdir -p {0} && cd {0} && tar xzf -".format(shlex.quote(self.remote))]
 
     def sync_tools(self, log=print, manifest=None):
         """
         Uebertraegt nur die Werkzeuge - bin/, common/, framework.toml.
 
-        Bewusst immer ueber tar+scp, auch wenn rsync verfuegbar waere:
-        bei rund 1 MB bringt der Delta-Abgleich nichts, und ein einziger
-        Weg ist einer weniger, der schiefgehen kann.
+        Bewusst immer als tar-Archiv, auch wenn rsync verfuegbar waere: bei
+        rund 1 MB bringt der Delta-Abgleich nichts, und ein einziger Weg
+        ist einer weniger, der schiefgehen kann.
 
-        Der Merkzettel wird erst NACH dem Entpacken geschrieben. Bricht
-        die Uebertragung ab, bleibt er auf dem alten Stand, und der
-        naechste Start versucht es erneut - er darf nie behaupten, etwas
-        liege dort, was gar nicht angekommen ist.
+        In EINER Verbindung: das Archiv geht ueber die Standardeingabe des
+        Aufrufs, der es auspackt. Frueher waren es vier - mkdir, scp, tar
+        und der Merkzettel. Der steckt jetzt als letzter Eintrag im Archiv
+        und kommt damit erst nach allem anderen an, siehe
+        _merkzettel_anhaengen().
         """
         manifest = manifest if manifest is not None else tool_manifest()
         temp_dir = tempfile.mkdtemp(prefix="opsi-tools-")
         archive = os.path.join(temp_dir, "tools.tar.gz")
-
-        def skip(info):
-            return info if _tool_relevant(info.name) else None
-
         try:
-            with tarfile.open(archive, "w:gz", compresslevel=1) as tar:
-                for eintrag in TOOL_PATHS:
-                    pfad = os.path.join(ROOT, eintrag)
-                    if os.path.exists(pfad):
-                        tar.add(pfad, arcname=eintrag, filter=skip)
-
-            run(self.ssh_base() + ["mkdir -p " + self.remote], log=log)
-            scp = self.scp_base()
-            scp.extend([archive,
-                        "{0}:{1}/tools.tar.gz".format(self.target, self.remote)])
-            run(scp, log=log)
-            run(self.ssh_base() + [
-                "cd {0} && tar xzf tools.tar.gz && rm -f tools.tar.gz".format(
-                    self.remote)
-            ], log=log)
+            packe_werkzeuge(archive, manifest)
+            run(self._auspacken_aus_stdin(), log=log, stdin_pfad=archive)
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
-
-        self.write_tool_manifest(manifest, log=log)
         return True
 
     def _wsl_identity(self, log):
@@ -635,37 +738,32 @@ class Server:
         log("SSH-Schluessel nach WSL gespiegelt (0600): " + target)
         return target
 
-    def _sync_up_rsync(self, log):
+    def _sync_up_rsync(self, log, manifest):
         source = to_wsl_path(ROOT)
-        if not source.endswith("/"):
-            source += "/"
         identity = self._wsl_identity(log)
-        cmd = ["wsl", "-e", "rsync", "-az", "--delete",
-               # Der Merkzettel gehoert dem Server und liegt nicht im
-               # Repository - ohne diese Ausnahme wuerde --delete ihn
-               # bei jedem Hochladen entfernen.
-               "--exclude", "/" + TOOL_STAMP]
-        for name in ROOT_EXCLUDES:
-            # fuehrender Schraegstrich verankert das Muster an der Wurzel
-            cmd.extend(["--exclude", "/" + name + "/"])
-        for name in ANY_EXCLUDES:
-            cmd.extend(["--exclude", name])
         ssh_remote = "ssh"
         if self.family_flag:
             ssh_remote += " " + self.family_flag
         ssh_remote += " " + " ".join(SSH_OPTIONS)
         if identity:
             ssh_remote += " -i " + identity
-        cmd.extend(["-e", ssh_remote, source,
-                    "{0}:{1}/".format(self.target, self.remote)])
-        run(cmd, log=log)
+        merkzettel = tempfile.mkdtemp(prefix="opsi-merkzettel-")
+        try:
+            with open(os.path.join(merkzettel, TOOL_STAMP), "w",
+                      encoding="utf-8", newline="\n") as handle:
+                handle.write(json.dumps(manifest, sort_keys=True))
+            run(rsync_befehl(source, to_wsl_path(merkzettel), self.target,
+                             self.remote, ssh_remote), log=log)
+        finally:
+            shutil.rmtree(merkzettel, ignore_errors=True)
         return True
 
-    def _sync_up_scp(self, log, products=None):
+    def _sync_up_scp(self, log, products=None, manifest=None):
         """
-        Ohne rsync wird das Repository in ein tar-Archiv gepackt, einmal
-        uebertragen und auf dem Server entpackt. Das ist deutlich
-        schneller und zuverlaessiger als viele einzelne scp-Aufrufe.
+        Ohne rsync wird das Repository in ein tar-Archiv gepackt und in
+        EINER Verbindung uebertragen und ausgepackt: das Archiv geht ueber
+        die Standardeingabe. Frueher waren es drei - mkdir, scp, tar - und
+        eine vierte fuer den Merkzettel, der jetzt im Archiv steckt.
         """
         wanted = set(products or [])
         if wanted:
@@ -675,43 +773,11 @@ class Server:
             log("Packe das Repository ...")
         temp_dir = tempfile.mkdtemp(prefix="opsi-sync-")
         archive = os.path.join(temp_dir, "repo.tar.gz")
-
-        def skip(info):
-            parts = info.name.split("/")
-            # ANY_EXCLUDES gelten ueberall, ROOT_EXCLUDES nur ganz oben -
-            # sonst faellt bin/build/ mit heraus.
-            if any(part in ANY_EXCLUDES for part in parts):
-                return None
-            if parts[0] in ROOT_EXCLUDES:
-                return None
-            if parts[-1] == "config.toml" and "win" in parts:
-                return None  # lokale Zugangsdaten bleiben lokal
-            # Installerdateien nicht benoetigter Produkte weglassen -
-            # sonst wandern bei jedem Sync alle Installer erneut ueber
-            # die Leitung, auch die des 70-MB-Browsers.
-            if (wanted and len(parts) > 2 and parts[0] == "products"
-                    and parts[2] == "files" and parts[1] not in wanted):
-                return None
-            return info
-
         try:
-            # Nur schwach komprimieren: Installer sind bereits gepackt,
-            # hoehere Stufen kosten viel Zeit und bringen nichts.
-            with tarfile.open(archive, "w:gz", compresslevel=1) as tar:
-                for entry in sorted(os.listdir(ROOT)):
-                    if entry in ROOT_EXCLUDES or entry in ANY_EXCLUDES:
-                        continue
-                    tar.add(os.path.join(ROOT, entry), arcname=entry, filter=skip)
+            packe_repository(archive, wanted, manifest)
             size = os.path.getsize(archive) / 1048576
             log("Archiv: {0:.1f} MB".format(size))
-
-            run(self.ssh_base() + ["mkdir -p " + self.remote], log=log)
-            scp = self.scp_base()
-            scp.extend([archive, "{0}:{1}/repo.tar.gz".format(self.target, self.remote)])
-            run(scp, log=log)
-            run(self.ssh_base() + [
-                "cd {0} && tar xzf repo.tar.gz && rm -f repo.tar.gz".format(self.remote)
-            ], log=log)
+            run(self._auspacken_aus_stdin(), log=log, stdin_pfad=archive)
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
         return True
@@ -719,15 +785,24 @@ class Server:
     # --- Serverstand --------------------------------------------------
 
     def list_depot_products(self, depot_path, prefix, log=print):
+        """Nur die Produkte auf dem Depot - siehe serverstand()."""
+        return self.serverstand(depot_path, prefix, log=log)[0]
+
+    def serverstand(self, depot_path, prefix, log=print):
         """
-        Fragt ab, welche Produkte auf dem Depot liegen.
+        Fragt ab, welche Produkte auf dem Depot liegen und was per
+        Hochladen im Repository auf dem Server liegt.
 
         Die Auswertung macht bin/build/depot-list.py auf dem Server; hier
         wird nur das JSON eingesammelt. Voraussetzung ist deshalb ein
         vorheriges Hochladen - andernfalls liegt das Skript dort nicht.
 
-        Rueckgabe: Liste von Dictionaries mit id, version, package_version,
-        name, description und mtime.
+        Rueckgabe: (depot, repository)
+          depot       Liste von Dictionaries mit id, version,
+                      package_version, name, description und mtime
+          repository  Liste mit id, version, package_version und problem.
+                      Leer, wenn das Skript auf dem Server noch die alte
+                      Fassung ist.
         """
         befehl = 'cd {0} && python3 bin/build/depot-list.py "{1}" "{2}"'.format(
             self.remote, depot_path, prefix)
@@ -754,7 +829,7 @@ class Server:
                     continue
                 if daten.get("error"):
                     raise TransportError(daten["error"])
-                return daten.get("products", [])
+                return daten.get("products", []), daten.get("home", [])
 
         raise TransportError(
             "Die Antwort des Servers war nicht lesbar:\n" + ausgabe.strip()[:500]
@@ -827,38 +902,67 @@ class Server:
 
     # --- Uebertragung zurueck ----------------------------------------
 
-    def fetch_packages(self, product_id, dest_dir, log=print):
+    def fetch_packages_many(self, product_ids, dest_dir, log=print):
         """
-        Holt .opsi, .opsi.md5 und .opsi.zsync zurueck. Alle drei, weil
-        sie zusammengehoeren: ein .opsi ohne die beiden anderen taugt
-        als Archiv, aber nicht zum Einspielen auf einem zweiten Depot.
+        Holt .opsi, .opsi.md5 und .opsi.zsync aller Produkte zurueck. Alle
+        drei, weil sie zusammengehoeren: ein .opsi ohne die beiden anderen
+        taugt als Archiv, aber nicht zum Einspielen auf einem zweiten Depot.
+
+        In EINER Verbindung: der Server packt die Dateien in ein tar-Archiv,
+        das ueber die Standardausgabe kommt. Frueher waren es zwei
+        Verbindungen je Produkt, ein ls und ein scp.
+
+        Rueckgabe: {produkt: [dateinamen]} - ein Produkt ohne Paket fehlt.
         """
         os.makedirs(dest_dir, exist_ok=True)
-        remote_dir = self.remote_join("build", product_id)
-        code, listing = self.ssh(
-            "ls -1 {0}/*.opsi {0}/*.opsi.md5 {0}/*.opsi.zsync 2>/dev/null".format(remote_dir),
-            log=lambda _line: None, check=False)
-        names = [line.strip() for line in listing.splitlines()
-                 if line.strip().startswith("/") or line.strip().startswith(self.remote)]
-        names = [n for n in names if n]
-        if not names:
+        verzeichnisse = " ".join(shlex.quote("build/" + p) for p in product_ids)
+        befehl = self.ssh_base() + [
+            'cd {0} && for d in {1}; do for f in "$d"/*.opsi "$d"/*.opsi.md5 '
+            '"$d"/*.opsi.zsync; do [ -f "$f" ] && printf "%s\\n" "$f"; done; done '
+            '| tar -cf - -T -'.format(shlex.quote(self.remote), verzeichnisse)]
+        log("$ " + " ".join(befehl))
+        fehlerausgabe = tempfile.TemporaryFile()
+        try:
+            try:
+                proc = subprocess.Popen(befehl, stdout=subprocess.PIPE,
+                                        stderr=fehlerausgabe,
+                                        stdin=subprocess.DEVNULL,
+                                        creationflags=NO_WINDOW)
+            except FileNotFoundError:
+                raise TransportError("Programm nicht gefunden: ssh")
+            global CURRENT
+            CURRENT = proc
+            try:
+                try:
+                    geholt = packe_pakete_aus(proc.stdout, dest_dir)
+                except tarfile.TarError as exc:
+                    proc.kill()
+                    raise TransportError(
+                        "Die Antwort des Servers war kein tar-Archiv ({0}). Gibt "
+                        "die Anmeldung dort Text aus, etwa aus ~/.bashrc?".format(exc))
+                proc.wait()
+            finally:
+                CURRENT = None
+            fehlerausgabe.seek(0)
+            fehlertext = fehlerausgabe.read().decode("utf-8", "replace").strip()
+        finally:
+            fehlerausgabe.close()
+        if proc.returncode != 0:
             raise TransportError(
-                "Auf dem Server liegt unter " + remote_dir + " kein fertiges Paket.\n"
-                "Wurde der Schritt 'Build' schon ausgefuehrt?"
-            )
-        scp = self.scp_base()
-        for name in names:
-            scp.append("{0}:{1}".format(self.target, name))
-        scp.append(dest_dir)
-        run(scp, log=log)
-        got = [os.path.basename(n) for n in names]
-        log("Zurueckgeholt: " + ", ".join(got))
-        missing = [suffix for suffix in (".opsi", ".opsi.md5", ".opsi.zsync")
-                   if not any(n.endswith(suffix) for n in got)]
-        if missing:
-            log("WARNUNG: es fehlen " + ", ".join(missing) +
-                " - wurde opsi-makepackage mit --no-zsync aufgerufen?")
-        return got
+                "Das Abholen ist fehlgeschlagen (Rueckgabewert {0}):\n{1}".format(
+                    proc.returncode, fehlertext))
+
+        for product_id in product_ids:
+            got = geholt.get(product_id, [])
+            if not got:
+                continue
+            log("Zurueckgeholt: " + ", ".join(got))
+            missing = [suffix for suffix in PAKET_ENDUNGEN
+                       if not any(n.endswith(suffix) for n in got)]
+            if missing:
+                log("WARNUNG: bei " + product_id + " fehlen " + ", ".join(missing)
+                    + " - wurde opsi-makepackage mit --no-zsync aufgerufen?")
+        return geholt
 
 
 def main(argv):

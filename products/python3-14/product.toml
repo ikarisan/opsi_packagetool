@@ -16,7 +16,7 @@ licenseRequired = false
 min_os_build    = "19045"
 
 [package]
-version = 1
+version = 2
 
 [source]
 installer = "files/python3-14-x64.exe"
