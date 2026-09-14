@@ -390,6 +390,30 @@ def vergleich(links, rechts):
     return V_GLEICH
 
 
+def dist_anzeige(server, dist):
+    """
+    Die Zelle "Version dist/": die Version des neuesten Pakets dort, davor
+    das Zeichen, wie "Version Server" zu ihr steht - dieselbe Lesart wie in
+    den schmalen Spalten, mit dem Server als linkem Stand:
+
+      ✓ 8.9.8-2   gleich                                         gruen
+      ⯈ 8.9.8-1   Server neuer - bauen und abholen steht aus     orange
+      ⯇ 8.9.8-3   Server aelter als das Paket - ungewoehnlich    rot
+      ✗           kein Paket in dist/                            rot
+
+    Ohne abgefragten Serverstand steht nur die Version da. Rueckgabe
+    (text, tag).
+    """
+    dist = (dist or "").strip()
+    zeichen, tag = vergleich(server, dist)
+    if not zeichen or zeichen == "?":
+        return (dist, "")
+    tag = "d" + tag[1:]
+    if zeichen == V_FEHLT[0]:
+        return (zeichen, tag)
+    return (zeichen + " " + dist, tag)
+
+
 def zeilen_markierung(info):
     """
     Die Farbe einer Produktzeile - nur noch fuer Probleme mit den lokalen
@@ -465,7 +489,11 @@ def sortier_schluessel(spalte, wert):
         # Nach Zustand: zuerst, was fehlt, zuletzt, was stimmt.
         return V_REIHENFOLGE.get(wert, len(V_REIHENFOLGE))
 
-    if spalte in ("version", "server", "depot"):
+    if spalte == "dist":
+        # Das Zeichen vorn gehoert zum Vergleich, nicht zur Version.
+        wert = re.sub(r"^[^\d\w?-]+\s*", "", wert)
+
+    if spalte in ("version", "server", "depot", "dist"):
         # (Produktversion, Paketversion): bei gleicher Produktversion
         # entscheidet die Paketversion, und zwar als Zahl - sonst kaeme
         # "-10" vor "-2". Getrennt und nicht aneinandergehaengt, sonst
@@ -523,7 +551,45 @@ def lade_installer_name(product_id):
     return os.path.basename(str(lade_source(product_id).get("installer", "")))
 
 
-def product_status(product_id):
+def dist_verzeichnis(cfg=None):
+    """Das lokale Ziel von "Paket abholen" - [local] dist_dir aus config.toml."""
+    dist = str(((cfg or {}).get("local", {}) or {}).get("dist_dir") or "dist")
+    return dist if os.path.isabs(dist) else os.path.join(ROOT, dist)
+
+
+def dist_version(product_id, dist_dir):
+    """
+    Produkt- und Paketversion des neuesten Pakets dieses Produkts in dist/,
+    als "8.9.8-2" - oder "", wenn keines da ist.
+
+    Aus dem Dateinamen, so wie opsi ihn vergibt: <opsi-id>_<version>-<paket>.opsi.
+    Bleiben aeltere Pakete liegen, zaehlt das neueste; frueher stand hier
+    nur "ja", sobald irgendeines da war.
+    """
+    if not dist_dir or not os.path.isdir(dist_dir):
+        return ""
+    rumpf = product_prefix() + product_id + "_"
+    gefunden = []
+    for name in os.listdir(dist_dir):
+        if not (name.startswith(rumpf) and name.endswith(".opsi")):
+            continue
+        kern = name[len(rumpf):-len(".opsi")]
+        version, paket = _version_und_paket(kern)
+        # Ein Produkt "foo" darf nicht die Pakete von "foo_bar" sehen: dort
+        # bliebe "bar_1.0" - ein Unterstrich kommt in einer opsi-Version
+        # nicht vor.
+        if not paket or not version or "_" in version:
+            continue
+        gefunden.append((version, paket))
+    if not gefunden:
+        return ""
+    import functools
+    neuestes = max(gefunden, key=functools.cmp_to_key(
+        lambda a, b: compare_versions(a[0], b[0]) or (a[1] > b[1]) - (a[1] < b[1])))
+    return versionsanzeige(*neuestes)
+
+
+def product_status(product_id, dist_dir=None):
     """Alles, was die Uebersicht ueber ein Produkt anzeigt."""
     directory = os.path.join(ROOT, "products", product_id)
     info = {
@@ -570,12 +636,7 @@ def product_status(product_id):
             info["probe"] = "unlesbar"
 
     # Die zurueckgeholten Pakete tragen die opsi-ID, also mit Praefix.
-    dist_dir = os.path.join(ROOT, "dist")
-    if os.path.isdir(dist_dir):
-        rumpf = product_prefix() + product_id + "_"
-        packages = sorted(name for name in os.listdir(dist_dir)
-                          if name.startswith(rumpf) and name.endswith(".opsi"))
-        info["dist"] = "ja" if packages else "-"
+    info["dist"] = dist_version(product_id, dist_dir or dist_verzeichnis()) or "-"
     return info
 
 
@@ -772,8 +833,7 @@ class Runner:
     def step_abholen(self, produkte):
         """Holt die Pakete aller Produkte in EINER Verbindung zurueck."""
         server = self.server()
-        dist = self.config.get("local", {}).get("dist_dir", "dist")
-        dest = dist if os.path.isabs(dist) else os.path.join(ROOT, dist)
+        dest = dist_verzeichnis(self.config)
         self.log("")
         self.log("--- " + STEP_LABELS["retrieve"] + ": " + ", ".join(produkte)
                  + " -> " + dest)
@@ -2316,16 +2376,22 @@ def run_gui():
     # sie durchlaeuft: lokal, im Repository auf dem Server (Hochladen), im
     # Depot (Einspielen). Dazwischen je eine schmale Spalte mit einem
     # farbigen Zeichen, wie die beiden Nachbarn zueinander stehen.
+    #
+    # "Version dist/" steht daneben und vergleicht sich mit "Version
+    # Server", nicht mit dem Depot: das Paket in dist/ entsteht wie das im
+    # Depot aus dem Stand auf dem Server. Das Zeichen steht deshalb in der
+    # Zelle selbst, vor der Version - eine Vergleichsspalte zwischen Depot
+    # und dist/ laese sich als Vergleich dieser beiden.
     columns = ("type", "version", "lokal_server", "server", "server_depot",
-               "depot", "installer", "probe", "dist")
+               "depot", "dist", "installer", "probe")
     headings = {
         "type": "Typ", "version": "Version lokal", "lokal_server": "",
         "server": "Version Server", "server_depot": "", "depot": "Version Depot",
-        "installer": "Installer", "probe": "probe.json", "dist": "in dist/",
+        "dist": "Version dist/", "installer": "Installer", "probe": "probe.json",
     }
     widths = {"type": 85, "version": 120, "lokal_server": 34, "server": 120,
-              "server_depot": 34, "depot": 120, "installer": 85, "probe": 85,
-              "dist": 80}
+              "server_depot": 34, "depot": 120, "dist": 140, "installer": 85,
+              "probe": 85}
 
     tree = ttk.Treeview(middle, columns=columns, selectmode="extended", height=9)
     tree.heading("#0", text="Produkt")
@@ -2345,6 +2411,8 @@ def run_gui():
     for _tag, _farbe in (("v_gleich", "#1a7f37"), ("v_neuer", "#d97706"),
                          ("v_aelter", "#c62828"), ("v_fehlt", "#c62828")):
         tree.tag_configure(_tag, foreground=_farbe, font=("Segoe UI", 11, "bold"))
+        # Dieselben Farben fuer die Zelle "Version dist/", in normaler Schrift.
+        tree.tag_configure("d" + _tag[1:], foreground=_farbe)
 
     def zelle_faerben(iid, spalte, tag):
         """
@@ -2378,9 +2446,13 @@ def run_gui():
         home = state.get("home") or {}
         abgefragt = state.get("server_abgefragt", False)
         gesehen = set()
+        try:
+            dist_dir = dist_verzeichnis(ofwhttp.load_config())
+        except Exception:  # noqa: BLE001 - ohne config.toml gilt dist/
+            dist_dir = dist_verzeichnis()
 
         for product_id in list_products():
-            info = product_status(product_id)
+            info = product_status(product_id, dist_dir)
             opsi_id = state["prefix"] + product_id
             eintrag = server.get(opsi_id)
             hochgeladen = home.get(opsi_id)
@@ -2414,6 +2486,7 @@ def run_gui():
             for spalte, links, rechts in (("lokal_server", "version", "server"),
                                           ("server_depot", "server", "depot")):
                 werte[spalte], zellen[spalte] = vergleich(werte[links], werte[rechts])
+            werte["dist"], zellen["dist"] = dist_anzeige(werte["server"], info["dist"])
             tag = zeilen_markierung(info)
 
             tree.insert("", "end", iid=product_id, text=product_id,

@@ -265,6 +265,63 @@ class VergleichTest(unittest.TestCase):
         self.assertEqual(PANEL.zeilen_markierung(dateipaket), '')
 
 
+class DistVersionTest(unittest.TestCase):
+    """
+    "Version dist/": frueher stand dort nur "ja", sobald irgendein Paket des
+    Produkts dalag - ob es zum Stand auf dem Server passte, war nicht zu sehen.
+    """
+
+    def setUp(self):
+        self._ordner = tempfile.TemporaryDirectory()
+        self.dist = self._ordner.name
+        self._praefix = PANEL.product_prefix
+        PANEL.product_prefix = lambda: 'firma_'
+
+    def tearDown(self):
+        PANEL.product_prefix = self._praefix
+        self._ordner.cleanup()
+
+    def lege(self, *namen):
+        for name in namen:
+            open(os.path.join(self.dist, name), 'wb').close()
+
+    def test_neuestes_paket_zaehlt(self):
+        self.lege('firma_foo_1.9.0-3.opsi', 'firma_foo_1.10.0-1.opsi',
+                  'firma_foo_1.10.0-1.opsi.md5', 'firma_foo_1.10.0-1.opsi.zsync')
+        self.assertEqual(PANEL.dist_version('foo', self.dist), '1.10.0-1')
+
+    def test_paketversion_als_zahl(self):
+        self.lege('firma_foo_2.0-9.opsi', 'firma_foo_2.0-10.opsi')
+        self.assertEqual(PANEL.dist_version('foo', self.dist), '2.0-10')
+
+    def test_fremdes_produkt_mit_gleichem_anfang(self):
+        self.lege('firma_foo_bar_3.0-1.opsi')
+        self.assertEqual(PANEL.dist_version('foo', self.dist), '')
+        self.assertEqual(PANEL.dist_version('foo_bar', self.dist), '3.0-1')
+
+    def test_ohne_verzeichnis(self):
+        self.assertEqual(PANEL.dist_version('foo', os.path.join(self.dist, 'fehlt')), '')
+
+    def test_verzeichnis_aus_der_konfiguration(self):
+        self.assertEqual(PANEL.dist_verzeichnis({'local': {'dist_dir': self.dist}}), self.dist)
+        self.assertEqual(PANEL.dist_verzeichnis({}), os.path.join(PANEL.ROOT, 'dist'))
+
+    def test_anzeige_gegen_den_server(self):
+        self.assertEqual(PANEL.dist_anzeige('8.9.8-2', '8.9.8-2'), ('✓ 8.9.8-2', 'd_gleich'))
+        # Dieselbe Lesart wie in den schmalen Spalten: Server links, dist/ rechts.
+        self.assertEqual(PANEL.dist_anzeige('8.9.8-3', '8.9.8-2'), ('⯈ 8.9.8-2', 'd_neuer'))
+        self.assertEqual(PANEL.dist_anzeige('8.9.8-2', '8.9.8-3'), ('⯇ 8.9.8-3', 'd_aelter'))
+        self.assertEqual(PANEL.dist_anzeige('8.9.8-2', '-'), ('✗', 'd_fehlt'))
+
+    def test_ohne_serverstand_nur_die_version(self):
+        self.assertEqual(PANEL.dist_anzeige('', '8.9.8-2'), ('8.9.8-2', ''))
+        self.assertEqual(PANEL.dist_anzeige('-', '8.9.8-2'), ('8.9.8-2', ''))
+
+    def test_sortiert_nach_version_nicht_nach_zeichen(self):
+        self.assertEqual(PANEL.sortier_schluessel('dist', '✓ 8.9.8-2'),
+                         PANEL.sortier_schluessel('version', '8.9.8-2'))
+
+
 class VersionsSortierungTest(unittest.TestCase):
     def schluessel(self, wert):
         return PANEL.sortier_schluessel('version', wert)
