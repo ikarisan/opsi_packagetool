@@ -42,7 +42,7 @@ requiredStatus  = "installed"
 requirementType = "before"
 
 [package]
-version = 2
+version = 3
 
 [source]
 type = "files"

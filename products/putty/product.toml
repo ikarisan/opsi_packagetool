@@ -16,7 +16,7 @@ licenseRequired = false
 min_os_build    = "19045"
 
 [package]
-version = 2
+version = 3
 
 [source]
 installer = "files/putty-x64.msi"

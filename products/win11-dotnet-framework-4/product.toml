@@ -22,7 +22,7 @@ licenseRequired = false
 min_os_build    = "26200"
 
 [package]
-version = 4
+version = 5
 
 [source]
 type      = "msu"
