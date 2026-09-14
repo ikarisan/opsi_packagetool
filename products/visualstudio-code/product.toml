@@ -42,6 +42,7 @@ exitCodesOk       = [0, 3010, 1641]
 blockingProcesses = []   # TODO: Programme, die vorher nicht
                          # laufen duerfen, z.B. ["app.exe"]
 minSpaceMB        = 700   # geschaetzt
+tasks = ["desktopicon", "addcontextmenufiles", "addcontextmenufolders", "associatewithfiles", "addtopath"]
 
 [uninstall]
 command  = ""   # optional: eigene Deinstallation statt der

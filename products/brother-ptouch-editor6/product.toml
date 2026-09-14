@@ -34,12 +34,13 @@ exePath        = ""   # optional: Rueckfallebene, z.B.
 
 [install]
 msiProperties     = []
-addLocal          = []
+addLocal          = ["de", "Fonts", "P_touch_Editor_V6", "Main"]
 args              = ""
 exitCodesOk       = [0, 3010, 1641]
 blockingProcesses = []   # TODO: Programme, die vorher nicht
                          # laufen duerfen, z.B. ["app.exe"]
 minSpaceMB        = 750   # geschaetzt
+overinstall = true
 
 [post]
 icon_name        = ""   # optional: Desktop-Verknuepfung

@@ -38,7 +38,7 @@ exePath        = ""   # optional: Rueckfallebene, z.B.
 msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]
 # In der MSI vorhandene Features: F_OVL, DefaultFeature, F_OVL32, F_TSHELL32, F_HELPFILES, MoreIcons, CrashReporter, UDiffAssoc, DictionaryENGB, DictionaryENUS, SSHPlink, SSHOpenSSH
 # Leere Liste bedeutet: der Standardumfang des Installers.
-addLocal          = []
+addLocal          = ["MoreIcons", "SSHPlink"]
 args              = ""
 exitCodesOk       = [0, 3010, 1641]
 blockingProcesses = []   # TODO: Programme, die vorher nicht

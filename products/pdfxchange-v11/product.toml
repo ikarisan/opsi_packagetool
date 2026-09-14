@@ -34,7 +34,7 @@ exePath        = ""   # optional: Rueckfallebene, z.B.
 msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]
 # In der MSI vorhandene Features: F_Viewer, F_EmlConverter, F_Plugins, F_BookmarksPlugin, F_BoxPlugin, F_DBPlugin, F_GDPlugin, F_MDPlugin, F_ODPlugin, F_PDFAPlugin, F_OptimizerPlugin, F_ReadOutLoudPlugin, F_SPPlugin, F_Plugin_SP, F_3DPlugin, F_ColorPlugin, F_CSVPlugin, F_SanitizePlugin, F_OCRPlugin, F_OFCPlugin, F_IdentifyFormsPlugin, F_FileOpenPlugin, F_AIPlugin, F_EOCRAPlugin, F_AzureRMSPlugin, F_BrowserPlugins, F_IEPlugin, F_VLangs, F_Lite, F_Langs_Lite, F_ShellExt, F_Updater, F_KeyInstaller, F_BrowserExts, F_ChromeExt, F_EdgeExt
 # Leere Liste bedeutet: der Standardumfang des Installers.
-addLocal          = []
+addLocal          = ["F_Viewer", "F_OptimizerPlugin", "F_Plugin_SP", "F_OCRPlugin", "F_OFCPlugin", "F_FileOpenPlugin", "F_ColorPlugin", "F_Plugins", "F_BookmarksPlugin", "F_MDPlugin", "F_PDFAPlugin", "F_3DPlugin", "F_CSVPlugin", "F_SanitizePlugin", "F_IdentifyFormsPlugin", "F_AIPlugin", "F_EOCRAPlugin", "F_VLangs", "F_Lite", "F_Langs_Lite", "F_ShellExt", "F_KeyInstaller", "F_ReadOutLoudPlugin"]
 args              = ""
 exitCodesOk       = [0, 3010, 1641]
 blockingProcesses = []   # TODO: Programme, die vorher nicht

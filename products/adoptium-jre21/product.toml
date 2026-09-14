@@ -43,7 +43,7 @@ msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]
 # den PATH, FeatureJavaHome die Variable JAVA_HOME.
 # Bewusst weggelassen: FeatureJarFileRunWith (Doppelklick auf .jar) und
 # FeatureOracleJavaSoft (Registry-Eintraege zur Oracle-Kompatibilitaet).
-addLocal          = ["FeatureMain", "FeatureEnvironment", "FeatureJavaHome"]
+addLocal          = ["FeatureMain", "FeatureEnvironment", "FeatureJavaHome", "FeatureJarFileRunWith"]
 args              = ""
 exitCodesOk       = [0, 3010, 1641]
 blockingProcesses = ["java.exe", "javaw.exe"]

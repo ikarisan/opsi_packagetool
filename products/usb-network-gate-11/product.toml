@@ -43,6 +43,8 @@ minSpaceMB        = 200   # geschaetzt
 # Inno-Deinstaller kehrt zurueck, bevor er fertig ist, sodass die
 # Installation in den noch laufenden Deinstaller hineinlaufen kann.
 overinstall       = true
+setupType = "client"
+tasks = ["desktopicon"]
 
 [post]
 icon_name        = ""   # optional: Desktop-Verknuepfung

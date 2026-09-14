@@ -38,7 +38,7 @@ exePath        = ""   # optional: Rueckfallebene, z.B.
 msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]
 # In der MSI vorhandene Features: FilesFeature, DesktopFeature, PathFeature, PPKFeature
 # Leere Liste bedeutet: der Standardumfang des Installers.
-addLocal          = []
+addLocal          = ["PPKFeature", "FilesFeature", "DesktopFeature", "PathFeature"]
 args              = ""
 exitCodesOk       = [0, 3010, 1641]
 blockingProcesses = []   # TODO: Programme, die vorher nicht
