@@ -137,11 +137,13 @@ def _muster_passt(muster, name):
 # schluessel    der Name in product.toml
 # sektion       die Tabelle, in der er steht
 # art           text | auswahl | zahl | liste | zeilen | features |
-#               ja_nein_leer | datei
+#               aufgaben | setuptyp | ja_nein_leer | datei
 #               "liste" trennt mit Komma, "zeilen" mit Zeilenumbruch - fuer
 #               Eintraege, die selbst ein Komma enthalten koennen
 #               (INSTALLDIR="C:\A,B"). "features" ist eine Liste, die das
-#               Fenster als Auswahl aus probe.json zeigt.
+#               Fenster als Auswahl aus probe.json zeigt; "aufgaben"
+#               ebenso, mit AUFGABEN_VORGABE als drittem Zustand;
+#               "setuptyp" ist einer der Setup-Typen oder AUFGABEN_VORGABE.
 # gruppe        Registerkarte im Fenster; die Reihenfolge steht in GRUPPEN
 # aus_probe     optional: Feld aus probe.json, das einspringt, solange in
 #               product.toml nichts steht
@@ -161,6 +163,12 @@ def _muster_passt(muster, name):
 # stillschweigend false, wo gar nichts stehen sollte.
 VORGABE = "(Vorgabe des Installertyps)"
 JA_NEIN = (VORGABE, "ja", "nein")
+
+# Die Aufgaben eines Inno-Setups kennen ebenfalls drei Zustaende, und
+# zwei davon saehen als Liste gleich aus: [install] tasks fehlt (der
+# Installer entscheidet) und tasks = [] (ausdruecklich keine). Im Fenster
+# steht fuer den ersten dieser Text, fuer den zweiten ein leeres Feld.
+AUFGABEN_VORGABE = "(Vorgabe des Installers)"
 
 # Die Registerkarten des Bestaetigungsfensters, in dieser Reihenfolge.
 # Weitgehend die Sektionen der product.toml - nur die kleinsten sind
@@ -255,11 +263,23 @@ FELDER = (
      "beschriftung": "MSI-Eigenschaften (je Zeile NAME=Wert)",
      "form": "msi_eigenschaft",
      "nur_bei_regel": ("platzhalter", "msi_properties")},
+    # Nur Inno: die Setup-Typen, die der jeweilige Installer anbietet -
+    # gelesen aus der Datei, nie fest vorgegeben. Vorgabe der Property
+    # "setup_type", am Client zu /TYPE= - siehe resolve_setup_type().
+    {"schluessel": "setupType", "sektion": "install", "art": "setuptyp",
+     "gruppe": "Installeraufruf", "beschriftung": "Setup-Typ",
+     "nur_bei_regel": ("runtime_args", "setuptype")},
     {"schluessel": "addLocal", "sektion": "install", "art": "features",
      "gruppe": "Installeraufruf",
      "beschriftung": "Features (leer = Standardumfang)",
      "nur_bei_regel": (("runtime_args", "addlocal"),
                        ("runtime_args", "components"))},
+    # Nur Inno: Verknuepfungen, Kontextmenue, PATH ... Die Vorgabe der
+    # Property "tasks", am Client zu /TASKS= - siehe resolve_tasks() in
+    # generate.py.
+    {"schluessel": "tasks", "sektion": "install", "art": "aufgaben",
+     "gruppe": "Installeraufruf", "beschriftung": "Aufgaben",
+     "nur_bei_regel": ("runtime_args", "tasks")},
     {"schluessel": "args", "sektion": "install", "art": "text",
      "gruppe": "Installeraufruf", "beschriftung": "Zusaetzliche Argumente",
      "form": "argumente",
@@ -334,6 +354,13 @@ def als_text(art, wert):
     jedes Oeffnen nach einer Aenderung aus: in product.toml ist
     blockingProcesses eine Liste, im Fenster "OUTLOOK, WINWORD".
     """
+    if art == "setuptyp":
+        return str(wert).strip() if wert not in (None, "") else AUFGABEN_VORGABE
+    if art == "aufgaben":
+        if wert is None:
+            return AUFGABEN_VORGABE
+        return ", ".join(str(x) for x in wert) if isinstance(wert, (list, tuple)) \
+            else str(wert)
     if art in ("liste", "features"):
         if isinstance(wert, (list, tuple)):
             return ", ".join(str(x) for x in wert)
@@ -359,6 +386,12 @@ def aus_text(art, text):
     "der Eintrag gehoert aus der Datei entfernt".
     """
     text = (text or "").strip()
+    if art == "setuptyp":
+        return None if text in ("", AUFGABEN_VORGABE) else text
+    if art == "aufgaben":
+        if text == AUFGABEN_VORGABE:
+            return None
+        return [teil.strip() for teil in text.split(",") if teil.strip()]
     if art in ("liste", "features"):
         return [teil.strip() for teil in text.split(",") if teil.strip()]
     if art == "zeilen":
@@ -577,7 +610,7 @@ def pruefe_felder(werte):
     return fehler
 
 
-def vorschau_aufruf(typ, installer, product_id, werte, transform=""):
+def vorschau_aufruf(typ, installer, product_id, werte, transform="", aufgaben=()):
     """
     Die Kommandozeile, mit der der Installer am Client aufgerufen wird -
     fuer die Vorschau im Bestaetigungsfenster.
@@ -596,7 +629,9 @@ def vorschau_aufruf(typ, installer, product_id, werte, transform=""):
 
     ADDLOCAL bzw. /COMPONENTS stehen hier mit der Vorgabe aus dem Feld
     Features. Ist die Property "features" an einem Client anders gesetzt,
-    gewinnt dort die Property.
+    gewinnt dort die Property. Fuer /TASKS und die Property "tasks" gilt
+    dasselbe; "aufgaben" sind alle Aufgaben des Installers, gebraucht fuer
+    "ausdruecklich keine".
     """
     spec = typ_spec(typ)
     if not spec:
@@ -633,8 +668,18 @@ def vorschau_aufruf(typ, installer, product_id, werte, transform=""):
     for slot in spec.get("runtime_args", ()):
         if slot == "addlocal" and features:
             teile.append("ADDLOCAL=" + ",".join(features))
+        elif slot == "setuptype":
+            typ_name = aus_text("setuptyp", werte.get("install.setupType", ""))
+            if typ_name:
+                teile.append("/TYPE=" + typ_name)
         elif slot == "components" and features:
             teile.append('/COMPONENTS="' + ",".join(features) + '"')
+        elif slot == "tasks" and aufgaben:
+            argument = aufgaben_argument(
+                aus_text("aufgaben", werte.get("install.tasks", AUFGABEN_VORGABE)),
+                aufgaben)
+            if argument:
+                teile.append(argument)
         elif slot == "transform" and transform:
             teile.append('TRANSFORMS="%ScriptPath%\\files\\'
                          + os.path.basename(transform.replace("\\", "/")) + '"')
@@ -655,7 +700,24 @@ def vorschau_aufruf(typ, installer, product_id, werte, transform=""):
         if doppelt:
             hinweis = ("Steht schon im festen Teil des Aufrufs: "
                        + ", ".join(doppelt))
+    if ("setuptype" in spec.get("runtime_args", ()) and features
+            and aus_text("setuptyp", werte.get("install.setupType", ""))):
+        hinweis = ((hinweis + " ") if hinweis else "") + (
+            "Setup-Typ und Features sind gewaehlt - es gelten die Features, Inno "
+            "wechselt dabei selbst auf den benutzerdefinierten Typ.")
     return " ".join(teile), hinweis
+
+
+def aufgaben_argument(gewaehlt, alle):
+    """
+    Dasselbe wie Sub_ofw_init am Client: None -> nichts, eine Auswahl ->
+    /TASKS="...", eine leere Auswahl -> /MERGETASKS="!a,!b".
+    """
+    if gewaehlt is None or not alle:
+        return ""
+    if gewaehlt:
+        return '/TASKS="' + ",".join(gewaehlt) + '"'
+    return '/MERGETASKS="' + ",".join("!" + a for a in alle) + '"'
 
 
 def _toml_string(wert):
@@ -670,7 +732,9 @@ def toml_wert(art, wert):
     generate.py nicht rechnet, und possible = "false", was den Bau
     abbricht - resolve_uninstall() verlangt einen echten Wahrheitswert.
     """
-    if art in ("liste", "zeilen", "features"):
+    if art in ("aufgaben", "setuptyp") and wert is None:
+        return None
+    if art in ("liste", "zeilen", "features", "aufgaben"):
         if not wert:
             return "[]"
         return "[" + ", ".join(_toml_string(x) for x in wert) + "]"
@@ -970,7 +1034,18 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
         if entfallen:
             melde(WARNUNG, "Features entfallen: " + ", ".join(entfallen))
         if neue:
-            melde(HINWEIS, "Features neu hinzugekommen: " + ", ".join(neue))
+            text = "Features neu hinzugekommen: " + ", ".join(neue)
+            if gewuenscht:
+                text += (". Die eingetragene Auswahl nennt sie nicht - sie werden also "
+                         "nicht installiert, solange sie dort nicht ergaenzt werden.")
+            melde(HINWEIS, text)
+
+    # --- Inno: Komponenten, Aufgaben, Setup-Typen ----------------------
+    if typ_effektiv == "inno":
+        for text, stufe in inno_befunde(neu, install):
+            melde(stufe, text)
+        for text, stufe in inno_aenderungen(alt, neu, install):
+            melde(stufe, text)
 
     # --- MSI-ProductCode ----------------------------------------------
     # Der ProductCode wechselt bei vielen Herstellern mit JEDER Ausgabe -
@@ -1032,6 +1107,13 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
         # Die Titel sagen oft mehr als die Namen - "gm_p_Wrt" ist Writer.
         "feature_titel": {f["name"]: f.get("title", "")
                           for f in neu.get("features", []) if f.get("name")},
+        # Inno: was sich an- und abwaehlen laesst, samt Einschraenkungen.
+        # Leer bei allen anderen Typen und bei unlesbaren Setups.
+        "inno": {
+            "typen": neu.get("setup_types", []),
+            "komponenten": neu.get("features", []) if "inno_version" in neu else [],
+            "aufgaben": neu.get("tasks", []),
+        },
         # Fuer die Vorschau des Installeraufrufs.
         "installer": source.get("installer", ""),
         "transform": source.get("transform", ""),
@@ -1040,6 +1122,130 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
         "dependency_einfach": dep_einfach,
         "dependency_auswahl": andere_produkte(product_id),
     }
+
+
+def inno_befunde(probe, install):
+    """
+    Befunde zu Komponenten und Aufgaben eines Inno-Setups, als Liste von
+    (text, stufe). Als eigene Funktion, weil das Fenster sie bei jeder
+    Aenderung der Auswahl neu braucht - mit den Werten aus dem Fenster
+    statt aus product.toml.
+
+    install: {"setupType": "...", "addLocal": [...], "tasks": [...] oder None}
+    """
+    befunde = []
+    if probe.get("inno_note"):
+        befunde.append((probe["inno_note"] + " Komponenten und Aufgaben lassen "
+                        "sich dann nur von Hand eintragen.", HINWEIS))
+    if "inno_version" not in probe:
+        return befunde
+
+    komponenten = {k["name"].lower(): k for k in probe.get("features", [])}
+    aufgaben = {a["name"].lower(): a for a in probe.get("tasks", [])}
+    gewaehlt_k = [k for k in install.get("addLocal") or []]
+    gewaehlt_a = install.get("tasks")
+
+    if gewaehlt_k and komponenten and not any(
+            t.get("custom") for t in probe.get("setup_types", [])):
+        befunde.append((
+            "Features sind gewaehlt, das Setup hat aber keinen Typ 'custom'. "
+            "Inno uebergeht /COMPONENTS in diesem Fall - installiert wird der "
+            "Standardumfang.", WARNUNG))
+
+    fest = [k["name"] for k in probe.get("features", []) if k.get("fixed")]
+    fehlt_fest = [n for n in fest if gewaehlt_k
+                  and n.lower() not in {g.lower() for g in gewaehlt_k}]
+    if fehlt_fest:
+        befunde.append((
+            "Die Komponente(n) " + ", ".join(fehlt_fest) + " sind im Setup als fest "
+            "markiert, stehen aber nicht in der Auswahl. Vorsichtshalber mit "
+            "auswaehlen - ob Inno sie bei /COMPONENTS von selbst ergaenzt, ist "
+            "nicht belegt.", WARNUNG))
+
+    typ_name = str(install.get("setupType") or "").strip()
+    typ_namen = [t["name"] for t in probe.get("setup_types", [])]
+    if typ_name and typ_name.lower() not in {t.lower() for t in typ_namen}:
+        befunde.append((
+            "Den Setup-Typ '" + typ_name + "' gibt es in dieser Datei nicht. Vorhanden "
+            "sind: " + (", ".join(typ_namen) or "keine") + ".", FEHLER))
+
+    if gewaehlt_a:
+        unbekannt = [a for a in gewaehlt_a if a.lower() not in aufgaben]
+        if unbekannt:
+            befunde.append((
+                "In install.tasks stehen Aufgaben, die es in dieser Datei nicht "
+                "gibt: " + ", ".join(unbekannt) + ". Vorhanden sind: "
+                + ", ".join(a["name"] for a in probe.get("tasks", [])) + ".", FEHLER))
+
+    for name in gewaehlt_k:
+        eintrag = komponenten.get(name.lower())
+        if eintrag and not eintrag.get("applies_win11", True):
+            befunde.append((
+                "Die Komponente " + eintrag["name"] + " ist gewaehlt, das Setup "
+                "bietet sie unter Windows 11 aber gar nicht an (MinVersion / "
+                "OnlyBelowVersion).", WARNUNG))
+    for name in gewaehlt_a or []:
+        eintrag = aufgaben.get(name.lower())
+        if not eintrag:
+            continue
+        if not eintrag.get("applies_win11", True):
+            befunde.append((
+                "Die Aufgabe " + eintrag["name"] + " ist gewaehlt, das Setup "
+                "bietet sie unter Windows 11 aber gar nicht an (MinVersion / "
+                "OnlyBelowVersion) - sie bleibt wirkungslos.", WARNUNG))
+        noetig = inno_komponenten_im_ausdruck(eintrag.get("components", ""))
+        if noetig and gewaehlt_k and not any(
+                n.lower() in {g.lower() for g in gewaehlt_k} for n in noetig):
+            befunde.append((
+                "Die Aufgabe " + eintrag["name"] + " gehoert zur Komponente "
+                + " / ".join(noetig) + ", die nicht gewaehlt ist - sie wird "
+                "nicht ausgefuehrt.", WARNUNG))
+
+    if probe.get("has_code"):
+        befunde.append((
+            "Das Setup enthaelt eigenen Programmcode ([Code]). Meldungen, die "
+            "von dort kommen, unterdrueckt /SUPPRESSMSGBOXES nicht zwingend. "
+            "Haengt die Installation am Client, ist das ein Kandidat.", HINWEIS))
+    return befunde
+
+
+def inno_aenderungen(alt, neu, install):
+    """
+    Was eine neue Fassung des Installers gegenueber der letzten Analyse
+    anders anbietet - Setup-Typen und Aufgaben. Die Features meldet
+    sammle() schon allgemein.
+
+    Nichts davon ist je Produkt hinterlegt: verglichen wird die alte mit
+    der neuen probe.json. Ein Hersteller kann mit jeder Version Optionen
+    hinzufuegen, umbenennen oder streichen.
+
+    Nur wenn beide Fassungen gelesen werden konnten - sonst saehe ein
+    einmal unlesbares Setup so aus, als seien alle Optionen entfallen.
+    """
+    befunde = []
+    if "inno_version" not in alt or "inno_version" not in neu:
+        return befunde
+    for schluessel, name, feld in (("setup_types", "Setup-Typen", None),
+                                   ("tasks", "Aufgaben", "tasks")):
+        vorher = [e["name"] for e in alt.get(schluessel, [])]
+        jetzt = [e["name"] for e in neu.get(schluessel, [])]
+        entfallen = [n for n in vorher if n not in jetzt]
+        dazu = [n for n in jetzt if n not in vorher]
+        if entfallen:
+            befunde.append((name + " entfallen: " + ", ".join(entfallen), WARNUNG))
+        if dazu:
+            text = name + " neu hinzugekommen: " + ", ".join(dazu) + "."
+            if feld and install.get(feld) is not None:
+                text += (" Die eingetragene Auswahl nennt sie nicht - sie laufen also "
+                         "nicht, solange sie dort nicht ergaenzt werden.")
+            befunde.append((text, HINWEIS))
+    return befunde
+
+
+def inno_komponenten_im_ausdruck(ausdruck):
+    """'a' oder 'a and not b' -> ['a'] bzw. ['a', 'b']."""
+    return [w for w in re.findall(r"[A-Za-z0-9_\\]+", ausdruck or "")
+            if w.lower() not in ("and", "or", "not")]
 
 
 def hat_fehler(review):

@@ -351,7 +351,7 @@ dort, wo es auch in der Datei steht:
 |---|---|
 | Produkt | Anzeigename, Beschreibung, Bild im Installationsfenster, Installertyp, Version |
 | Erkennung | Erkennungsmuster, Versionsbefehl, *Ziel-Buildnummer* und *KB-Nummer* (nur `msu`) |
-| Installeraufruf | *Installationsbefehl* (nur `generic`), *MSI-Eigenschaften* (nur `msi`, `advancedmsi`), *Features* (`msi`, `advancedmsi`, `inno`), *zusätzliche Argumente* (jeder Typ mit Installeraufruf außer `generic`) — darunter die **Vorschau des Aufrufs** |
+| Installeraufruf | *Installationsbefehl* (nur `generic`), *MSI-Eigenschaften* (nur `msi`, `advancedmsi`), *Setup-Typ* (nur `inno`), *Features* (`msi`, `advancedmsi`, `inno`), *Aufgaben* (nur `inno`), *zusätzliche Argumente* (jeder Typ mit Installeraufruf außer `generic`) — darunter die **Vorschau des Aufrufs** |
 | Installation | Programme, die die Installation verhindern; Programme, die den automatischen Neustart verhindern; benötigter freier Platz; beim Aktualisieren überinstallieren |
 | Deinstallation | Lässt sich deinstallieren, Begründung, eigener Deinstallationsbefehl, Reste zum Aufräumen |
 
@@ -367,7 +367,25 @@ Einige Felder sind keine reinen Textfelder:
   enthalten: `INSTALLDIR="C:\Programme\A,B"`.
 * **Features** sind eine Auswahlliste aus der Datei, mit Suchfeld; ein Klick wählt an oder
   ab. Nichts ausgewählt heißt: der Standardumfang des Installers. Nennt die Datei keine
-  Features — bei Inno die Regel —, ist es ein Textfeld mit Komma.
+  Features, ist es ein Textfeld mit Komma.
+* **Bei Inno Setup** bietet die Karte dieselben Entscheidungen wie die Oberfläche des
+  Installers, gelesen aus dem Installer selbst (siehe unten):
+  * **Setup-Typ** — die Auswahl, die das Setup selbst anbietet. Welche Typen, Komponenten
+    und Aufgaben es gibt, legt **jedes Setup selbst fest**; das Framework kennt keine davon
+    im Voraus, sondern liest sie bei jedem *Analysieren* neu aus der Datei. Ein Typ ist
+    eine vorbereitete Komponentenauswahl.
+  * **Features** sind die Komponenten, **Aufgaben** die Tasks (Desktop-Symbol,
+    Kontextmenü, PATH …), beide als **Häkchen**.
+  * Neben den Features steht **Wie der Setup-Typ**: angehakt zeigen die Häkchen, was der
+    gewählte Typ installiert, eingetragen wird nichts. Neben den Aufgaben heißt der Schalter
+    **Vorgabe des Installers**. Nimmst du einen Haken weg, sind die Häkchen vorbelegt, und
+    du änderst nur noch, was abweichen soll — das ist dann die „benutzerdefinierte
+    Installation" des Setups.
+  * Komponenten mit `fixed` sind angehakt und gesperrt. Einträge, die das Setup unter
+    Windows 11 gar nicht anbietet (`MinVersion`/`OnlyBelowVersion`), stehen mit Hinweis da;
+    eine Aufgabe, deren Komponente abgewählt ist, trägt ⚠.
+  * **Aufgaben ohne einen einzigen Haken** heißt *ausdrücklich keine* — nicht dasselbe wie
+    *Vorgabe des Installers*.
 * **Zahlen** (freier Platz) müssen ganze Zahlen sein. Etwas anderes wird beim Übernehmen
   abgelehnt, das Fenster bleibt offen und nennt den Grund.
 * **Das Bild** hat einen Knopf *Auswählen …* und darunter eine Vorschau. Sie zeigt nicht
@@ -400,7 +418,28 @@ auf der Karte *Installeraufruf*. Sie greifen zu verschiedenen Zeitpunkten:
 |---|---|---|
 | MSI-Eigenschaften (`install.msiProperties`) | beim Bauen, fest im Paket | `ALLUSERS=1 REBOOT=ReallySuppress` hinter den festen Schaltern |
 | Features (`install.addLocal`) | am Client | Vorgabe der Property `features`, daraus `ADDLOCAL=…` (MSI) bzw. `/COMPONENTS="…"` (Inno). In configed je Client änderbar, ohne neu zu bauen |
+| Setup-Typ (`install.setupType`, nur Inno) | am Client | Vorgabe der Property `setup_type`, daraus `/TYPE=client`. Sind zusätzlich Features gewählt, gelten die — Inno wechselt dann selbst auf den benutzerdefinierten Typ |
+| Aufgaben (`install.tasks`, nur Inno) | am Client | Vorgabe der Property `tasks`. Nicht eingetragen: nichts angehängt. Eine Auswahl: `/TASKS="desktopicon"`. Leere Auswahl: `/MERGETASKS="!desktopicon,!quicklaunchicon"` — ausdrücklich keine |
 | Zusätzliche Argumente (`install.args`) | am Client | unverändert ans Ende gehängt |
+
+**Woher die Namen bei Inno kommen:** *Analysieren* liest sie direkt aus dem Setup — die
+Abschnitte `[Types]`, `[Components]` und `[Tasks]` stecken komprimiert darin. Unterstützt
+sind Inno-Setup-Versionen ab 6.0 (Unicode); gemessen an 6.1 und 6.4. Ein Werkzeug wie
+`innounp` oder ein Probelauf mit `/SAVEINF` ist dafür nicht mehr nötig. Lässt sich ein Setup
+nicht lesen, bleibt die Auswahl leer, und der Grund steht in `probe.json` (`inno_note`) und
+in den Befunden — dann Namen von Hand eintragen.
+
+**Bei einer neuen Version** vergleicht *Analysieren* mit dem letzten Stand: entfallene und
+neu hinzugekommene Setup-Typen, Features und Aufgaben stehen in den Befunden. Steht in
+`product.toml` eine eigene Auswahl, sagt der Befund auch, dass Neues darin noch fehlt — es
+würde sonst still nicht installiert. Eine entfallene, aber noch eingetragene Option ist ein
+Fehler, der Bau bricht ab.
+
+Zwei weitere Befunde gehören dazu. **`/COMPONENTS` wirkt nur, wenn das Setup einen Typ `custom`
+hat** — sonst installiert es seinen Standardumfang, und das Fenster sagt es. Und **hat das
+Setup eigenen Programmcode** (`[Code]`), weist es darauf hin: Meldungen von dort unterdrückt
+`/SUPPRESSMSGBOXES` nicht zwingend. Bleibt eine Inno-Installation am Client hängen, ist das
+der erste Verdächtige.
 
 Darunter zeigt die Karte **die fertige Zeile**, wie sie am Client ankommt, und frischt sie
 bei jeder Eingabe auf — bei einer MSI etwa:
@@ -956,6 +995,8 @@ Rückfrage.
 | `Unbekannter source.type` | Tippfehler | erlaubte Werte stehen in der Meldung |
 | `Bei source.type = "generic" muss [install] command gesetzt sein` | Typ nachträglich auf `generic` gestellt, Aufruf fehlt | *Analysieren* — das Feld *Installationsbefehl* erscheint, sobald der Typ `generic` ist |
 | `install.addLocal nennt Features, die es in dieser Datei nicht gibt` | Hersteller hat Features umbenannt oder entfernt | die vorhandenen Namen stehen in der Meldung; `install.addLocal` in `product.toml` anpassen |
+| `[install] tasks nennt Aufgaben, die es in dieser Datei nicht gibt` | dasselbe für die Aufgaben eines Inno-Setups | die vorhandenen Namen stehen in der Meldung |
+| Inno-Setup bleibt am Client hängen oder fragt nach | Meldung aus dem `[Code]`-Teil des Setups, oder das Update lief in einen noch arbeitenden Deinstaller | `<produkt>.installer.log`; beim Update `install.overinstall = true` |
 | `Die aus der Datei gelesene Version ist nicht verwendbar` | selbstentpackender Installer, meldet die Version der Huelle | `source.version` setzen, siehe 3.4 |
 | `Es ist kein Weg angegeben, die Installation zu erkennen` | weder `displayName` noch `versionCommand` noch `exePath` | einen davon setzen, siehe 3.3 |
 | Produkt wird nach dem ersten Mal immer uebersprungen | Paketversion passt nicht zur `DisplayVersion` auf dem Client | Log nennt den richtigen Wert fuer `source.version` |
@@ -1009,6 +1050,8 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `detect.mode` | übersteuert den Erkennungsweg von Hand: `osbuild`, `kb`, `bios` oder leer. Normalerweise unnötig — er ergibt sich aus `targetBuild` bzw. `kb`, bei `delldup` ist es `bios` (Win32_BIOS gegen `source.version`) |
 | `install.msiProperties` | MSI-Eigenschaften, z. B. `ALLUSERS=1`. Nur bei `msi` und `advancedmsi`; beim Bauen fest in den Aufruf. Namen großgeschrieben, sonst verwirft msiexec sie |
 | `install.addLocal` | Vorgabe der Property `features`; am Client `ADDLOCAL=…` (MSI) bzw. `/COMPONENTS="…"` (Inno). Leer = Standardumfang des Installers |
+| `install.setupType` | nur Inno: Vorgabe der Property `setup_type`, z. B. `"client"`. Fehlt der Eintrag, nimmt das Setup seinen Standardtyp. Features aus `install.addLocal` haben Vorrang. Unbekannte Namen brechen den Bau ab |
+| `install.tasks` | nur Inno: Vorgabe der Property `tasks`. **Fehlt** der Eintrag, entscheidet das Setup. `["desktopicon"]` → `/TASKS="desktopicon"`. `[]` → ausdrücklich keine Aufgabe (`/MERGETASKS="!…"` mit allen Aufgaben). Unbekannte Namen brechen den Bau ab |
 | `install.args` | am Client unverändert ans Ende des Aufrufs gehängt. Bei jedem Typ mit Installeraufruf außer `generic` — dort ist `command` schon die ganze Zeile. Gilt nur für die Installation; die Deinstallation übersteuert `uninstall.command` |
 | `install.command` | vollständige Kommandozeile bei `type = "generic"` |
 | `install.exitCodesOk` | Exitcodes, die als Erfolg gelten |
@@ -1035,7 +1078,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 |---|---|
 | `msi` | Windows Installer, `msiexec /i … /qn` |
 | `advancedmsi` | Advanced Installer als EXE-Hülle um eine MSI |
-| `inno` | Inno Setup |
+| `inno` | Inno Setup. Komponenten und Aufgaben liest *Analysieren* aus dem Setup (ab 6.0) |
 | `nsis` | Nullsoft Install System |
 | `installshield` | InstallShield, MSI-basiert (`/s /w /v"/qn"`) |
 | `installshield-pftw` | PackageForTheWeb-Entpacker um eine InstallShield-Installation. Kennt `/v` nicht — Schalter fürs innere Setup stehen hinter `/a` |
@@ -1062,6 +1105,13 @@ Diese sind in allen Produkten vorhanden und pro Client oder Gruppe einstellbar.
 | `reboot_policy` | `suppress` | `suppress` · `allow` · `strict` |
 | `debug_logging` | `false` | ausführliches Protokoll |
 | `copy_to_local` | `false` | Installerdateien erst lokal kopieren, dann von dort installieren |
+
+Nur bei Inno-Setups kommen, soweit das Setup sie kennt, zwei weitere hinzu:
+
+| Property | Vorgabe | Wirkung |
+|---|---|---|
+| `setup_type` | aus `install.setupType`, sonst `installer_default` | Setup-Typ, z. B. `full` oder `client`. Ist `features` gesetzt, gilt deren Auswahl |
+| `tasks` | aus `install.tasks`, sonst `installer_default` | Mehrfachauswahl der Aufgaben. `installer_default`: wie das Setup es vorsieht · einzelne Aufgaben: genau diese · nichts gewählt: keine |
 
 ### 11.4 Kommandozeile
 

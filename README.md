@@ -409,9 +409,10 @@ Umlaute enthalten.
 
 Was tatsächlich verifiziert ist — und was nicht.
 
-**Automatisierte Prüfungen:** `python -m unittest discover -s tests` — derzeit 323 Tests
-in neun Dateien: `generate.py` (Typtabelle, Invariante), `probe.py` (Typerkennung in
-beiden Kodierungen, Blockgrenze), `review.py` (Befunde, Zurückschreiben, Merkposten),
+**Automatisierte Prüfungen:** `python -m unittest discover -s tests` — derzeit 363 Tests
+in zehn Dateien: `generate.py` (Typtabelle, Invariante, Inno-Aufgaben), `probe.py`
+(Typerkennung in beiden Kodierungen, Blockgrenze), `inno.py` (Komponenten und Aufgaben aus
+im Test erzeugten Setups, dazu echte Installer, sofern sie vorliegen), `review.py` (Befunde, Zurückschreiben, Merkposten),
 `msuimport.py` (Begleitdateien, Quellenreihenfolge, Prüfsummen), `transport.py` (auch die
 gebündelten Archive und Befehle), das Panel (Ablauf eines Laufs, Paketversion,
 Versionsvergleich), `depot-list.py`, `product-remove.py` (die Sperren beim Löschen) und
@@ -429,7 +430,11 @@ Python 3.12.3):
 - `opsi-build.sh` läuft unter echtem Linux-Bash; `preinst`/`postinst` sind ausführbar,
   alle Skripte sind reines LF-ASCII
 
-**Verifiziert unter Windows:** `probe.py` gegen reale MSI- und EXE-Dateien, `fetch.py` mit
+**Verifiziert unter Windows:** `probe.py` gegen reale MSI- und EXE-Dateien — die
+Inno-Leseroutine an USB Network Gate und Greenshot (Inno 6.1) und Visual Studio Code
+(6.4); Namen, Typen und Komponenten-Abhängigkeiten stimmen bei USB Network Gate mit der
+per innounp entpackten `install_script.iss` überein. Wie Inno `/TYPE`, `/COMPONENTS`,
+`/TASKS` und `/MERGETASKS` am Client umsetzt, ist noch nicht an einem Client geprüft —, `fetch.py` mit
 echten Hersteller-Downloads, alle Abbruchpfade von `generate.py`, beide Transportwege
 (tar-Inhalt und rsync-Ausschlüsse), Panel im CLI-Modus und der Zustandswechsel der
 Oberfläche. Die Fenster für Analyse, MSU-Übernahme und Löschen wurden im laufenden Panel

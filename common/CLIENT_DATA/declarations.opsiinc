@@ -17,6 +17,10 @@ DefVar $InstallerFile$
 DefVar $MsiProductCode$
 DefVar $MsiTransform$
 DefVar $DefaultFeatures$
+DefVar $DefaultTasks$
+DefVar $AllTasks$
+DefVar $DefaultSetupType$
+DefVar $AllSetupTypes$
 DefVar $DetectDisplayName$
 DefVar $DetectNeedle$
 DefVar $DetectMatchMode$
@@ -79,6 +83,10 @@ DefVar $EffectiveFeatures$
 DefVar $AddLocalArg$
 DefVar $TransformArg$
 DefVar $ComponentsArg$
+DefVar $EffectiveTasks$
+DefVar $TasksArg$
+DefVar $EffectiveSetupType$
+DefVar $SetupTypeArg$
 DefVar $InstallCommandLine$
 DefVar $LocalFilesDir$
 DefVar $CopiedToLocal$

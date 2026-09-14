@@ -491,6 +491,180 @@ class EdgeUeberinstallierenTest(unittest.TestCase):
         self.assertNotIn('possible = false', text)
 
 
+class InnoAufgabenTest(unittest.TestCase):
+    """
+    [install] tasks kennt drei Zustaende: fehlt (Vorgabe des Installers),
+    eine Liste (genau diese) und eine leere Liste (ausdruecklich keine).
+    Die letzten beiden saehen als Property-Wert ohne eigenen Vorgabewert
+    gleich aus.
+    """
+
+    TOML = (
+        '[product]\n'
+        'id   = "inno-test"\n'
+        'name = "Inno Test"\n'
+        '\n'
+        '[source]\n'
+        'installer = "files/setup.exe"\n'
+        'type      = "inno"\n'
+        '\n'
+        '[detect]\n'
+        'displayName = "Inno Test*"\n'
+        '\n'
+        '[install]\n'
+        'exitCodesOk = [0]\n'
+        '{tasks}'
+    )
+
+    def setUp(self):
+        import json
+        import shutil
+        self._ordner = tempfile.TemporaryDirectory()
+        self.wurzel = self._ordner.name
+        shutil.copytree(os.path.join(os.path.dirname(__file__), '..', 'common'),
+                        os.path.join(self.wurzel, 'common'))
+        self.produkt = os.path.join(self.wurzel, 'products', 'inno-test')
+        os.makedirs(os.path.join(self.produkt, 'files'))
+        with open(os.path.join(self.produkt, 'files', 'setup.exe'), 'wb') as handle:
+            handle.write(b'MZ' + b'\0' * 62)
+        self.probe = {'installer': 'setup.exe', 'size': 64, 'version': '1.0',
+                      'detected_type': 'inno', 'features': [],
+                      'tasks': [{'name': 'desktopicon'}, {'name': 'addtopath'}]}
+        self._schreibe_probe()
+
+    def _schreibe_probe(self):
+        import json
+        with open(os.path.join(self.produkt, 'probe.json'), 'w',
+                  encoding='utf-8') as handle:
+            json.dump(self.probe, handle)
+
+    def tearDown(self):
+        self._ordner.cleanup()
+
+    def baue(self, tasks_zeile=''):
+        with open(os.path.join(self.produkt, 'product.toml'), 'w',
+                  encoding='utf-8') as handle:
+            handle.write(self.TOML.format(tasks=tasks_zeile))
+        GEN.build(self.wurzel, 'inno-test')
+        basis = os.path.join(self.wurzel, 'build', 'inno-test')
+        with open(os.path.join(basis, 'CLIENT_DATA', 'product.opsiinc'),
+                  encoding='utf-8') as handle:
+            opsiinc = handle.read()
+        with open(os.path.join(basis, 'OPSI', 'control.toml'), 'rb') as handle:
+            control = GEN.tomllib.load(handle)
+        return opsiinc, control
+
+    def wert(self, text, name):
+        treffer = GEN.re.search(r'Set \$' + name + r'\$\s+= "([^"]*)"', text)
+        self.assertIsNotNone(treffer, name)
+        return treffer.group(1)
+
+    def property_tasks(self, control):
+        return [p for p in control['ProductProperty'] if p['name'] == 'tasks']
+
+    def test_ohne_eintrag_gilt_die_vorgabe_des_installers(self):
+        opsiinc, control = self.baue()
+
+        self.assertEqual(self.wert(opsiinc, 'DefaultTasks'), 'installer_default')
+        self.assertEqual(self.wert(opsiinc, 'AllTasks'), 'desktopicon,addtopath')
+        self.assertIn('tasks', self.wert(opsiinc, 'RuntimeArgSlots').split(','))
+        (prop,) = self.property_tasks(control)
+        self.assertEqual(prop['default'], ['installer_default'])
+        self.assertEqual(prop['values'], ['installer_default', 'desktopicon', 'addtopath'])
+        self.assertTrue(prop['multivalue'])
+
+    def test_auswahl(self):
+        opsiinc, control = self.baue('tasks = ["addtopath"]\n')
+
+        self.assertEqual(self.wert(opsiinc, 'DefaultTasks'), 'addtopath')
+        self.assertEqual(self.property_tasks(control)[0]['default'], ['addtopath'])
+
+    def test_ausdruecklich_keine(self):
+        opsiinc, control = self.baue('tasks = []\n')
+
+        self.assertEqual(self.wert(opsiinc, 'DefaultTasks'), '')
+        self.assertEqual(self.property_tasks(control)[0]['default'], [])
+
+    def test_unbekannte_aufgabe_bricht_ab(self):
+        with self.assertRaises(GEN.BuildError) as fehler:
+            self.baue('tasks = ["gibtsnicht"]\n')
+        self.assertIn('gibtsnicht', str(fehler.exception))
+        self.assertIn('desktopicon', str(fehler.exception))
+
+    def test_ohne_aufgaben_im_installer_keine_property(self):
+        self.probe['tasks'] = []
+        self._schreibe_probe()
+        opsiinc, control = self.baue()
+
+        self.assertEqual(self.wert(opsiinc, 'AllTasks'), '')
+        self.assertEqual(self.property_tasks(control), [])
+
+    def property(self, control, name):
+        return [p for p in control['ProductProperty'] if p['name'] == name]
+
+    def test_setup_typ_ohne_eintrag_vorgabe(self):
+        self.probe['setup_types'] = [{'name': 'full'}, {'name': 'client'}]
+        self._schreibe_probe()
+        opsiinc, control = self.baue()
+
+        self.assertEqual(self.wert(opsiinc, 'DefaultSetupType'), 'installer_default')
+        self.assertEqual(self.wert(opsiinc, 'AllSetupTypes'), 'full,client')
+        self.assertEqual(self.wert(opsiinc, 'RuntimeArgSlots'),
+                         'setuptype,components,tasks,extra')
+        (prop,) = self.property(control, 'setup_type')
+        self.assertEqual(prop['values'], ['installer_default', 'full', 'client'])
+        self.assertEqual(prop['default'], ['installer_default'])
+        self.assertFalse(prop['multivalue'])
+
+    def test_setup_typ_gesetzt(self):
+        self.probe['setup_types'] = [{'name': 'full'}, {'name': 'client'}]
+        self._schreibe_probe()
+        opsiinc, control = self.baue('setupType = "client"\n')
+
+        self.assertEqual(self.wert(opsiinc, 'DefaultSetupType'), 'client')
+        self.assertEqual(self.property(control, 'setup_type')[0]['default'], ['client'])
+
+    def test_unbekannter_setup_typ_bricht_ab(self):
+        self.probe['setup_types'] = [{'name': 'full'}]
+        self._schreibe_probe()
+        with self.assertRaises(GEN.BuildError) as fehler:
+            self.baue('setupType = "client"\n')
+        self.assertIn('full', str(fehler.exception))
+
+    def test_ohne_setup_typen_keine_property(self):
+        _opsiinc, control = self.baue()
+        self.assertEqual(self.property(control, 'setup_type'), [])
+
+    def test_andere_typen_kennen_keine_aufgaben(self):
+        spec = GEN.INSTALLER_TYPES['nsis']
+        with self.assertRaises(GEN.BuildError):
+            GEN.resolve_tasks(spec, {'tasks': ['x']}, {}, 'p')
+        self.assertEqual(GEN.resolve_tasks(spec, {}, {'tasks': [{'name': 'x'}]}, 'p'),
+                         (None, []))
+
+
+class InnoAufgabenSkriptTest(unittest.TestCase):
+    """Der Client bildet dieselben drei Faelle wie die Vorschau im Fenster."""
+
+    def test_drei_faelle_im_skript(self):
+        wurzel = os.path.join(os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA')
+        with open(os.path.join(wurzel, 'ofw-core.opsiinc'), encoding='utf-8') as handle:
+            kern = handle.read()
+        with open(os.path.join(wurzel, 'declarations.opsiinc'), encoding='utf-8') as handle:
+            dekl = handle.read()
+
+        self.assertIn('GetProductProperty("tasks", $DefaultTasks$)', kern)
+        self.assertIn(',' + GEN.TASKS_VORGABE + ',', kern)
+        self.assertIn('"/MERGETASKS="', kern)
+        self.assertIn('"/TASKS="', kern)
+        self.assertIn('GetProductProperty("setup_type", $DefaultSetupType$)', kern)
+        self.assertIn('"/TYPE="', kern)
+        for name in ('DefaultTasks', 'AllTasks', 'EffectiveTasks', 'TasksArg',
+                     'DefaultSetupType', 'AllSetupTypes', 'EffectiveSetupType',
+                     'SetupTypeArg'):
+            self.assertIn('DefVar $' + name + '$', dekl)
+
+
 class BildmasseTest(unittest.TestCase):
     """
     Die Masse kommen aus dem Dateikopf, ohne Bibliothek - das Projekt

@@ -730,7 +730,7 @@ class FeldkatalogTest(unittest.TestCase):
 
     def test_jede_art_ist_bekannt(self):
         erlaubt = ('text', 'auswahl', 'zahl', 'liste', 'zeilen', 'features',
-                   'ja_nein_leer', 'datei')
+                   'aufgaben', 'setuptyp', 'ja_nein_leer', 'datei')
         for feld in REVIEW.FELDER:
             self.assertIn(feld['art'], erlaubt, feld['schluessel'])
 
@@ -1239,6 +1239,134 @@ class VorschauAufrufTest(ProduktKulisse):
         zeile, _ = REVIEW.vorschau_aufruf('msi', 'files/setup.msi', 'beispiel', {})
 
         self.assertIn('firma-beispiel.installer.log', zeile)
+
+
+class InnoAufgabenFeldTest(ProduktKulisse):
+    """
+    Das Feld Aufgaben kennt drei Zustaende. Zwei davon saehen als Liste
+    gleich aus - fehlt der Eintrag, entscheidet der Installer; ist er
+    leer, laeuft ausdruecklich keine Aufgabe.
+    """
+
+    ALLE = ['desktopicon', 'quicklaunchicon']
+
+    def test_umwandlung_hin_und_zurueck(self):
+        vorgabe = REVIEW.AUFGABEN_VORGABE
+        self.assertEqual(REVIEW.als_text('aufgaben', None), vorgabe)
+        self.assertIsNone(REVIEW.aus_text('aufgaben', vorgabe))
+        self.assertIsNone(REVIEW.toml_wert('aufgaben', None), 'Zeile entfernen')
+        self.assertEqual(REVIEW.aus_text('aufgaben', ''), [])
+        self.assertEqual(REVIEW.toml_wert('aufgaben', []), '[]')
+        self.assertEqual(REVIEW.aus_text('aufgaben', 'a, b'), ['a', 'b'])
+        self.assertEqual(REVIEW.als_text('aufgaben', ['a', 'b']), 'a, b')
+
+    def vorschau(self, aufgaben):
+        zeile, _ = REVIEW.vorschau_aufruf(
+            'inno', 'files/setup.exe', 'beispiel',
+            {'install.addLocal': 'core', 'install.tasks': aufgaben}, aufgaben=self.ALLE)
+        return zeile
+
+    def test_vorschau_vorgabe_haengt_nichts_an(self):
+        self.assertTrue(self.vorschau(REVIEW.AUFGABEN_VORGABE).endswith(
+            '/COMPONENTS="core"'))
+
+    def test_vorschau_auswahl(self):
+        self.assertTrue(self.vorschau('desktopicon').endswith(
+            '/COMPONENTS="core" /TASKS="desktopicon"'))
+
+    def test_vorschau_ausdruecklich_keine(self):
+        self.assertTrue(self.vorschau('').endswith(
+            '/MERGETASKS="!desktopicon,!quicklaunchicon"'))
+
+    def test_setup_typ(self):
+        self.assertEqual(REVIEW.als_text('setuptyp', None), REVIEW.AUFGABEN_VORGABE)
+        self.assertIsNone(REVIEW.aus_text('setuptyp', REVIEW.AUFGABEN_VORGABE))
+        self.assertEqual(REVIEW.aus_text('setuptyp', 'client'), 'client')
+
+        zeile, meldung = REVIEW.vorschau_aufruf(
+            'inno', 'files/setup.exe', 'beispiel', {'install.setupType': 'client'})
+        self.assertTrue(zeile.endswith(' /TYPE=client'), zeile)
+        self.assertEqual(meldung, '')
+
+        zeile, meldung = REVIEW.vorschau_aufruf(
+            'inno', 'files/setup.exe', 'beispiel',
+            {'install.setupType': 'client', 'install.addLocal': 'core'})
+        self.assertTrue(zeile.endswith('/TYPE=client /COMPONENTS="core"'), zeile)
+        self.assertIn('es gelten die Features', meldung)
+
+    def test_uebernehmen_schreibt_leere_liste_und_entfernt_wieder(self):
+        self.lege_an('beispiel', '[source]\ninstaller = "files/setup.exe"\ntype = "inno"\n\n'
+                                 '[install]\nexitCodesOk = [0]\n')
+        REVIEW.uebernehmen('beispiel', {'install.tasks': ''}, log=lambda _z: None)
+        self.assertEqual(REVIEW.lade_toml('beispiel')['install']['tasks'], [])
+
+        REVIEW.uebernehmen('beispiel', {'install.tasks': REVIEW.AUFGABEN_VORGABE},
+                           log=lambda _z: None)
+        self.assertNotIn('tasks', REVIEW.lade_toml('beispiel')['install'])
+
+
+class InnoBefundeTest(unittest.TestCase):
+    PROBE = {
+        'inno_version': '6.1.0', 'has_code': True,
+        'setup_types': [{'name': 'full', 'custom': False}, {'name': 'custom', 'custom': True}],
+        'features': [{'name': 'core', 'fixed': True, 'applies_win11': True},
+                     {'name': 'servergui', 'applies_win11': True},
+                     {'name': 'clientgui', 'applies_win11': True}],
+        'tasks': [{'name': 'desktopicon', 'components': '', 'applies_win11': True},
+                  {'name': 'quicklaunchicon', 'components': 'servergui',
+                   'applies_win11': False}],
+    }
+
+    def texte(self, install, probe=None):
+        return [t for t, _s in REVIEW.inno_befunde(probe or self.PROBE, install)]
+
+    def test_aufgabe_ohne_ihre_komponente(self):
+        texte = self.texte({'addLocal': ['core', 'clientgui'], 'tasks': ['quicklaunchicon']})
+        self.assertTrue(any('gehoert zur Komponente servergui' in t for t in texte), texte)
+        self.assertTrue(any('unter Windows 11' in t for t in texte), texte)
+
+    def test_feste_komponente_fehlt_in_der_auswahl(self):
+        texte = self.texte({'addLocal': ['clientgui'], 'tasks': None})
+        self.assertTrue(any('core' in t and 'fest' in t for t in texte), texte)
+
+    def test_unbekannte_aufgabe_ist_ein_fehler(self):
+        befunde = REVIEW.inno_befunde(self.PROBE, {'tasks': ['gibtsnicht']})
+        self.assertIn(REVIEW.FEHLER, [s for _t, s in befunde])
+
+    def test_ohne_custom_typ_wirkt_components_nicht(self):
+        probe = dict(self.PROBE, setup_types=[{'name': 'full', 'custom': False}])
+        texte = self.texte({'addLocal': ['core']}, probe)
+        self.assertTrue(any("keinen Typ 'custom'" in t for t in texte), texte)
+
+    def test_unbekannter_setup_typ(self):
+        befunde = REVIEW.inno_befunde(self.PROBE, {'setupType': 'client'})
+        self.assertIn(REVIEW.FEHLER, [s for _t, s in befunde])
+        self.assertNotIn(REVIEW.FEHLER,
+                         [s for _t, s in REVIEW.inno_befunde(self.PROBE, {'setupType': 'full'})])
+
+    def test_neue_version_mit_anderen_optionen(self):
+        alt = dict(self.PROBE)
+        neu = dict(self.PROBE,
+                   setup_types=[{'name': 'full'}, {'name': 'minimal'}],
+                   tasks=[{'name': 'desktopicon'}, {'name': 'addtopath'}])
+        texte = [t for t, _s in REVIEW.inno_aenderungen(alt, neu, {'tasks': ['desktopicon']})]
+
+        self.assertIn('Setup-Typen entfallen: custom', texte)
+        self.assertTrue(any(t.startswith('Setup-Typen neu hinzugekommen: minimal') for t in texte))
+        self.assertIn('Aufgaben entfallen: quicklaunchicon', texte)
+        self.assertTrue(any('addtopath' in t and 'nennt sie nicht' in t for t in texte), texte)
+
+    def test_unlesbare_fassung_meldet_nichts_als_entfallen(self):
+        self.assertEqual(REVIEW.inno_aenderungen({'inno_note': 'kaputt'}, self.PROBE, {}), [])
+        self.assertEqual(REVIEW.inno_aenderungen(self.PROBE, {'inno_note': 'kaputt'}, {}), [])
+
+    def test_code_hinweis(self):
+        self.assertTrue(any('[Code]' in t for t in self.texte({})))
+
+    def test_nicht_lesbares_setup(self):
+        texte = self.texte({}, {'inno_note': 'kaputt'})
+        self.assertEqual(len(texte), 1)
+        self.assertIn('kaputt', texte[0])
 
 
 class LaufzeitbestandteileTest(unittest.TestCase):

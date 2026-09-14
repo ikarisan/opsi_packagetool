@@ -129,6 +129,12 @@ endif
 if "%ofwslot%" = "components"
 	Set $OfwTmp$ = $ComponentsArg$
 endif
+if "%ofwslot%" = "setuptype"
+	Set $OfwTmp$ = $SetupTypeArg$
+endif
+if "%ofwslot%" = "tasks"
+	Set $OfwTmp$ = $TasksArg$
+endif
 if "%ofwslot%" = "transform"
 	Set $OfwTmp$ = $TransformArg$
 endif

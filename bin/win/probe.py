@@ -25,6 +25,10 @@ import re
 import sys
 import tomllib
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import inno  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 ERROR_NO_MORE_ITEMS = 259
@@ -371,6 +375,24 @@ def probe_msu(path):
     }
 
 
+def probe_inno(path):
+    """
+    Komponenten, Aufgaben und Setup-Typen eines Inno-Setups, siehe inno.py.
+
+    Scheitert das Lesen, ist das kein Fehler der Analyse: die Installation
+    funktioniert auch ohne diese Angaben, nur laesst sich im Fenster dann
+    nichts auswaehlen. Der Grund steht in inno_note.
+    """
+    try:
+        daten = inno.lies_datei(path)
+    except (inno.InnoFehler, OSError) as exc:
+        return {"features": [], "tasks": [], "setup_types": [],
+                "inno_note": "Komponenten und Aufgaben liessen sich nicht lesen: "
+                             + str(exc)}
+    daten["inno_note"] = ""
+    return daten
+
+
 def detect_type(path):
     """
     Liefert den vermuteten Installertyp oder "" wenn nichts passt.
@@ -462,6 +484,12 @@ def probe_product(product_id):
         data["product_code"] = ""
         data["features"] = []
         data["detected_type"] = detected
+        # Auch dann, wenn nur product.toml "inno" sagt: die Typerkennung
+        # ist ein Hinweis, und die Auswahlmoeglichkeiten muessen bei jedem
+        # Inno-Setup gelesen werden - beim Anlegen wie bei jeder neuen
+        # Version, die andere oder weitere anbieten kann.
+        if detected == "inno" or declared == "inno":
+            data.update(probe_inno(path))
 
     data["detected_type"] = data.get("detected_type") or detected
     data["installer"] = os.path.basename(path)
@@ -509,6 +537,11 @@ def main(argv):
         if data.get("features"):
             names = [f["name"] for f in data["features"]]
             print("  Features       : {0} ({1})".format(len(names), ", ".join(names[:8])))
+        if data.get("tasks"):
+            names = [t["name"] for t in data["tasks"]]
+            print("  Aufgaben       : {0} ({1})".format(len(names), ", ".join(names[:8])))
+        if data.get("inno_note"):
+            print("  Hinweis        : " + data["inno_note"])
         print("  Typ erkannt    : " + (data.get("detected_type") or "unbekannt"))
         print("  geschrieben    : " + out_path)
 

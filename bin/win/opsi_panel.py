@@ -1405,6 +1405,263 @@ class FeatureAuswahl:
         self._zaehler.configure(text=text)
 
 
+class SetupTypAuswahl:
+    """
+    Der Setup-Typ eines Inno-Setups als Auswahlliste, mit der
+    Schnittstelle einer StringVar. Angezeigt wird "name – Titel", get()
+    liefert nur den Namen - oder AUFGABEN_VORGABE.
+    """
+
+    TRENNER = "  –  "
+
+    def __init__(self, eltern, typen, vorwahl):
+        import tkinter as tk
+        from tkinter import ttk
+        self._rueckrufe = []
+        self._namen = [t["name"] for t in typen]
+        werte = [review_mod.AUFGABEN_VORGABE] + [
+            t["name"] + (self.TRENNER + t["title"] if t.get("title")
+                         and t["title"] != t["name"] else "")
+            for t in typen]
+        self._var = tk.StringVar()
+        self.widget = ttk.Combobox(eltern, textvariable=self._var, values=werte,
+                                   state="readonly")
+        name = review_mod.aus_text("setuptyp", vorwahl)
+        if name and name not in self._namen:
+            werte.append(name + self.TRENNER + "(nicht in dieser Datei)")
+            self.widget.configure(values=werte)
+        self._var.set(next((w for w in werte if name and w.split(self.TRENNER)[0] == name),
+                           review_mod.AUFGABEN_VORGABE))
+        self._var.trace_add("write", lambda *_a: self._melde())
+
+    def get(self):
+        text = self._var.get()
+        if text == review_mod.AUFGABEN_VORGABE:
+            return text
+        return text.split(self.TRENNER)[0]
+
+    def set(self, wert):
+        self._var.set(wert)
+
+    def beobachte(self, rueckruf):
+        self._rueckrufe.append(rueckruf)
+
+    def _melde(self):
+        for rueckruf in self._rueckrufe:
+            rueckruf()
+
+
+class InnoAuswahl:
+    """
+    Komponenten oder Aufgaben eines Inno-Setups als Haekchen, mit der
+    Schnittstelle einer StringVar wie FeatureAuswahl.
+
+    Haekchen statt Liste mit Suche: ein Inno-Setup hat eine Handvoll
+    Eintraege, und die Einschraenkungen
+    - fest, nicht unter Windows 11, gehoert zu einer Komponente - lassen
+    sich an einem Haekchen zeigen.
+
+    Daneben der Schalter "Wie der Setup-Typ" bzw. "Vorgabe des
+    Installers". Er ist der Unterschied zwischen "nichts eingetragen" und
+    "ausdruecklich diese Auswahl":
+      Komponenten  an -> get() == ""; die Haekchen zeigen, was der im Feld
+                        Setup-Typ gewaehlte Typ installiert
+      Aufgaben     an -> get() == AUFGABEN_VORGABE; aus und nichts
+                        angehakt -> "" = ausdruecklich keine
+    Beim Ausschalten wird mit dem vorbelegt, was der Installer selbst
+    anhaken wuerde - wer nur ein Haekchen aendern will, soll nicht erst
+    alle anderen nachbauen muessen.
+    """
+
+    # Drei Zeilen, mehr rollt: Setup-Typ, Komponenten und Aufgaben stehen
+    # auf einer Karte, und das Fenster ist so hoch wie seine hoechste.
+    ZEILE = 20
+    SICHTBARE_ZEILEN = 3
+
+    def __init__(self, eltern, eintraege, vorwahl_text, aufgaben=False, typen=()):
+        import tkinter as tk
+        from tkinter import ttk
+        self._tk = tk
+        self._rueckrufe = []
+        self._aufgaben = aufgaben
+        self._eintraege = list(eintraege)
+        self._typen = list(typen)
+        self._komponenten_quelle = None
+
+        if aufgaben:
+            gewaehlt = review_mod.aus_text("aufgaben", vorwahl_text)
+            vorgabe = gewaehlt is None
+        else:
+            gewaehlt = review_mod.aus_text("features", vorwahl_text)
+            vorgabe = not gewaehlt
+        gewaehlt = gewaehlt or []
+        bekannt = {e["name"].lower() for e in self._eintraege}
+        for name in gewaehlt:
+            if name.lower() not in bekannt:
+                self._eintraege.append({"name": name, "title": "", "unbekannt": True})
+
+        # Schalter und Typauswahl rechts NEBEN der Liste, nicht darueber:
+        # zwei Kopfzeilen hoben die Karte Installeraufruf ueber die
+        # Fensterhoehe, und das Fenster ist so hoch wie seine hoechste Karte.
+        self.widget = ttk.Frame(eltern)
+        seite = ttk.Frame(self.widget)
+        seite.pack(side="right", fill="y", padx=(10, 0))
+        self._vorgabe = tk.BooleanVar(value=vorgabe)
+        ttk.Checkbutton(seite, text=("Vorgabe des Installers" if aufgaben
+                                     else "Wie der Setup-Typ"),
+                        variable=self._vorgabe,
+                        command=self._vorgabe_umgeschaltet).pack(anchor="w")
+        self._typ_quelle = None
+
+        hintergrund = ttk.Style().lookup("TFrame", "background") or "#f0f0f0"
+        kasten = ttk.Frame(self.widget)
+        kasten.pack(side="left", fill="both", expand=True)
+        hoehe = self.ZEILE * max(1, min(self.SICHTBARE_ZEILEN, self._zeilenzahl()))
+        self._leinwand = tk.Canvas(kasten, height=hoehe, highlightthickness=0,
+                                   background=hintergrund)
+        leiste = ttk.Scrollbar(kasten, orient="vertical", command=self._leinwand.yview)
+        self._leinwand.configure(yscrollcommand=leiste.set)
+        self._leinwand.pack(side="left", fill="both", expand=True)
+        if self._zeilenzahl() > self.SICHTBARE_ZEILEN:
+            leiste.pack(side="right", fill="y")
+        innen = tk.Frame(self._leinwand, background=hintergrund)
+        self._leinwand.create_window((0, 0), window=innen, anchor="nw")
+        innen.bind("<Configure>", lambda _e: self._leinwand.configure(
+            scrollregion=self._leinwand.bbox("all")))
+        for widget in (self._leinwand, innen):
+            widget.bind("<Enter>", lambda _e: self._leinwand.bind_all(
+                "<MouseWheel>", self._rad))
+            widget.bind("<Leave>", lambda _e: self._leinwand.unbind_all("<MouseWheel>"))
+
+        self._haken = {}
+        self._knoepfe = {}
+        gruppe = None
+        klein = ("TkDefaultFont", 8)
+        for eintrag in self._eintraege:
+            if self._mit_gruppen() and eintrag.get("group", "") != gruppe \
+                    and eintrag.get("group"):
+                gruppe = eintrag["group"]
+                tk.Label(innen, text=gruppe, background=hintergrund, foreground="#555",
+                         font=klein).pack(anchor="w", pady=(2, 0))
+            name = eintrag["name"]
+            var = tk.BooleanVar(value=name.lower() in {g.lower() for g in gewaehlt}
+                                or bool(eintrag.get("fixed")))
+            knopf = tk.Checkbutton(innen, variable=var, anchor="w",
+                                   background=hintergrund, activebackground=hintergrund,
+                                   command=self._melde)
+            knopf.pack(anchor="w", padx=(4 + 16 * int(eintrag.get("depth", 0) or 0), 0))
+            self._haken[name] = var
+            self._knoepfe[name] = knopf
+        self._beschrifte()
+        self._sperre()
+
+    def _mit_gruppen(self):
+        """Gruppenueberschriften nur, wenn es mehr als eine Gruppe gibt -
+        eine einzige ("Zusaetzliche Symbole") kostet nur eine Zeile."""
+        return self._aufgaben and len(
+            {e.get("group") for e in self._eintraege if e.get("group")}) > 1
+
+    def _zeilenzahl(self):
+        gruppen = {e.get("group") for e in self._eintraege if e.get("group")} \
+            if self._mit_gruppen() else set()
+        return len(self._eintraege) + len(gruppen)
+
+    def _rad(self, ereignis):
+        self._leinwand.yview_scroll(int(-ereignis.delta / 120), "units")
+
+    def verbinde_komponenten(self, quelle):
+        """Aufgaben: zeigen, wenn ihre Komponente abgewaehlt ist."""
+        self._komponenten_quelle = quelle
+        quelle.beobachte(self._beschrifte)
+        self._beschrifte()
+
+    def _beschrifte(self):
+        komponenten = None
+        if self._komponenten_quelle is not None:
+            text = self._komponenten_quelle.get()
+            komponenten = {n.strip().lower() for n in text.split(",") if n.strip()} \
+                if text.strip() else None
+        for eintrag in self._eintraege:
+            name = eintrag["name"]
+            titel = eintrag.get("title", "")
+            text = name if not titel or titel == name else name + "  –  " + titel
+            farbe = "#000000"
+            if eintrag.get("unbekannt"):
+                text += "   (nicht in dieser Datei)"
+                farbe = "#b00000"
+            elif eintrag.get("fixed"):
+                text += "   (fest)"
+            if not eintrag.get("unbekannt") and not eintrag.get("applies_win11", True):
+                text += "   (nicht unter Windows 11)"
+                farbe = "#888888"
+            noetig = review_mod.inno_komponenten_im_ausdruck(eintrag.get("components", ""))
+            if noetig and komponenten is not None and not any(
+                    n.lower() in komponenten for n in noetig):
+                text += "   ⚠ braucht " + " / ".join(noetig)
+                farbe = "#b06000"
+            self._knoepfe[name].configure(text=text, foreground=farbe)
+
+    def _sperre(self):
+        vorgabe = self._vorgabe.get()
+        for eintrag in self._eintraege:
+            gesperrt = vorgabe or bool(eintrag.get("fixed"))
+            self._knoepfe[eintrag["name"]].configure(
+                state="disabled" if gesperrt else "normal")
+
+    def _vorbelegung(self):
+        if self._aufgaben:
+            return {e["name"] for e in self._eintraege
+                    if not e.get("unchecked") and e.get("applies_win11", True)
+                    and not e.get("unbekannt")}
+        return set(self._aktueller_typ().get("components", []))
+
+    def _aktueller_typ(self):
+        """Der im Feld Setup-Typ gewaehlte Typ; bei der Vorgabe der erste -
+        so macht es auch Inno."""
+        name = self._typ_quelle.get() if self._typ_quelle is not None else ""
+        for typ in self._typen:
+            if typ["name"] == name:
+                return typ
+        return self._typen[0] if self._typen else {"components": []}
+
+    def verbinde_typ(self, quelle):
+        """Komponenten: bei 'Wie der Setup-Typ' zeigen, was der Typ installiert."""
+        self._typ_quelle = quelle
+        quelle.beobachte(self._typ_geaendert)
+        self._typ_geaendert()
+
+    def _typ_geaendert(self):
+        if self._vorgabe.get():
+            enthalten = {n.lower() for n in self._aktueller_typ().get("components", [])}
+            for eintrag in self._eintraege:
+                self._haken[eintrag["name"]].set(
+                    eintrag["name"].lower() in enthalten or bool(eintrag.get("fixed")))
+
+    def _vorgabe_umgeschaltet(self):
+        if not self._vorgabe.get():
+            vorbelegt = self._vorbelegung()
+            for eintrag in self._eintraege:
+                self._haken[eintrag["name"]].set(
+                    eintrag["name"] in vorbelegt or bool(eintrag.get("fixed")))
+        elif not self._aufgaben:
+            self._typ_geaendert()
+        self._sperre()
+        self._melde()
+
+    def get(self):
+        if self._vorgabe.get():
+            return review_mod.AUFGABEN_VORGABE if self._aufgaben else ""
+        return ", ".join(e["name"] for e in self._eintraege
+                         if self._haken[e["name"]].get())
+
+    def beobachte(self, rueckruf):
+        self._rueckrufe.append(rueckruf)
+
+    def _melde(self):
+        for rueckruf in self._rueckrufe:
+            rueckruf()
+
+
 # Reservierter Schluessel im Rueckgabewert von zeige_review(): kein
 # Feld der product.toml, sondern die Protokollzeilen des Bildschreibens.
 # Dasselbe Muster wie "dependency".
@@ -1699,6 +1956,11 @@ def zeige_review(parent, pruefung):
             shutil.copy2(quelle, ziel)
             log("  Bild uebernommen: " + name)
 
+    # Komponenten und Aufgaben eines Inno-Setups. Die Aufgaben-Auswahl
+    # braucht die Komponenten-Auswahl, um abhaengige Aufgaben zu markieren.
+    inno = pruefung.get("inno") or {"typen": [], "komponenten": [], "aufgaben": []}
+    inno_widgets = {}
+
     nach_gruppe = {}
     for feld in pruefung["felder"]:
         nach_gruppe.setdefault(feld.get("gruppe", "Sonstiges"), []).append(feld)
@@ -1720,7 +1982,7 @@ def zeige_review(parent, pruefung):
         for zeile, feld in enumerate(nach_gruppe[gruppe], start=1):
             art = feld.get("art", "text")
             # Mehrzeilige Bedienelemente: Beschriftung oben, nicht mittig.
-            oben = art in ("zeilen", "features")
+            oben = art in ("zeilen", "features", "aufgaben")
             beschriftung = ttk.Label(blatt, text=feld["beschriftung"] + ":")
             beschriftung.grid(row=zeile, column=0, sticky="nw" if oben else "w",
                               pady=4, padx=(0, 10))
@@ -1739,6 +2001,33 @@ def zeige_review(parent, pruefung):
             if art == "zeilen":
                 variable = ZeilenFeld(blatt, feld["vorschlag"])
                 widget = variable.widget
+            elif art == "setuptyp" and inno["typen"]:
+                variable = SetupTypAuswahl(blatt, inno["typen"], feld["vorschlag"])
+                widget = variable.widget
+                inno_widgets["typ"] = variable
+            elif art == "setuptyp":
+                widget = ttk.Entry(blatt, textvariable=variable)
+            elif art == "features" and inno["komponenten"]:
+                variable = InnoAuswahl(blatt, inno["komponenten"], feld["vorschlag"],
+                                       typen=inno["typen"])
+                widget = variable.widget
+                inno_widgets["komponenten"] = variable
+                if inno_widgets.get("typ"):
+                    variable.verbinde_typ(inno_widgets["typ"])
+            elif art == "aufgaben" and inno["aufgaben"]:
+                variable = InnoAuswahl(blatt, inno["aufgaben"], feld["vorschlag"],
+                                       aufgaben=True)
+                widget = variable.widget
+                if inno_widgets.get("komponenten"):
+                    variable.verbinde_komponenten(inno_widgets["komponenten"])
+            elif art == "aufgaben":
+                widget = ttk.Frame(blatt)
+                ttk.Entry(widget, textvariable=variable).pack(fill="x")
+                ttk.Label(widget, foreground="#555", wraplength=520, justify="left",
+                          text="Die Datei nennt keine Aufgaben. Namen von Hand, mit "
+                               "Komma getrennt; leer = ausdrücklich keine, "
+                               + review_mod.AUFGABEN_VORGABE
+                               + " = so, wie der Installer es vorsieht.").pack(anchor="w")
             elif art == "features" and pruefung["features"]:
                 variable = FeatureAuswahl(
                     blatt, pruefung["features"],
@@ -1746,9 +2035,8 @@ def zeige_review(parent, pruefung):
                     review_mod.aus_text("features", feld["vorschlag"]))
                 widget = variable.widget
             elif art == "features":
-                # Die Datei nennt keine Features. Bei Inno ist das die
-                # Regel - dessen Komponenten stehen in keiner Tabelle, die
-                # sich auslesen liesse.
+                # Die Datei nennt keine Features - etwa ein Inno-Setup, das
+                # sich nicht lesen liess, oder eines ohne Komponenten.
                 widget = ttk.Frame(blatt)
                 ttk.Entry(widget, textvariable=variable).pack(fill="x")
                 ttk.Label(widget, foreground="#555", wraplength=520,
@@ -1859,7 +2147,8 @@ def zeige_review(parent, pruefung):
         werte = {kennung: v.get() for kennung, v in eingaben.items()}
         zeile, meldung = review_mod.vorschau_aufruf(
             werte.get("source.type", "").strip(), pruefung.get("installer", ""),
-            pruefung["produkt"], werte, pruefung.get("transform", ""))
+            pruefung["produkt"], werte, pruefung.get("transform", ""),
+            [a["name"] for a in inno["aufgaben"]])
         feld = aufruf_vorschau["text"]
         feld.configure(state="normal")
         feld.delete("1.0", "end")
@@ -1869,7 +2158,8 @@ def zeige_review(parent, pruefung):
             text=meldung, foreground="#555" if zeile else "#b00000")
 
     for kennung in ("source.type", "install.command", "install.msiProperties",
-                    "install.addLocal", "install.args"):
+                    "install.setupType", "install.addLocal", "install.tasks",
+                    "install.args"):
         if kennung in eingaben:
             bei_aenderung(eingaben[kennung], aktualisiere_vorschau)
     aktualisiere_vorschau()

@@ -92,12 +92,63 @@ if not($EffectiveFeatures$ = "")
 	Set $AddLocalArg$ = "ADDLOCAL=" + $EffectiveFeatures$
 endif
 
+; Setup-Typ eines Inno-Setups - welche es gibt, steht in $AllSetupTypes$
+; und stammt aus dem Installer selbst. Sind
+; zusaetzlich Features gewaehlt, gewinnen die: Inno stellt bei
+; /COMPONENTS selbst auf den benutzerdefinierten Typ um.
+Set $EffectiveSetupType$ = ""
+Set $SetupTypeArg$ = ""
+if not($AllSetupTypes$ = "")
+	Set $EffectiveSetupType$ = GetProductProperty("setup_type", $DefaultSetupType$)
+	Set $EffectiveSetupType$ = stringReplace($EffectiveSetupType$, "[", "")
+	Set $EffectiveSetupType$ = stringReplace($EffectiveSetupType$, "]", "")
+	Set $EffectiveSetupType$ = stringReplace($EffectiveSetupType$, '"', "")
+	Set $EffectiveSetupType$ = trim($EffectiveSetupType$)
+	if not($EffectiveSetupType$ = "") and not($EffectiveSetupType$ = "installer_default")
+		Set $SetupTypeArg$ = "/TYPE=" + $EffectiveSetupType$
+		if not($EffectiveFeatures$ = "")
+			LogWarning "ofw: Setup-Typ " + $EffectiveSetupType$ + " und eine Feature-Auswahl sind gesetzt. Es gilt die Feature-Auswahl (" + $EffectiveFeatures$ + ")."
+		endif
+	endif
+endif
+
+; Aufgaben eines Inno-Setups. Drei Faelle, siehe resolve_tasks() in
+; generate.py: installer_default -> nichts anhaengen; eine Auswahl ->
+; genau diese; nichts gewaehlt -> ausdruecklich keine. Das letzte geht
+; nicht ueber ein leeres /TASKS="" - das saehe aus wie gar keine Angabe.
+Set $EffectiveTasks$ = ""
+Set $TasksArg$ = ""
+if not($AllTasks$ = "")
+	Set $EffectiveTasks$ = GetProductProperty("tasks", $DefaultTasks$)
+	Sub_ofw_normalize_tasks
+	Set $OfwTmp$ = "," + $EffectiveTasks$ + ","
+	if not(strPos($OfwTmp$, ",installer_default,") = "0")
+		if not($EffectiveTasks$ = "installer_default")
+			LogWarning "ofw: In der Property tasks ist installer_default zusammen mit einzelnen Aufgaben gewaehlt (" + $EffectiveTasks$ + "). Es gilt installer_default."
+		endif
+		Set $EffectiveTasks$ = "installer_default"
+	else
+		if $EffectiveTasks$ = ""
+			Set $OfwTmp$ = "!" + stringReplace($AllTasks$, ",", ",!")
+			Set $TasksArg$ = "/MERGETASKS=" + '"' + $OfwTmp$ + '"'
+		else
+			Set $TasksArg$ = "/TASKS=" + '"' + $EffectiveTasks$ + '"'
+		endif
+	endif
+endif
+
 comment "==================================================================="
 comment "opsi-Framework (ofw)  -  Modus: " + $OfwMode$
 comment "Produkt      : " + $ProductId$ + "  (" + $ProductName$ + ")"
 comment "Soll-Version : " + $ProductVersion$
 comment "Installer    : " + $InstallerFile$ + "   Typ: " + $InstallerType$
 comment "Features     : " + $EffectiveFeatures$
+if not($AllSetupTypes$ = "")
+	comment "Setup-Typ    : " + $EffectiveSetupType$ + "   (vorhanden: " + $AllSetupTypes$ + ")"
+endif
+if not($AllTasks$ = "")
+	comment "Aufgaben     : " + $EffectiveTasks$ + "   (vorhanden: " + $AllTasks$ + ")"
+endif
 if $DetectMode$ = "osbuild"
 	comment "Erkennung    : Windows-Buildnummer, Ziel " + $DetectTargetBuild$
 else
@@ -129,6 +180,14 @@ Set $EffectiveFeatures$ = stringReplace($EffectiveFeatures$, '"', "")
 Set $EffectiveFeatures$ = stringReplace($EffectiveFeatures$, "'", "")
 Set $EffectiveFeatures$ = stringReplace($EffectiveFeatures$, " ", "")
 Set $EffectiveFeatures$ = trim($EffectiveFeatures$)
+
+[Sub_ofw_normalize_tasks]
+Set $EffectiveTasks$ = stringReplace($EffectiveTasks$, "[", "")
+Set $EffectiveTasks$ = stringReplace($EffectiveTasks$, "]", "")
+Set $EffectiveTasks$ = stringReplace($EffectiveTasks$, '"', "")
+Set $EffectiveTasks$ = stringReplace($EffectiveTasks$, "'", "")
+Set $EffectiveTasks$ = stringReplace($EffectiveTasks$, " ", "")
+Set $EffectiveTasks$ = trim($EffectiveTasks$)
 
 ; ---------------------------------------------------------------------
 ; Sub_ofw_fail

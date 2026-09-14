@@ -38,6 +38,11 @@ exitCodesOk       = [0, 3010, 1641]
 blockingProcesses = []   # TODO: Programme, die vorher nicht
                          # laufen duerfen, z.B. ["app.exe"]
 minSpaceMB        = 200   # geschaetzt
+# Das Inno-Setup aktualisiert eine vorhandene Installation selbst. Die
+# Vorversion vorher zu entfernen kostet nur Zeit - und der
+# Inno-Deinstaller kehrt zurueck, bevor er fertig ist, sodass die
+# Installation in den noch laufenden Deinstaller hineinlaufen kann.
+overinstall       = true
 
 [post]
 icon_name        = ""   # optional: Desktop-Verknuepfung

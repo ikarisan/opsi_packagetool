@@ -29,7 +29,12 @@ import tomllib
 # runtime_args   Bestandteile, die erst auf dem Client feststehen und
 #                dort angehaengt werden:
 #                  addlocal    Feature-Auswahl als ADDLOCAL=...
+#                  setuptype   Inno-Setup-Typ als /TYPE=... - siehe
+#                              resolve_setup_type()
 #                  components  Inno-Komponenten als /COMPONENTS="..."
+#                  tasks       Inno-Aufgaben als /TASKS="..." - oder
+#                              /MERGETASKS="!a,!b", wenn ausdruecklich
+#                              keine laufen soll; siehe resolve_tasks()
 #                  transform   TRANSFORMS="..." fuer eine MST-Datei
 #                  extra       install.args unveraendert
 # uninstall_args Zusatz hinter dem UninstallString aus der Registry.
@@ -110,7 +115,7 @@ INSTALLER_TYPES = {
     },
     "inno": {
         "install": '"{installer}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG="{log}"',
-        "runtime_args": ("components", "extra"),
+        "runtime_args": ("setuptype", "components", "tasks", "extra"),
         "uninstall_args": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
     },
     "nsis": {
@@ -382,6 +387,93 @@ def resolve_overinstall(spec, install, uninstall_possible):
             "scheitert sonst jedes Update dieses Produkts."
         )
     return gesetzt
+
+
+# Wert der Properties "tasks" und "setup_type" fuer "so, wie der
+# Installer es vorsieht".
+# Ein eigener Wert statt einer leeren Auswahl, weil beides vorkommt und
+# Verschiedenes bedeutet: leer heisst "ausdruecklich keine Aufgabe".
+TASKS_VORGABE = "installer_default"
+
+
+def resolve_setup_type(spec, install, probe, product_id):
+    """
+    Liefert (Vorgabe fuer die Property "setup_type", alle Typen) - oder
+    (None, []), wenn das Produkt keine Typauswahl hat.
+
+    Die Setup-Typen sind das, was die Installer-Oberflaeche zur Auswahl
+    stellt; welche es gibt, legt jedes Setup selbst fest und steht
+    ausschliesslich in probe.json. Jeder Typ ist eine vorbereitete
+    Komponentenauswahl. /TYPE=name waehlt einen davon.
+
+    [install] setupType fehlt -> installer_default: nichts angehaengt.
+
+    Werden zusaetzlich Komponenten gewaehlt, gewinnen diese: Inno stellt
+    bei /COMPONENTS von selbst auf den benutzerdefinierten Typ um.
+    """
+    gesetzt = str(install.get("setupType", "") or "").strip()
+    if "setuptype" not in spec["runtime_args"]:
+        if gesetzt:
+            raise BuildError(
+                "[install] setupType ist gesetzt, der Installertyp kennt aber keine "
+                "Setup-Typen. Das gibt es nur bei Inno Setup.")
+        return None, []
+    vorhanden = [t["name"] for t in probe.get("setup_types", []) if t.get("name")]
+    if not vorhanden:
+        if gesetzt:
+            raise BuildError(
+                "[install] setupType ist gesetzt, aber probe.json kennt keine "
+                "Setup-Typen dieses Installers.\nErst analysieren (probe.py {0}), "
+                "dann bauen.".format(product_id))
+        return None, []
+    if not gesetzt:
+        return TASKS_VORGABE, vorhanden
+    if gesetzt.lower() not in {v.lower() for v in vorhanden}:
+        raise BuildError(
+            "[install] setupType = \"{0}\" gibt es in dieser Datei nicht.\n"
+            "  vorhanden : {1}".format(gesetzt, ", ".join(vorhanden)))
+    return gesetzt, vorhanden
+
+
+def resolve_tasks(spec, install, probe, product_id):
+    """
+    Liefert (Vorgabe fuer die Property, alle Aufgaben des Installers) -
+    oder (None, []), wenn das Produkt keine Aufgabenauswahl hat.
+
+    [install] tasks in product.toml:
+      fehlt       -> Vorgabe des Installers, es wird nichts angehaengt
+      ["a", "b"]  -> genau diese Aufgaben: /TASKS="a,b"
+      []          -> ausdruecklich keine: /MERGETASKS="!a,!b,..."
+
+    Warum nicht /TASKS="" fuer "keine": auf der Kommandozeile saehe das
+    genauso aus wie gar keine Angabe, und Inno behielte die Vorgabe bei.
+    """
+    gesetzt = install.get("tasks")
+    if "tasks" not in spec["runtime_args"]:
+        if gesetzt:
+            raise BuildError(
+                "[install] tasks ist gesetzt, der Installertyp kennt aber keine "
+                "Aufgaben. Das gibt es nur bei Inno Setup.")
+        return None, []
+    vorhanden = [t["name"] for t in probe.get("tasks", []) if t.get("name")]
+    if gesetzt is None:
+        return ([TASKS_VORGABE], vorhanden) if vorhanden else (None, [])
+    if not isinstance(gesetzt, list) or not all(isinstance(t, str) for t in gesetzt):
+        raise BuildError("[install] tasks muss eine Liste von Aufgabennamen aus "
+                         'probe.json sein, z. B. tasks = ["name1", "name2"].')
+    if not vorhanden:
+        raise BuildError(
+            "[install] tasks ist gesetzt, aber probe.json kennt keine Aufgaben dieses "
+            "Installers.\nErst analysieren (probe.py {0}), dann bauen.".format(product_id))
+    unbekannt = [t for t in gesetzt if t.lower() not in {v.lower() for v in vorhanden}]
+    if unbekannt:
+        raise BuildError(
+            "[install] tasks nennt Aufgaben, die es in dieser Datei nicht gibt:\n"
+            "  unbekannt : " + ", ".join(unbekannt) + "\n"
+            "  vorhanden : " + ", ".join(vorhanden) + "\n\n"
+            "Vermutlich hat der Hersteller sie umbenannt, oder es liegt ein "
+            "Tippfehler vor.")
+    return list(gesetzt), vorhanden
 
 
 def resolve_uninstall(spec, uninstall, product_id="<produkt>"):
@@ -1188,6 +1280,8 @@ def build(root, product_id):
     # --- product.opsiinc ---------------------------------------------
     needle, match_mode = split_display_name(detect.get("displayName", ""))
     features_default = ",".join(install.get("addLocal", []))
+    tasks_default, tasks_all = resolve_tasks(spec, install, probe, product_id)
+    type_default, types_all = resolve_setup_type(spec, install, probe, product_id)
     exit_codes = ",".join(str(c) for c in install.get("exitCodesOk", [0, 3010, 1641]))
     processes = ",".join(normalize_processes(install.get("blockingProcesses", [])))
 
@@ -1301,6 +1395,14 @@ def build(root, product_id):
         set_line("MsiProductCode", product_code),
         set_line("MsiTransform", transform_name),
         set_line("DefaultFeatures", features_default),
+        # Inno-Aufgaben. AllTasks leer = das Produkt hat keine Auswahl.
+        # DefaultTasks "installer_default" = nichts anhaengen; leer =
+        # ausdruecklich keine Aufgabe.
+        set_line("DefaultTasks", ",".join(tasks_default or [])),
+        set_line("AllTasks", ",".join(tasks_all)),
+        # Inno-Setup-Typ. AllSetupTypes leer = keine Typauswahl.
+        set_line("DefaultSetupType", type_default or ""),
+        set_line("AllSetupTypes", ",".join(types_all)),
         set_line("InstallerArgs", install.get("args", "")),
         set_line("UninstallCommand", uninstall.get("command", "")),
         # "false" = nur installieren und aktualisieren, nie entfernen.
@@ -1392,6 +1494,8 @@ def build(root, product_id):
         defaults=cfg.get("property_defaults", {}),
         feature_values=[f["name"] for f in probe.get("features", [])],
         feature_default=install.get("addLocal", []),
+        tasks=(tasks_default, tasks_all),
+        setup_types=(type_default, types_all),
         dependencies=render_dependencies(cfg, root, prefix, pid, warnings),
     )
     write_text(os.path.join(opsi_dir, "control.toml"), control)
@@ -1484,7 +1588,7 @@ def render_property(prop, defaults, feature_values, feature_default):
 
 def render_control(cfg, pid, version, package_version, std_properties,
                    own_properties, defaults, feature_values, feature_default,
-                   dependencies=()):
+                   dependencies=(), tasks=(None, []), setup_types=(None, [])):
     product = cfg.get("product", {})
     out = [
         "# ERZEUGT von bin/build/generate.py - nicht von Hand aendern.",
@@ -1527,6 +1631,46 @@ def render_control(cfg, pid, version, package_version, std_properties,
             )
         seen.add(prop["name"])
         out.append(render_property(prop, defaults, feature_values, feature_default))
+        out.append("")
+
+    # Typ- und Aufgaben-Property nur dort, wo es sie gibt - sonst stuende
+    # in configed bei jedem Paket ein Feld, das nichts bewirkt.
+    type_default, types_all = setup_types
+    if type_default is not None:
+        if "setup_type" in seen:
+            raise BuildError("Die Property 'setup_type' erzeugt das Framework selbst "
+                             "fuer Inno-Setups; sie darf nicht in product.toml stehen.")
+        seen.add("setup_type")
+        out.append(render_property(
+            {"name": "setup_type", "type": "unicode", "multivalue": False,
+             "editable": False,
+             "description": ("Setup-Typ des Inno-Setups, wie ihn die Installer-"
+                             "Oberflaeche anbietet. Die Werte stammen aus dem "
+                             "Installer.\n"
+                             + TASKS_VORGABE + ": der Standardtyp des Installers.\n"
+                             "Ist die Property features gesetzt, gilt deren Auswahl - "
+                             "Inno wechselt dann selbst auf den benutzerdefinierten Typ."),
+             "values": [TASKS_VORGABE] + list(types_all),
+             "default": [type_default]},
+            defaults, feature_values, feature_default))
+        out.append("")
+
+    tasks_default, tasks_all = tasks
+    if tasks_default is not None:
+        if "tasks" in seen:
+            raise BuildError("Die Property 'tasks' erzeugt das Framework selbst fuer "
+                             "Inno-Setups; sie darf nicht in product.toml stehen.")
+        seen.add("tasks")
+        out.append(render_property(
+            {"name": "tasks", "type": "unicode", "multivalue": True, "editable": False,
+             "description": ("Aufgaben des Inno-Setups. Die Werte stammen aus dem "
+                             "Installer.\n"
+                             + TASKS_VORGABE + ": so, wie der Installer es vorsieht.\n"
+                             "Sonst genau die gewaehlten Aufgaben; nichts gewaehlt heisst: "
+                             "keine."),
+             "values": [TASKS_VORGABE] + list(tasks_all),
+             "default": list(tasks_default)},
+            defaults, feature_values, feature_default))
         out.append("")
 
     for unknown in defaults:

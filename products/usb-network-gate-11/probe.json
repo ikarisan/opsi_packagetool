@@ -1,14 +1,137 @@
 {
+  "app_id": "USB to Ethernet Connector",
+  "app_mutex": "UsbNetworkGateMutex",
+  "app_version": "",
   "declared_type": "inno",
   "detected_type": "inno",
-  "features": [],
+  "features": [
+    {
+      "applies_win11": true,
+      "check": "",
+      "depth": 0,
+      "exclusive": false,
+      "fixed": true,
+      "level": "",
+      "name": "core",
+      "title": "Application and drivers",
+      "types": [
+        "full",
+        "client",
+        "custom"
+      ]
+    },
+    {
+      "applies_win11": true,
+      "check": "",
+      "depth": 0,
+      "exclusive": false,
+      "fixed": false,
+      "level": "",
+      "name": "servergui",
+      "title": "This installation will share and connect to devices",
+      "types": [
+        "full",
+        "custom"
+      ]
+    },
+    {
+      "applies_win11": true,
+      "check": "",
+      "depth": 0,
+      "exclusive": false,
+      "fixed": false,
+      "level": "",
+      "name": "clientgui",
+      "title": "This installation will only connect to devices",
+      "types": [
+        "client",
+        "custom"
+      ]
+    },
+    {
+      "applies_win11": true,
+      "check": "",
+      "depth": 0,
+      "exclusive": false,
+      "fixed": false,
+      "level": "",
+      "name": "isolation",
+      "title": "Device Isolation Components",
+      "types": [
+        "full",
+        "client",
+        "custom"
+      ]
+    }
+  ],
+  "has_code": true,
+  "inno_note": "",
+  "inno_version": "6.1.0",
   "installer": "usb-network-gate-11-x64.exe",
   "internal_name": "",
   "original_filename": "",
-  "probed_at": "2026-09-11T18:33:20",
+  "probed_at": "2026-09-14T17:40:49",
   "product_code": "",
   "product_name": "USB Network Gate",
+  "setup_types": [
+    {
+      "components": [
+        "core",
+        "servergui",
+        "isolation"
+      ],
+      "custom": false,
+      "name": "full",
+      "title": "Typical installation"
+    },
+    {
+      "components": [
+        "core",
+        "clientgui",
+        "isolation"
+      ],
+      "custom": false,
+      "name": "client",
+      "title": "Client-only installation"
+    },
+    {
+      "components": [
+        "core",
+        "servergui",
+        "clientgui",
+        "isolation"
+      ],
+      "custom": true,
+      "name": "custom",
+      "title": "Custom installation"
+    }
+  ],
   "size": 9784248,
+  "tasks": [
+    {
+      "applies_win11": true,
+      "check": "",
+      "components": "",
+      "depth": 0,
+      "exclusive": false,
+      "group": "Additional icons",
+      "name": "desktopicon",
+      "title": "Create a desktop icon",
+      "unchecked": false
+    },
+    {
+      "applies_win11": false,
+      "check": "",
+      "components": "servergui",
+      "depth": 0,
+      "exclusive": false,
+      "group": "Additional icons",
+      "name": "quicklaunchicon",
+      "title": "Create a Quick Launch icon",
+      "unchecked": true
+    }
+  ],
+  "uninstall_display_name": "USB Network Gate 11.0 (Build 11.0.2772)",
   "version": "11.0.2772",
   "version_note": "Die Versionsangabe wurde aus einem laengeren Text herausgeloest: 'Usb Network Gate 11.0.2772'",
   "version_override": "",
