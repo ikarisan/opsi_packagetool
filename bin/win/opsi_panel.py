@@ -1473,10 +1473,9 @@ class InnoAuswahl:
     alle anderen nachbauen muessen.
     """
 
-    # Drei Zeilen, mehr rollt: Setup-Typ, Komponenten und Aufgaben stehen
-    # auf einer Karte, und das Fenster ist so hoch wie seine hoechste.
-    ZEILE = 20
-    SICHTBARE_ZEILEN = 3
+    # Sechs Zeilen, mehr rollt. Das Fenster richtet sich nach seinem
+    # Inhalt und laesst sich maximieren - siehe zeige_review().
+    SICHTBARE_ZEILEN = 6
 
     def __init__(self, eltern, eintraege, vorwahl_text, aufgaben=False, typen=()):
         import tkinter as tk
@@ -1516,8 +1515,10 @@ class InnoAuswahl:
         hintergrund = ttk.Style().lookup("TFrame", "background") or "#f0f0f0"
         kasten = ttk.Frame(self.widget)
         kasten.pack(side="left", fill="both", expand=True)
-        hoehe = self.ZEILE * max(1, min(self.SICHTBARE_ZEILEN, self._zeilenzahl()))
-        self._leinwand = tk.Canvas(kasten, height=hoehe, highlightthickness=0,
+        # Die Hoehe wird unten an den tatsaechlichen Zeilen gemessen. Eine
+        # feste Pixelzahl je Zeile stimmte nur bei 100 % Skalierung; bei
+        # 150 % waren von drei Zeilen noch anderthalb zu sehen.
+        self._leinwand = tk.Canvas(kasten, height=1, highlightthickness=0,
                                    background=hintergrund)
         leiste = ttk.Scrollbar(kasten, orient="vertical", command=self._leinwand.yview)
         self._leinwand.configure(yscrollcommand=leiste.set)
@@ -1528,10 +1529,6 @@ class InnoAuswahl:
         self._leinwand.create_window((0, 0), window=innen, anchor="nw")
         innen.bind("<Configure>", lambda _e: self._leinwand.configure(
             scrollregion=self._leinwand.bbox("all")))
-        for widget in (self._leinwand, innen):
-            widget.bind("<Enter>", lambda _e: self._leinwand.bind_all(
-                "<MouseWheel>", self._rad))
-            widget.bind("<Leave>", lambda _e: self._leinwand.unbind_all("<MouseWheel>"))
 
         self._haken = {}
         self._knoepfe = {}
@@ -1555,6 +1552,17 @@ class InnoAuswahl:
         self._beschrifte()
         self._sperre()
 
+        # Hoehe und Breite aus den gezeichneten Zeilen. Das Mausrad an
+        # jedem Element einzeln: ein <Enter>/<Leave> am Rahmen schaltete
+        # es ab, sobald der Zeiger auf ein Haekchen kam.
+        innen.update_idletasks()
+        zeilen = innen.pack_slaves()
+        sichtbar = zeilen[:self.SICHTBARE_ZEILEN]
+        hoehe = sum(z.winfo_reqheight() + 2 for z in sichtbar) if sichtbar else 20
+        self._leinwand.configure(height=hoehe, width=innen.winfo_reqwidth())
+        for widget in [self._leinwand, innen] + zeilen:
+            widget.bind("<MouseWheel>", self._rad)
+
     def _mit_gruppen(self):
         """Gruppenueberschriften nur, wenn es mehr als eine Gruppe gibt -
         eine einzige ("Zusaetzliche Symbole") kostet nur eine Zeile."""
@@ -1567,7 +1575,9 @@ class InnoAuswahl:
         return len(self._eintraege) + len(gruppen)
 
     def _rad(self, ereignis):
-        self._leinwand.yview_scroll(int(-ereignis.delta / 120), "units")
+        if self._zeilenzahl() > self.SICHTBARE_ZEILEN:
+            self._leinwand.yview_scroll(int(-ereignis.delta / 120), "units")
+        return "break"
 
     def verbinde_komponenten(self, quelle):
         """Aufgaben: zeigen, wenn ihre Komponente abgewaehlt ist."""
@@ -1760,15 +1770,19 @@ def zeige_review(parent, pruefung):
 
     fenster = tk.Toplevel(parent)
     fenster.title("Analyse: " + pruefung["produkt"])
-    fenster.transient(parent)
-    # Grosszuegig, aber nicht groesser als der Bildschirm: bei 1920x1080
-    # sind 1100x860 bequem, auf einem kleineren Schirm wird zurueckgesetzt,
-    # damit das Fenster nicht ueber den Rand hinausragt. Breit genug, dass
-    # ein Installationsbefehl oder ein Aufraeumpfad ohne Scrollen im Feld
-    # lesbar ist.
-    breite = min(1100, fenster.winfo_screenwidth() - 80)
-    hoehe = min(860, fenster.winfo_screenheight() - 120)
-    fenster.geometry("{0}x{1}".format(breite, hoehe))
+    # Kein transient(): unter Windows verliert ein solches Fenster die
+    # Schaltflaechen zum Maximieren und Minimieren. Modal bleibt es ueber
+    # grab_set() am Ende.
+    #
+    # Gross, weil 1920x1080 die kleinste Aufloesung ist, fuer die das Panel
+    # gedacht ist: drei Viertel der Breite, fast die ganze Hoehe. Die
+    # frueher festen 1100x860 Punkte reichten bei Windows-Skalierung
+    # (125 %, 150 %) nicht - die Schrift waechst mit, das Fenster nicht.
+    schirm_b, schirm_h = fenster.winfo_screenwidth(), fenster.winfo_screenheight()
+    breite = min(max(1100, int(schirm_b * 0.75)), schirm_b - 40)
+    hoehe = min(max(860, int(schirm_h * 0.9)), schirm_h - 80)
+    fenster.geometry("{0}x{1}+{2}+{3}".format(
+        breite, hoehe, max(0, (schirm_b - breite) // 2), max(0, (schirm_h - hoehe) // 3)))
     fenster.minsize(760, 520)
 
     ergebnis = {"wert": None}
@@ -2237,6 +2251,9 @@ def zeige_review(parent, pruefung):
     # Das Schliesskreuz zaehlt als Abbruch - sonst haengt der
     # Arbeitsthread, der auf die Antwort wartet.
     fenster.protocol("WM_DELETE_WINDOW", abbrechen)
+    # Ohne transient() liegt das Fenster nicht von selbst ueber dem Panel.
+    fenster.lift()
+    fenster.focus_force()
     fenster.grab_set()
     fenster.wait_window()
     return ergebnis["wert"]
