@@ -627,20 +627,42 @@ Set $OfwFailMsg$ = "Installer meldete Exitcode " + $ExitCode$ + ": " + $OfwTmp$
 ; Sub_ofw_dump_installer_log
 ; Haengt das Ende des Installer-Logs an das opsi-Log an, damit eine
 ; Fehleranalyse ohne Zugriff auf den Client moeglich ist.
+;
+; Jeder Baustein steht so im opsi-script-Handbuch (4.3, primaere
+; Sektionen):
+;   * powershellCall dort, wo eine Stringliste erwartet wird, liefert die
+;     AUSGABE; im String-Kontext liefert es den Exitcode.
+;   * "for %<var>% = <start> to <end> do <one statement>" - die Variable
+;     ist "in der aufgerufenen Subsektion als Konstante verfuegbar". Das
+;     Handbuch zeigt genau dieses Muster mit
+;     calculate(count($liste$)+"-1") und takeString("%index%", $liste$).
+;   * comment nimmt einen STRINGAUSDRUCK.
+;
+; Die fruehere Fassung scheiterte an drei Stellen: powershellCall im
+; String-Kontext (im Log stand nur der Exitcode), splitString an "\n"
+; (opsi-script kennt keine Escape-Folgen) und "for %s% in $liste$", das
+; laut Handbuch "rein textuell" ersetzt - ein Anfuehrungszeichen in einer
+; Logzeile, in MSI-Logs die Regel, war ein Syntaxfehler, ausgerechnet in
+; der Fehlerbehandlung. Hier wird nur die Zeilennummer als Text
+; eingesetzt; die Zeile selbst kommt ueber takeString als Wert.
+;
+; Nicht includelog: das Handbuch zeigt es nur mit festen Dateinamen, ob
+; eine Variable als Parameter geht, ist dort nicht belegt.
 ; ---------------------------------------------------------------------
 [Sub_ofw_dump_installer_log]
 if FileExists($MsiLogFile$)
+	Set $OfwLogLines$ = powershellCall('Get-Content -Path "' + $MsiLogFile$ + '" -Tail 60')
 	comment "----- letzte Zeilen aus " + $MsiLogFile$ + " -----"
-	Set $OfwTmp$ = powershellCall('Get-Content -Path "' + $MsiLogFile$ + '" -Tail 60 | Out-String')
-	Set $OfwList$ = splitString($OfwTmp$, "\n")
-	for %ofwline% in $OfwList$ do Sub_ofw_dump_one_log_line
+	if count($OfwLogLines$) INT> "0"
+		for %ofwidx% = "0" to calculate(count($OfwLogLines$) + "-1") do Sub_ofw_dump_one_log_line
+	endif
 	comment "----- Ende des Installer-Logs -----"
 else
 	comment "Kein Installer-Log unter " + $MsiLogFile$ + " gefunden."
 endif
 
 [Sub_ofw_dump_one_log_line]
-comment "  | %ofwline%"
+comment "  | " + takeString("%ofwidx%", $OfwLogLines$)
 
 ; ---------------------------------------------------------------------
 ; Sub_ofw_write_marker / Sub_ofw_remove_marker

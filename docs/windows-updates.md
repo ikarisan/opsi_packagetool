@@ -91,16 +91,25 @@ System verändert:
 | Servicing-Stack-Update (SSU) | **KB-Nummer** | dito |
 | Defender-Plattform | **KB-Nummer** | dito |
 
-Bei der KB-Nummer fragt der Client `Get-WindowsPackage -Online`, ob das Paket mit dieser
-Nummer im Zustand `Installed` geführt wird. Der Weg braucht keinen von Hand eingetragenen
+Bei der KB-Nummer fragt der Client `Get-WindowsPackage -Online`, in welchem Zustand die
+Pakete mit dieser Nummer geführt werden. Der Weg braucht keinen von Hand eingetragenen
 Zielwert und funktioniert auch dort, wo sich schlicht **gar keine** Versionsnummer bewegt —
 ein .NET-Sicherheitsrollup lässt die Release-Nummer unter `NDP\v4\Full` unverändert, die
 bezeichnet nämlich die .NET-Fassung (4.8.1) und nicht den Patchstand.
 
-Gezählt wird ausdrücklich nur `Installed`. `Get-WindowsPackage` kennt daneben
-`Install Pending` und `Staged` — genau den Zwischenzustand, um den es beim zweistufigen
-Ablauf geht. Ein abgelegtes, aber nicht angewendetes Paket gilt hier also als nicht
-vorhanden, und das ist richtig so.
+| Zustand | gilt als | Warum |
+|---|---|---|
+| `Installed` | vorhanden | |
+| `Superseded` | vorhanden | ein neueres Update hat diese KB bereits ersetzt. Früher galt das als fehlend — das Paket spielte das Update erneut ein, und DISM lehnte ab |
+| `InstallPending`, `Staged` | **nicht** vorhanden | genau der Zwischenzustand, um den es beim zweistufigen Ablauf geht: abgelegt, aber nicht angewendet |
+| kein Paket mit dieser Nummer | nicht vorhanden | |
+
+Alle Zustände kommen aus **einer** Abfrage, hinter einer eigenen Kennung
+(`OFW-KB-ZUSTAND:Installed,Superseded`) und stehen so auch im Log. Fehlt die Kennung —
+`Get-WindowsPackage` scheitert oder antwortet nicht —, gilt das Ergebnis als unbekannt:
+Das Log warnt, das Update wird eingespielt, und DISM entscheidet selbst. Unbekannt darf
+nie „vorhanden" heißen; eine frühere Fassung mit zwei getrennten Abfragen tat genau das,
+wenn die erste scheiterte und die zweite `0` lieferte.
 
 Die KB-Nummer wird aus dem Dateinamen vorbelegt
 (`windows11.0-kb5120708-x64-ndp481.msu` → `KB5120708`).
@@ -423,7 +432,7 @@ Lauf 1  (Merker Stage leer)
 
 Lauf 2  (Merker Stage="awaiting-reboot", laeuft nach dem Neustart von selbst)
   Nachweis       osbuild: CurrentBuild+UBR >= targetBuild ?
-                 kb     : KB im Zustand Installed ?
+                 kb     : KB im Zustand Installed oder Superseded ?
                  sonst  : Wert ungleich DetectedBefore ?
      ja      ->  Merker Stage="done", Erfolg
      nein    ->  steht noch ein Neustart aus und Attempt < 2 ?

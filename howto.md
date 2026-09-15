@@ -1054,7 +1054,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `detect.exePath` | Rückfallebene, wenn kein Registry-Eintrag existiert |
 | `detect.versionCommand` | PowerShell-Zeile, die die installierte Version ausgibt. Für Programme **ohne** Uninstall-Eintrag — Defender-Updates etwa. Wird vor der Registry-Kaskade befragt. Darf nichts der Form `$Name$` enthalten, das läse opsi-script als eigene Variable |
 | `detect.targetBuild` | nur beim Kumulativupdate: Windows-Buildnummer, die das Update hinterlässt, z. B. `26200.9168` |
-| `detect.kb` | die Alternative dazu, für jede `.msu`, die den Windows-Build nicht ändert: `KB5120708`. Der Client fragt `Get-WindowsPackage -Online`, ob dieses Paket im Zustand `Installed` steht |
+| `detect.kb` | die Alternative dazu, für jede `.msu`, die den Windows-Build nicht ändert: `KB5120708`. Der Client fragt `Get-WindowsPackage -Online`, ob dieses Paket im Zustand `Installed` oder `Superseded` (durch ein neueres Update ersetzt) steht. Scheitert die Abfrage, wird eingespielt |
 | `detect.mode` | übersteuert den Erkennungsweg von Hand: `osbuild`, `kb`, `bios` oder leer. Normalerweise unnötig — er ergibt sich aus `targetBuild` bzw. `kb`, bei `delldup` ist es `bios` (Win32_BIOS gegen `source.version`) |
 | `install.msiProperties` | MSI-Eigenschaften, z. B. `ALLUSERS=1`. Nur bei `msi` und `advancedmsi`; beim Bauen fest in den Aufruf. Namen großgeschrieben, sonst verwirft msiexec sie |
 | `install.addLocal` | Vorgabe der Property `features`; am Client `ADDLOCAL=…` (MSI) bzw. `/COMPONENTS="…"` (Inno). Leer = Standardumfang des Installers |

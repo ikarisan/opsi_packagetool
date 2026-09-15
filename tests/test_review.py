@@ -29,17 +29,43 @@ SPEC.loader.exec_module(REVIEW)
 
 
 class InstallerLogDumpTest(unittest.TestCase):
-    def test_verwendet_keine_ungueltige_getsublist_syntax(self):
-        pfad = os.path.join(
-            os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA',
-            'ofw-core.opsiinc'
-        )
+    """
+    Das Ende des Installer-Logs im opsi-Log. Drei Fassungen sind daran
+    gescheitert: getSubList mit ungueltiger Syntax, dann powershellCall im
+    String-Kontext (liefert laut Handbuch den Exitcode, nicht die Ausgabe)
+    mit splitString an "\\n" und einer for-Schleife, die jede Logzeile als
+    Skripttext einsetzte - ein Anfuehrungszeichen darin war ein
+    Syntaxfehler.
+    """
+
+    def setUp(self):
+        pfad = os.path.join(os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA',
+                            'ofw-core.opsiinc')
         with io.open(pfad, encoding='utf-8') as handle:
             text = handle.read()
+        self.text = text
+        self.block = text.split('\n[Sub_ofw_dump_installer_log]', 1)[1].split('\n[', 1)[0]
+        self.zeile = text.split('\n[Sub_ofw_dump_one_log_line]', 1)[1].split('\n[', 1)[0]
 
-        self.assertNotIn('getSubList(-60, -1, $OfwList$)', text)
-        self.assertIn('Get-Content -Path', text)
-        self.assertIn('-Tail 60', text)
+    def test_ausgabe_im_stringlisten_kontext(self):
+        """powershellCall liefert die Ausgabe nur, wo eine Stringliste erwartet wird."""
+        self.assertIn('Set $OfwLogLines$ = powershellCall(', self.block)
+        self.assertNotIn('Set $OfwTmp$ = powershellCall(', self.block)
+        self.assertNotIn('splitString', self.block)
+
+    def test_logzeile_wird_nie_zu_skripttext(self):
+        """Ueber den Index - eingesetzt wird nur eine Zahl, nie der Zeileninhalt."""
+        self.assertNotIn('for %ofwline% in', self.block)
+        self.assertIn('for %ofwidx% = "0" to calculate(count($OfwLogLines$) + "-1") do',
+                      self.block)
+        self.assertIn('takeString("%ofwidx%", $OfwLogLines$)', self.zeile)
+        self.assertNotIn('"%ofwidx%"  |', self.zeile)
+
+    def test_liste_ist_deklariert(self):
+        pfad = os.path.join(os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA',
+                            'declarations.opsiinc')
+        with io.open(pfad, encoding='utf-8') as handle:
+            self.assertIn('DefStringList $OfwLogLines$', handle.read())
 
 
 class TypenMitTest(unittest.TestCase):
@@ -112,6 +138,85 @@ class OsBuildErkennungTest(unittest.TestCase):
         stelle = self.block.index('LCUVer hat eine unerwartete Form')
         davor = self.block[:stelle]
         self.assertNotIn('Set $LcuVersion$ = ""', davor.rsplit('endif', 1)[-1])
+
+
+class KbErkennungTest(unittest.TestCase):
+    """
+    Sub_ofw_detect_kb: ob eine KB-Nummer als Paket installiert ist.
+
+    Anlass: zwei getrennte Abfragen (Installed, Superseded), die je eine
+    Anzahl lieferten. Scheiterte die erste und lieferte die zweite "0",
+    galt das Update als installiert und wurde uebersprungen - ohne dass
+    etwas festgestellt war. Ausserdem lief Get-WindowsPackage zweimal.
+    """
+
+    KB = 'KB5120708'
+
+    def setUp(self):
+        pfad = os.path.join(os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA',
+                            'ofw-detect.opsiinc')
+        with io.open(pfad, encoding='utf-8') as handle:
+            text = handle.read()
+        self.block = text.split('\n[Sub_ofw_detect_kb]', 1)[1].split('\n[Sub_', 1)[0]
+
+    def test_nur_eine_abfrage(self):
+        self.assertEqual(self.block.count('Get-WindowsPackage -Online'), 1)
+
+    def test_installiert_nur_mit_kennung_in_der_antwort(self):
+        """"Gefunden" darf nur im Zweig stehen, der die Kennung gelesen hat."""
+        zweige = self.block.split('if $OfwTmp$ = ""', 1)[1]
+        ohne_antwort, mit_antwort = zweige.split('\nelse\n', 1)
+        self.assertNotIn('$FoundAny$', ohne_antwort)
+        self.assertIn(',installed,', mit_antwort)
+        self.assertIn(',superseded,', mit_antwort)
+
+    def befehl(self):
+        """Die PowerShell-Zeile aus dem Skript, mit eingesetzter KB-Nummer."""
+        zeile = next(z for z in self.block.splitlines() if 'powershellCall(' in z)
+        befehl = zeile.split("powershellCall('", 1)[1].rsplit("')", 1)[0]
+        return befehl.replace("' + $DetectKb$ + '", self.KB)
+
+    def fuehre_aus(self, attrappe):
+        import shutil
+        import subprocess
+        powershell = shutil.which('powershell') or shutil.which('pwsh')
+        if not powershell:
+            self.skipTest('PowerShell ist nicht verfuegbar')
+        with tempfile.TemporaryDirectory() as ordner:
+            skript = os.path.join(ordner, 'probe.ps1')
+            with io.open(skript, 'w', encoding='utf-8-sig') as handle:
+                handle.write(attrappe + '\n' + self.befehl() + '\n')
+            lauf = subprocess.run([powershell, '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                                   '-File', skript], capture_output=True, text=True,
+                                  timeout=120)
+        return [z.strip() for z in lauf.stdout.splitlines() if z.strip()]
+
+    @staticmethod
+    def pakete(*eintraege):
+        objekte = ', '.join(
+            "[pscustomobject]@{{PackageName='{0}'; PackageState='{1}'}}".format(n, s)
+            for n, s in eintraege)
+        return ('function Get-WindowsPackage { [CmdletBinding()] param([switch]$Online) '
+                '@(' + objekte + ') }')
+
+    def test_powershell_liefert_alle_zustaende(self):
+        ausgabe = self.fuehre_aus(self.pakete(
+            ('Package_for_KB5120708~31bf3856ad364e35~amd64~~10.0.1.0', 'Superseded'),
+            ('Package_for_KB5120708~31bf3856ad364e35~amd64~~10.0.2.0', 'Installed'),
+            ('Package_for_KB5099999~31bf3856ad364e35~amd64~~10.0.1.0', 'Installed')))
+        self.assertIn('OFW-KB-ZUSTAND:Superseded,Installed', ausgabe)
+
+    def test_powershell_ohne_paket(self):
+        ausgabe = self.fuehre_aus(self.pakete(('Package_for_KB5099999', 'Installed')))
+        self.assertIn('OFW-KB-ZUSTAND:', ausgabe)
+
+    def test_powershell_fehler_wird_benannt(self):
+        ausgabe = self.fuehre_aus(
+            'function Get-WindowsPackage { [CmdletBinding()] param([switch]$Online) '
+            'throw "Zugriff verweigert" }')
+        self.assertTrue(any(z.startswith('OFW-KB-FEHLER:') and 'Zugriff verweigert' in z
+                            for z in ausgabe), ausgabe)
+        self.assertFalse(any(z.startswith('OFW-KB-ZUSTAND:') for z in ausgabe), ausgabe)
 
 
 class ProduktKulisse(unittest.TestCase):

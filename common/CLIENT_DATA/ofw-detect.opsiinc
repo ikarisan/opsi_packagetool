@@ -251,34 +251,59 @@ endif
 ; "Superseded" bedeutet: eine neuere Version desselben Updates ist
 ; bereits auf dem System und hat die angeforderte KB ersetzt.
 ;
-; NICHT als erfuellt gelten "Install Pending" und "Staged" - genau der
+; NICHT als erfuellt gelten "InstallPending" und "Staged" - genau der
 ; Zwischenzustand, um den es beim zweistufigen Ablauf geht. Ein
 ; abgelegtes, aber nicht angewendetes Paket gilt hier also weiterhin als
 ; nicht vorhanden.
 ;
+; EINE Abfrage, die alle Zustaende der Pakete mit dieser KB-Nummer
+; liefert, hinter einer eigenen Kennung:
+;   OFW-KB-ZUSTAND:Installed,Superseded   -> Pakete gefunden
+;   OFW-KB-ZUSTAND:                       -> kein Paket mit dieser KB
+;   OFW-KB-FEHLER:<Meldung>               -> Get-WindowsPackage scheiterte
+; Frueher waren es zwei Abfragen, die je eine Anzahl lieferten. Das
+; kostete doppelt Zeit (Get-WindowsPackage zaehlt ALLE Pakete auf), und
+; eine gescheiterte erste Abfrage neben einer "0" der zweiten wurde als
+; "installiert" gewertet - das Update waere uebersprungen worden, ohne
+; dass etwas festgestellt war. Ohne Kennung in der Ausgabe gilt das
+; Ergebnis jetzt als unbekannt, und unbekannt heisst: nicht vorhanden.
+; DISM entscheidet dann beim Einspielen selbst.
+;
 ; NOCH ZU KLAEREN, siehe docs/windows-updates.md: wie lange
-; Get-WindowsPackage -Online auf den Clients braucht. Es zaehlt alle
-; installierten Pakete auf.
+; Get-WindowsPackage -Online auf den Clients braucht.
 ; ---------------------------------------------------------------------
 [Sub_ofw_detect_kb]
 comment "Erkennung ueber die KB-Nummer " + $DetectKb$ + " (DISM-Paketliste)."
-Set $OfwTmp$ = takeString(0, powershellCall('@(Get-WindowsPackage -Online | Where-Object { $_.PackageName -like "*' + $DetectKb$ + '*" -and $_.PackageState -eq "Installed" }).Count'))
-Set $OfwTmp2$ = takeString(0, powershellCall('@(Get-WindowsPackage -Online | Where-Object { $_.PackageName -like "*' + $DetectKb$ + '*" -and $_.PackageState -eq "Superseded" }).Count'))
-Set $OfwTmp$ = trim($OfwTmp$)
-Set $OfwTmp2$ = trim($OfwTmp2$)
-if ($OfwTmp$ = "") and ($OfwTmp2$ = "")
-	LogWarning "ofw: Get-WindowsPackage lieferte keine Antwort. Ob " + $DetectKb$ + " installiert ist, laesst sich nicht sagen."
-else
-	if ($OfwTmp$ = "0") and ($OfwTmp2$ = "0")
-		comment $DetectKb$ + " ist auf diesem Client nicht als installiertes Paket eingetragen."
+Set $OfwList$ = powershellCall('try { $z = @(Get-WindowsPackage -Online -ErrorAction Stop | Where-Object { $_.PackageName -like "*' + $DetectKb$ + '*" } | ForEach-Object { [string]$_.PackageState }); "OFW-KB-ZUSTAND:" + ($z -join ",") } catch { "OFW-KB-FEHLER:" + $_.Exception.Message }')
+Set $OfwTmp$  = takeFirstStringContaining($OfwList$, "OFW-KB-ZUSTAND:")
+Set $OfwTmp2$ = takeFirstStringContaining($OfwList$, "OFW-KB-FEHLER:")
+if $OfwTmp$ = ""
+	if $OfwTmp2$ = ""
+		LogWarning "ofw: Get-WindowsPackage lieferte keine verwertbare Antwort. Ob " + $DetectKb$ + " installiert ist, laesst sich nicht sagen - das Update wird eingespielt, DISM entscheidet selbst."
 	else
-		Set $FoundAny$         = "true"
-		Set $FoundVersion$     = $ProductVersion$
-		Set $FoundDisplayName$ = $ProductName$
-		if not($OfwTmp$ = "0")
-			Set $FoundSource$  = "DISM-Paketliste (" + $DetectKb$ + ", Zustand Installed)"
+		LogWarning "ofw: Get-WindowsPackage ist gescheitert (" + stringReplace($OfwTmp2$, "OFW-KB-FEHLER:", "") + "). Ob " + $DetectKb$ + " installiert ist, laesst sich nicht sagen - das Update wird eingespielt, DISM entscheidet selbst."
+	endif
+else
+	Set $OfwTmp$ = trim(stringReplace($OfwTmp$, "OFW-KB-ZUSTAND:", ""))
+	if $OfwTmp$ = ""
+		comment $DetectKb$ + " ist auf diesem Client nicht als Paket eingetragen."
+	else
+		comment "Zustaende der Pakete mit " + $DetectKb$ + ": " + $OfwTmp$
+		Set $OfwTmp2$ = "," + lower($OfwTmp$) + ","
+		if not(strPos($OfwTmp2$, ",installed,") = "0")
+			Set $FoundAny$    = "true"
+			Set $FoundSource$ = "DISM-Paketliste (" + $DetectKb$ + ", Zustand Installed)"
 		else
-			Set $FoundSource$  = "DISM-Paketliste (" + $DetectKb$ + ", Zustand Superseded)"
+			if not(strPos($OfwTmp2$, ",superseded,") = "0")
+				Set $FoundAny$    = "true"
+				Set $FoundSource$ = "DISM-Paketliste (" + $DetectKb$ + ", Zustand Superseded - durch ein neueres Update ersetzt)"
+			else
+				comment $DetectKb$ + " ist eingetragen, aber weder installiert noch ersetzt - es gilt als nicht vorhanden."
+			endif
+		endif
+		if $FoundAny$ = "true"
+			Set $FoundVersion$     = $ProductVersion$
+			Set $FoundDisplayName$ = $ProductName$
 		endif
 	endif
 endif

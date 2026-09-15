@@ -409,7 +409,7 @@ Umlaute enthalten.
 
 Was tatsächlich verifiziert ist — und was nicht.
 
-**Automatisierte Prüfungen:** `python -m unittest discover -s tests` — derzeit 371 Tests
+**Automatisierte Prüfungen:** `python -m unittest discover -s tests` — derzeit 378 Tests
 in zehn Dateien: `generate.py` (Typtabelle, Invariante, Inno-Aufgaben), `probe.py`
 (Typerkennung in beiden Kodierungen, Blockgrenze), `inno.py` (Komponenten und Aufgaben aus
 im Test erzeugten Setups, dazu echte Installer, sofern sie vorliegen), `review.py` (Befunde, Zurückschreiben, Merkposten),

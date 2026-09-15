@@ -141,3 +141,6 @@ DefVar $OfwCandidateName$
 DefStringList $OfwList$
 DefStringList $OfwList2$
 DefStringList $OfwMap$
+; Eigene Liste fuer den Installer-Log-Auszug: er laeuft mitten in anderen
+; Ablaeufen, die $OfwList$ gerade benutzen.
+DefStringList $OfwLogLines$
