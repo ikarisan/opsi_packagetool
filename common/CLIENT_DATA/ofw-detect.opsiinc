@@ -247,11 +247,14 @@ endif
 ; braucht keinen von Hand eingetragenen Zielwert und funktioniert auch
 ; dort, wo sich schlicht keine Versionsnummer aendert.
 ;
-; Gezaehlt wird ausdruecklich nur der Zustand "Installed".
-; Get-WindowsPackage kennt daneben "Install Pending" und "Staged" -
-; genau der Zwischenzustand, um den es beim zweistufigen Ablauf geht.
-; Ein abgelegtes, aber nicht angewendetes Paket gilt hier also als
-; nicht vorhanden, und das ist richtig so.
+; Als erfuellt gelten die Zustaende "Installed" und "Superseded".
+; "Superseded" bedeutet: eine neuere Version desselben Updates ist
+; bereits auf dem System und hat die angeforderte KB ersetzt.
+;
+; NICHT als erfuellt gelten "Install Pending" und "Staged" - genau der
+; Zwischenzustand, um den es beim zweistufigen Ablauf geht. Ein
+; abgelegtes, aber nicht angewendetes Paket gilt hier also weiterhin als
+; nicht vorhanden.
 ;
 ; NOCH ZU KLAEREN, siehe docs/windows-updates.md: wie lange
 ; Get-WindowsPackage -Online auf den Clients braucht. Es zaehlt alle
@@ -260,17 +263,23 @@ endif
 [Sub_ofw_detect_kb]
 comment "Erkennung ueber die KB-Nummer " + $DetectKb$ + " (DISM-Paketliste)."
 Set $OfwTmp$ = takeString(0, powershellCall('@(Get-WindowsPackage -Online | Where-Object { $_.PackageName -like "*' + $DetectKb$ + '*" -and $_.PackageState -eq "Installed" }).Count'))
+Set $OfwTmp2$ = takeString(0, powershellCall('@(Get-WindowsPackage -Online | Where-Object { $_.PackageName -like "*' + $DetectKb$ + '*" -and $_.PackageState -eq "Superseded" }).Count'))
 Set $OfwTmp$ = trim($OfwTmp$)
-if $OfwTmp$ = ""
+Set $OfwTmp2$ = trim($OfwTmp2$)
+if ($OfwTmp$ = "") and ($OfwTmp2$ = "")
 	LogWarning "ofw: Get-WindowsPackage lieferte keine Antwort. Ob " + $DetectKb$ + " installiert ist, laesst sich nicht sagen."
 else
-	if $OfwTmp$ = "0"
+	if ($OfwTmp$ = "0") and ($OfwTmp2$ = "0")
 		comment $DetectKb$ + " ist auf diesem Client nicht als installiertes Paket eingetragen."
 	else
 		Set $FoundAny$         = "true"
 		Set $FoundVersion$     = $ProductVersion$
 		Set $FoundDisplayName$ = $ProductName$
-		Set $FoundSource$      = "DISM-Paketliste (" + $DetectKb$ + ", Zustand Installed)"
+		if not($OfwTmp$ = "0")
+			Set $FoundSource$  = "DISM-Paketliste (" + $DetectKb$ + ", Zustand Installed)"
+		else
+			Set $FoundSource$  = "DISM-Paketliste (" + $DetectKb$ + ", Zustand Superseded)"
+		endif
 	endif
 endif
 

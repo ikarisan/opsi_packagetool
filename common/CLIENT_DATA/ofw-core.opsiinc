@@ -633,13 +633,14 @@ if FileExists($MsiLogFile$)
 	comment "----- letzte Zeilen aus " + $MsiLogFile$ + " -----"
 	Set $OfwTmp$ = powershellCall('Get-Content -Path "' + $MsiLogFile$ + '" -Tail 60 | Out-String')
 	Set $OfwList$ = splitString($OfwTmp$, "\n")
-	for %ofwline% in $OfwList$
-		comment "  | %ofwline%"
-	next
+	for %ofwline% in $OfwList$ do Sub_ofw_dump_one_log_line
 	comment "----- Ende des Installer-Logs -----"
 else
 	comment "Kein Installer-Log unter " + $MsiLogFile$ + " gefunden."
 endif
+
+[Sub_ofw_dump_one_log_line]
+comment "  | %ofwline%"
 
 ; ---------------------------------------------------------------------
 ; Sub_ofw_write_marker / Sub_ofw_remove_marker
