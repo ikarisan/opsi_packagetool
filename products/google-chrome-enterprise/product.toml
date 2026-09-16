@@ -23,7 +23,7 @@ installer = "files/google-chrome-enterprise-x64.msi"
 type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (152.0.7977.65)
 transform = ""
-url       = ""   # optional: Adresse fuer "Von URL laden"
+url       = "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi"
 
 [detect]
 displayName    = "Google Chrome*"   # aus der MSI abgeleitet

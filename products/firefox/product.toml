@@ -30,7 +30,7 @@ version = 3
 [source]
 installer = "files/FirefoxSetup-x64.msi"
 type      = "msi"
-url       = ""
+url       = "https://download.mozilla.org/?product=firefox-msi-latest-ssl&os=win64&lang=de"
 
 version   = ""
 

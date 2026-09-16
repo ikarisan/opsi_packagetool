@@ -9,7 +9,7 @@
 id              = "win11-ms-edge-enterprise"
 name            = "Microsoft Edge"
 description     = "Der Webbrowser von Microsoft"
-icon            = "files/edge.png"
+icon            = "edge.png"
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false

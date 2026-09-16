@@ -13,7 +13,7 @@
 id              = "win11-25h2-cumulative"
 name            = "Cumulative Update for Windows 11, version 25H2 for x64-based Systems"
 description     = ""
-icon            = "files/windows-11.png"
+icon            = "windows-11.png"
 advice          = """Spielt das Update offline per DISM ein.
 Es wirkt erst nach einem Neustart - bis dahin ist der Client NICHT gepatcht.
 Nach dem Neustart laeuft dieses Paket noch einmal und prueft die Buildnummer nach."""
@@ -26,15 +26,15 @@ version = 5
 
 [source]
 type      = "msu"
-installer = "files/windows11.0-kb5121003-x64.msu"
+installer = "files/windows11.0-kb5129195-x64.msu"
 # Erscheinungsdatum des Updates. Das ist es, was opsi zwischen zwei
 # Ausgaben vergleicht - die Datei selbst traegt keine Version.
-version   = "2026.09.04"
+version   = "2026.09.14"
 
 [detect]
 # Buildnummer, die das Update hinterlaesst. Der Client vergleicht sie
 # vorher (ist das Update noetig?) und nachher (ist es angekommen?).
-targetBuild = "26200.9168"
+targetBuild = "26200.9457"
 
 [install]
 exitCodesOk       = [0]

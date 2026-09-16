@@ -13,7 +13,7 @@
 id              = "win11-dotnet-framework-4"
 name            = ".NET Framework Update (Windows 11 25H2)"
 description     = "Cumulative Update for .NET Framework 3.5 and 4.8.1 for Windows 11, version 25H2"
-icon            = "files/dotnet.png"
+icon            = "dotnet.png"
 advice          = """Spielt das Update offline per DISM ein.
 Es wirkt erst nach einem Neustart - bis dahin ist der Client NICHT gepatcht.
 Nach dem Neustart laeuft dieses Paket noch einmal und prueft die .NET-Version nach."""

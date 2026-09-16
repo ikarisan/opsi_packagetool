@@ -10,7 +10,7 @@
 id              = "win11-defender-platform"
 name            = "Microsoft Defender Platform"
 description     = "Update für die Defender Platform"           
-icon            = "files/windows-defender.png"       
+icon            = "windows-defender.png"
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false

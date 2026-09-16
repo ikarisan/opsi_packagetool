@@ -26,7 +26,7 @@ installer = "files/firefox-esr-x64.msi"
 type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (140.15.0.0)
 transform = ""
-url       = ""   # optional: Adresse fuer "Von URL laden"
+url       = "https://download.mozilla.org/?product=firefox-esr-msi-latest-ssl&os=win64&lang=de"   # optional: Adresse fuer "Von URL laden"
 
 [detect]
 displayName    = "Mozilla Firefox*"   # aus der MSI abgeleitet
