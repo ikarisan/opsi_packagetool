@@ -1027,6 +1027,21 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
         befunde.append({"stufe": stufe, "text": text})
 
     # --- Version ------------------------------------------------------
+    # Neue Produktversion: die Paketversion beginnt wieder bei 1. opsi
+    # zaehlt sie je Produktversion - 140.17.0.0-7 nach 140.16.0.0-6 waere
+    # kein Fehler, aber irrefuehrend. Der Vorschlag im Feld zeigt es
+    # gleich; was im Fenster geaendert wird (etwa [source] version),
+    # faengt Runner.pruefung_vorlegen() nach dem Uebernehmen ab.
+    if alt:
+        vorher_pv, nachher_pv = produktversion(cfg, alt), produktversion(cfg, neu)
+        paket = next((f for f in felder if f["schluessel"] == "package.version"), None)
+        if (vorher_pv and nachher_pv and vorher_pv != nachher_pv and paket
+                and str(paket["vorschlag"]) not in ("", "1")):
+            melde(HINWEIS, "Neue Produktversion {0} -> {1}: die Paketversion "
+                           "beginnt wieder bei 1 (bisher {2}).".format(
+                               vorher_pv, nachher_pv, paket["vorschlag"]))
+            paket["vorschlag"] = "1"
+
     alte_version = alt.get("version", "")
     neue_version = neu.get("version", "")
     if alte_version and neue_version and alte_version != neue_version:
@@ -1345,6 +1360,24 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
         "dependency_einfach": dep_einfach,
         "dependency_auswahl": andere_produkte(product_id),
     }
+
+
+def produktversion(cfg, probe):
+    """
+    Die Produktversion, mit der gebaut wird - dieselbe Regel wie in
+    generate.py: [source] version, sonst die aus probe.json; bei Typen mit
+    version_required nur [source] version. Bereinigt wie im Paket, damit
+    "1.3.315+abc" und "1.3.315" nicht als verschieden gelten. "" wenn
+    keine feststeht.
+    """
+    source = (cfg or {}).get("source", {})
+    probe = probe or {}
+    typ = source.get("type", "") or probe.get("detected_type", "")
+    if typ_spec(typ).get("version_required"):
+        roh = source.get("version") or ""
+    else:
+        roh = source.get("version") or probe.get("version") or ""
+    return paketversion(str(roh)) if roh else ""
 
 
 def paketversion(version):

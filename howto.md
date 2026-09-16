@@ -347,8 +347,9 @@ und Feature-Liste.
 Registerkarten, weitgehend nach den Sektionen der `product.toml` — du findest ein Feld
 dort, wo es auch in der Datei steht.
 
-**Ohne neue Analyse** öffnet *Paket bearbeiten* dasselbe Fenster: mit dem, was in
-`product.toml` steht, und der vorhandenen `probe.json`. Das ist der Weg, um ein bestehendes
+**Ohne neue Analyse** öffnet *Paket bearbeiten* dasselbe Fenster (Titel „Bearbeiten: …“
+statt „Analyse: …“): mit dem, was in `product.toml` steht, und der vorhandenen `probe.json`.
+Die Installerdatei wird dabei nicht gelesen und `probe.json` nicht neu geschrieben. Das ist der Weg, um ein bestehendes
 Paket zu ändern — Hinweistext, Priorität, Desktop-Verknüpfung, Exitcodes —, ohne die
 Installerdatei erneut zu lesen. Befunde über einen geänderten Installer gibt es dabei nicht;
 alle anderen Prüfungen laufen genauso.
@@ -1086,7 +1087,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `product.id` | opsi-Produkt-ID, muss dem Verzeichnisnamen entsprechen |
 | `product.min_os_build` | kleinste Windows-Buildnummer, z. B. `19045`. Leer = keine Prüfung |
 | `product.icon` | Bild, das **während der Installation** im opsi-Fenster erscheint. PNG, BMP oder JPG, **160×160** (opsi verlangt das), relativ zum Produktverzeichnis. Leer = keines. Im Fenster auswählbar; größere PNG werden beim Übernehmen verkleinert. Nicht zu verwechseln mit `post.icon_name` — das ist die Desktop-Verknüpfung |
-| `package.version` | Paketversion. Der Haken *Paketversion beim Hochladen erhöhen* im Panel erhöht sie **lokal**, unmittelbar vor dem Hochladen. `opsi-build.sh --bump` direkt auf dem Server ändert dagegen nur die Server-Kopie — das nächste Hochladen aus dem Panel überschreibt sie wieder |
+| `package.version` | Paketversion. **Ändert sich die Produktversion** — neue Datei beim *Analysieren* oder geändertes `source.version` im Fenster —, beginnt sie wieder bei **1**; im selben Lauf erhöht der Haken sie dann nicht zusätzlich. Eine im Fenster ausdrücklich eingetragene Paketversion bleibt stehen. Der Haken *Paketversion beim Hochladen erhöhen* im Panel erhöht sie **lokal**, unmittelbar vor dem Hochladen. `opsi-build.sh --bump` direkt auf dem Server ändert dagegen nur die Server-Kopie — das nächste Hochladen aus dem Panel überschreibt sie wieder |
 | `source.installer` | Pfad zur Datei, relativ zum Produktverzeichnis |
 | `source.type` | siehe die Tabelle unter 11.2 |
 | `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json` |

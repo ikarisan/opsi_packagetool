@@ -695,6 +695,10 @@ class Runner:
         # auf eine Eingabe warten, deshalb werden die Befunde nur
         # protokolliert.
         self.review_hook = review_hook
+        # Produkte, deren Paketversion in diesem Lauf wegen einer neuen
+        # Produktversion auf 1 gesetzt wurde - dort wird beim Hochladen
+        # nicht zusaetzlich erhoeht.
+        self._neu_begonnen = set()
         self.stop_flag = threading.Event()
         self._server = None
         self._config = None
@@ -775,9 +779,9 @@ class Runner:
             self.log("  Noch keine probe.json - die Felder zeigen nur, was in "
                      "product.toml steht. " + STEP_LABELS["probe"]
                      + " fuellt die Vorschlaege aus der Datei.")
-        self.pruefung_vorlegen(product_id, stand, stand)
+        self.pruefung_vorlegen(product_id, stand, stand, modus="bearbeiten")
 
-    def pruefung_vorlegen(self, product_id, data, vorher):
+    def pruefung_vorlegen(self, product_id, data, vorher, modus="analyse"):
         """
         Abgleich mit product.toml, dann dem Benutzer vorlegen.
 
@@ -786,12 +790,16 @@ class Runner:
         dem es nichts auszulesen gibt. Beide sollen dasselbe Fenster
         sehen.
         """
+        version_vorher = review_mod.produktversion(
+            review_mod.lade_toml(product_id), vorher)
         pruefung = review_mod.sammle(product_id, data, vorher)
+        pruefung["modus"] = modus
         review_mod.protokolliere(pruefung, self.log)
         if not pruefung["befunde"]:
             self.log("  Abgleich mit product.toml: nichts zu bemerken.")
 
         if self.review_hook is None:
+            self.paketversion_neu_beginnen(product_id, version_vorher, data)
             return
         geaendert = self.review_hook(pruefung)
         if geaendert is None:          # verworfen
@@ -806,6 +814,32 @@ class Runner:
                 review_mod.setze_dependencies(
                     product_id, geaendert.pop("dependency"), self.log)
             review_mod.uebernehmen(product_id, geaendert, self.log)
+        self.paketversion_neu_beginnen(product_id, version_vorher, data,
+                                       ausdruecklich="package.version" in geaendert)
+
+    def paketversion_neu_beginnen(self, product_id, version_vorher, probe,
+                                  ausdruecklich=False):
+        """
+        Hat sich die Produktversion geaendert - durch eine neue Datei oder
+        ein geaendertes [source] version -, beginnt die Paketversion
+        wieder bei 1. Eine im Fenster ausdruecklich eingetragene
+        Paketversion bleibt stehen.
+        """
+        version_jetzt = review_mod.produktversion(
+            review_mod.lade_toml(product_id), probe)
+        if not version_vorher or not version_jetzt or version_vorher == version_jetzt:
+            return
+        self._neu_begonnen.add(product_id)
+        if ausdruecklich:
+            return
+        pfad = os.path.join(ROOT, "products", product_id, "product.toml")
+        with open(pfad, "rb") as handle:
+            bisher = tomllib.load(handle).get("package", {}).get("version")
+        if bisher == 1:
+            return
+        review_mod.setze_wert(pfad, "package", "version", 1, art="zahl")
+        self.log("  Paketversion {0} -> 1: neue Produktversion {1} (bisher {2}).".format(
+            bisher, version_jetzt, version_vorher))
 
     def step_sync(self, products=None):
         """Laeuft je Durchgang nur einmal, das Repository ist gemeinsam."""
@@ -1064,7 +1098,10 @@ class Runner:
                     self.step_probe(product_id)
             # Erst nach Laden und Analysieren: wer im Bestaetigungsfenster
             # verwirft, bekommt auch keine neue Paketversion.
-            if erhoehen:
+            if erhoehen and product_id in self._neu_begonnen:
+                self.log("--- Paketversion bleibt bei 1: neue Produktversion, "
+                         "'Paketversion beim Hochladen erhoehen' entfaellt.")
+            elif erhoehen:
                 self.check_stop()
                 self.log("--- Paketversion erhoehen: " + product_id)
                 erhoehe_paketversion(product_id, log=self.log)
@@ -1853,7 +1890,8 @@ def zeige_review(parent, pruefung):
     from tkinter import filedialog, ttk
 
     fenster = tk.Toplevel(parent)
-    fenster.title("Analyse: " + pruefung["produkt"])
+    fenster.title(("Bearbeiten: " if pruefung.get("modus") == "bearbeiten"
+                   else "Analyse: ") + pruefung["produkt"])
     # Kein transient(): unter Windows verliert ein solches Fenster die
     # Schaltflaechen zum Maximieren und Minimieren. Modal bleibt es ueber
     # grab_set() am Ende.

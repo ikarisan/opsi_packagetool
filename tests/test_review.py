@@ -1741,6 +1741,30 @@ class MehrzeiligTest(unittest.TestCase):
         self.assertEqual(daten['post']['registry'][0]['name'], 'a')
 
 
+class PaketversionVorschlagTest(ProduktKulisse):
+    TOML = ('[product]\nid = "beispiel"\n\n[package]\nversion = 6\n\n'
+            '[source]\ninstaller = "files/setup.msi"\ntype = "msi"\n')
+
+    def pruefung(self, alt, neu):
+        self.lege_an('beispiel', self.TOML)
+        pruefung = REVIEW.sammle('beispiel', neu, alt)
+        felder = {f['schluessel']: f for f in pruefung['felder']}
+        return felder['package.version'], [b['text'] for b in pruefung['befunde']]
+
+    def test_neue_version_schlaegt_1_vor(self):
+        feld, befunde = self.pruefung({'version': '140.16.0.0'}, {'version': '140.17.0.0'})
+        self.assertEqual((feld['bisher'], feld['vorschlag']), ('6', '1'))
+        self.assertTrue(any('beginnt wieder bei 1' in b for b in befunde), befunde)
+
+    def test_gleiche_version_bleibt(self):
+        feld, _ = self.pruefung({'version': '140.16.0.0'}, {'version': '140.16.0.0'})
+        self.assertEqual(feld['vorschlag'], '6')
+
+    def test_ohne_vorigen_stand_nichts(self):
+        feld, _ = self.pruefung({}, {'version': '140.17.0.0'})
+        self.assertEqual(feld['vorschlag'], '6')
+
+
 class LaufzeitbestandteileTest(unittest.TestCase):
     """
     Die Vorschau bildet nach, was ofw-install.opsiinc am Client an den

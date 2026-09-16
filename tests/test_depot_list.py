@@ -522,6 +522,17 @@ class RunnerAblaufTest(unittest.TestCase):
         self.assertEqual(self.protokoll, [('edit', 'a')])
         self.assertEqual((ok, failed), (['a'], []))
 
+    def test_neue_produktversion_wird_beim_hochladen_nicht_erhoeht(self):
+        """140.17.0.0 nach 140.16.0.0-6: die 1 bleibt, auch mit gesetztem Haken."""
+        runner = self.runner(bump=True)
+        runner.step_probe = lambda pid: pid == 'a' and runner._neu_begonnen.add(pid)
+
+        runner.run(['a', 'b'], ['probe', 'sync'])
+
+        (sync,) = [e for e in self.protokoll if e[0] == 'sync']
+        self.assertEqual(sync[2], 4)
+        self.assertEqual(self.paketversion('b'), 5)
+
     def test_bauen_und_einspielen_in_einer_verbindung(self):
         """Frueher je Produkt eine fuers Bauen und eine fuers Einspielen."""
         runner = self.runner(bump=False)
@@ -706,6 +717,71 @@ class RunnerAblaufTest(unittest.TestCase):
         self.assertIsNone(PANEL.erhoehe_paketversion('a', log=lambda _z: None))
         with open(self.pfad('a'), encoding='utf-8') as handle:
             self.assertEqual(handle.read(), '[product]\nid = "a"\n')
+
+
+class PaketversionNeuTest(unittest.TestCase):
+    """Neue Produktversion - die Paketversion beginnt wieder bei 1."""
+
+    TOML = ('[product]\nid = "a"\n\n[package]\nversion = 6   # Paketversion\n\n'
+            '[source]\ninstaller = "files/setup.exe"\ntype = "nsis"\n{0}')
+
+    def setUp(self):
+        self._ordner = tempfile.TemporaryDirectory()
+        self._alte = (PANEL.ROOT, PANEL.review_mod.ROOT)
+        PANEL.ROOT = PANEL.review_mod.ROOT = self._ordner.name
+        os.makedirs(os.path.join(self._ordner.name, 'products', 'a'))
+        self.protokoll = []
+        self.runner = PANEL.Runner(log=self.protokoll.append)
+
+    def tearDown(self):
+        PANEL.ROOT, PANEL.review_mod.ROOT = self._alte
+        self._ordner.cleanup()
+
+    def schreibe(self, version_zeile=''):
+        with open(os.path.join(self._ordner.name, 'products', 'a', 'product.toml'),
+                  'w', encoding='utf-8') as handle:
+            handle.write(self.TOML.format(version_zeile))
+
+    def lies(self):
+        import tomllib
+        with open(os.path.join(self._ordner.name, 'products', 'a', 'product.toml'),
+                  'rb') as handle:
+            return tomllib.load(handle)['package']['version']
+
+    def test_neue_datei(self):
+        self.schreibe()
+        self.runner.paketversion_neu_beginnen('a', '140.16.0.0', {'version': '140.17.0.0'})
+        self.assertEqual(self.lies(), 1)
+        self.assertIn('a', self.runner._neu_begonnen)
+        self.assertTrue(any('6 -> 1' in z for z in self.protokoll), self.protokoll)
+
+    def test_gleiche_version_bleibt(self):
+        self.schreibe()
+        self.runner.paketversion_neu_beginnen('a', '140.16.0.0', {'version': '140.16.0.0'})
+        self.assertEqual(self.lies(), 6)
+        self.assertNotIn('a', self.runner._neu_begonnen)
+
+    def test_build_metadaten_sind_keine_neue_version(self):
+        self.schreibe()
+        self.runner.paketversion_neu_beginnen('a', '1.3.315', {'version': '1.3.315+420b08b2a9'})
+        self.assertEqual(self.lies(), 6)
+
+    def test_source_version_gewinnt(self):
+        self.schreibe('version = "2.0"\n')
+        self.runner.paketversion_neu_beginnen('a', '1.0', {'version': '1.0'})
+        self.assertEqual(self.lies(), 1)
+
+    def test_ausdruecklich_eingetragen_bleibt(self):
+        self.schreibe()
+        self.runner.paketversion_neu_beginnen('a', '1.0', {'version': '2.0'},
+                                              ausdruecklich=True)
+        self.assertEqual(self.lies(), 6)
+        self.assertIn('a', self.runner._neu_begonnen)
+
+    def test_ohne_bisherige_version_nichts(self):
+        self.schreibe()
+        self.runner.paketversion_neu_beginnen('a', '', {'version': '2.0'})
+        self.assertEqual(self.lies(), 6)
 
 
 class ServerabgleichTest(unittest.TestCase):
