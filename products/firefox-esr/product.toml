@@ -19,17 +19,17 @@ licenseRequired = false
 min_os_build    = "19045"
 
 [package]
-version = 3
+version = 6
 
 [source]
 installer = "files/firefox-esr-x64.msi"
 type      = "msi"   # von probe.py erkannt
-version   = ""   # leer = Wert aus probe.json (140.15.0.0)
+version   = ""   # leer = Wert aus probe.json 
 transform = ""
 url       = "https://download.mozilla.org/?product=firefox-esr-msi-latest-ssl&os=win64&lang=de"   # optional: Adresse fuer "Von URL laden"
 
 [detect]
-displayName    = "Mozilla Firefox*"   # aus der MSI abgeleitet
+displayName    = "Mozilla Firefox ESR*"   # aus der MSI abgeleitet
 msiProductCode = ""   # leer = Wert aus probe.json
 exePath        = ""   # optional: Rueckfallebene, z.B.
                       # "%ProgramFiles64Dir%\\Programm\\app.exe"
@@ -44,6 +44,19 @@ exitCodesOk       = [0, 3010, 1641]
 blockingProcesses = []   # TODO: Programme, die vorher nicht
                          # laufen duerfen, z.B. ["app.exe"]
 minSpaceMB        = 250   # geschaetzt
+overinstall = true
+
+[[pre.registry]]
+key   = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Mozilla\\Firefox"
+name  = "DisableProfileDowngradeCheck"
+type  = "dword"
+value = "1"
+
+[[pre.registry]]
+key   = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Mozilla\\Firefox"
+name  = "LegacyProfiles"
+type  = "dword"
+value = "1"
 
 [post]
 payload_target   = "%ProgramFiles64Dir%\\Mozilla Firefox\\distribution"
@@ -71,3 +84,5 @@ value = "1"
 paths    = []   # TODO: Reste, die der Deinstaller stehen laesst
 registry = []
 
+[uninstall]
+possible = true
