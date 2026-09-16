@@ -81,6 +81,300 @@ class VersionCommandTest(unittest.TestCase):
             self.assertIsNotNone(self.MUSTER.search(befehl), befehl)
 
 
+class RegistryEintraegeTest(unittest.TestCase):
+    """
+    [[pre.registry]] und [[post.registry]]. Alles, was die Registry-Sektion
+    am Client zerbrechen oder still etwas anderes tun liesse, bricht hier
+    schon beim Bauen ab.
+    """
+
+    KEY = 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Demo'
+
+    def eintraege(self, *bloecke, abschnitt='post'):
+        return GEN.registry_entries({abschnitt: {'registry': list(bloecke)}}, abschnitt)
+
+    def eintrag(self, **werte):
+        block = {'key': self.KEY, 'name': 'Wert', 'type': 'string', 'value': 'x'}
+        block.update(werte)
+        return self.eintraege(block)[0]
+
+    def fehler(self, **werte):
+        block = {'key': self.KEY, 'name': 'Wert', 'type': 'string', 'value': 'x'}
+        block.update(werte)
+        for schluessel in [k for k, v in werte.items() if v is None]:
+            del block[schluessel]
+        with self.assertRaises(GEN.BuildError) as ausnahme:
+            self.eintraege(block)
+        return str(ausnahme.exception)
+
+    def test_alle_typen(self):
+        faelle = (
+            ('string', '%ProgramFiles%\\x', 'REG_SZ:"%ProgramFiles%\\x"'),
+            ('expandstring', '%SystemRoot%', 'REG_EXPAND_SZ:"%SystemRoot%"'),
+            ('dword', '0x7b', 'REG_DWORD:123'),
+            ('dword', 1, 'REG_DWORD:1'),
+            ('qword', '59049772908', 'REG_QWORD:59049772908'),
+            ('multistring', ['A', 'BC', 'de'], 'REG_MULTI_SZ:"A|BC|de"'),
+            ('binary', '00 01  0f', 'REG_BINARY:00 01 0F'),
+        )
+        for typ, wert, erwartet in faelle:
+            self.assertEqual(self.eintrag(type=typ, value=wert)['wert'], erwartet, typ)
+
+    def test_string_ist_nie_still_expand(self):
+        """Laut Handbuch wird set ohne Typ bei einem % zu REG_EXPAND_SZ."""
+        self.assertTrue(self.eintrag(value='50%')['wert'].startswith('REG_SZ:'))
+
+    def test_vorgaben(self):
+        eintrag = self.eintraege({'key': self.KEY, 'name': 'A', 'value': 'x'})[0]
+        self.assertEqual((eintrag['typ'], eintrag['ansicht'], eintrag['rueckbau']),
+                         ('string', '64', 'remove'))
+
+    def test_vertippter_typ(self):
+        self.assertIn('Moeglich sind', self.fehler(type='DWROD'))
+
+    def test_vertippte_angabe(self):
+        self.assertIn('vaule', self.fehler(vaule='1'))
+
+    def test_anfuehrungszeichen(self):
+        self.assertIn('Anfuehrungszeichen', self.fehler(value='sagt "ja"'))
+        self.assertIn('Anfuehrungszeichen', self.fehler(name='a"b'))
+
+    def test_zahlen(self):
+        self.assertIn('keine Zahl', self.fehler(type='dword', value='eins'))
+        self.assertIn('ausserhalb', self.fehler(type='dword', value='4294967296'))
+        self.assertIn('ausserhalb', self.fehler(type='dword', value=-1))
+
+    def test_hkcu_wird_erklaert(self):
+        self.assertIn('SYSTEM', self.fehler(key='HKEY_CURRENT_USER\\Software\\Demo'))
+        self.assertIn('beginnen', self.fehler(key='SOFTWARE\\Demo'))
+
+    def test_name_muss_da_sein_darf_aber_leer_sein(self):
+        self.assertIn('name fehlt', self.fehler(name=None))
+        self.assertEqual(self.eintrag(name='')['name'], '')
+
+    def test_opsi_variable_im_wert(self):
+        self.assertIn('$Name$', self.fehler(value='$Pfad$'))
+        self.assertEqual(self.eintrag(value='\\\\server\\C$')['wert'], 'REG_SZ:"\\\\server\\C$"')
+
+    def test_ansicht_und_rueckbau_pruefen(self):
+        self.assertIn('view', self.fehler(view='128'))
+        self.assertIn('uninstall', self.fehler(uninstall='loeschen'))
+
+
+class ProduktSektionenTest(unittest.TestCase):
+    """product-sections.opsiinc: setzen, nach Ansicht getrennt, und Rueckbau."""
+
+    def eintrag(self, name, **werte):
+        block = {'key': 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Demo', 'name': name,
+                 'type': 'dword', 'value': 1}
+        block.update(werte)
+        return GEN.registry_entries({'x': {'registry': [block]}}, 'x')[0]
+
+    def test_setzen_und_zuruecknehmen(self):
+        text = GEN.render_product_sections(
+            'demo',
+            pre_registry=[self.eintrag('Vorher')],
+            post_registry=[self.eintrag('Nachher'),
+                           self.eintrag('Bleibt', uninstall='keep'),
+                           self.eintrag('Alt', view='32')])
+
+        vor = text.split('[Sub_ofw_product_pre]', 1)[1].split('[Sub_ofw_product_post]', 1)[0]
+        self.assertIn('Registry_ofw_product_pre_64 /64Bit', vor)
+        self.assertIn('set "Vorher" = REG_DWORD:1', vor)
+
+        nach = text.split('[Sub_ofw_product_post]', 1)[1].split('[Sub_ofw_product_uninstall]', 1)[0]
+        self.assertIn('Registry_ofw_product_post_64 /64Bit', nach)
+        self.assertIn('Registry_ofw_product_post_32 /32Bit', nach)
+        self.assertIn('set "Alt" = REG_DWORD:1',
+                      nach.split('[Registry_ofw_product_post_32]', 1)[1])
+
+        rueck = text.split('[Sub_ofw_product_uninstall]', 1)[1]
+        self.assertIn('deleteVar "Vorher"', rueck)
+        self.assertIn('deleteVar "Nachher"', rueck)
+        self.assertIn('deleteVar "Alt"', rueck)
+        self.assertNotIn('"Bleibt"', rueck)
+        self.assertNotIn('deleteKey', text)
+
+    def test_ohne_eintraege_lesbare_texte(self):
+        text = GEN.render_product_sections('demo')
+        self.assertIn('comment "Keine Registry-Eintraege vor der Installation konfiguriert."', text)
+        self.assertIn('comment "Keine Registry-Eintraege nach der Installation konfiguriert."', text)
+        self.assertIn('comment "Keine Registry-Werte zurueckzunehmen."', text)
+        self.assertNotIn('Registry_', text)
+
+    def test_skripte_rufen_die_sektionen_auf(self):
+        wurzel = os.path.join(os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA')
+        with open(os.path.join(wurzel, 'setup.opsiscript'), encoding='utf-8') as handle:
+            setup = handle.read()
+        with open(os.path.join(wurzel, 'uninstall.opsiscript'), encoding='utf-8') as handle:
+            uninstall = handle.read()
+        with open(os.path.join(wurzel, 'ofw-uninstall.opsiinc'), encoding='utf-8') as handle:
+            entfernen = handle.read()
+
+        self.assertIn('ofw-pre.opsiinc', GEN.FRAMEWORK_FILES)
+        self.assertIn('Sub_ofw_pre_install', setup)
+        self.assertLess(setup.index('Sub_ofw_pre_install\n'),
+                        setup.index('Sub_ofw_install\n'))
+        self.assertIn('Sub_ofw_product_uninstall', uninstall)
+        # Nicht beim Aktualisieren: dort waeren die Werte aus [[pre.registry]]
+        # gerade erst gesetzt worden.
+        self.assertNotIn('Sub_ofw_product_uninstall', entfernen)
+
+
+class BefehleTest(unittest.TestCase):
+    """
+    [[pre.command]] und [[post.command]]: PowerShell vor bzw. nach dem
+    Installer. Geprueft wird der Aufbau beim Bauen - und die erzeugte Zeile
+    einmal in echter PowerShell, soweit vorhanden.
+    """
+
+    def befehle(self, *bloecke, abschnitt='pre'):
+        return GEN.command_entries({abschnitt: {'command': list(bloecke)}}, abschnitt)
+
+    def fehler(self, block, abschnitt='pre'):
+        with self.assertRaises(GEN.BuildError) as ausnahme:
+            self.befehle(block, abschnitt=abschnitt)
+        return str(ausnahme.exception)
+
+    def test_vorgaben(self):
+        (befehl,) = self.befehle({'name': 'Test', 'run': 'Write-Output 1'}, abschnitt='post')
+        self.assertEqual((befehl['on_error'], befehl['when']), ('fail', 'success'))
+
+    def test_pruefungen(self):
+        self.assertIn('name fehlt', self.fehler({'run': 'x'}))
+        self.assertIn('run fehlt', self.fehler({'name': 'A'}))
+        self.assertIn('on_error', self.fehler({'name': 'A', 'run': 'x', 'on_error': 'egal'}))
+        self.assertIn('when', self.fehler({'name': 'A', 'run': 'x', 'when': 'nie'},
+                                          abschnitt='post'))
+        self.assertIn('nur bei [[post.command]]',
+                      self.fehler({'name': 'A', 'run': 'x', 'when': 'always'}))
+        self.assertIn('rnu', self.fehler({'name': 'A', 'rnu': 'x'}))
+        self.assertIn('Anfuehrungszeichen', self.fehler({'name': 'A "B"', 'run': 'x'}))
+        self.assertIn('Zeichen lang',
+                      self.fehler({'name': 'A', 'run': 'x' * (GEN.BEFEHL_MAX_ZEICHEN + 1)}))
+
+    def test_aufruf_bricht_die_opsi_zeile_nicht(self):
+        """Anfuehrungszeichen, $Name$ und Zeilenumbrueche stehen nur Base64-kodiert darin."""
+        run = 'Write-Output \'a "b"\'\n$ProductId$ = 1\nexit 0'
+        aufruf = GEN.befehl_aufruf(run)
+        self.assertNotIn("'", aufruf)
+        self.assertNotIn('\n', aufruf)
+        self.assertIsNone(GEN.re.search(r'\$\w+\$', aufruf))
+        GEN.o_str(aufruf)
+
+    def test_sektionen(self):
+        text = GEN.render_product_sections(
+            'demo',
+            pre_commands=self.befehle({'name': 'Wegraeumen', 'run': 'x'},
+                                      {'name': 'Pruefen', 'run': 'y', 'on_error': 'warn'}),
+            post_commands=self.befehle({'name': 'Zurueckholen', 'run': 'x', 'when': 'always'},
+                                       {'name': 'Nacharbeit', 'run': 'y'}, abschnitt='post'))
+
+        vor = text.split('[Sub_ofw_product_pre_commands]', 1)[1].split('\n[', 1)[0]
+        self.assertEqual(vor.count('Sub_ofw_run_command'), 2)
+        self.assertEqual(vor.count('if $OfwFailed$ = "false"'), 2,
+                         'nach einem gescheiterten Befehl laeuft keiner mehr')
+        self.assertIn('Set $OfwCmdOnError$ = "warn"', vor)
+
+        zeilen = [z.strip() for z in
+                  text.split('[Sub_ofw_product_post_commands]', 1)[1].splitlines()]
+
+        def davor(name):
+            return zeilen[zeilen.index('Set $OfwCmdName$    = "{0}"'.format(name)) - 1]
+
+        # when = "always" laeuft auch nach einem Fehler, "success" nur ohne.
+        self.assertNotEqual(davor('Zurueckholen'), 'if $OfwFailed$ = "false"')
+        self.assertEqual(davor('Nacharbeit'), 'if $OfwFailed$ = "false"')
+
+    def test_ohne_befehle(self):
+        text = GEN.render_product_sections('demo')
+        self.assertIn('comment "Keine Befehle vor der Installation konfiguriert."', text)
+        self.assertIn('comment "Keine Befehle nach der Installation konfiguriert."', text)
+
+    def test_ablauf_im_skript(self):
+        wurzel = os.path.join(os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA')
+
+        def lies(name):
+            with open(os.path.join(wurzel, name), encoding='utf-8') as handle:
+                return handle.read()
+
+        setup, vor, kern = lies('setup.opsiscript'), lies('ofw-pre.opsiinc'), lies('ofw-core.opsiinc')
+        self.assertIn('Set $OfwPreRan$ = "true"', vor)
+        self.assertLess(vor.index('Sub_ofw_product_pre\n'), vor.index('Sub_ofw_product_pre_commands'))
+        # Nach der Installation und vor dem Marker - "always" auch nach einem Fehler.
+        stelle = setup.index('Sub_ofw_product_post_commands')
+        self.assertLess(setup.index('Sub_ofw_post_install\n'), stelle)
+        self.assertLess(stelle, setup.index('Sub_ofw_write_marker'))
+        self.assertIn('if $OfwPreRan$ = "true"', setup[stelle - 60:stelle])
+        self.assertIn('[Sub_ofw_run_command]', kern)
+
+    def test_powershell_liefert_ausgabe_und_exitcode(self):
+        import shutil
+        import subprocess
+        powershell = shutil.which('powershell')
+        if not powershell:
+            self.skipTest('Windows PowerShell ist nicht verfuegbar')
+        faelle = (('Write-Output \'er sagt "ja"\'', 'er sagt "ja"', '0'),
+                  ('exit 3', None, '3'),
+                  ('throw "kaputt"', 'kaputt', '1'),
+                  ('Get-Item C:\\gibt\\es\\nicht.txt\nWrite-Output weiter', None, '1'))
+        for run, ausgabe, code in faelle:
+            with tempfile.TemporaryDirectory() as ordner:
+                skript = os.path.join(ordner, 'aufruf.ps1')
+                with open(skript, 'w', encoding='utf-8-sig') as handle:
+                    handle.write(GEN.befehl_aufruf(run) + '\n')
+                lauf = subprocess.run([powershell, '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                                       '-File', skript], capture_output=True, text=True,
+                                      timeout=120)
+            zeilen = [z.strip() for z in lauf.stdout.splitlines() if z.strip()]
+            self.assertIn(GEN.BEFEHL_KENNUNG + code, zeilen, run)
+            if ausgabe:
+                self.assertIn(ausgabe, zeilen, run)
+            self.assertNotIn('weiter', zeilen, 'ein Cmdlet-Fehler bricht den Befehl ab')
+
+
+class FehlerAbbruchTest(unittest.TestCase):
+    """
+    isFatalError beendet laut opsi-script-Handbuch das Skript sofort. Es
+    steht deshalb nur in Sub_ofw_finish - sonst liefe nach einem Fehler
+    weder das Aufraeumen noch ein Befehl mit when = "always".
+    """
+
+    def test_abbruch_erst_am_ende(self):
+        pfad = os.path.join(os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA',
+                            'ofw-core.opsiinc')
+        with open(pfad, encoding='utf-8') as handle:
+            text = handle.read()
+        fail = text.split('\n[Sub_ofw_fail]', 1)[1].split('\n[', 1)[0]
+        finish = text.split('\n[Sub_ofw_finish]', 1)[1].split('\n[', 1)[0]
+
+        anweisungen = [z for z in text.splitlines()
+                       if 'isFatalError' in z and not z.lstrip().startswith(';')]
+        self.assertNotIn('isFatalError', ''.join(
+            z for z in fail.splitlines() if not z.lstrip().startswith(';')))
+        self.assertEqual(len(anweisungen), 1, anweisungen)
+        self.assertIn('isFatalError $OfwFatalMsg$', finish)
+        self.assertLess(finish.index('isFatalError'), finish.index('ExitWindows'))
+
+
+class SkriptKonventionTest(unittest.TestCase):
+    """
+    opsi-Skripte sind reines ASCII mit LF - siehe README. Ohne encoding=
+    liest opsi-script sie in der Codepage des Clients; ein Umlaut ergibt
+    dort eine Warnung oder Zeichensalat.
+    """
+
+    def test_ascii_und_lf(self):
+        wurzel = os.path.join(os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA')
+        for name in sorted(os.listdir(wurzel)):
+            if not name.endswith(('.opsiinc', '.opsiscript')):
+                continue
+            with open(os.path.join(wurzel, name), 'rb') as handle:
+                inhalt = handle.read()
+            self.assertNotIn(b'\r', inhalt, name + ' hat CRLF')
+            self.assertTrue(all(b < 128 for b in inhalt), name + ' ist nicht reines ASCII')
+
+
 class TypentabelleTest(unittest.TestCase):
     def test_jeder_typ_hat_die_vorgabeschluessel(self):
         """

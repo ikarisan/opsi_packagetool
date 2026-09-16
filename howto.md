@@ -1075,10 +1075,85 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `post.services` / `post.tasks` | Dienste und geplante Aufgaben, die abgeschaltet werden |
 | `post.payload_target` | wohin der Inhalt von `payload/` kopiert wird (Altform, exklusiv zu `[[payload]]`) |
 | `post.icon_name` / `icon_target` / `icon_working_dir` | Desktop-Verknüpfung (nicht das Bild im Installationsfenster, das ist `product.icon`) |
-| `[[post.registry]]` | Registry-Einträge nach der Installation (`type = "string"` oder `"dword"`) |
+| `[[pre.registry]]` | Registry-Einträge **vor** der Installation — gesetzt unmittelbar bevor der Installer läuft (und bevor eine Vorversion entfernt wird). Nur, wenn tatsächlich installiert wird. Felder wie bei `[[post.registry]]` |
+| `[[post.registry]]` | Registry-Einträge **nach** der Installation. Felder siehe unten |
+| `[[pre.command]]` | PowerShell **vor** der Installation — etwa etwas aus dem Weg räumen. Felder siehe unten |
+| `[[post.command]]` | PowerShell **nach** der Installation — etwa das Weggeräumte zurückholen, auf Wunsch auch nach einem Fehlschlag |
 | `cleanup.paths` / `cleanup.registry` | Reste, die nach der Deinstallation entfernt werden |
 | `[property_defaults]` | ändert den Vorgabewert einer Standard-Property für dieses Produkt |
 | `[[property]]` | zusätzliche, produkteigene Property |
+
+**Felder von `[[pre.registry]]` und `[[post.registry]]`:**
+
+```toml
+[[post.registry]]
+key       = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Mozilla\\Firefox"
+name      = "DisableAppUpdate"     # "" = der (Standard)-Wert des Schluessels
+type      = "dword"                # string, expandstring, dword, qword, multistring, binary
+value     = 1
+view      = "64"                   # "64" (Vorgabe) oder "32" - der 32-Bit-Zweig (WOW6432Node)
+uninstall = "remove"               # "remove" (Vorgabe) oder "keep"
+```
+
+| `type` | `value` |
+|---|---|
+| `string` | Text. Wird immer als `REG_SZ` geschrieben, auch wenn er ein `%` enthält |
+| `expandstring` | Text mit Umgebungsvariablen, `REG_EXPAND_SZ` |
+| `dword` / `qword` | Zahl, dezimal oder `"0x…"` |
+| `multistring` | Liste: `["A", "B"]` — ohne `\|` in den Einträgen |
+| `binary` | zweistellige Hexzahlen mit Leerzeichen: `"00 01 0F"` |
+
+* **Beim Deinstallieren** nimmt das Paket jeden Wert mit `uninstall = "remove"` wieder heraus — nur den
+  Wert, nie den ganzen Schlüssel, denn dort können Werte anderer Pakete stehen. Beim Aktualisieren
+  geschieht das nicht. Teilen sich zwei Pakete einen Wert (etwa Firefox und Firefox ESR dieselbe
+  Richtlinie), bekommt ihn das Paket, das ihn behalten soll, mit `uninstall = "keep"`.
+* **Geprüft wird beim Bauen und beim Analysieren:** unbekannte Felder, vertippte Typen, Zahlen außerhalb
+  des Bereichs, doppelte Anführungszeichen in Name oder Wert (opsi-script hat dafür keine
+  Schreibweise) und `HKEY_CURRENT_USER` — das wäre die Registry des Kontos SYSTEM, unter dem opsi-script
+  läuft; Benutzereinstellungen gehören als Richtlinie nach `HKEY_LOCAL_MACHINE\SOFTWARE\Policies`.
+
+**Felder von `[[pre.command]]` und `[[post.command]]`:**
+
+```toml
+[[pre.command]]
+name     = "Alte Konfiguration beiseitelegen"   # steht so im Log
+on_error = "fail"                               # "fail" (Vorgabe) oder "warn"
+run      = '''
+$ziel = "$env:ProgramData\Beispiel\alt"
+if (Test-Path "$env:ProgramData\Beispiel\config") {
+    Move-Item "$env:ProgramData\Beispiel\config" $ziel -Force
+}
+'''
+
+[[post.command]]
+name     = "Konfiguration zurueckholen"
+when     = "always"                             # "success" (Vorgabe) oder "always"
+on_error = "warn"
+run      = '''
+$quelle = "$env:ProgramData\Beispiel\alt"
+if (Test-Path $quelle) { Move-Item $quelle "$env:ProgramData\Beispiel\config" -Force }
+'''
+```
+
+* **Wann:** Beide laufen nur, wenn tatsächlich installiert wird. `[[pre.command]]` direkt vor dem
+  Installer (nach `[[pre.registry]]`, vor dem Entfernen einer Vorversion), `[[post.command]]` nach
+  der Nachbereitung. Mit `when = "always"` läuft ein Nachher-Befehl **auch nach einem Fehlschlag** —
+  für alles, was ein Vorher-Befehl weggeräumt hat. Die Befehle laufen in der Reihenfolge der Datei.
+* **Fehler:** Ein Befehl gilt als gescheitert bei einem Exitcode ungleich 0. Vorangestellt ist
+  `$ErrorActionPreference = "Stop"` — ein fehlschlagendes Cmdlet bricht den Befehl ab (Exitcode 1).
+  Mit `on_error = "fail"` wird das Paket `failed`; vor der Installation laufen danach keine weiteren
+  Befehle, und es wird nicht installiert. Mit `"warn"` steht eine Warnung im Log, und es geht weiter.
+* **Exitcodes externer Programme** wertet PowerShell nicht von selbst als Fehler. Wo es darauf
+  ankommt, ausdrücklich weitergeben: `robocopy … ; if ($LASTEXITCODE -ge 8) { exit $LASTEXITCODE }`
+  (bei robocopy heißen 1 bis 7 „erfolgreich").
+* **Ausgabe:** Was der Befehl ausgibt, steht Zeile für Zeile im opsi-Log.
+* **Schreibweise:** `run` am besten in `'''…'''` — darin bleiben Backslashes, wie sie sind. In
+  `"""…"""` wäre `\` ein Escape-Zeichen, und jeder Pfad müsste `\\` schreiben.
+* **Kontext:** Der Befehl läuft als SYSTEM in 64-Bit-PowerShell. `$env:USERPROFILE` ist das Profil
+  von SYSTEM, nicht das eines Benutzers.
+* **Grenzen:** `run` höchstens 10 000 Zeichen — die Windows-Kommandozeile ist begrenzt. `name` ohne
+  Anführungszeichen. Im Befehl selbst ist alles erlaubt, auch `"`, `'` und `$` — er wird kodiert
+  übergeben und nie als opsi-script gelesen.
 
 ### 11.2 Installertypen
 

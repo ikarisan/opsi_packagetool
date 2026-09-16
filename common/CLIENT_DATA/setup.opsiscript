@@ -20,6 +20,7 @@ importlib "uib_exitcode.opsiscript"
 ; bekannt sind, bevor sie gebraucht werden.
 include_append "%ScriptPath%\ofw-core.opsiinc"
 include_append "%ScriptPath%\ofw-detect.opsiinc"
+include_append "%ScriptPath%\ofw-pre.opsiinc"
 include_append "%ScriptPath%\ofw-install.opsiinc"
 include_append "%ScriptPath%\ofw-uninstall.opsiinc"
 include_append "%ScriptPath%\ofw-post.opsiinc"
@@ -39,6 +40,10 @@ if $OfwFailed$ = "false"
 	Sub_ofw_decide
 endif
 
+if ($OfwFailed$ = "false") and ($DoInstall$ = "true")
+	Sub_ofw_pre_install
+endif
+
 if ($OfwFailed$ = "false") and ($DoRemoveFirst$ = "true")
 	Sub_ofw_uninstall_existing
 endif
@@ -53,6 +58,12 @@ endif
 
 if ($OfwFailed$ = "false") and ($DoInstall$ = "true")
 	Sub_ofw_post_install
+endif
+
+; Befehle aus [[post.command]]. Nur, wenn die Installation begonnen hat;
+; when = "always" auch nach einem Fehlschlag, when = "success" nur ohne.
+if $OfwPreRan$ = "true"
+	Sub_ofw_product_post_commands
 endif
 
 if $OfwFailed$ = "false"

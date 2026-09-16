@@ -75,10 +75,12 @@ Sub_ofw_preflight         64-Bit, Windows-Build, Plattenplatz, Datei da,
                           ausstehender Neustart, blockierende Prozesse
 Sub_ofw_detect            vorhandene Installation suchen
 Sub_ofw_decide            entscheiden: installieren / entfernen+installieren / ueberspringen
+Sub_ofw_pre_install       nur wenn installiert wird: [[pre.registry]], [[pre.command]]
 Sub_ofw_uninstall_existing
 Sub_ofw_install
 Sub_ofw_verify_install    erneut suchen - schlaegt das fehl, endet das Paket mit Fehler
-Sub_ofw_post_install      payload, Auto-Update aus, Icon, Registry
+Sub_ofw_post_install      payload, Auto-Update aus, Icon, Registry aus [[post.registry]]
+Sub_ofw_product_post_commands  [[post.command]] - when = "always" auch nach Fehlschlag
 Sub_ofw_write_marker
 Sub_ofw_finish            Zusammenfassung, Reboot-Politik
 ```
@@ -124,6 +126,10 @@ opsi-verwaltete von einer Fremdinstallation.
 
 - `ExitOnError = false` und `ScriptErrorMessages = false` — das Framework steuert Fehler
   selbst, auf dem Client erscheinen keine Dialoge.
+- **`isFatalError` steht nur am Ende**, in `Sub_ofw_finish`. Laut opsi-script-Handbuch werden
+  danach keine Anweisungen mehr ausgeführt. `Sub_ofw_fail` setzt deshalb nur den Fehler; der Ablauf
+  läuft über seine `if $OfwFailed$`-Wächter bis zum Ende — Aufräumen, Ergebniszeile und
+  `[[post.command]]` mit `when = "always"` laufen auch nach einem Fehler. Gemeldet wird der erste.
 - **Ein** Bewertungspunkt für Exitcodes: `Sub_ofw_check_exitcode` liefert
   `ok` / `reboot` / `fatal`. Welche Codes einen Neustart bedeuten und welche „es gab
   nichts zu tun", steht in der Typtabelle — für die meisten Typen 3010 und 1641, für den
@@ -409,7 +415,7 @@ Umlaute enthalten.
 
 Was tatsächlich verifiziert ist — und was nicht.
 
-**Automatisierte Prüfungen:** `python -m unittest discover -s tests` — derzeit 378 Tests
+**Automatisierte Prüfungen:** `python -m unittest discover -s tests` — derzeit 401 Tests
 in zehn Dateien: `generate.py` (Typtabelle, Invariante, Inno-Aufgaben), `probe.py`
 (Typerkennung in beiden Kodierungen, Blockgrenze), `inno.py` (Komponenten und Aufgaben aus
 im Test erzeugten Setups, dazu echte Installer, sofern sie vorliegen), `review.py` (Befunde, Zurückschreiben, Merkposten),

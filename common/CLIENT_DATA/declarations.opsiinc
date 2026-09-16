@@ -119,6 +119,11 @@ DefVar $FoundSource$
 DefVar $OfwMode$
 DefVar $OfwFailed$
 DefVar $OfwFailMsg$
+DefVar $OfwFatalMsg$
+DefVar $OfwPreRan$
+DefVar $OfwCmdName$
+DefVar $OfwCmdOnError$
+DefVar $OfwCmdCall$
 DefVar $OfwSkipped$
 DefVar $SkipReason$
 DefVar $DoInstall$

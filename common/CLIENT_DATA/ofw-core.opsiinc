@@ -18,6 +18,8 @@ endif
 
 Set $OfwFailed$        = "false"
 Set $OfwFailMsg$       = ""
+Set $OfwFatalMsg$      = ""
+Set $OfwPreRan$        = "false"
 Set $OfwSkipped$       = "false"
 Set $SkipReason$       = ""
 Set $DoInstall$        = "false"
@@ -194,12 +196,24 @@ Set $EffectiveTasks$ = trim($EffectiveTasks$)
 ; Einzige Stelle, an der ein Fehler gesetzt wird. Sorgt dafuer, dass
 ; opsi den Status auf "failed" setzt und nicht auf "installed".
 ; Eingabe: $OfwFailMsg$
+;
+; Setzt NUR den Fehler, bricht aber nicht ab. isFatalError steht in
+; Sub_ofw_finish. Laut opsi-script-Handbuch werden nach isFatalError
+; "keine Anweisungen mehr ausgefuehrt" - frueher stand es hier, und damit
+; lief nach einem Fehler nichts mehr von dem, wofuer das Framework seine
+; if $OfwFailed$-Waechter hat: weder das Aufraeumen der lokalen Kopie
+; noch die Ergebniszeile, noch Befehle, die nach der Installation auch im
+; Fehlerfall laufen muessen (when = "always").
+;
+; Gemeldet wird der ERSTE Fehler: er ist die Ursache, spaetere sind oft
+; nur Folgen davon.
 ; ---------------------------------------------------------------------
 [Sub_ofw_fail]
+if $OfwFailed$ = "false"
+	Set $OfwFatalMsg$ = $OfwFailMsg$
+endif
 Set $OfwFailed$ = "true"
 LogError "ofw: " + $OfwFailMsg$
-markErrorNumber
-isFatalError $OfwFailMsg$
 
 ; ---------------------------------------------------------------------
 ; Sub_ofw_preflight
@@ -665,6 +679,55 @@ endif
 comment "  | " + takeString("%ofwidx%", $OfwLogLines$)
 
 ; ---------------------------------------------------------------------
+; Sub_ofw_run_command
+; Fuehrt EINEN Befehl aus [[pre.command]] / [[post.command]] aus.
+; Eingabe: $OfwCmdName$, $OfwCmdOnError$ (fail | warn), $OfwCmdCall$
+;
+; $OfwCmdCall$ erzeugt generate.py: eine PowerShell-Zeile, die den
+; eigentlichen Befehl als -EncodedCommand in einer eigenen
+; powershell.exe startet und danach "OFW-BEFEHL-EXITCODE:<n>" ausgibt.
+; Warum so:
+;   * Der Befehl steht Base64-kodiert in der Zeile. Anfuehrungszeichen,
+;     Zeilenumbrueche und $-Zeichen darin koennen weder die opsi-script-
+;     Zeile zerbrechen noch als opsi-Variable gelesen werden.
+;   * Eine eigene powershell.exe, damit "exit 3" im Befehl einen
+;     Exitcode liefert, statt die aeussere Zeile zu beenden.
+;   * powershellCall dort, wo eine Stringliste erwartet wird, liefert
+;     laut Handbuch die Ausgabe - mit der Kennung stehen Ausgabe UND
+;     Exitcode darin.
+; Fehlt die Kennung, ist das Ergebnis unbekannt und gilt als Fehlschlag.
+; ---------------------------------------------------------------------
+[Sub_ofw_run_command]
+comment "--- Befehl: " + $OfwCmdName$
+Set $OfwLogLines$ = powershellCall($OfwCmdCall$)
+if count($OfwLogLines$) INT> "0"
+	for %ofwidx% = "0" to calculate(count($OfwLogLines$) + "-1") do Sub_ofw_log_command_line
+endif
+Set $OfwTmp$ = takeFirstStringContaining($OfwLogLines$, "OFW-BEFEHL-EXITCODE:")
+Set $OfwTmp$ = trim(stringReplace($OfwTmp$, "OFW-BEFEHL-EXITCODE:", ""))
+if $OfwTmp$ = "0"
+	comment "--- Befehl erfolgreich: " + $OfwCmdName$
+else
+	if $OfwTmp$ = ""
+		Set $OfwTmp2$ = "Der Befehl '" + $OfwCmdName$ + "' hat kein Ergebnis geliefert - PowerShell liess sich nicht starten oder wurde abgebrochen."
+	else
+		Set $OfwTmp2$ = "Der Befehl '" + $OfwCmdName$ + "' endete mit Exitcode " + $OfwTmp$ + "."
+	endif
+	if $OfwCmdOnError$ = "warn"
+		LogWarning "ofw: " + $OfwTmp2$ + " Es geht trotzdem weiter (on_error = warn)."
+	else
+		Set $OfwFailMsg$ = $OfwTmp2$
+		Sub_ofw_fail
+	endif
+endif
+
+[Sub_ofw_log_command_line]
+Set $OfwTmp2$ = takeString("%ofwidx%", $OfwLogLines$)
+if strPos($OfwTmp2$, "OFW-BEFEHL-EXITCODE:") = "0"
+	comment "  > " + $OfwTmp2$
+endif
+
+; ---------------------------------------------------------------------
 ; Sub_ofw_write_marker / Sub_ofw_remove_marker
 ; Der Marker unterscheidet eine opsi-verwaltete Installation von einer
 ; Fremdinstallation.
@@ -715,6 +778,12 @@ else
 	endif
 endif
 comment "-------------------------------------------------------------------"
+
+; Erst hier der Abbruch mit Status failed - siehe Sub_ofw_fail. Vor dem
+; Neustart: nach einem Fehlschlag wird nicht neu gestartet, wie bisher.
+if $OfwFailed$ = "true"
+	isFatalError $OfwFatalMsg$
+endif
 
 if $RebootRequired$ = "true"
 	Sub_ofw_check_reboot_blockers

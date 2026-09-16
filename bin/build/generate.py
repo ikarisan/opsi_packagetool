@@ -10,6 +10,7 @@ Aufruf:  python3 bin/build/generate.py <repo-root> <produkt-id>
 Ausgabe: der Pfad des erzeugten Build-Verzeichnisses auf stdout.
 """
 
+import base64
 import json
 import os
 import re
@@ -515,6 +516,7 @@ FRAMEWORK_FILES = (
     "declarations.opsiinc",
     "ofw-core.opsiinc",
     "ofw-detect.opsiinc",
+    "ofw-pre.opsiinc",
     "ofw-install.opsiinc",
     "ofw-uninstall.opsiinc",
     "ofw-post.opsiinc",
@@ -1479,8 +1481,16 @@ def build(root, product_id):
     write_text(os.path.join(client_data, "product.opsiinc"), "\n".join(lines))
 
     # --- product-sections.opsiinc ------------------------------------
-    write_text(os.path.join(client_data, "product-sections.opsiinc"),
-               render_product_sections(product_id, post.get("registry", [])))
+    write_text(
+        os.path.join(client_data, "product-sections.opsiinc"),
+        render_product_sections(
+            product_id,
+            pre_registry=registry_entries(cfg, "pre"),
+            post_registry=registry_entries(cfg, "post"),
+            pre_commands=command_entries(cfg, "pre"),
+            post_commands=command_entries(cfg, "post"),
+        ),
+    )
 
     # --- control.toml -------------------------------------------------
     std_props = load_toml(os.path.join(common, "OPSI", "properties.d", "standard.toml"))
@@ -1510,39 +1520,365 @@ def write_text(path, text):
         handle.write(text)
 
 
-def render_product_sections(product_id, registry_entries):
+# ---------------------------------------------------------------------
+# Registry-Eintraege aus [[pre.registry]] und [[post.registry]]
+# ---------------------------------------------------------------------
+#
+# Geschrieben wird ueber Registry-Sektionen von opsi-script. Was davon im
+# Handbuch (4.3, Sekundaere Sektionen, "Registry-Sektionen") steht und
+# hier gebraucht wird:
+#
+#   * Ohne Aufrufparameter schreibt eine Registry-Sektion in den
+#     32-Bit-Zweig (/32Bit ist die Vorgabe). Die Ansicht steht deshalb
+#     immer ausdruecklich da.
+#   * set "name" = "wert" ohne Typ wird REG_EXPAND_SZ, sobald der Wert ein
+#     % enthaelt. Strings werden deshalb immer als REG_SZ:"..." gesetzt.
+#   * Namen und Werte stehen in Anfuehrungszeichen; eine Schreibweise fuer
+#     ein Anfuehrungszeichen darin gibt es nicht.
+#   * REG_MULTI_SZ trennt mit "|", REG_BINARY sind zweistellige Hexzahlen
+#     mit Leerzeichen, REG_QWORD gibt es seit 4.12.6.
+#   * DeleteVar loescht einen Wert im geoeffneten Schluessel.
+#   * Der leere Name ist der "(Standard)"-Wert eines Schluessels.
+
+REGISTRY_TYPEN = {
+    "string": "REG_SZ",
+    "expandstring": "REG_EXPAND_SZ",
+    "dword": "REG_DWORD",
+    "qword": "REG_QWORD",
+    "multistring": "REG_MULTI_SZ",
+    "binary": "REG_BINARY",
+}
+REGISTRY_ANSICHTEN = {"64": "/64Bit", "32": "/32Bit"}
+REGISTRY_RUECKBAU = ("remove", "keep")
+REGISTRY_ANGABEN = {"key", "name", "type", "value", "view", "uninstall"}
+# Stammschluessel, die unter SYSTEM das meinen, was man erwartet.
+# HKEY_CURRENT_USER waere die Registry des Kontos SYSTEM - kein Benutzer
+# saehe davon etwas.
+REGISTRY_WURZELN = ("HKEY_LOCAL_MACHINE\\", "HKLM\\", "HKEY_CLASSES_ROOT\\", "HKCR\\",
+                    "HKEY_USERS\\", "HKU\\")
+
+
+class _RegistryFehler(Exception):
+    pass
+
+
+def registry_entries(cfg, abschnitt):
+    """
+    Die geprueften Eintraege aus [[<abschnitt>.registry]] - jeder als
+    Dictionary mit key, name, typ, wert (fertig fuer die Sektion), ansicht,
+    rueckbau. Wirft BuildError mit Klartext.
+
+    Alles wird beim Bauen geprueft, nicht erst am Client: ein vertippter
+    Typ wurde frueher still zum String, und ein Anfuehrungszeichen im Wert
+    zerbrach die Sektion - bemerkt haette man beides erst im Log eines
+    Clients.
+    """
+    eintraege = (cfg.get(abschnitt, {}) or {}).get("registry", []) or []
+    if not isinstance(eintraege, list):
+        raise BuildError("[{0}] registry muss als [[{0}.registry]]-Bloecke "
+                         "angegeben werden.".format(abschnitt))
+    ergebnis = []
+    for nummer, eintrag in enumerate(eintraege, start=1):
+        try:
+            ergebnis.append(_registry_eintrag(eintrag))
+        except _RegistryFehler as fehler:
+            raise BuildError("[[{0}.registry]] Nr. {1}: {2}".format(
+                abschnitt, nummer, fehler))
+    return ergebnis
+
+
+def _registry_eintrag(eintrag):
+    if not isinstance(eintrag, dict):
+        raise _RegistryFehler("ist kein Block mit key, name, type, value.")
+    unbekannt = sorted(set(eintrag) - REGISTRY_ANGABEN)
+    if unbekannt:
+        raise _RegistryFehler(
+            "unbekannte Angabe(n) " + ", ".join(unbekannt) + ". Moeglich sind: "
+            + ", ".join(sorted(REGISTRY_ANGABEN)) + ".")
+
+    key = str(eintrag.get("key", "")).strip().strip("\\")
+    if not key:
+        raise _RegistryFehler("key fehlt.")
+    if not (key + "\\").upper().startswith(tuple(w.upper() for w in REGISTRY_WURZELN)):
+        if key.upper().startswith(("HKEY_CURRENT_USER", "HKCU")):
+            raise _RegistryFehler(
+                "HKEY_CURRENT_USER ist hier die Registry des Kontos SYSTEM, unter dem "
+                "opsi-script laeuft - kein angemeldeter Benutzer saehe den Wert. "
+                "Benutzereinstellungen gehoeren als Richtlinie nach "
+                "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\...")
+        raise _RegistryFehler("key muss mit HKEY_LOCAL_MACHINE, HKEY_CLASSES_ROOT oder "
+                              "HKEY_USERS beginnen, nicht: " + key)
+    if any(zeichen in key for zeichen in '[]"'):
+        raise _RegistryFehler("key darf weder eckige Klammern noch Anfuehrungszeichen "
+                              "enthalten.")
+
+    if "name" not in eintrag:
+        raise _RegistryFehler('name fehlt. Fuer den "(Standard)"-Wert des Schluessels: '
+                              'name = "".')
+    name = str(eintrag["name"])
+    if '"' in name:
+        raise _RegistryFehler("name darf kein doppeltes Anfuehrungszeichen enthalten.")
+
+    typ = str(eintrag.get("type", "string")).strip().lower()
+    if typ not in REGISTRY_TYPEN:
+        raise _RegistryFehler('type = "{0}" gibt es nicht. Moeglich sind: {1}.'.format(
+            typ, ", ".join(REGISTRY_TYPEN)))
+    if "value" not in eintrag:
+        raise _RegistryFehler("value fehlt.")
+    wert = _registry_wert(typ, eintrag["value"])
+
+    ansicht = str(eintrag.get("view", "64")).strip()
+    if ansicht not in REGISTRY_ANSICHTEN:
+        raise _RegistryFehler('view muss "64" oder "32" sein, nicht "{0}".'.format(ansicht))
+    rueckbau = str(eintrag.get("uninstall", "remove")).strip().lower()
+    if rueckbau not in REGISTRY_RUECKBAU:
+        raise _RegistryFehler('uninstall muss "remove" oder "keep" sein, nicht "{0}".'
+                              .format(rueckbau))
+
+    for text in (key, name, wert):
+        if re.search(r"\$\w+\$", text):
+            raise _RegistryFehler("enthaelt etwas der Form $Name$ - opsi-script laese das "
+                                  "als eigene Variable: " + text)
+
+    return {"key": key, "name": name, "typ": typ, "wert": wert,
+            "ansicht": ansicht, "rueckbau": rueckbau}
+
+
+def _registry_wert(typ, wert):
+    """Der Wert so, wie er hinter 'set "name" =' steht."""
+    if typ in ("dword", "qword"):
+        grenze = 0xFFFFFFFF if typ == "dword" else 0xFFFFFFFFFFFFFFFF
+        text = str(wert).strip()
+        try:
+            zahl = int(text, 16) if text.lower().startswith("0x") else int(text)
+        except ValueError:
+            raise _RegistryFehler('value = "{0}" ist bei type = "{1}" keine Zahl '
+                                  "(dezimal oder 0x...).".format(text, typ))
+        if isinstance(wert, bool) or not 0 <= zahl <= grenze:
+            raise _RegistryFehler("value = {0} liegt ausserhalb des Bereichs fuer {1}."
+                                  .format(text, typ))
+        return "{0}:{1}".format(REGISTRY_TYPEN[typ], zahl)
+    if typ == "binary":
+        text = " ".join(str(wert).split()).upper()
+        if not re.fullmatch(r"[0-9A-F]{2}( [0-9A-F]{2})*", text):
+            raise _RegistryFehler('value bei type = "binary" sind zweistellige Hexzahlen '
+                                  'mit Leerzeichen, z. B. "00 01 0F".')
+        return "REG_BINARY:" + text
+    if typ == "multistring":
+        if not isinstance(wert, list):
+            raise _RegistryFehler('value bei type = "multistring" ist eine Liste, '
+                                  'z. B. ["A", "B"].')
+        teile = [str(t) for t in wert]
+        if any("|" in t or '"' in t for t in teile):
+            raise _RegistryFehler('Die Eintraege einer multistring-Liste duerfen weder "|" '
+                                  "noch doppelte Anfuehrungszeichen enthalten - opsi-script "
+                                  "trennt an |.")
+        return 'REG_MULTI_SZ:"' + "|".join(teile) + '"'
+    if isinstance(wert, (list, dict, bool)):
+        raise _RegistryFehler('value bei type = "{0}" ist ein einzelner Text.'.format(typ))
+    text = str(wert)
+    if '"' in text:
+        raise _RegistryFehler("value darf kein doppeltes Anfuehrungszeichen enthalten - "
+                              "opsi-script kennt dafuer keine Schreibweise.")
+    return '{0}:"{1}"'.format(REGISTRY_TYPEN[typ], text)
+
+
+def _registry_sektionen(stamm, eintraege, befehl):
+    """
+    Aufrufe und Registry-Sektionen fuer eine Liste von Eintraegen - eine
+    Sektion je Ansicht, weil /64Bit bzw. /32Bit fuer die ganze Sektion
+    gilt. befehl(eintrag) liefert die Zeile unter openKey.
+    """
+    aufrufe, sektionen = [], []
+    for ansicht in ("64", "32"):
+        teil = [e for e in eintraege if e["ansicht"] == ansicht]
+        if not teil:
+            continue
+        name = "Registry_{0}_{1}".format(stamm, ansicht)
+        aufrufe.append("{0} {1}".format(name, REGISTRY_ANSICHTEN[ansicht]))
+        sektionen += ["", "[" + name + "]"]
+        offen = None
+        for eintrag in teil:
+            if eintrag["key"] != offen:
+                sektionen.append("openKey [{0}]".format(eintrag["key"]))
+                offen = eintrag["key"]
+            sektionen.append(befehl(eintrag))
+    return aufrufe, sektionen
+
+
+def render_product_sections(product_id, pre_registry=(), post_registry=(),
+                            pre_commands=(), post_commands=()):
+    """
+    product-sections.opsiinc: die Registry-Eintraege eines Produkts.
+
+      Sub_ofw_product_pre        vor der Installation   ([[pre.registry]])
+      Sub_ofw_product_post       nach der Installation  ([[post.registry]])
+      Sub_ofw_product_uninstall  beim Deinstallieren: nimmt die Werte mit
+                                 uninstall = "remove" wieder heraus
+      Sub_ofw_product_pre_commands   Befehle vor der Installation
+      Sub_ofw_product_post_commands  Befehle nach der Installation
+
+    Die Eintraege kommen geprueft aus registry_entries(). Schluessel werden
+    beim Rueckbau nicht geloescht, nur die einzelnen Werte: in einem
+    Schluessel wie SOFTWARE\\Policies\\Mozilla\\Firefox koennen Werte
+    anderer Pakete stehen.
+    """
     out = [
         "; =====================================================================",
         "; product-sections.opsiinc - ERZEUGT von bin/build/generate.py",
-        "; Produktspezifische Nachbereitung fuer {0}.".format(product_id),
+        "; Produktspezifische Registry-Eintraege fuer {0}.".format(product_id),
         "; =====================================================================",
-        "",
-        "[Sub_ofw_product_post]",
     ]
-    if registry_entries:
-        out.append('comment "Produktspezifische Registry-Eintraege werden gesetzt."')
-        out.append("Registry_ofw_product_post /64Bit")
-        out.append("")
-        out.append("[Registry_ofw_product_post]")
-        current_key = None
-        for entry in registry_entries:
-            key = entry.get("key", "")
-            if not key:
-                raise BuildError("Ein Eintrag unter [post] registry hat keinen key.")
-            if key != current_key:
-                out.append("openKey [{0}]".format(key))
-                current_key = key
-            name = entry.get("name", "")
-            value = entry.get("value", "")
-            kind = str(entry.get("type", "string")).lower()
-            if kind == "dword":
-                out.append('set "{0}" = REG_DWORD:{1}'.format(name, value))
-            else:
-                out.append('set "{0}" = "{1}"'.format(name, value))
-    else:
-        out.append('comment "Keine produktspezifische Nachbereitung konfiguriert."')
+
+    def setzen(eintrag):
+        return 'set "{0}" = {1}'.format(eintrag["name"], eintrag["wert"])
+
+    def loeschen(eintrag):
+        return 'deleteVar "{0}"'.format(eintrag["name"])
+
+    rueckbau = [e for e in list(pre_registry) + list(post_registry)
+                if e["rueckbau"] == "remove"]
+    teile = (
+        ("pre", pre_registry, setzen,
+         "Registry-Eintraege vor der Installation werden gesetzt.",
+         "Keine Registry-Eintraege vor der Installation konfiguriert."),
+        ("post", post_registry, setzen,
+         "Registry-Eintraege nach der Installation werden gesetzt.",
+         "Keine Registry-Eintraege nach der Installation konfiguriert."),
+        ("uninstall", rueckbau, loeschen,
+         "Die vom Paket gesetzten Registry-Werte werden entfernt.",
+         "Keine Registry-Werte zurueckzunehmen."),
+    )
+    for teil, eintraege, befehl, mit, ohne in teile:
+        aufrufe, sektionen = _registry_sektionen("ofw_product_" + teil, eintraege, befehl)
+        out += ["", "[Sub_ofw_product_" + teil + "]"]
+        out.append('comment "{0}"'.format(mit if aufrufe else ohne))
+        out += aufrufe
+        out += sektionen
+    # Vor der Installation: nach dem ersten gescheiterten Befehl mit
+    # on_error = "fail" laeuft keiner mehr. Danach: when = "always" auch nach
+    # einem Fehlschlag, when = "success" nur ohne.
+    out += _befehl_sektion("pre", pre_commands, lambda befehl: True)
+    out += _befehl_sektion("post", post_commands,
+                           lambda befehl: befehl["when"] == "success")
     out.append("")
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------------
+# Befehle aus [[pre.command]] und [[post.command]]
+# ---------------------------------------------------------------------
+#
+# PowerShell, die vor bzw. nach dem Installer laeuft - Dateien anlegen,
+# umbenennen, etwas aus dem Weg raeumen und hinterher zurueckholen.
+#
+# Ausgefuehrt ueber Sub_ofw_run_command (ofw-core.opsiinc). Der Befehl
+# wird hier in eine einzige PowerShell-Zeile verpackt:
+#
+#   & "<powershell.exe>" -NoProfile -NonInteractive -ExecutionPolicy Bypass
+#     -EncodedCommand <Base64> 2>&1 | ForEach-Object { "$_" };
+#   "OFW-BEFEHL-EXITCODE:" + $LASTEXITCODE
+#
+#   * -EncodedCommand erwartet Base64 von UTF-16LE. Base64 besteht nur aus
+#     Buchstaben, Ziffern, + / = - nichts davon kann die opsi-script-
+#     Zeile zerbrechen oder als $Variable$ gelesen werden, egal was im
+#     Befehl steht.
+#   * Eine eigene powershell.exe, damit "exit 3" im Befehl ein Exitcode
+#     wird und nicht die aeussere Zeile beendet.
+#   * Vor den Befehl kommt $ErrorActionPreference = "Stop": ein Fehler in
+#     einem Cmdlet bricht den Befehl ab und ergibt Exitcode 1, statt still
+#     weiterzulaufen.
+#   * Die Windows-Kommandozeile ist auf 32767 Zeichen begrenzt; Base64 von
+#     UTF-16 braucht gut das 2,7-fache des Textes. Daher die Obergrenze.
+
+BEFEHL_ANGABEN = {"name", "run", "on_error", "when"}
+BEFEHL_ON_ERROR = ("fail", "warn")
+BEFEHL_WHEN = ("success", "always")
+BEFEHL_MAX_ZEICHEN = 10000
+BEFEHL_KENNUNG = "OFW-BEFEHL-EXITCODE:"
+BEFEHL_VORSPANN = '$ErrorActionPreference = "Stop"\n'
+
+
+def command_entries(cfg, abschnitt):
+    """
+    Die geprueften Befehle aus [[<abschnitt>.command]] - jeder als
+    Dictionary mit name, on_error, when und aufruf (die fertige Zeile fuer
+    $OfwCmdCall$). Wirft BuildError mit Klartext.
+    """
+    eintraege = (cfg.get(abschnitt, {}) or {}).get("command", []) or []
+    if not isinstance(eintraege, list):
+        raise BuildError("[{0}] command muss als [[{0}.command]]-Bloecke angegeben "
+                         "werden.".format(abschnitt))
+    ergebnis = []
+    for nummer, eintrag in enumerate(eintraege, start=1):
+        ort = "[[{0}.command]] Nr. {1}".format(abschnitt, nummer)
+        if not isinstance(eintrag, dict):
+            raise BuildError(ort + ": ist kein Block mit name und run.")
+        erlaubt = BEFEHL_ANGABEN if abschnitt == "post" else BEFEHL_ANGABEN - {"when"}
+        unbekannt = sorted(set(eintrag) - erlaubt)
+        if unbekannt:
+            zusatz = (" when gibt es nur bei [[post.command]] - vor der Installation "
+                      "laeuft ein Befehl immer." if "when" in unbekannt else "")
+            raise BuildError(ort + ": unbekannte Angabe(n) " + ", ".join(unbekannt)
+                             + ". Moeglich sind: " + ", ".join(sorted(erlaubt)) + "."
+                             + zusatz)
+        name = str(eintrag.get("name", "")).strip()
+        if not name:
+            raise BuildError(ort + ": name fehlt - eine kurze Beschreibung fuer das Log.")
+        if '"' in name or "'" in name or re.search(r"\$\w+\$", name):
+            raise BuildError(ort + ": name darf keine Anfuehrungszeichen und nichts der "
+                             "Form $Name$ enthalten: " + name)
+        run = eintrag.get("run", "")
+        if not isinstance(run, str) or not run.strip():
+            raise BuildError(ort + " (" + name + "): run fehlt - der PowerShell-Befehl.")
+        if len(run) > BEFEHL_MAX_ZEICHEN:
+            raise BuildError(ort + " (" + name + "): run ist {0} Zeichen lang, erlaubt sind "
+                             "{1}. Laengeres gehoert in eine .ps1-Datei im Paket."
+                             .format(len(run), BEFEHL_MAX_ZEICHEN))
+        on_error = str(eintrag.get("on_error", "fail")).strip().lower()
+        if on_error not in BEFEHL_ON_ERROR:
+            raise BuildError(ort + ' (' + name + '): on_error muss "fail" oder "warn" sein.')
+        when = str(eintrag.get("when", "success")).strip().lower()
+        if when not in BEFEHL_WHEN:
+            raise BuildError(ort + ' (' + name + '): when muss "success" oder "always" sein.')
+        ergebnis.append({"name": name, "on_error": on_error, "when": when,
+                         "aufruf": befehl_aufruf(run)})
+    return ergebnis
+
+
+def befehl_aufruf(run):
+    """Die PowerShell-Zeile fuer $OfwCmdCall$ - siehe oben."""
+    kodiert = base64.b64encode((BEFEHL_VORSPANN + run).encode("utf-16-le")).decode("ascii")
+    return ('& "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" '
+            "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
+            + kodiert + ' 2>&1 | ForEach-Object { "$_" }; "'
+            + BEFEHL_KENNUNG + '" + $LASTEXITCODE')
+
+
+def _befehl_sektion(teil, befehle, bedingt_auf_erfolg):
+    """
+    Sub_ofw_product_<teil>_commands. bedingt_auf_erfolg(befehl) sagt, ob der
+    Befehl nur ohne vorherigen Fehler laufen darf.
+    """
+    out = ["", "[Sub_ofw_product_{0}_commands]".format(teil)]
+    if not befehle:
+        out.append('comment "Keine Befehle {0} der Installation konfiguriert."'.format(
+            "vor" if teil == "pre" else "nach"))
+        return out
+    for befehl in befehle:
+        zeilen = [
+            "Set $OfwCmdName$    = " + o_str(befehl["name"]),
+            "Set $OfwCmdOnError$ = " + o_str(befehl["on_error"]),
+            "Set $OfwCmdCall$    = " + o_str(befehl["aufruf"]),
+            "Sub_ofw_run_command",
+        ]
+        if bedingt_auf_erfolg(befehl):
+            out.append('if $OfwFailed$ = "false"')
+            out += ["\t" + z for z in zeilen]
+            out.append("endif")
+        else:
+            out += zeilen
+    return out
 
 
 def render_property(prop, defaults, feature_values, feature_default):

@@ -45,6 +45,16 @@ if ($OfwFailed$ = "false") and ($OfwSkipped$ = "false")
 	Sub_ofw_verify_removed
 endif
 
+; Die Registry-Werte, die das Paket in [[pre.registry]] und
+; [[post.registry]] gesetzt hat, wieder herausnehmen - ausser denen mit
+; uninstall = "keep". Nicht nach einem Fehlschlag: dann ist das Produkt
+; noch da und braucht seine Einstellungen. Bewusst NICHT in
+; Sub_ofw_uninstall_existing: das laeuft auch beim Aktualisieren, und dort
+; sind die Werte aus [[pre.registry]] gerade erst gesetzt worden.
+if $OfwFailed$ = "false"
+	Sub_ofw_product_uninstall
+endif
+
 Sub_ofw_cleanup
 ; Den Marker nur entfernen, wenn wirklich deinstalliert wurde. Nach
 ; einem Fehlschlag ist das Produkt noch da - ein geloeschter Marker

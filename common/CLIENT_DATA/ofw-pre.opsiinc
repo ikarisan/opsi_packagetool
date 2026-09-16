@@ -1,0 +1,26 @@
+; =====================================================================
+; ofw-pre - Vorbereitung unmittelbar vor der Installation
+; ---------------------------------------------------------------------
+; Enthaelt nur generische Schritte. Alles wirklich Produktspezifische
+; steht in Sub_ofw_product_pre, das beim Bauen aus product.toml
+; erzeugt wird (product-sections.opsiinc).
+;
+; Laeuft nur, wenn tatsaechlich installiert wird - nach der Entscheidung
+; und vor dem Entfernen einer Vorversion. Im zweiten Durchgang eines
+; zweistufigen Updates wird nichts installiert, dort laeuft es nicht.
+; =====================================================================
+
+[Sub_ofw_pre_install]
+Message "Vorbereitung ..."
+; Ab hier gilt die Installation als begonnen: Befehle nach der
+; Installation mit when = "always" laufen dann auch nach einem Fehler -
+; sie raeumen zurueck, was die Befehle hier weggeraeumt haben.
+Set $OfwPreRan$ = "true"
+
+; --- 1. Registry-Eintraege aus [[pre.registry]] ------------------------
+Sub_ofw_product_pre
+
+; --- 2. Befehle aus [[pre.command]] ----------------------------------
+; Scheitert einer mit on_error = "fail", laufen die folgenden nicht mehr,
+; und es wird nicht installiert.
+Sub_ofw_product_pre_commands

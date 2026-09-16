@@ -1040,6 +1040,12 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
                          "nicht installiert, solange sie dort nicht ergaenzt werden.")
             melde(HINWEIS, text)
 
+    # --- Registry-Eintraege und Befehle vor/nach der Installation -----
+    # Dieselbe Pruefung wie beim Bauen - ein vertippter Typ oder ein
+    # Anfuehrungszeichen im Wert soll schon hier auffallen.
+    for text in pre_post_befunde(cfg):
+        melde(FEHLER, text)
+
     # --- Inno: Komponenten, Aufgaben, Setup-Typen ----------------------
     if typ_effektiv == "inno":
         for text, stufe in inno_befunde(neu, install):
@@ -1122,6 +1128,30 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
         "dependency_einfach": dep_einfach,
         "dependency_auswahl": andere_produkte(product_id),
     }
+
+
+def pre_post_befunde(cfg):
+    """
+    Fehler in [[pre.registry]], [[post.registry]], [[pre.command]] und
+    [[post.command]], als Klartexte. Die Pruefung selbst steht in
+    generate.registry_entries() und generate.command_entries() - eine
+    zweite Auslegung hier liefe irgendwann auseinander.
+    """
+    pfad = BUILD_DIR
+    if pfad not in sys.path:
+        sys.path.insert(0, pfad)
+    try:
+        import generate
+    except Exception:  # noqa: BLE001 - ohne Bauwerkzeug keine Aussage
+        return []
+    befunde = []
+    for abschnitt in ("pre", "post"):
+        for pruefung in (generate.registry_entries, generate.command_entries):
+            try:
+                pruefung(cfg, abschnitt)
+            except generate.BuildError as fehler:
+                befunde.append(str(fehler))
+    return befunde
 
 
 def inno_befunde(probe, install):
