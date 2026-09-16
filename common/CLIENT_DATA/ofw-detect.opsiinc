@@ -762,7 +762,8 @@ if $FoundVersion$ = ""
 	Set $DoRemoveFirst$ = "true"
 	Set $DoInstall$     = "true"
 else
-	if $FoundVersion$ = $ProductVersion$
+	Sub_ofw_align_versions
+	if $OfwVerFound$ = $OfwVerWanted$
 		Set $OfwSkipped$ = "true"
 		Set $SkipReason$ = "Version " + $ProductVersion$ + " ist bereits installiert"
 		comment "Entscheidung: bereits in der Soll-Version installiert - nichts zu tun."
@@ -771,7 +772,7 @@ else
 			Sub_ofw_write_marker_for_foreign
 		endif
 	else
-		if CompareDotSeparatedNumbers($FoundVersion$, "<", $ProductVersion$)
+		if CompareDotSeparatedNumbers($OfwVerFound$, "<", $OfwVerWanted$)
 			comment "Entscheidung: vorhandene Version " + $FoundVersion$ + " ist aelter als " + $ProductVersion$ + " - entfernen und neu installieren."
 			Set $DoRemoveFirst$ = "true"
 			Set $DoInstall$     = "true"
@@ -782,6 +783,45 @@ else
 		endif
 	endif
 endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_align_versions
+; Bringt $FoundVersion$ und $ProductVersion$ auf gleich viele Stellen,
+; indem die kuerzere mit ".0" aufgefuellt wird. Ergebnis in $OfwVerFound$
+; und $OfwVerWanted$ - nur fuer den Vergleich, angezeigt werden weiter die
+; Originalwerte.
+;
+; Anlass: eine MSI traegt "140.16.0.0", der Installer schreibt in die
+; Programmliste "140.16.0". Das ist dieselbe Version. Der Vergleich als
+; Zeichenkette hielt beide fuer verschieden, und wie
+; CompareDotSeparatedNumbers ungleich lange Angaben vergleicht, sagt das
+; opsi-script-Handbuch nicht - es beschreibt nur <zahl>[.<zahl>...].
+; Nach dem Auffuellen sind beide gleich lang.
+;
+; Bewusst NICHT die vierte Stelle abschneiden: bei Chrome oder Edge
+; (152.0.7977.65) ist sie die eigentliche Versionsnummer. Aufgefuellt
+; wird nur, was fehlt - "140.16.0" und "140.16.0.5" bleiben verschieden.
+; ---------------------------------------------------------------------
+[Sub_ofw_align_versions]
+Set $OfwVerFound$  = $FoundVersion$
+Set $OfwVerWanted$ = $ProductVersion$
+Set $OfwTmp$  = count(splitString($OfwVerFound$, "."))
+Set $OfwTmp2$ = count(splitString($OfwVerWanted$, "."))
+if $OfwTmp$ INT< $OfwTmp2$
+	for %ofwpad% = "1" to calculate($OfwTmp2$ + "-" + $OfwTmp$) do Sub_ofw_pad_found_version
+endif
+if $OfwTmp2$ INT< $OfwTmp$
+	for %ofwpad% = "1" to calculate($OfwTmp$ + "-" + $OfwTmp2$) do Sub_ofw_pad_wanted_version
+endif
+if not($OfwVerFound$ = $FoundVersion$) or not($OfwVerWanted$ = $ProductVersion$)
+	comment "Versionen fuer den Vergleich aufgefuellt: vorhanden " + $OfwVerFound$ + ", Paket " + $OfwVerWanted$
+endif
+
+[Sub_ofw_pad_found_version]
+Set $OfwVerFound$ = $OfwVerFound$ + ".0"
+
+[Sub_ofw_pad_wanted_version]
+Set $OfwVerWanted$ = $OfwVerWanted$ + ".0"
 
 ; Marker auch dann setzen, wenn wir nicht installieren, damit die
 ; Fremdinstallation beim naechsten Lauf als bekannt gilt.
@@ -862,7 +902,8 @@ else
 	if $FoundVersion$ = ""
 		LogWarning "ofw: Produkt gefunden, aber ohne lesbare Version. Die Versionspruefung entfaellt."
 	else
-		if $FoundVersion$ = $ProductVersion$
+		Sub_ofw_align_versions
+		if $OfwVerFound$ = $OfwVerWanted$
 			comment "Verifikation erfolgreich: Version " + $FoundVersion$ + " ist installiert."
 		else
 			LogWarning "ofw: Nach der Installation wurde Version " + $FoundVersion$ + " gefunden, erwartet war " + $ProductVersion$ + "."

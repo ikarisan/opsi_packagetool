@@ -103,6 +103,10 @@ DefVar $RebootBlockedBy$
 DefVar $DetectedBefore$
 ; Ergebnis von Sub_ofw_compare_bios_version: lt | eq | gt | unknown.
 DefVar $BiosCompare$
+; Versionen fuer den Vergleich, auf gleich viele Stellen aufgefuellt -
+; siehe Sub_ofw_align_versions.
+DefVar $OfwVerFound$
+DefVar $OfwVerWanted$
 
 ; --- Ergebnis der Erkennung -----------------------------------------
 DefVar $FoundAny$

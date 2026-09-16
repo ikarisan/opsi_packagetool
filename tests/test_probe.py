@@ -193,5 +193,46 @@ class BuildMetadatenTest(unittest.TestCase):
         self.assertEqual(PROBE.bereinige_version('140.14.0'), ('140.14.0', ''))
 
 
+
+class MsiHuelleTest(unittest.TestCase):
+    """
+    Eine MSI, die selbst keine Dateien installiert, sondern einen
+    eingebetteten Installer startet (Firefox, Chrome, Edge). Den Eintrag in
+    der Programmliste schreibt dort der innere Installer.
+    """
+
+    def setUp(self):
+        self._alt = PROBE.msi_query
+        self.tabellen = {}
+
+        def abfrage(_pfad, sql, _felder):
+            for tabelle, zeilen in self.tabellen.items():
+                if "FROM `" + tabelle + "`" in sql:
+                    if zeilen is None:
+                        raise PROBE.ProbeError("Tabelle fehlt")
+                    return zeilen
+            return []
+        PROBE.msi_query = abfrage
+
+    def tearDown(self):
+        PROBE.msi_query = self._alt
+
+    def test_ohne_dateien_mit_exe_aktion(self):
+        self.tabellen = {"File": [], "CustomAction": [("RunInstall", "3074")]}
+        self.assertTrue(PROBE.msi_ist_huelle("x.msi"))
+
+    def test_gewoehnliche_msi_mit_hilfs_exe(self):
+        self.tabellen = {"File": [("a.dll",)], "CustomAction": [("ShowLog", "226")]}
+        self.assertFalse(PROBE.msi_ist_huelle("x.msi"))
+
+    def test_ohne_dateien_ohne_exe(self):
+        self.tabellen = {"File": [], "CustomAction": [("SetProp", "51")]}
+        self.assertFalse(PROBE.msi_ist_huelle("x.msi"))
+
+    def test_ohne_file_tabelle(self):
+        self.tabellen = {"File": None, "CustomAction": [("Run", "18")]}
+        self.assertTrue(PROBE.msi_ist_huelle("x.msi"))
+
+
 if __name__ == '__main__':
     unittest.main()

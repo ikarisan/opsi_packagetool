@@ -1474,6 +1474,68 @@ class InnoBefundeTest(unittest.TestCase):
         self.assertIn('kaputt', texte[0])
 
 
+class MsiHuelleBefundTest(ProduktKulisse):
+    """
+    Das Erkennungsmuster wird bei einer MSI gegen ihren Namen geprueft. Bei
+    einer Huelle um einen eingebetteten Installer war das ein Fehlalarm:
+    "Mozilla Firefox 140.16.0esr x64 de" gegen "Mozilla Firefox ESR*".
+    """
+
+    TOML = ('[source]\ninstaller = "files/setup.msi"\ntype = "msi"\n\n'
+            '[detect]\ndisplayName = "Mozilla Firefox ESR*"\n')
+    PROBE = {'product_code': '{1294A4C5-9977-480F-9497-C0EA1E630130}',
+             'product_name': 'Mozilla Firefox 140.16.0esr x64 de',
+             'detected_type': 'msi', 'version': '140.16.0.0'}
+
+    def befunde(self, probe):
+        self.lege_an('beispiel', self.TOML)
+        return REVIEW.sammle('beispiel', probe)['befunde']
+
+    def test_gewoehnliche_msi_warnt(self):
+        texte = [b['text'] for b in self.befunde(dict(self.PROBE))
+                 if b['stufe'] == REVIEW.WARNUNG]
+        self.assertTrue(any('passt nicht mehr' in t for t in texte), texte)
+
+    def test_huelle_warnt_nicht_sondern_erklaert(self):
+        befunde = self.befunde(dict(self.PROBE, msi_wrapper=True))
+        self.assertFalse(any('passt nicht mehr' in b['text'] for b in befunde))
+        self.assertTrue(any(b['stufe'] == REVIEW.HINWEIS and 'eingebetteten Installer'
+                            in b['text'] for b in befunde))
+
+
+class VersionAngleichenSkriptTest(unittest.TestCase):
+    """
+    "140.16.0.0" aus der MSI und "140.16.0" in der Programmliste sind
+    dieselbe Version. Verglichen wird nach dem Auffuellen auf gleich viele
+    Stellen - nie nach dem Abschneiden der vierten.
+    """
+
+    def setUp(self):
+        pfad = os.path.join(os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA',
+                            'ofw-detect.opsiinc')
+        with io.open(pfad, encoding='utf-8') as handle:
+            self.text = handle.read()
+
+    def block(self, name):
+        return self.text.split('\n[' + name + ']', 1)[1].split('\n[', 1)[0]
+
+    def test_entscheidung_und_nachpruefung_vergleichen_aufgefuellt(self):
+        for name in ('Sub_ofw_decide_by_version', 'Sub_ofw_verify_by_detect'):
+            block = self.block(name)
+            self.assertIn('Sub_ofw_align_versions', block, name)
+            self.assertIn('if $OfwVerFound$ = $OfwVerWanted$', block, name)
+            self.assertNotIn('if $FoundVersion$ = $ProductVersion$', block, name)
+        self.assertIn('CompareDotSeparatedNumbers($OfwVerFound$, "<", $OfwVerWanted$)',
+                      self.block('Sub_ofw_decide_by_version'))
+
+    def test_auffuellen_nicht_abschneiden(self):
+        block = self.block('Sub_ofw_align_versions')
+        self.assertIn('$OfwVerFound$ + ".0"', self.block('Sub_ofw_pad_found_version'))
+        self.assertIn('$OfwVerWanted$ + ".0"', self.block('Sub_ofw_pad_wanted_version'))
+        self.assertIn('INT<', block)
+        self.assertNotIn('takeString', block)
+
+
 class LaufzeitbestandteileTest(unittest.TestCase):
     """
     Die Vorschau bildet nach, was ofw-install.opsiinc am Client an den

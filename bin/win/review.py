@@ -1095,10 +1095,22 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     # Registrierungseintrag nichts zu tun (Firefox nennt sich dort
     # "Firefox", in der Registry aber "Mozilla Firefox (x64 de)"). Ein
     # Vergleich waere dort ein zuverlaessiger Fehlalarm.
-    aus_msi = bool(neu.get("product_code"))
+    #
+    # Ausnahme: eine MSI, die nur eine Huelle um einen eingebetteten
+    # Installer ist (probe.py: msi_wrapper). Den Eintrag in der
+    # Programmliste schreibt dort der innere Installer - bei Firefox ESR
+    # heisst die MSI "Mozilla Firefox 140.16.0esr x64 de", der Eintrag
+    # "Mozilla Firefox ESR (x64 de)". Die Warnung war dort ein Fehlalarm.
+    aus_msi = bool(neu.get("product_code")) and not neu.get("msi_wrapper")
     muster = detect.get("displayName", "")
     name_neu = (neu.get("arp_display_name") or neu.get("product_name") or "") \
         if aus_msi else ""
+    if neu.get("msi_wrapper") and muster:
+        melde(HINWEIS, "Diese MSI installiert selbst keine Dateien, sondern startet "
+                       "einen eingebetteten Installer. Den Namen in der Programmliste "
+                       "schreibt dieser - ob das Erkennungsmuster '{0}' passt, laesst "
+                       "sich aus der Datei nicht pruefen. Massgeblich ist der Eintrag "
+                       "unter 'Installierte Apps' auf einem Client.".format(muster))
     if muster and name_neu and not _muster_passt(muster, name_neu):
         melde(WARNUNG, "Das Erkennungsmuster '{0}' passt nicht mehr zum Namen in "
                        "der Datei ('{1}'). Ohne Treffer meldet das Paket nach der "

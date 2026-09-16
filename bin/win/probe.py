@@ -137,7 +137,48 @@ def probe_msi(path):
                 )
     except ProbeError:
         pass
+    result["msi_wrapper"] = msi_ist_huelle(path)
     return result
+
+
+# Custom-Action-Typen, die eine EXE starten (die unteren 6 Bits des Typs):
+# 2 = aus der Binary-Tabelle, 18 = installierte Datei, 34 = Pfad in einem
+# Verzeichnis, 50 = Pfad aus einer Eigenschaft.
+EXE_AKTIONEN = (2, 18, 34, 50)
+
+
+def msi_ist_huelle(path):
+    """
+    True, wenn die MSI nur eine Huelle um einen eingebetteten Installer ist:
+    sie installiert selbst keine einzige Datei (leere File-Tabelle) und
+    startet stattdessen eine EXE.
+
+    So sind etwa die MSI-Pakete von Firefox, Chrome und Edge gebaut. Den
+    Eintrag in der Programmliste - Name und Version - schreibt dann der
+    innere Installer, nicht die MSI. ProductName der MSI sagt ueber das
+    Erkennungsmuster deshalb nichts aus: bei Firefox ESR heisst die MSI
+    "Mozilla Firefox 140.16.0esr x64 de", der Eintrag "Mozilla Firefox ESR
+    (x64 de)".
+
+    Gewoehnliche MSI-Pakete haben Dateien, auch wenn sie nebenbei eine EXE
+    aufrufen (etwa um ein Log anzuzeigen).
+    """
+    try:
+        if msi_query(path, "SELECT `File` FROM `File`", 1):
+            return False
+    except ProbeError:
+        pass   # keine File-Tabelle: ebenfalls keine Dateien
+    try:
+        aktionen = msi_query(path, "SELECT `Action`,`Type` FROM `CustomAction`", 2)
+    except ProbeError:
+        return False
+    for _name, typ in aktionen:
+        try:
+            if (int(typ) & 0x3F) in EXE_AKTIONEN:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
 
 
 # =====================================================================
