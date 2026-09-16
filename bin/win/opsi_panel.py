@@ -73,6 +73,9 @@ STEP_LABELS = {
     "build": "Paket bauen",
     "publish": "Auf Depot einspielen",
     "retrieve": "Paket abholen",
+    # Kein Schritt im Ablaufraster, sondern ein eigener Knopf - siehe
+    # step_edit().
+    "edit": "Paket bearbeiten",
 }
 
 # Laengere Erklaerung, erscheint beim Ueberfahren in der Statuszeile.
@@ -80,6 +83,8 @@ STEP_HINTS = {
     "fetch": "Lädt die Installerdatei von der in product.toml hinterlegten "
              "Adresse ([source] url) herunter. Danach läuft 'Analysieren' "
              "automatisch.",
+    "edit": "Öffnet das Bestätigungsfenster mit allen Angaben aus "
+            "product.toml, ohne die Installerdatei neu zu analysieren.",
     "probe": "Liest Version, MSI-ProductCode und Features aus der "
              "Installerdatei und schreibt probe.json.",
     "sync": "Überträgt das Repository auf den opsi-Server "
@@ -109,11 +114,11 @@ NUR_SERVER = "@server:"
 
 # Schritte, die ein lokales Produktverzeichnis brauchen. Fuer eine Zeile,
 # die es nur auf dem Server gibt, sind sie sinnlos und werden ausgegraut.
-BRAUCHT_LOKAL = ("fetch", "probe", "sync", "build")
+BRAUCHT_LOKAL = ("fetch", "probe", "edit", "sync", "build")
 
 # Schritte, die auf diesem Rechner laufen. Runner.run fuehrt sie fuer alle
 # Produkte aus, BEVOR hochgeladen wird - alles uebrige danach.
-LOKALE_SCHRITTE = ("fetch", "probe")
+LOKALE_SCHRITTE = ("fetch", "probe", "edit")
 
 # Schritte, die den Stand auf dem Server veraendern. Nach ihnen gleicht das
 # Panel die Liste von selbst mit dem Server ab.
@@ -755,6 +760,23 @@ class Runner:
 
         self.pruefung_vorlegen(product_id, data, vorher)
 
+    def step_edit(self, product_id):
+        """
+        Dasselbe Fenster wie nach dem Analysieren, aber mit der
+        vorhandenen probe.json: zum Aendern von product.toml, ohne die
+        Installerdatei erneut zu lesen. Alter und neuer Stand sind
+        dieselbe Datei - Befunde ueber Aenderungen am Installer entfallen
+        deshalb, alle uebrigen Pruefungen bleiben.
+        """
+        self.check_stop()
+        self.log("--- " + STEP_LABELS["edit"] + ": " + product_id)
+        stand = review_mod.lade_probe(product_id)
+        if not stand and review_mod.braucht_installer(product_id):
+            self.log("  Noch keine probe.json - die Felder zeigen nur, was in "
+                     "product.toml steht. " + STEP_LABELS["probe"]
+                     + " fuellt die Vorschlaege aus der Datei.")
+        self.pruefung_vorlegen(product_id, stand, stand)
+
     def pruefung_vorlegen(self, product_id, data, vorher):
         """
         Abgleich mit product.toml, dann dem Benutzer vorlegen.
@@ -896,7 +918,7 @@ class Runner:
         Uebernommene erreichten den Server damit erst beim naechsten Mal -
         gebaut wurde bis dahin still der alte Stand.
         """
-        steps = [s for s in steps if s in ALL_STEPS or s == "cleanup"]
+        steps = [s for s in steps if s in ALL_STEPS or s in ("cleanup", "edit")]
         if not products:
             self.log("Kein Produkt ausgewaehlt.")
             return [], []
@@ -1129,7 +1151,7 @@ def run_cli(args):
 
     # cleanup ist bewusst kein Default-Schritt: es entfernt nur temporaere
     # Server-Artefakte und bleibt damit eine explizite, sichere Option.
-    allowed = set(ALL_STEPS) | {"cleanup"}
+    allowed = set(ALL_STEPS) | {"cleanup", "edit"}
     unknown = [s for s in steps if s not in allowed]
     if unknown:
         sys.stderr.write("Unbekannte Schritte: " + ", ".join(unknown) + "\n")
@@ -1328,12 +1350,13 @@ class ZeilenFeld:
     Prozessen zerfiele INSTALLDIR="C:\\A,B" in zwei Teile.
     """
 
-    def __init__(self, eltern, wert):
+    def __init__(self, eltern, wert, hoehe=2, umbrechen=False):
         import tkinter as tk
         self._rueckrufe = []
         # Zwei Zeilen reichen fuer den Alltag (ALLUSERS, REBOOT); mehr
         # rollt. Hoeher hiesse: das ganze Fenster waechst mit.
-        self.widget = tk.Text(eltern, height=2, width=40, wrap="none",
+        self.widget = tk.Text(eltern, height=hoehe, width=40,
+                              wrap="word" if umbrechen else "none",
                               undo=True, font="TkDefaultFont")
         self.set(wert)
         self.widget.bind("<<Modified>>", self._geaendert)
@@ -2057,7 +2080,7 @@ def zeige_review(parent, pruefung):
         for zeile, feld in enumerate(nach_gruppe[gruppe], start=1):
             art = feld.get("art", "text")
             # Mehrzeilige Bedienelemente: Beschriftung oben, nicht mittig.
-            oben = art in ("zeilen", "umgebung", "features", "aufgaben")
+            oben = art in ("zeilen", "umgebung", "mehrzeilig", "features", "aufgaben")
             beschriftung = ttk.Label(blatt, text=feld["beschriftung"] + ":")
             beschriftung.grid(row=zeile, column=0, sticky="nw" if oben else "w",
                               pady=4, padx=(0, 10))
@@ -2075,6 +2098,10 @@ def zeige_review(parent, pruefung):
             variable = tk.StringVar(value=feld["vorschlag"])
             if art in ("zeilen", "umgebung"):
                 variable = ZeilenFeld(blatt, feld["vorschlag"])
+                widget = variable.widget
+            elif art == "mehrzeilig":
+                variable = ZeilenFeld(blatt, feld["vorschlag"],
+                                      hoehe=feld.get("hoehe", 3), umbrechen=True)
                 widget = variable.widget
             elif art == "setuptyp" and inno["typen"]:
                 variable = SetupTypAuswahl(blatt, inno["typen"], feld["vorschlag"])
@@ -2119,6 +2146,10 @@ def zeige_review(parent, pruefung):
                           text="Die Datei nennt keine Features. Namen von Hand, "
                                "mit Komma getrennt - bei Inno die "
                                "Komponenten.").pack(anchor="w")
+            elif art == "auswahl" and feld.get("werte") is not None:
+                widget = ttk.Combobox(blatt, textvariable=variable,
+                                      values=list(feld["werte"]),
+                                      state="readonly")
             elif art == "auswahl":
                 widget = ttk.Combobox(blatt, textvariable=variable,
                                       values=typen)
@@ -3572,6 +3603,10 @@ def run_gui():
     neues_paket = ttk.Button(buttons, text="Neues Paket anlegen",
                              command=do_neues_paket)
     neues_paket.pack(side="left", padx=3)
+    bearbeiten = ttk.Button(buttons, text=STEP_LABELS["edit"],
+                            command=lambda: start(["edit"]))
+    bearbeiten.pack(side="left", padx=3)
+    mit_hinweis(bearbeiten, display_step_hint("edit"))
     mit_hinweis(neues_paket,
                 "Legt ein neues Produkt an: Installerdatei von einer Adresse "
                 "laden oder eine vorhandene waehlen, analysieren und daraus "
@@ -3601,7 +3636,7 @@ def run_gui():
     # sechs Spalten von links nach rechts (fetch -> ... -> retrieve),
     # zwei Zeilen nach Ort (Rechner/Server). Dadurch bleibt die
     # Reihenfolge lesbar, ohne dass zwei Schritte untereinander liegen.
-    state["step_buttons"] = {}
+    state["step_buttons"] = {"edit": bearbeiten}
     gruppen_zeile = {gruppe: index for index, (gruppe, _s) in enumerate(STEP_GROUPS)}
     schritt_zeile = {}
     for gruppe, steps in STEP_GROUPS:

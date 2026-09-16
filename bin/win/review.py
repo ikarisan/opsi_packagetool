@@ -136,8 +136,14 @@ def _muster_passt(muster, name):
 #
 # schluessel    der Name in product.toml
 # sektion       die Tabelle, in der er steht
-# art           text | auswahl | zahl | liste | zeilen | features |
-#               aufgaben | setuptyp | umgebung | ja_nein_leer | datei
+# art           text | mehrzeilig | auswahl | zahl | ganzzahl |
+#               zahlenliste | liste | zeilen | features | aufgaben |
+#               setuptyp | umgebung | ja_nein_leer | datei
+#               "mehrzeilig" ist ein Text ueber mehrere Zeilen (advice),
+#               "zahl" eine ganze Zahl groesser null, "ganzzahl" eine
+#               beliebige ganze Zahl (Bereich optional ueber "bereich"),
+#               "zahlenliste" ganze Zahlen mit Komma - leer heisst: der
+#               Eintrag entfaellt und die Vorgabe des Bauwerkzeugs gilt.
 #               "umgebung" ist eine Tabelle NAME = "Wert", im Fenster
 #               eine Zeile je Variable.
 #               "liste" trennt mit Komma, "zeilen" mit Zeilenumbruch - fuer
@@ -151,6 +157,10 @@ def _muster_passt(muster, name):
 #               product.toml nichts steht
 # form          optional: eine inhaltliche Regel ueber die Art hinaus,
 #               siehe pruefe_feldwert()
+# werte         optional bei "auswahl": die festen Moeglichkeiten. Ohne
+#               sie bietet die Auswahl die Installertypen an.
+# bereich       optional bei "ganzzahl": (kleinster, groesster) Wert
+# hoehe         optional bei "mehrzeilig": sichtbare Zeilen im Fenster
 # nur_bei_typ   optional: Tupel von Installertypen, bei denen das Feld zu
 #               sehen ist
 # nur_bei_regel optional: dasselbe, aber aus der Typtabelle abgeleitet -
@@ -186,7 +196,12 @@ AUFGABEN_VORGABE = "(Vorgabe des Installers)"
 # Karte. Sie ist auch die einzige, die ganz verschwinden darf: bei einem
 # Typ ohne Installeraufruf (files) steht darauf nichts.
 GRUPPEN = ("Produkt", "Erkennung", "Installeraufruf", "Installation",
-           "Deinstallation")
+           "Nach der Installation", "Deinstallation")
+
+# Die Erkennungswege - dieselben wie DETECT_MODES in generate.py; ein Test
+# haelt beide gleich. Hier als Abschrift, weil der Katalog beim Laden des
+# Moduls feststehen muss und generate.py nur bei Bedarf geladen wird.
+ERKENNUNGSWEGE = ("", "osbuild", "kb", "bios")
 
 FELDER = (
     {"schluessel": "name", "sektion": "product", "art": "text",
@@ -194,6 +209,10 @@ FELDER = (
      "aus_probe": "product_name"},
     {"schluessel": "description", "sektion": "product", "art": "text",
      "gruppe": "Produkt", "beschriftung": "Beschreibung"},
+    # In opsi der "Hinweis" zum Produkt. Oft mehrzeilig ("""...""") -
+    # setze_wert() ersetzt dann den ganzen Block.
+    {"schluessel": "advice", "sektion": "product", "art": "mehrzeilig",
+     "gruppe": "Produkt", "beschriftung": "Hinweis", "hoehe": 3},
     # Das Bild, das opsi-script waehrend der Installation am Client
     # zeigt. Bis hierher war es das einzige Feld, das nur von Hand ging -
     # Datei ins Produktverzeichnis legen, Namen eintippen, und ob es
@@ -207,6 +226,21 @@ FELDER = (
      "aus_probe": "detected_type"},
     {"schluessel": "version", "sektion": "source", "art": "text",
      "gruppe": "Produkt", "beschriftung": "Version (leer = aus der Datei)"},
+    {"schluessel": "url", "sektion": "source", "art": "text",
+     "gruppe": "Produkt", "beschriftung": "Download-Adresse",
+     "form": "url", "nur_bei_regel": ("needs_installer", True)},
+    {"schluessel": "version", "sektion": "package", "art": "zahl",
+     "gruppe": "Produkt", "beschriftung": "Paketversion"},
+    # opsi erlaubt -100 bis 100; hoeher wird frueher installiert.
+    {"schluessel": "priority", "sektion": "product", "art": "ganzzahl",
+     "gruppe": "Produkt", "beschriftung": "Prioritaet (-100 bis 100)",
+     "bereich": (-100, 100)},
+    {"schluessel": "licenseRequired", "sektion": "product",
+     "art": "ja_nein_leer", "gruppe": "Produkt",
+     "beschriftung": "Lizenz erforderlich"},
+    {"schluessel": "min_os_build", "sektion": "product", "art": "text",
+     "gruppe": "Produkt", "form": "buildnummer",
+     "beschriftung": "Mindest-Windows-Build (leer = keine Pruefung)"},
     # Typabhaengige Felder stehen IMMER im Katalog, auch wenn der Typ
     # gerade ein anderer ist - nur_bei_typ sagt der Oberflaeche, wann sie
     # zu sehen sind.
@@ -228,6 +262,16 @@ FELDER = (
     # Produkte hinterlassen keinen Uninstall-Eintrag, ihre Version laesst
     # sich aber abfragen. Steht immer im Fenster, damit sichtbar ist,
     # dass es diesen Weg gibt.
+    {"schluessel": "exePath", "sektion": "detect", "art": "text",
+     "gruppe": "Erkennung",
+     "beschriftung": "Programmdatei (Rueckfallebene)"},
+    {"schluessel": "msiProductCode", "sektion": "detect", "art": "text",
+     "gruppe": "Erkennung", "form": "guid",
+     "beschriftung": "MSI-ProductCode (leer = aus der Datei)",
+     "nur_bei_regel": ("platzhalter", "msi_properties")},
+    {"schluessel": "mode", "sektion": "detect", "art": "auswahl",
+     "gruppe": "Erkennung", "werte": ERKENNUNGSWEGE,
+     "beschriftung": "Erkennungsweg (leer = automatisch)"},
     {"schluessel": "versionCommand", "sektion": "detect", "art": "text",
      "gruppe": "Erkennung",
      "beschriftung": "Versionsbefehl (statt Erkennungsmuster)"},
@@ -268,6 +312,10 @@ FELDER = (
     # Nur Inno: die Setup-Typen, die der jeweilige Installer anbietet -
     # gelesen aus der Datei, nie fest vorgegeben. Vorgabe der Property
     # "setup_type", am Client zu /TYPE= - siehe resolve_setup_type().
+    {"schluessel": "transform", "sektion": "source", "art": "text",
+     "gruppe": "Installeraufruf",
+     "beschriftung": "Transform-Datei (.mst, relativ zum Produkt)",
+     "nur_bei_regel": ("runtime_args", "transform")},
     {"schluessel": "setupType", "sektion": "install", "art": "setuptyp",
      "gruppe": "Installeraufruf", "beschriftung": "Setup-Typ",
      "nur_bei_regel": ("runtime_args", "setuptype")},
@@ -306,6 +354,9 @@ FELDER = (
      "beschriftung": "Verhindern den automatischen Neustart"},
     {"schluessel": "minSpaceMB", "sektion": "install", "art": "zahl",
      "gruppe": "Installation", "beschriftung": "Freier Platz noetig (MB)"},
+    {"schluessel": "exitCodesOk", "sektion": "install", "art": "zahlenliste",
+     "gruppe": "Installation",
+     "beschriftung": "Erfolgreiche Exitcodes (leer = 0, 3010, 1641)"},
     # Nicht dasselbe wie [uninstall] possible, auch wenn es sich aehnlich
     # liest. Hier geht es allein um die AKTUALISIERUNG: soll die
     # Vorversion vorher weichen oder darf der Installer darueber? Edge
@@ -333,6 +384,29 @@ FELDER = (
     {"schluessel": "paths", "sektion": "cleanup", "art": "liste",
      "gruppe": "Deinstallation",
      "beschriftung": "Reste, die der Deinstaller stehen laesst"},
+    # Zeilen statt Komma: ein Registry-Schluessel darf ein Komma enthalten.
+    {"schluessel": "registry", "sektion": "cleanup", "art": "zeilen",
+     "gruppe": "Deinstallation",
+     "beschriftung": "Registry-Reste (je Zeile ein Schluessel)"},
+
+    {"schluessel": "services", "sektion": "post", "art": "liste",
+     "gruppe": "Nach der Installation",
+     "beschriftung": "Dienste abschalten (Selbstaktualisierung)"},
+    {"schluessel": "tasks", "sektion": "post", "art": "liste",
+     "gruppe": "Nach der Installation",
+     "beschriftung": "Geplante Aufgaben abschalten"},
+    {"schluessel": "icon_name", "sektion": "post", "art": "text",
+     "gruppe": "Nach der Installation",
+     "beschriftung": "Desktop-Verknuepfung: Name"},
+    {"schluessel": "icon_target", "sektion": "post", "art": "text",
+     "gruppe": "Nach der Installation",
+     "beschriftung": "Desktop-Verknuepfung: Ziel"},
+    {"schluessel": "icon_working_dir", "sektion": "post", "art": "text",
+     "gruppe": "Nach der Installation",
+     "beschriftung": "Desktop-Verknuepfung: Arbeitsverzeichnis"},
+    {"schluessel": "payload_target", "sektion": "post", "art": "text",
+     "gruppe": "Nach der Installation",
+     "beschriftung": "Ziel fuer payload/ (Altform, nicht mit [[payload]])"},
 )
 
 
@@ -378,6 +452,10 @@ def als_text(art, wert):
         if isinstance(wert, (list, tuple)):
             return "\n".join(str(x) for x in wert)
         return str(wert or "")
+    if art == "zahlenliste":
+        if isinstance(wert, (list, tuple)):
+            return ", ".join(str(x) for x in wert)
+        return "" if wert is None else str(wert)
     if art == "umgebung":
         if isinstance(wert, dict):
             return "\n".join("{0}={1}".format(n, w) for n, w in wert.items())
@@ -409,6 +487,11 @@ def aus_text(art, text):
         return [teil.strip() for teil in text.split(",") if teil.strip()]
     if art == "zeilen":
         return [teil.strip() for teil in text.splitlines() if teil.strip()]
+    if art == "zahlenliste":
+        teile = [teil.strip() for teil in text.split(",") if teil.strip()]
+        return [int(teil) for teil in teile] if teile else None
+    if art == "ganzzahl":
+        return int(text) if text else None
     if art == "umgebung":
         # Nur am ersten "=" trennen: der Wert darf selbst eines enthalten.
         # Leerzeichen um den Namen fallen weg, im Wert bleiben sie.
@@ -444,6 +527,25 @@ def pruefe_feldwert(feld, text):
             return ("{0}: '{1}' ist keine Zahl. Erwartet wird eine ganze "
                     "Zahl groesser null, oder nichts.".format(
                         feld["beschriftung"], text))
+    if art == "ganzzahl" and text:
+        if not re.fullmatch(r"-?\d+", text):
+            return ("{0}: '{1}' ist keine ganze Zahl.".format(
+                feld["beschriftung"], text))
+        bereich = feld.get("bereich")
+        if bereich and not bereich[0] <= int(text) <= bereich[1]:
+            return ("{0}: {1} liegt nicht zwischen {2} und {3}.".format(
+                feld["beschriftung"], text, bereich[0], bereich[1]))
+    if art == "zahlenliste":
+        for teil in text.split(","):
+            if teil.strip() and not re.fullmatch(r"-?\d+", teil.strip()):
+                return ("{0}: '{1}' ist keine ganze Zahl. Erwartet werden "
+                        "Zahlen mit Komma, z. B. 0, 3010.".format(
+                            feld["beschriftung"], teil.strip()))
+    if art == "auswahl" and feld.get("werte") is not None \
+            and text not in feld["werte"]:
+        return "{0}: '{1}' ist keine der Moeglichkeiten {2}.".format(
+            feld["beschriftung"], text,
+            ", ".join(w or '""' for w in feld["werte"]))
     if art == "ja_nein_leer" and text not in JA_NEIN:
         return "{0}: '{1}' ist keine der Moeglichkeiten {2}.".format(
             feld["beschriftung"], text, ", ".join(JA_NEIN))
@@ -457,6 +559,18 @@ def pruefe_feldwert(feld, text):
         if fehler:
             return "{0}: {1}".format(feld["beschriftung"], fehler)
     form = feld.get("form", "")
+    if form == "guid" and text and not re.fullmatch(
+            r"\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
+            r"[0-9A-Fa-f]{12}\}", text):
+        return ("{0}: '{1}' hat nicht die Form "
+                "{{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}}.".format(
+                    feld["beschriftung"], text))
+    if form == "buildnummer" and text and not re.fullmatch(r"\d+(\.\d+)*", text):
+        return ("{0}: '{1}' ist keine Buildnummer, z. B. 19045 oder "
+                "26100.4061.".format(feld["beschriftung"], text))
+    if form == "url" and text and not re.match(r"https?://", text):
+        return ("{0}: '{1}' beginnt nicht mit http:// oder https://.".format(
+            feld["beschriftung"], text))
     if form == "msi_eigenschaft":
         for eintrag in aus_text("zeilen", text):
             fehler = _pruefe_msi_eigenschaft(eintrag)
@@ -804,6 +918,21 @@ def toml_wert(art, wert):
     """
     if art in ("aufgaben", "setuptyp") and wert is None:
         return None
+    if art == "zahlenliste":
+        if not wert:
+            return None
+        return "[" + ", ".join(str(int(x)) for x in wert) + "]"
+    if art == "ganzzahl":
+        return None if wert in (None, "") else str(int(wert))
+    if art == "mehrzeilig":
+        text = "" if wert is None else str(wert)
+        if "\n" not in text:
+            return _toml_string(text)
+        # Mehrzeiliger TOML-String. Ein Zeilenumbruch direkt nach den
+        # oeffnenden Anfuehrungszeichen entfiele beim Lesen - deshalb
+        # beginnt der Text gleich dahinter, wie in den Vorlagen.
+        innen = text.replace("\\", "\\\\").replace('"', '\\"')
+        return '"""' + innen + '"""'
     if art == "umgebung":
         if not wert:
             return None
@@ -880,8 +1009,9 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
             "bisher": bisher,
             "vorschlag": vorschlag,
         }
-        if "form" in muster:
-            feld["form"] = muster["form"]
+        for zusatz in ("form", "werte", "bereich", "hoehe"):
+            if zusatz in muster:
+                feld[zusatz] = muster[zusatz]
         if "nur_bei_typ" in muster:
             feld["nur_bei_typ"] = muster["nur_bei_typ"]
         elif "nur_bei_regel" in muster:
@@ -1676,6 +1806,25 @@ def _entferne_auskommentierten_hinweis(zeilen, ziel, schluessel):
         index += 1
 
 
+def _ende_mehrzeilig(zeilen, index):
+    """
+    Die letzte Zeile des Werts, der in zeilen[index] beginnt: index selbst
+    fuer einen einzeiligen Wert, die Zeile mit den schliessenden
+    Anfuehrungszeichen fuer \"\"\"...\"\"\" bzw. '''...''', None, wenn
+    der Text nie endet.
+    """
+    wert = zeilen[index].partition("=")[2].lstrip()
+    for trenner in ('"""', "'''"):
+        if wert.startswith(trenner):
+            if trenner in wert[3:]:
+                return index
+            for folge in range(index + 1, len(zeilen)):
+                if trenner in zeilen[folge]:
+                    return folge
+            return None
+    return index
+
+
 def setze_wert(pfad, sektion, schluessel, wert, art="text"):
     """
     Aendert einen einzelnen Wert in einer TOML-Datei, zeilenweise.
@@ -1696,7 +1845,8 @@ def setze_wert(pfad, sektion, schluessel, wert, art="text"):
     - bei [uninstall] waere das der Normalfall gewesen, denn die Sektion
     fehlt in den meisten product.toml.
 
-    Mehrzeilige Werte (\"\"\"...\"\"\") werden nicht angefasst.
+    Mehrzeilige Werte (\"\"\"...\"\"\") werden als Ganzes ersetzt - siehe
+    _ende_mehrzeilig().
     """
     with io.open(pfad, encoding="utf-8") as handle:
         zeilen = handle.read().splitlines()
@@ -1731,11 +1881,24 @@ def setze_wert(pfad, sektion, schluessel, wert, art="text"):
         if zeile.strip():
             letzte_zeile_der_sektion = index
         if schluessel_muster.match(zeile):
-            if '"""' in zeile:
+            ende = _ende_mehrzeilig(zeilen, index)
+            if ende is None:
                 raise ReviewError(
-                    "Der Wert {0}.{1} ist mehrzeilig und wird hier nicht "
-                    "geaendert - bitte von Hand in product.toml.".format(
+                    "Der Wert {0}.{1} beginnt einen mehrzeiligen Text, der "
+                    "nicht endet - bitte product.toml von Hand pruefen.".format(
                         sektion, schluessel))
+            if ende > index or '"""' in zeile or "'''" in zeile:
+                # Ein mehrzeiliger Wert wird als Ganzes ersetzt. Ein
+                # Kommentar am Ende laesst sich dabei keiner Spalte mehr
+                # zuordnen und entfaellt.
+                kopf = re.match(r"^\s*" + re.escape(schluessel) + r"\s*=\s*",
+                                zeile).group(0)
+                if entfernen:
+                    del zeilen[index:ende + 1]
+                else:
+                    zeilen[index:ende + 1] = (kopf + wert_text).split("\n")
+                schreibe()
+                return True
             if entfernen:
                 del zeilen[index]
                 schreibe()

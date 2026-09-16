@@ -835,7 +835,8 @@ class FeldkatalogTest(unittest.TestCase):
 
     def test_jede_art_ist_bekannt(self):
         erlaubt = ('text', 'auswahl', 'zahl', 'liste', 'zeilen', 'features',
-                   'aufgaben', 'setuptyp', 'umgebung', 'ja_nein_leer', 'datei')
+                   'aufgaben', 'setuptyp', 'umgebung', 'ja_nein_leer', 'datei',
+                   'mehrzeilig', 'ganzzahl', 'zahlenliste')
         for feld in REVIEW.FELDER:
             self.assertIn(feld['art'], erlaubt, feld['schluessel'])
 
@@ -1587,6 +1588,157 @@ class UmgebungFeldTest(ProduktKulisse):
             'msi', 'files/setup.msi', 'beispiel', {'install.environment': 'FOO=bar'})
         self.assertEqual(zeile, '')
         self.assertIn('Dienst', meldung)
+
+
+class AlleAngabenTest(unittest.TestCase):
+    """
+    Stufe 1 von "product.toml vollstaendig im Panel": jeder einfache Wert,
+    den generate.py liest, steht im Feldkatalog. Die Array-Tabellen
+    ([[pre.registry]] usw.) sind hier bewusst nicht dabei.
+    """
+
+    ERWARTET = {
+        'product.name', 'product.description', 'product.advice', 'product.icon',
+        'product.priority', 'product.licenseRequired', 'product.min_os_build',
+        'package.version',
+        'source.type', 'source.version', 'source.url', 'source.transform',
+        'detect.displayName', 'detect.exePath', 'detect.msiProductCode',
+        'detect.mode', 'detect.versionCommand', 'detect.targetBuild', 'detect.kb',
+        'install.command', 'install.msiProperties', 'install.setupType',
+        'install.addLocal', 'install.tasks', 'install.args', 'install.environment',
+        'install.exitCodesOk', 'install.blockingProcesses',
+        'install.rebootBlockingProcesses', 'install.minSpaceMB', 'install.overinstall',
+        'post.services', 'post.tasks', 'post.icon_name', 'post.icon_target',
+        'post.icon_working_dir', 'post.payload_target',
+        'uninstall.possible', 'uninstall.note', 'uninstall.command',
+        'cleanup.paths', 'cleanup.registry',
+    }
+
+    def test_alle_einfachen_werte_sind_im_katalog(self):
+        kennungen = {REVIEW.feld_id(f) for f in REVIEW.FELDER}
+        self.assertEqual(self.ERWARTET - kennungen, set())
+
+    def test_erkennungswege_wie_im_bauwerkzeug(self):
+        import sys
+        sys.path.insert(0, REVIEW.BUILD_DIR)
+        import generate
+        self.assertEqual(REVIEW.ERKENNUNGSWEGE, generate.DETECT_MODES)
+
+    def feld(self, kennung):
+        return REVIEW.katalog_feld(kennung)
+
+    def test_prioritaet(self):
+        feld = self.feld('product.priority')
+        self.assertEqual(REVIEW.pruefe_feldwert(feld, '-100'), '')
+        self.assertEqual(REVIEW.pruefe_feldwert(feld, ''), '')
+        self.assertIn('zwischen', REVIEW.pruefe_feldwert(feld, '101'))
+        self.assertIn('ganze Zahl', REVIEW.pruefe_feldwert(feld, 'hoch'))
+        self.assertEqual(REVIEW.aus_text('ganzzahl', '-5'), -5)
+        self.assertEqual(REVIEW.toml_wert('ganzzahl', -5), '-5')
+
+    def test_exitcodes(self):
+        feld = self.feld('install.exitCodesOk')
+        self.assertEqual(REVIEW.pruefe_feldwert(feld, '0, 3010, -1'), '')
+        self.assertIn('keine ganze Zahl', REVIEW.pruefe_feldwert(feld, '0, x'))
+        wert = REVIEW.aus_text('zahlenliste', '0, 3010')
+        self.assertEqual(wert, [0, 3010])
+        self.assertEqual(REVIEW.toml_wert('zahlenliste', wert), '[0, 3010]')
+        self.assertEqual(REVIEW.als_text('zahlenliste', wert), '0, 3010')
+        # Leer: der Eintrag entfaellt, es gilt die Vorgabe des Bauwerkzeugs.
+        self.assertIsNone(REVIEW.toml_wert('zahlenliste', REVIEW.aus_text('zahlenliste', '')))
+
+    def test_formen(self):
+        guid = self.feld('detect.msiProductCode')
+        self.assertEqual(REVIEW.pruefe_feldwert(
+            guid, '{1294A4C5-9977-480F-9497-C0EA1E630130}'), '')
+        self.assertIn('Form', REVIEW.pruefe_feldwert(guid, '1294A4C5'))
+        build = self.feld('product.min_os_build')
+        self.assertEqual(REVIEW.pruefe_feldwert(build, '26100.4061'), '')
+        self.assertIn('Buildnummer', REVIEW.pruefe_feldwert(build, '24H2'))
+        url = self.feld('source.url')
+        self.assertIn('https://', REVIEW.pruefe_feldwert(url, 'ftp://x'))
+        modus = self.feld('detect.mode')
+        self.assertEqual(REVIEW.pruefe_feldwert(modus, 'kb'), '')
+        self.assertEqual(REVIEW.pruefe_feldwert(modus, ''), '')
+        self.assertIn('Moeglichkeiten', REVIEW.pruefe_feldwert(modus, 'registry'))
+
+    def test_sichtbarkeit_aus_der_typtabelle(self):
+        typen = lambda k: REVIEW.typen_fuer_regel(self.feld(k)['nur_bei_regel'])
+        self.assertEqual(typen('source.transform'), ('msi',))
+        self.assertIn('advancedmsi', typen('detect.msiProductCode'))
+        self.assertNotIn('inno', typen('detect.msiProductCode'))
+        self.assertNotIn('files', typen('source.url'))
+
+
+class MehrzeiligTest(unittest.TestCase):
+    """setze_wert() ersetzt einen \"\"\"...\"\"\"-Block als Ganzes."""
+
+    TOML = (
+        '# Kopf\n'
+        '[product]\n'
+        'id     = "x"\n'
+        'advice = """Erste Zeile.\n'
+        'Zweite [nicht] Zeile."""\n'
+        'priority = 0   # Kommentar\n'
+        '\n'
+        '[[post.registry]]\n'
+        'key = "HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\X"\n'
+        'name = "a"\n'
+        'value = "1"\n'
+    )
+
+    def setUp(self):
+        self._ordner = tempfile.TemporaryDirectory()
+        self.pfad = os.path.join(self._ordner.name, 'product.toml')
+        with io.open(self.pfad, 'w', encoding='utf-8', newline='\n') as handle:
+            handle.write(self.TOML)
+
+    def tearDown(self):
+        self._ordner.cleanup()
+
+    def lies(self):
+        import tomllib
+        with io.open(self.pfad, encoding='utf-8') as handle:
+            text = handle.read()
+        return text, tomllib.loads(text)
+
+    def test_mehrzeilig_ersetzen(self):
+        neu = 'Neu mit "Anfuehrung" und C:\\Pfad\nzweite Zeile\ndritte'
+        REVIEW.setze_wert(self.pfad, 'product', 'advice', neu, 'mehrzeilig')
+        text, daten = self.lies()
+        self.assertEqual(daten['product']['advice'], neu)
+        self.assertEqual(daten['product']['priority'], 0)
+        self.assertIn('priority = 0   # Kommentar', text)
+        self.assertNotIn('Zweite [nicht] Zeile', text)
+        self.assertTrue(text.startswith('# Kopf\n[product]\nid     = "x"\nadvice = """'))
+
+    def test_einzeilig_und_wieder_mehrzeilig(self):
+        REVIEW.setze_wert(self.pfad, 'product', 'advice', 'kurz', 'mehrzeilig')
+        text, daten = self.lies()
+        self.assertEqual(daten['product']['advice'], 'kurz')
+        self.assertIn('advice = "kurz"\n', text)
+        REVIEW.setze_wert(self.pfad, 'product', 'advice', 'a\nb', 'mehrzeilig')
+        _text, daten = self.lies()
+        self.assertEqual(daten['product']['advice'], 'a\nb')
+
+    def test_entfernen(self):
+        REVIEW.setze_wert(self.pfad, 'product', 'advice', '', 'ganzzahl')
+        text, daten = self.lies()
+        self.assertNotIn('advice', daten['product'])
+        self.assertNotIn('Zeile', text)
+
+    def test_nicht_endender_text(self):
+        with io.open(self.pfad, 'w', encoding='utf-8') as handle:
+            handle.write('[product]\nadvice = """offen\n')
+        with self.assertRaises(REVIEW.ReviewError):
+            REVIEW.setze_wert(self.pfad, 'product', 'advice', 'x', 'mehrzeilig')
+
+    def test_post_nach_array_tabellen_anlegen(self):
+        """[post] fehlt, [[post.registry]] steht schon da - bleibt gueltig."""
+        REVIEW.setze_wert(self.pfad, 'post', 'services', ['Dienst'], 'liste')
+        _text, daten = self.lies()
+        self.assertEqual(daten['post']['services'], ['Dienst'])
+        self.assertEqual(daten['post']['registry'][0]['name'], 'a')
 
 
 class LaufzeitbestandteileTest(unittest.TestCase):

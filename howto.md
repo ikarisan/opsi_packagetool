@@ -343,17 +343,28 @@ python bin\win\probe.py notepadplusplus
 Das schreibt `products/notepadplusplus/probe.json` mit Version, — bei MSI — ProductCode
 und Feature-Liste.
 
-**Danach erscheint ein Fenster mit den gelesenen Angaben.** Die Felder liegen auf fünf
+**Danach erscheint ein Fenster mit den gelesenen Angaben.** Die Felder liegen auf sechs
 Registerkarten, weitgehend nach den Sektionen der `product.toml` — du findest ein Feld
-dort, wo es auch in der Datei steht:
+dort, wo es auch in der Datei steht.
+
+**Ohne neue Analyse** öffnet *Paket bearbeiten* dasselbe Fenster: mit dem, was in
+`product.toml` steht, und der vorhandenen `probe.json`. Das ist der Weg, um ein bestehendes
+Paket zu ändern — Hinweistext, Priorität, Desktop-Verknüpfung, Exitcodes —, ohne die
+Installerdatei erneut zu lesen. Befunde über einen geänderten Installer gibt es dabei nicht;
+alle anderen Prüfungen laufen genauso.
 
 | Registerkarte | Felder |
 |---|---|
-| Produkt | Anzeigename, Beschreibung, Bild im Installationsfenster, Installertyp, Version |
-| Erkennung | Erkennungsmuster, Versionsbefehl, *Ziel-Buildnummer* und *KB-Nummer* (nur `msu`) |
-| Installeraufruf | *Installationsbefehl* (nur `generic`), *MSI-Eigenschaften* (nur `msi`, `advancedmsi`), *Setup-Typ* (nur `inno`), *Features* (`msi`, `advancedmsi`, `inno`), *Aufgaben* (nur `inno`), *zusätzliche Argumente* (jeder Typ mit Installeraufruf außer `generic`) — darunter die **Vorschau des Aufrufs** |
-| Installation | Programme, die die Installation verhindern; Programme, die den automatischen Neustart verhindern; benötigter freier Platz; beim Aktualisieren überinstallieren |
-| Deinstallation | Lässt sich deinstallieren, Begründung, eigener Deinstallationsbefehl, Reste zum Aufräumen |
+| Produkt | Anzeigename, Beschreibung, Hinweis (mehrzeilig), Bild im Installationsfenster, Installertyp, Version, *Download-Adresse*, Paketversion, Priorität (−100 bis 100), Lizenz erforderlich, Mindest-Windows-Build |
+| Erkennung | Erkennungsmuster, Programmdatei, *MSI-ProductCode* (`msi`, `advancedmsi`), Erkennungsweg, Versionsbefehl, *Ziel-Buildnummer* und *KB-Nummer* (nur `msu`) |
+| Installeraufruf | *Installationsbefehl* (nur `generic`), *MSI-Eigenschaften* (nur `msi`, `advancedmsi`), *Transform-Datei* (nur `msi`), *Setup-Typ* (nur `inno`), *Features* (`msi`, `advancedmsi`, `inno`), *Aufgaben* (nur `inno`), *zusätzliche Argumente* (jeder Typ mit Installeraufruf außer `generic`), *Umgebungsvariablen* — darunter die **Vorschau des Aufrufs** |
+| Installation | Programme, die die Installation verhindern; Programme, die den automatischen Neustart verhindern; benötigter freier Platz; erfolgreiche Exitcodes; beim Aktualisieren überinstallieren |
+| Nach der Installation | abzuschaltende Dienste und geplante Aufgaben, Desktop-Verknüpfung (Name, Ziel, Arbeitsverzeichnis), Ziel für `payload/` |
+| Deinstallation | Lässt sich deinstallieren, Begründung, eigener Deinstallationsbefehl, Reste zum Aufräumen (Pfade und Registry) |
+
+Noch nicht im Fenster, nur in der Datei: die Blöcke `[[pre.registry]]`, `[[post.registry]]`,
+`[[pre.command]]`, `[[post.command]]`, `[[payload]]`, `[[property]]` und `[property_defaults]`.
+
 
 *Kursive* Felder erscheinen nur beim passenden Installertyp — und zwar sofort, wenn du den
 Typ im Fenster umstellst. Die Karte *Installeraufruf* fehlt bei `files` ganz: dort wird kein
@@ -363,6 +374,11 @@ Einige Felder sind keine reinen Textfelder:
 
 * **Listen** (Prozesse, Aufräumpfade) werden mit Komma getrennt eingegeben:
   `OUTLOOK, WINWORD`. In der `product.toml` steht danach `["OUTLOOK", "WINWORD"]`.
+  Registry-Reste stehen je Zeile, weil ein Schlüssel ein Komma enthalten darf.
+* **Erfolgreiche Exitcodes** ebenfalls mit Komma: `0, 3010`. Leer entfernt den Eintrag —
+  dann gilt die Vorgabe `0, 3010, 1641`.
+* **Hinweis** ist mehrzeilig. Ein mehrzeiliger Wert wird in der Datei als `"""…"""` als
+  Ganzes ersetzt; ein Kommentar am Ende dieses Werts entfällt dabei.
 * **MSI-Eigenschaften** stehen dagegen **eine je Zeile** — ein Wert darf selbst ein Komma
   enthalten: `INSTALLDIR="C:\Programme\A,B"`.
 * **Features** sind eine Auswahlliste aus der Datei, mit Suchfeld; ein Klick wählt an oder

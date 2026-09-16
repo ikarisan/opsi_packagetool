@@ -512,6 +512,16 @@ class RunnerAblaufTest(unittest.TestCase):
             self.protokoll.append(('retrieve', tuple(produkte))), list(produkte))[1]
         return runner
 
+    def test_bearbeiten_laeuft_lokal_ohne_server(self):
+        """'Paket bearbeiten' oeffnet nur das Fenster - kein Hochladen, kein Bauen."""
+        runner = self.runner(bump=True)
+        runner.step_edit = lambda pid: self.protokoll.append(('edit', pid))
+
+        ok, failed = runner.run(['a'], ['edit'])
+
+        self.assertEqual(self.protokoll, [('edit', 'a')])
+        self.assertEqual((ok, failed), (['a'], []))
+
     def test_bauen_und_einspielen_in_einer_verbindung(self):
         """Frueher je Produkt eine fuers Bauen und eine fuers Einspielen."""
         runner = self.runner(bump=False)
