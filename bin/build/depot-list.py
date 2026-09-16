@@ -363,10 +363,28 @@ def read_home(root, prefix=""):
                     except (ValueError, AttributeError):
                         pass
             paket = cfg.get("package", {}).get("version", "")
-            eintrag["version"] = version
+            eintrag["version"] = paketversion_wie_beim_bauen(version)
             eintrag["package_version"] = "" if paket in (None, "") else str(paket)
         produkte.append(eintrag)
     return produkte
+
+
+def paketversion_wie_beim_bauen(version):
+    """
+    Die Version so, wie generate.py sie ins Paket schreibt. Ohne das stand
+    in "Version Server" etwa "1.3.315+420b08b2a9", im Depot aber "1.3.315" -
+    und der Vergleich meldete einen Unterschied, den es nicht gibt.
+    """
+    if not version:
+        return version
+    verzeichnis = os.path.dirname(os.path.abspath(__file__))
+    if verzeichnis not in sys.path:
+        sys.path.insert(0, verzeichnis)
+    try:
+        import generate
+        return generate.sanitize_version(version)
+    except Exception:  # noqa: BLE001 - die Liste darf daran nicht scheitern
+        return version
 
 
 def main(argv):

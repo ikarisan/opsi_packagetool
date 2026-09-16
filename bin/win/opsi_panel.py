@@ -616,7 +616,7 @@ def product_status(product_id, dist_dir=None):
         # schlicht nicht anwendbar.
         info["installer"] = "-"
         info["probe"] = "-"
-        info["version"] = source.get("version") or "-"
+        info["version"] = review_mod.paketversion(source.get("version") or "-")
 
     rel = source.get("installer", "")
     path = os.path.join(directory, rel.replace("/", os.sep)) if rel else ""
@@ -630,7 +630,8 @@ def product_status(product_id, dist_dir=None):
         try:
             with open(probe_path, encoding="utf-8") as handle:
                 data = json.load(handle)
-            info["version"] = source.get("version") or data.get("version") or "-"
+            info["version"] = review_mod.paketversion(
+                source.get("version") or data.get("version") or "-")
             info["probe"] = "aktuell" if data.get("size") == size and size else "veraltet"
         except Exception:  # noqa: BLE001
             info["probe"] = "unlesbar"

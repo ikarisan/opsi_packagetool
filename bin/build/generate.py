@@ -613,8 +613,19 @@ def sanitize_version(raw):
     opsi erlaubt in productVersion nur eine begrenzte Zeichenmenge.
     Alles andere wird auf '.' abgebildet, damit der Build nicht erst
     in opsi-makepackage scheitert.
+
+    Vorher faellt ein Anhang ab "+" weg: nach Semantic Versioning sind das
+    Build-Metadaten (etwa ein Commit-Hash in "1.3.315+420b08b2a9"), die fuer
+    den Vergleich zweier Versionen ausdruecklich nicht zaehlen. Abgebildet
+    auf "." wurde daraus "1.3.315.420b08b2a9" - eine Version, die neuer
+    aussah als die in probe.json, und am Client nicht zur DisplayVersion
+    passte.
+
+    Dieselbe Funktion benutzen depot-list.py ("Version Server") und das
+    Panel ("Version lokal"). Nur so zeigen alle drei Staende denselben Wert.
     """
-    clean = re.sub(r"[^A-Za-z0-9._-]", ".", str(raw)).strip(".")
+    text = str(raw).split("+", 1)[0]
+    clean = re.sub(r"[^A-Za-z0-9._-]", ".", text).strip(".")
     clean = re.sub(r"\.{2,}", ".", clean)
     if not clean:
         raise BuildError("Die Produktversion ist nach der Bereinigung leer: " + str(raw))

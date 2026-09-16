@@ -81,6 +81,22 @@ class VersionCommandTest(unittest.TestCase):
             self.assertIsNotNone(self.MUSTER.search(befehl), befehl)
 
 
+class VersionBereinigenTest(unittest.TestCase):
+    """sanitize_version: dieselbe Regel fuer Bau, Server-Liste und Panel."""
+
+    def test_build_metadaten_fallen_weg(self):
+        self.assertEqual(GEN.sanitize_version('1.3.315+420b08b2a9'), '1.3.315')
+        self.assertEqual(GEN.sanitize_version('1.2.3-beta+exp.sha.5114f85'), '1.2.3-beta')
+
+    def test_bisherige_regeln_bleiben(self):
+        self.assertEqual(GEN.sanitize_version('115.0.1esr'), '115.0.1esr')
+        self.assertEqual(GEN.sanitize_version('1.0 (Build 7)'), '1.0.Build.7')
+
+    def test_nur_metadaten_ist_ein_fehler(self):
+        with self.assertRaises(GEN.BuildError):
+            GEN.sanitize_version('+abc')
+
+
 class RegistryEintraegeTest(unittest.TestCase):
     """
     [[pre.registry]] und [[post.registry]]. Alles, was die Registry-Sektion

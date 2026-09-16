@@ -168,6 +168,13 @@ def bereinige_version(roh):
     text = (roh or "").strip()
     if not text:
         return "", ""
+    # Build-Metadaten nach Semantic Versioning: "1.3.315+420b08b2a9". Der
+    # Anhang zaehlt fuer den Versionsvergleich nicht und wuerde beim Bauen
+    # zu ".420b08b2a9" - dieselbe Regel wie generate.sanitize_version().
+    if "+" in text and text[0].isdigit() and " " not in text.split("+", 1)[0]:
+        kern = text.split("+", 1)[0]
+        return kern, ("Build-Metadaten entfernt: aus {0!r} wird {1!r}. Der Teil nach "
+                      "dem '+' zaehlt fuer den Versionsvergleich nicht.".format(text, kern))
     if " " not in text and "\t" not in text and text[0].isdigit():
         return text, ""
     treffer = VERSION_IM_TEXT.search(text)

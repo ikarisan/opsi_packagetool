@@ -172,5 +172,26 @@ class PackageForTheWebTest(unittest.TestCase):
             self.assertEqual(PROBE.detect_type(pfad), 'installshield')
 
 
+
+class BuildMetadatenTest(unittest.TestCase):
+    """
+    "1.3.315+420b08b2a9": der Teil nach dem "+" sind nach Semantic
+    Versioning Build-Metadaten. Beim Bauen wurde daraus ".420b08b2a9", und
+    das Depot sah neuer aus als der lokale Stand.
+    """
+
+    def test_anhang_faellt_weg_mit_hinweis(self):
+        version, hinweis = PROBE.bereinige_version('1.3.315+420b08b2a9')
+        self.assertEqual(version, '1.3.315')
+        self.assertIn('Build-Metadaten', hinweis)
+
+    def test_vorabversion_bleibt(self):
+        self.assertEqual(PROBE.bereinige_version('1.2.3-beta+exp.sha.5114f85')[0],
+                         '1.2.3-beta')
+
+    def test_ohne_anhang_unveraendert(self):
+        self.assertEqual(PROBE.bereinige_version('140.14.0'), ('140.14.0', ''))
+
+
 if __name__ == '__main__':
     unittest.main()

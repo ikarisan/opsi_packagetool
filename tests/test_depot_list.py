@@ -112,6 +112,13 @@ class DepotListHomeTest(unittest.TestCase):
 
         self.assertEqual(MODULE.read_home(self.wurzel, '')[0]['version'], '8.9.8')
 
+    def test_version_wie_beim_bauen(self):
+        """Sonst stand "Version Server" auf 1.3.315+420b08b2a9, das Depot auf 1.3.315."""
+        self.produkt('d', '[source]\nversion = ""\n\n[package]\nversion = 1\n',
+                     '{"version": "1.3.315+420b08b2a9"}')
+
+        self.assertEqual(MODULE.read_home(self.wurzel, '')[0]['version'], '1.3.315')
+
     def test_kaputte_product_toml_wird_benannt(self):
         self.produkt('c', '[package\nversion = ')
 

@@ -1130,6 +1130,25 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     }
 
 
+def paketversion(version):
+    """
+    Die Produktversion so, wie generate.py sie ins Paket schreibt - fuer
+    "Version lokal" im Panel. Zeigte das Panel den Rohwert, stuende dort
+    etwa "1.3.315+420b08b2a9", im Depot aber "1.3.315", und der Vergleich
+    meldete einen Unterschied, den es nicht gibt.
+    """
+    if not version or version == "-":
+        return version
+    pfad = BUILD_DIR
+    if pfad not in sys.path:
+        sys.path.insert(0, pfad)
+    try:
+        import generate
+        return generate.sanitize_version(version)
+    except Exception:  # noqa: BLE001 - ohne Bauwerkzeug der Rohwert
+        return version
+
+
 def pre_post_befunde(cfg):
     """
     Fehler in [[pre.registry]], [[post.registry]], [[pre.command]] und
