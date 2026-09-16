@@ -84,6 +84,11 @@ import tomllib
 #                   laesst, wird beim Aktualisieren ueberinstalliert.
 # removal_note      Begruendung, die im Log steht, wenn jemand es doch
 #                   versucht. [uninstall] note uebersteuert sie.
+# environment       ob [install] environment bei diesem Typ wirken kann.
+#                   Vorgabe ja. Nein dort, wo die eigentliche Arbeit
+#                   nicht im aufgerufenen Prozess geschieht - siehe
+#                   environment_entries().
+# environment_note  Begruendung dafuer, steht in der Fehlermeldung.
 #
 # WICHTIG - siehe check_no_variables(): der gerenderte Aufruf darf
 # ausschliesslich Konstanten (%ScriptPath%, %opsiLogDir%) und Literale
@@ -108,11 +113,27 @@ INSTALLER_TYPES = {
         "install": 'msiexec /i "{installer}" /qn /norestart /l*v "{log}"{msi_properties}',
         "runtime_args": ("addlocal", "transform", "extra"),
         "uninstall_args": "",
+        "environment": False,
+        "environment_note": "Windows Installer arbeitet die Installation im "
+                            "Dienst ab, nicht im aufgerufenen Prozess - laut "
+                            "Microsoft wird die Execute-Sequenz \"in the "
+                            "installer service\" verarbeitet. Dort kommen "
+                            "Umgebungsvariablen des Aufrufs nicht an. "
+                            "Einstellungen gehoeren als Eigenschaft nach "
+                            "msiProperties.",
     },
     "advancedmsi": {
         "install": '"{installer}" /exenoui /qn /norestart{msi_properties}',
         "runtime_args": ("addlocal", "extra"),
         "uninstall_args": "/exenoui /qn /norestart",
+        "environment": False,
+        "environment_note": "Windows Installer arbeitet die Installation im "
+                            "Dienst ab, nicht im aufgerufenen Prozess - laut "
+                            "Microsoft wird die Execute-Sequenz \"in the "
+                            "installer service\" verarbeitet. Dort kommen "
+                            "Umgebungsvariablen des Aufrufs nicht an. "
+                            "Einstellungen gehoeren als Eigenschaft nach "
+                            "msiProperties.",
     },
     "inno": {
         "install": '"{installer}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG="{log}"',
@@ -265,6 +286,10 @@ INSTALLER_TYPES = {
                         "und mit DISM /Online /Remove-Package "
                         "/PackageName:... entfernen. Achtung, der Client ist "
                         "danach nicht mehr auf dem aktuellen Patchstand.",
+        "environment": False,
+        "environment_note": "DISM spielt das Paket ueber die Windows-Wartung "
+                            "ein. Ob Umgebungsvariablen des Aufrufs dort "
+                            "ankommen, ist nicht dokumentiert.",
     },
     # Kein Installer, sondern reines Ausrollen von Dateien aus payload/.
     # Version, Erkennung und Deinstallation laufen ueber den opsi-Marker
@@ -290,6 +315,8 @@ for _spec in INSTALLER_TYPES.values():
     _spec.setdefault("version_required", False)
     _spec.setdefault("removable", True)
     _spec.setdefault("removal_note", "")
+    _spec.setdefault("environment", _spec["needs_installer"])
+    _spec.setdefault("environment_note", "")
 
 VALID_TYPES = tuple(INSTALLER_TYPES)
 
@@ -895,6 +922,153 @@ def render_install_command(installer_type, installer_name, product_id, install_c
     return check_no_variables(command, installer_type)
 
 
+# ---------------------------------------------------------------------
+# [install] environment - Umgebungsvariablen nur fuer den Installer
+#
+#     [install]
+#     environment = { FOO = "bar", LOGDIR = "%ProgramData%\\Logs" }
+#
+# opsi-script kann einem Prozess keine eigene Umgebung mitgeben. Eine
+# systemweite Variable hilft nicht: laut Handbuch (UpdateEnvironment)
+# erben WinBatch-Aufrufe trotzdem die alte Umgebung. Deshalb laeuft der
+# Installer in diesem Fall ueber cmd.exe:
+#
+#     "%System%\cmd.exe" /D /S /C "set "FOO=bar" && <Installeraufruf>"
+#
+# Belegt in der Microsoft-Referenz zu cmd:
+#   /D   AutoRun-Befehle aus der Registry werden nicht ausgefuehrt
+#   /S   entfernt nur das erste und letzte Anfuehrungszeichen, der Rest
+#        bleibt unveraendert - der Installeraufruf darf also selbst
+#        Anfuehrungszeichen enthalten
+#   &&   der naechste Befehl laeuft nur, wenn der vorige gelang
+# cmd /C endet mit dem Exitcode des letzten Befehls, also des Installers
+# (getestet: 0, 1603, 3010). Die Variablen gelten nur fuer diesen einen
+# Aufruf und seine Kindprozesse, nicht fuer das System.
+#
+# Das Handbuch benutzt dieselbe Form selbst im Beispiel zu
+# UpdateEnvironment: "%system%\cmd.exe" /c "..." in einer WinBatch-Sektion.
+#
+# Grenzen, die hier geprueft werden:
+#   * Name: Buchstaben, Ziffern, Unterstrich; nicht mit Ziffer beginnend.
+#     Windows unterscheidet bei Namen nicht nach Gross/Klein, zwei
+#     Eintraege, die sich nur darin unterscheiden, sind ein Fehler.
+#   * Wert: nicht leer, keine doppelten Anfuehrungszeichen (sie beendeten
+#     set "NAME=Wert"), keine Steuerzeichen, nichts der Form $Name$.
+#   * %NAME% im Wert: Konstanten von opsi-script (%ScriptPath%, ...)
+#     ersetzt opsi-script, uebrige Variablen (%ProgramData%) ersetzt
+#     cmd.exe. Das gilt dann auch fuer %...% im Installeraufruf selbst.
+#   * cmd.exe verarbeitet hoechstens 8191 Zeichen. Am Client prueft das
+#     Skript die fertige Zeile noch einmal - erst dort ist %ScriptPath%
+#     aufgeloest.
+# ---------------------------------------------------------------------
+UMGEBUNG_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+CMD_MAX_ZEICHEN = 8191
+CMD_AUFRUF = '"%System%\\cmd.exe" /D /S /C "'
+
+
+def environment_entries(install, installer_type):
+    """
+    Die geprueften Eintraege aus [install] environment als Liste von
+    (name, wert) in der Reihenfolge der Datei. Wirft BuildError mit
+    Klartext.
+    """
+    umgebung = (install or {}).get("environment")
+    if umgebung is None:
+        return []
+    if not isinstance(umgebung, dict):
+        raise BuildError(
+            "[install] environment muss eine Tabelle sein, zum Beispiel:\n"
+            '    environment = { FOO = "bar" }'
+        )
+    if not umgebung:
+        return []
+    spec = INSTALLER_TYPES[installer_type]
+    if not spec["needs_installer"]:
+        raise BuildError(
+            '[install] environment: source.type = "' + installer_type + '" ruft '
+            "keinen Installer auf - es gibt nichts, das die Variablen sehen koennte."
+        )
+    if not spec["environment"]:
+        raise BuildError(
+            '[install] environment wirkt bei source.type = "' + installer_type
+            + '" nicht. ' + spec["environment_note"]
+        )
+    ergebnis = []
+    gesehen = {}
+    for name, wert in umgebung.items():
+        if not UMGEBUNG_NAME.fullmatch(name):
+            raise BuildError(
+                "[install] environment: '" + name + "' ist kein brauchbarer "
+                "Variablenname. Erlaubt sind Buchstaben, Ziffern und _, das "
+                "erste Zeichen keine Ziffer."
+            )
+        if name.upper() in gesehen:
+            raise BuildError(
+                "[install] environment: '" + gesehen[name.upper()] + "' und '"
+                + name + "' sind unter Windows dieselbe Variable."
+            )
+        gesehen[name.upper()] = name
+        if not isinstance(wert, str):
+            raise BuildError(
+                "[install] environment: der Wert von " + name + " muss in "
+                "Anfuehrungszeichen stehen, zum Beispiel " + name + ' = "1".'
+            )
+        if not wert:
+            raise BuildError(
+                "[install] environment: " + name + " hat keinen Wert. Soll die "
+                "Variable nicht gesetzt werden, gehoert der Eintrag entfernt."
+            )
+        if '"' in wert:
+            raise BuildError(
+                "[install] environment: der Wert von " + name + " enthaelt ein "
+                'doppeltes Anfuehrungszeichen. Es beendete set "' + name
+                + '=..." vorzeitig und ist deshalb nicht moeglich.'
+            )
+        if any(ord(z) < 32 for z in wert):
+            raise BuildError(
+                "[install] environment: der Wert von " + name + " enthaelt "
+                "einen Zeilenumbruch oder ein anderes Steuerzeichen."
+            )
+        if re.search(r"\$\w+\$", wert):
+            raise BuildError(
+                "[install] environment: der Wert von " + name + " enthaelt "
+                "etwas der Form $Name$. opsi-script wuerde das als eigene "
+                "Variable lesen: " + wert
+            )
+        ergebnis.append((name, wert))
+    return ergebnis
+
+
+def environment_set(eintraege):
+    """Der Vorspann fuer cmd.exe: 'set "A=1" && set "B=2" && ' oder ""."""
+    return "".join('set "' + name + "=" + wert + '" && ' for name, wert in eintraege)
+
+
+def environment_wrap(zeile, vorspann):
+    """Dasselbe wie Sub_ofw_run_installer am Client."""
+    if not vorspann:
+        return zeile
+    return CMD_AUFRUF + vorspann + zeile + '"'
+
+
+def o_ausdruck(value):
+    """
+    Wie o_str(), aber auch fuer Werte mit beiden Sorten Anfuehrungszeichen:
+    dann als Verkettung, die doppelten einzeln in einfachen
+    Anfuehrungszeichen. set "NAME=It's" braucht das.
+    """
+    text = str(value)
+    if '"' not in text or "'" not in text:
+        return o_str(text)
+    teile = []
+    for nummer, stueck in enumerate(text.split('"')):
+        if nummer:
+            teile.append("'\"'")
+        if stueck:
+            teile.append(o_str(stueck))
+    return " + ".join(teile)
+
+
 def collect_payload(product_dir, cfg):
     """
     Ermittelt, welche Dateien aus payload/ wohin kopiert werden.
@@ -1391,6 +1565,20 @@ def build(root, product_id):
         install_cmd = render_install_command(
             installer_type, installer_name, opsi_id, install)
 
+    # Umgebungsvariablen fuer den Installer - siehe environment_entries().
+    # Die Laenge hier ist nur eine Untergrenze: %ScriptPath% und die
+    # Properties kommen erst am Client dazu, dort wird noch einmal geprueft.
+    umgebung_vorspann = environment_set(environment_entries(install, installer_type))
+    if umgebung_vorspann:
+        laenge = len(environment_wrap(
+            install_cmd + " " + str(install.get("args", "")), umgebung_vorspann))
+        if laenge > CMD_MAX_ZEICHEN:
+            raise BuildError(
+                "Mit [install] environment laeuft der Installer ueber cmd.exe, und "
+                "der Aufruf waere schon hier {0} Zeichen lang. cmd.exe verarbeitet "
+                "hoechstens {1}.".format(laenge, CMD_MAX_ZEICHEN)
+            )
+
     lines = [
         "; =====================================================================",
         "; product.opsiinc - ERZEUGT von bin/build/generate.py",
@@ -1432,6 +1620,9 @@ def build(root, product_id):
         "; INSTALLER_TYPES in bin/build/generate.py. Die von den",
         "; Properties abhaengigen Teile haengt ofw-install.opsiinc an.",
         set_line("InstallCmdPrefix", install_cmd),
+        # [install] environment als Vorspann fuer cmd.exe. Leer = der
+        # Installer wird wie bisher direkt gestartet.
+        "Set $InstallEnvSet$".ljust(28) + " = " + o_ausdruck(umgebung_vorspann),
         set_line("RuntimeArgSlots", ",".join(spec["runtime_args"])),
         set_line("UninstallSilentArgs", spec["uninstall_args"]),
         "",

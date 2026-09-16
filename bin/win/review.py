@@ -137,7 +137,9 @@ def _muster_passt(muster, name):
 # schluessel    der Name in product.toml
 # sektion       die Tabelle, in der er steht
 # art           text | auswahl | zahl | liste | zeilen | features |
-#               aufgaben | setuptyp | ja_nein_leer | datei
+#               aufgaben | setuptyp | umgebung | ja_nein_leer | datei
+#               "umgebung" ist eine Tabelle NAME = "Wert", im Fenster
+#               eine Zeile je Variable.
 #               "liste" trennt mit Komma, "zeilen" mit Zeilenumbruch - fuer
 #               Eintraege, die selbst ein Komma enthalten koennen
 #               (INSTALLDIR="C:\A,B"). "features" ist eine Liste, die das
@@ -284,6 +286,13 @@ FELDER = (
      "gruppe": "Installeraufruf", "beschriftung": "Zusaetzliche Argumente",
      "form": "argumente",
      "nur_bei_regel": ("runtime_args", "extra")},
+    # Umgebungsvariablen nur fuer den Installer - er laeuft dann ueber
+    # cmd.exe, siehe environment_entries() in generate.py. Nicht bei
+    # Typen, deren Arbeit ein Dienst erledigt (MSI, MSU).
+    {"schluessel": "environment", "sektion": "install", "art": "umgebung",
+     "gruppe": "Installeraufruf",
+     "beschriftung": "Umgebungsvariablen (je Zeile NAME=Wert)",
+     "nur_bei_regel": ("environment", True)},
 
     {"schluessel": "blockingProcesses", "sektion": "install", "art": "liste",
      "gruppe": "Installation",
@@ -369,6 +378,10 @@ def als_text(art, wert):
         if isinstance(wert, (list, tuple)):
             return "\n".join(str(x) for x in wert)
         return str(wert or "")
+    if art == "umgebung":
+        if isinstance(wert, dict):
+            return "\n".join("{0}={1}".format(n, w) for n, w in wert.items())
+        return str(wert or "")
     if art == "ja_nein_leer":
         if wert is True:
             return "ja"
@@ -396,6 +409,15 @@ def aus_text(art, text):
         return [teil.strip() for teil in text.split(",") if teil.strip()]
     if art == "zeilen":
         return [teil.strip() for teil in text.splitlines() if teil.strip()]
+    if art == "umgebung":
+        # Nur am ersten "=" trennen: der Wert darf selbst eines enthalten.
+        # Leerzeichen um den Namen fallen weg, im Wert bleiben sie.
+        umgebung = {}
+        for zeile in text.splitlines():
+            if zeile.strip():
+                name, _gleich, wert = zeile.partition("=")
+                umgebung[name.strip()] = wert
+        return umgebung
     if art == "ja_nein_leer":
         if text == "ja":
             return True
@@ -430,6 +452,10 @@ def pruefe_feldwert(feld, text):
         if erlaubt and not text.lower().endswith(erlaubt):
             return ("{0}: '{1}' hat keine der moeglichen Endungen {2}."
                     .format(feld["beschriftung"], text, ", ".join(erlaubt)))
+    if art == "umgebung" and text:
+        fehler = _pruefe_umgebung(text)
+        if fehler:
+            return "{0}: {1}".format(feld["beschriftung"], fehler)
     form = feld.get("form", "")
     if form == "msi_eigenschaft":
         for eintrag in aus_text("zeilen", text):
@@ -488,6 +514,40 @@ def _pruefe_msi_eigenschaft(eintrag):
         return ("'{0}': ein Wert mit Leerzeichen gehoert in doppelte "
                 "Anfuehrungszeichen, sonst liest msiexec nur den Teil bis zum "
                 "ersten Leerzeichen: {1}=\"{2}\"".format(eintrag, name, wert))
+    return ""
+
+
+def _pruefe_umgebung(text):
+    """
+    Klartextfehler fuer das Feld Umgebungsvariablen, oder "". Die Regeln
+    selbst stehen in generate.environment_entries() - hier kommt nur
+    dazu, was im Fenster, aber nicht in der TOML-Tabelle vorkommen kann:
+    eine Zeile ohne "=" und derselbe Name zweimal.
+    """
+    namen = []
+    for zeile in text.splitlines():
+        if not zeile.strip():
+            continue
+        name, gleich, _wert = zeile.partition("=")
+        if not gleich or not name.strip():
+            return "'{0}' hat nicht die Form NAME=Wert.".format(zeile.strip())
+        if name.strip().upper() in namen:
+            return "{0} steht zweimal da.".format(name.strip())
+        namen.append(name.strip().upper())
+    pfad = BUILD_DIR
+    if pfad not in sys.path:
+        sys.path.insert(0, pfad)
+    try:
+        import generate
+    except Exception:  # noqa: BLE001 - ohne Bauwerkzeug prueft der Bau
+        return ""
+    try:
+        # Der Typ spielt fuer die Form keine Rolle; das Feld ist bei
+        # Typen ohne Wirkung ohnehin ausgeblendet.
+        generate.environment_entries({"environment": aus_text("umgebung", text)},
+                                     "generic")
+    except generate.BuildError as fehler:
+        return str(fehler).replace("[install] environment: ", "")
     return ""
 
 
@@ -690,6 +750,16 @@ def vorschau_aufruf(typ, installer, product_id, werte, transform="", aufgaben=()
                 return "", str(fehler)
             teile.append(args)
 
+    zeile = " ".join(teile)
+    umgebung = aus_text("umgebung", werte.get("install.environment", ""))
+    if umgebung:
+        try:
+            vorspann = generate.environment_set(
+                generate.environment_entries({"environment": umgebung}, typ))
+        except generate.BuildError as fehler:
+            return "", str(fehler)
+        zeile = generate.environment_wrap(zeile, vorspann)
+
     # Ein Schalter, den die Vorlage schon setzt, steht sonst doppelt da.
     # Meist harmlos, aber bei Widerspruechen (/qb gegen /qn) entscheidet
     # der Installer, und nicht jeder gleich.
@@ -705,7 +775,7 @@ def vorschau_aufruf(typ, installer, product_id, werte, transform="", aufgaben=()
         hinweis = ((hinweis + " ") if hinweis else "") + (
             "Setup-Typ und Features sind gewaehlt - es gelten die Features, Inno "
             "wechselt dabei selbst auf den benutzerdefinierten Typ.")
-    return " ".join(teile), hinweis
+    return zeile, hinweis
 
 
 def aufgaben_argument(gewaehlt, alle):
@@ -734,6 +804,11 @@ def toml_wert(art, wert):
     """
     if art in ("aufgaben", "setuptyp") and wert is None:
         return None
+    if art == "umgebung":
+        if not wert:
+            return None
+        return "{ " + ", ".join(n + " = " + _toml_string(w)
+                                for n, w in wert.items()) + " }"
     if art in ("liste", "zeilen", "features", "aufgaben"):
         if not wert:
             return "[]"

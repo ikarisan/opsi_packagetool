@@ -421,6 +421,33 @@ auf der Karte *Installeraufruf*. Sie greifen zu verschiedenen Zeitpunkten:
 | Setup-Typ (`install.setupType`, nur Inno) | am Client | Vorgabe der Property `setup_type`, daraus `/TYPE=client`. Sind zusätzlich Features gewählt, gelten die — Inno wechselt dann selbst auf den benutzerdefinierten Typ |
 | Aufgaben (`install.tasks`, nur Inno) | am Client | Vorgabe der Property `tasks`. Nicht eingetragen: nichts angehängt. Eine Auswahl: `/TASKS="desktopicon"`. Leere Auswahl: `/MERGETASKS="!desktopicon,!quicklaunchicon"` — ausdrücklich keine |
 | Zusätzliche Argumente (`install.args`) | am Client | unverändert ans Ende gehängt |
+| Umgebungsvariablen (`install.environment`) | am Client | eine Zeile je Variable, `NAME=Wert`. Der Installer läuft dann über `cmd.exe`, siehe unten |
+
+**Umgebungsvariablen für den Installer.** Manche Installer lesen Einstellungen aus der
+Umgebung statt aus Parametern. Ein `[[pre.command]]` kann sie nicht setzen: Er läuft in einem
+eigenen PowerShell-Prozess, und eine dort gesetzte Variable endet mit ihm. Eine systemweite
+Variable erreicht den Installer ebenfalls nicht — laut opsi-script-Handbuch (`UpdateEnvironment`)
+erben WinBatch-Aufrufe trotzdem die alte Umgebung. Deshalb startet das Framework den
+Installer in diesem Fall so:
+
+```
+"%System%\cmd.exe" /D /S /C "set "FOO=bar" && "%ScriptPath%\files\setup.exe" /S"
+```
+
+* Die Variablen gelten **nur für diesen Aufruf** und die Prozesse, die der Installer startet —
+  nicht für das System und nicht nach der Installation.
+* `/D` verhindert AutoRun-Befehle aus der Registry, `/S` entfernt nur das äußerste Paar
+  Anführungszeichen (Microsoft-Referenz zu `cmd`). Der Exitcode ist der des Installers.
+* **Nicht bei `msi`, `advancedmsi` und `msu`.** Windows Installer führt die Installation im
+  Dienst aus, nicht im aufgerufenen Prozess — Variablen kommen dort nicht an; Einstellungen
+  gehören nach `msiProperties`. Bei DISM ist nicht dokumentiert, ob sie ankommen. Das Feld ist
+  bei diesen Typen ausgeblendet, der Bau bricht mit Begründung ab.
+* `%NAME%` im Wert: Konstanten von opsi-script (`%ScriptPath%` …) ersetzt opsi-script, andere
+  (`%ProgramData%`) ersetzt `cmd.exe`. Das gilt dann auch für `%…%` im übrigen Aufruf.
+* Abgelehnt werden Namen mit anderen Zeichen als Buchstaben, Ziffern und `_`, zwei Namen, die
+  sich nur in Groß-/Kleinschreibung unterscheiden, leere Werte, `"` im Wert und alles der Form
+  `$Name$`. `cmd.exe` verarbeitet höchstens 8191 Zeichen; der Bau prüft das, der Client prüft
+  die fertige Zeile noch einmal und meldet sonst `failed`.
 
 **Woher die Namen bei Inno kommen:** *Analysieren* liest sie direkt aus dem Setup — die
 Abschnitte `[Types]`, `[Components]` und `[Tasks]` stecken komprimiert darin. Unterstützt
@@ -1061,6 +1088,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `install.setupType` | nur Inno: Vorgabe der Property `setup_type`, z. B. `"client"`. Fehlt der Eintrag, nimmt das Setup seinen Standardtyp. Features aus `install.addLocal` haben Vorrang. Unbekannte Namen brechen den Bau ab |
 | `install.tasks` | nur Inno: Vorgabe der Property `tasks`. **Fehlt** der Eintrag, entscheidet das Setup. `["desktopicon"]` → `/TASKS="desktopicon"`. `[]` → ausdrücklich keine Aufgabe (`/MERGETASKS="!…"` mit allen Aufgaben). Unbekannte Namen brechen den Bau ab |
 | `install.args` | am Client unverändert ans Ende des Aufrufs gehängt. Bei jedem Typ mit Installeraufruf außer `generic` — dort ist `command` schon die ganze Zeile. Gilt nur für die Installation; die Deinstallation übersteuert `uninstall.command` |
+| `install.environment` | Umgebungsvariablen nur für den Installer, z. B. `environment = { FOO = "bar" }`. Der Installer läuft dann über `cmd.exe`. Nicht bei `msi`, `advancedmsi`, `msu` — Näheres beim Reiter *Installeraufruf* |
 | `install.command` | vollständige Kommandozeile bei `type = "generic"` |
 | `install.exitCodesOk` | Exitcodes, die als Erfolg gelten |
 | `install.blockingProcesses` | Programme, die vorher nicht laufen dürfen (`.exe` optional) — sie verhindern die **Installation** |

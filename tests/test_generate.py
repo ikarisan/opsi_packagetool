@@ -422,6 +422,110 @@ class TypentabelleTest(unittest.TestCase):
 
 
 
+class UmgebungTest(unittest.TestCase):
+    """
+    [install] environment: Umgebungsvariablen nur fuer den Installer. Er
+    laeuft dann ueber cmd.exe - geprueft wird der Aufbau, das Skript am
+    Client und die erzeugte Zeile einmal in echtem cmd.exe.
+    """
+
+    def eintraege(self, umgebung, typ='inno'):
+        return GEN.environment_entries({'environment': umgebung}, typ)
+
+    def fehler(self, umgebung, typ='inno'):
+        with self.assertRaises(GEN.BuildError) as ausnahme:
+            self.eintraege(umgebung, typ)
+        return str(ausnahme.exception)
+
+    def test_ohne_angabe_bleibt_alles_wie_bisher(self):
+        self.assertEqual(GEN.environment_entries({}, 'inno'), [])
+        self.assertEqual(self.eintraege({}), [])
+        self.assertEqual(GEN.environment_set([]), '')
+        self.assertEqual(GEN.environment_wrap('"x.exe" /S', ''), '"x.exe" /S')
+
+    def test_aufbau(self):
+        vorspann = GEN.environment_set(self.eintraege({'FOO': 'a b&c', 'BAR': 'x=y'}))
+        self.assertEqual(vorspann, 'set "FOO=a b&c" && set "BAR=x=y" && ')
+        self.assertEqual(
+            GEN.environment_wrap('"%ScriptPath%\\files\\s.exe" /S', vorspann),
+            '"%System%\\cmd.exe" /D /S /C "set "FOO=a b&c" && set "BAR=x=y" && '
+            '"%ScriptPath%\\files\\s.exe" /S"')
+
+    def test_pruefungen(self):
+        self.assertIn('Tabelle', self.fehler('FOO=bar'))
+        self.assertIn('Variablenname', self.fehler({'1A': 'x'}))
+        self.assertIn('Variablenname', self.fehler({'A-B': 'x'}))
+        self.assertIn('dieselbe Variable', self.fehler({'foo': '1', 'FOO': '2'}))
+        self.assertIn('Anfuehrungszeichen stehen', self.fehler({'A': 1}))
+        self.assertIn('keinen Wert', self.fehler({'A': ''}))
+        self.assertIn('doppeltes Anfuehrungszeichen', self.fehler({'A': 'a"b'}))
+        self.assertIn('Steuerzeichen', self.fehler({'A': 'a\nb'}))
+        self.assertIn('$Name$', self.fehler({'A': '$ProductId$'}))
+
+    def test_typen_ohne_wirkung(self):
+        self.assertIn('Dienst', self.fehler({'A': '1'}, 'msi'))
+        self.assertIn('Dienst', self.fehler({'A': '1'}, 'advancedmsi'))
+        self.assertIn('nicht dokumentiert', self.fehler({'A': '1'}, 'msu'))
+        self.assertIn('keinen Installer', self.fehler({'A': '1'}, 'files'))
+        for typ in ('inno', 'nsis', 'generic', 'selfextract'):
+            self.assertTrue(self.eintraege({'A': '1'}, typ), typ)
+
+    def test_opsi_script_literal_mit_beiden_anfuehrungszeichen(self):
+        vorspann = GEN.environment_set(self.eintraege({'A': "it's"}))
+        literal = GEN.o_ausdruck(vorspann)
+        self.assertEqual(
+            literal,
+            '"set " + \'"\' + "A=it\'s" + \'"\' + " && "')
+        self.assertEqual(GEN.o_ausdruck('set "A=1" && '), '\'set "A=1" && \'')
+
+    def test_skript_am_client(self):
+        wurzel = os.path.join(os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA')
+        with open(os.path.join(wurzel, 'ofw-install.opsiinc'), encoding='utf-8') as handle:
+            skript = handle.read()
+        with open(os.path.join(wurzel, 'declarations.opsiinc'), encoding='utf-8') as handle:
+            dekl = handle.read()
+
+        # Dieselbe Zeile wie environment_wrap() - Vorschau und Client
+        # duerfen nicht auseinanderlaufen.
+        self.assertIn("Set $InstallCommandLine$ = '" + GEN.CMD_AUFRUF
+                      + "' + $InstallEnvSet$ + $InstallCommandLine$ + '\"'", skript)
+        self.assertIn('strLength($InstallCommandLine$)', skript)
+        self.assertIn('INT> "' + str(GEN.CMD_MAX_ZEICHEN) + '"', skript)
+        self.assertIn('DefVar $InstallEnvSet$', dekl)
+        # Umhuellt wird erst nach dem Umbiegen auf die lokale Kopie, und
+        # gestartet erst, wenn die Laengenpruefung nichts gefunden hat.
+        self.assertLess(skript.index('$LocalFilesDir$ + "\\")'),
+                        skript.index('+ $InstallEnvSet$ +'))
+        self.assertLess(skript.index('+ $InstallEnvSet$ +'),
+                        skript.index('\tWinBatch_ofw_install'))
+
+    @unittest.skipUnless(os.name == 'nt', 'cmd.exe gibt es nur unter Windows')
+    def test_echtes_cmd(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as ordner:
+            verzeichnis = os.path.join(ordner, 'mit Leerzeichen & Zeichen')
+            os.makedirs(verzeichnis)
+            programm = os.path.join(verzeichnis, 'zeige umgebung.py')
+            with open(programm, 'w', encoding='utf-8') as handle:
+                handle.write('import os, sys\n'
+                             'print(os.environ.get("OFW_A"))\n'
+                             'print(os.environ.get("OFW_B"))\n'
+                             'print(sys.argv[2])\n'
+                             'sys.exit(int(sys.argv[1]))\n')
+            vorspann = GEN.environment_set(self.eintraege(
+                {'OFW_A': 'a b&c|d<e>f^g', 'OFW_B': "it's=1"}))
+            aufruf = ('"' + sys.executable + '" "' + programm + '" 3010 '
+                      '/LOG="C:\\a b\\l.log"')
+            zeile = GEN.environment_wrap(aufruf, vorspann).replace(
+                '%System%', os.path.join(os.environ['SystemRoot'], 'System32'))
+            lauf = subprocess.run(zeile, capture_output=True, text=True, timeout=60)
+
+        self.assertEqual(lauf.returncode, 3010, lauf.stderr)
+        self.assertEqual(lauf.stdout.splitlines(),
+                         ['a b&c|d<e>f^g', "it's=1", '/LOG=C:\\a b\\l.log'])
+
+
 class PackageForTheWebTest(unittest.TestCase):
     """
     Der Unterschied zu "installshield" ist der ganze Zweck des Typs:
@@ -660,6 +764,44 @@ class DellBiosBauTest(unittest.TestCase):
 
         self.assertIn('Update-Rahmens', str(fehler.exception))
         self.assertIn('Dell-Downloadseite', str(fehler.exception))
+
+
+class UmgebungBauTest(unittest.TestCase):
+    """Ein Inno-Produkt ganz bauen, einmal mit und einmal ohne Variablen."""
+
+    # Das Geruest von DellBiosBauTest, ohne dessen Tests zu erben.
+    setUp = DellBiosBauTest.setUp
+    tearDown = DellBiosBauTest.tearDown
+    baue = DellBiosBauTest.baue
+    wert = DellBiosBauTest.wert
+
+    TOML = (
+        '[product]\n'
+        'id   = "dell-bios-test"\n'
+        'name = "Umgebung Test"\n'
+        '\n'
+        '[source]\n'
+        'installer = "files/bios.exe"\n'
+        'type      = "inno"\n'
+        'version   = "1.0"\n'
+        '\n'
+        '[detect]\n'
+        'displayName = "Umgebung Test*"\n'
+        '\n'
+        '[install]\n'
+        '{version}'
+    )
+
+    def test_mit_und_ohne(self):
+        text = self.baue("environment = { OFW_A = \"it's\" }\n")
+        self.assertIn('Set $InstallEnvSet$', text)
+        self.assertIn('"set " + \'"\' + "OFW_A=it\'s" + \'"\' + " && "', text)
+        self.assertEqual(self.wert(self.baue(''), 'InstallEnvSet'), '')
+
+    def test_zu_lang(self):
+        with self.assertRaises(GEN.BuildError) as ausnahme:
+            self.baue('environment = { OFW_A = "' + 'x' * 9000 + '" }\n')
+        self.assertIn('8191', str(ausnahme.exception))
 
 
 class NichtEntfernbarTest(unittest.TestCase):

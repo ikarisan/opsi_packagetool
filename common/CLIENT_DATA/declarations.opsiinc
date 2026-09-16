@@ -56,6 +56,9 @@ DefVar $AutoupdateServices$
 DefVar $AutoupdateTasks$
 DefVar $InstallerArgs$
 DefVar $InstallCmdPrefix$
+; [install] environment als Vorspann fuer cmd.exe (set "A=1" && ...).
+; Leer = der Installer wird direkt gestartet.
+DefVar $InstallEnvSet$
 DefVar $RuntimeArgSlots$
 DefVar $PayloadPairs$
 DefVar $PayloadFiles$

@@ -835,7 +835,7 @@ class FeldkatalogTest(unittest.TestCase):
 
     def test_jede_art_ist_bekannt(self):
         erlaubt = ('text', 'auswahl', 'zahl', 'liste', 'zeilen', 'features',
-                   'aufgaben', 'setuptyp', 'ja_nein_leer', 'datei')
+                   'aufgaben', 'setuptyp', 'umgebung', 'ja_nein_leer', 'datei')
         for feld in REVIEW.FELDER:
             self.assertIn(feld['art'], erlaubt, feld['schluessel'])
 
@@ -1534,6 +1534,59 @@ class VersionAngleichenSkriptTest(unittest.TestCase):
         self.assertIn('$OfwVerWanted$ + ".0"', self.block('Sub_ofw_pad_wanted_version'))
         self.assertIn('INT<', block)
         self.assertNotIn('takeString', block)
+
+
+class UmgebungFeldTest(ProduktKulisse):
+    """Das Feld Umgebungsvariablen: Text im Fenster, Tabelle in product.toml."""
+
+    FELD = {'art': 'umgebung', 'beschriftung': 'Umgebungsvariablen'}
+
+    def test_hin_und_zurueck(self):
+        wert = REVIEW.aus_text('umgebung', 'FOO=a b\n\n BAR =x=y\n')
+        self.assertEqual(wert, {'FOO': 'a b', 'BAR': 'x=y'})
+        self.assertEqual(REVIEW.als_text('umgebung', wert), 'FOO=a b\nBAR=x=y')
+        self.assertEqual(REVIEW.toml_wert('umgebung', wert),
+                         '{ FOO = "a b", BAR = "x=y" }')
+        self.assertIsNone(REVIEW.toml_wert('umgebung', {}))
+        self.assertEqual(REVIEW.als_text('umgebung', None), '')
+
+    def test_toml_ist_gueltig(self):
+        import tomllib
+        wert = {'A': 'C:\\Pfad\\x', 'B': "it's"}
+        daten = tomllib.loads('environment = ' + REVIEW.toml_wert('umgebung', wert))
+        self.assertEqual(daten['environment'], wert)
+
+    def test_pruefung(self):
+        self.assertEqual(REVIEW.pruefe_feldwert(self.FELD, ''), '')
+        self.assertEqual(REVIEW.pruefe_feldwert(self.FELD, 'FOO=bar'), '')
+        self.assertIn('NAME=Wert', REVIEW.pruefe_feldwert(self.FELD, 'FOO'))
+        self.assertIn('zweimal', REVIEW.pruefe_feldwert(self.FELD, 'A=1\na=2'))
+        self.assertIn('Anfuehrungszeichen', REVIEW.pruefe_feldwert(self.FELD, 'A=x"y'))
+        self.assertIn('Variablenname', REVIEW.pruefe_feldwert(self.FELD, '1A=x'))
+
+    def test_sichtbar_nur_wo_es_wirkt(self):
+        feld = REVIEW.katalog_feld('install.environment')
+        typen = REVIEW.typen_fuer_regel(feld['nur_bei_regel'])
+        self.assertIn('inno', typen)
+        self.assertIn('generic', typen)
+        for typ in ('msi', 'advancedmsi', 'msu', 'files'):
+            self.assertNotIn(typ, typen)
+
+    def test_vorschau(self):
+        zeile, meldung = REVIEW.vorschau_aufruf(
+            'nsis', 'files/setup.exe', 'beispiel',
+            {'install.environment': 'FOO=bar', 'install.args': '/D=C:\\x'})
+        self.assertEqual(
+            zeile,
+            '"%System%\\cmd.exe" /D /S /C "set "FOO=bar" && '
+            '"%ScriptPath%\\files\\setup.exe" /S /D=C:\\x"')
+        self.assertEqual(meldung, '')
+
+    def test_vorschau_bei_msi_nennt_den_grund(self):
+        zeile, meldung = REVIEW.vorschau_aufruf(
+            'msi', 'files/setup.msi', 'beispiel', {'install.environment': 'FOO=bar'})
+        self.assertEqual(zeile, '')
+        self.assertIn('Dienst', meldung)
 
 
 class LaufzeitbestandteileTest(unittest.TestCase):

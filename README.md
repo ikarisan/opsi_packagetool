@@ -77,7 +77,7 @@ Sub_ofw_detect            vorhandene Installation suchen
 Sub_ofw_decide            entscheiden: installieren / entfernen+installieren / ueberspringen
 Sub_ofw_pre_install       nur wenn installiert wird: [[pre.registry]], [[pre.command]]
 Sub_ofw_uninstall_existing
-Sub_ofw_install
+Sub_ofw_install           Installer starten; mit [install] environment ueber cmd.exe
 Sub_ofw_verify_install    erneut suchen - schlaegt das fehl, endet das Paket mit Fehler
 Sub_ofw_post_install      payload, Auto-Update aus, Icon, Registry aus [[post.registry]]
 Sub_ofw_product_post_commands  [[post.command]] - when = "always" auch nach Fehlschlag
@@ -415,7 +415,7 @@ Umlaute enthalten.
 
 Was tatsächlich verifiziert ist — und was nicht.
 
-**Automatisierte Prüfungen:** `python -m unittest discover -s tests` — derzeit 416 Tests
+**Automatisierte Prüfungen:** `python -m unittest discover -s tests` — derzeit 431 Tests
 in zehn Dateien: `generate.py` (Typtabelle, Invariante, Inno-Aufgaben), `probe.py`
 (Typerkennung in beiden Kodierungen, Blockgrenze), `inno.py` (Komponenten und Aufgaben aus
 im Test erzeugten Setups, dazu echte Installer, sofern sie vorliegen), `review.py` (Befunde, Zurückschreiben, Merkposten),

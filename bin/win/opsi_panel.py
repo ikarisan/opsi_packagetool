@@ -2057,7 +2057,7 @@ def zeige_review(parent, pruefung):
         for zeile, feld in enumerate(nach_gruppe[gruppe], start=1):
             art = feld.get("art", "text")
             # Mehrzeilige Bedienelemente: Beschriftung oben, nicht mittig.
-            oben = art in ("zeilen", "features", "aufgaben")
+            oben = art in ("zeilen", "umgebung", "features", "aufgaben")
             beschriftung = ttk.Label(blatt, text=feld["beschriftung"] + ":")
             beschriftung.grid(row=zeile, column=0, sticky="nw" if oben else "w",
                               pady=4, padx=(0, 10))
@@ -2073,7 +2073,7 @@ def zeige_review(parent, pruefung):
             else:
                 bisher_label = None
             variable = tk.StringVar(value=feld["vorschlag"])
-            if art == "zeilen":
+            if art in ("zeilen", "umgebung"):
                 variable = ZeilenFeld(blatt, feld["vorschlag"])
                 widget = variable.widget
             elif art == "setuptyp" and inno["typen"]:

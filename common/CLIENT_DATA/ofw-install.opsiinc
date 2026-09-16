@@ -70,6 +70,27 @@ if ($OfwFailed$ = "false") and not($InstallCmdPrefix$ = "")
 		endif
 	endif
 
+	; [install] environment: Umgebungsvariablen nur fuer den Installer.
+	; opsi-script kann einem Prozess keine eigene Umgebung mitgeben, und
+	; eine systemweite Variable erbt ein WinBatch-Aufruf laut Handbuch
+	; (UpdateEnvironment) nicht. Deshalb laeuft der Installer dann ueber
+	; cmd.exe - dieselbe Form wie im Handbuchbeispiel dort. /D: keine
+	; AutoRun-Befehle, /S: nur das aeusserste Paar Anfuehrungszeichen
+	; wird entfernt. cmd /C endet mit dem Exitcode des Installers. Die
+	; Begruendung im Einzelnen steht an environment_entries() in
+	; bin/build/generate.py.
+	if not($InstallEnvSet$ = "")
+		Set $InstallCommandLine$ = '"%System%\cmd.exe" /D /S /C "' + $InstallEnvSet$ + $InstallCommandLine$ + '"'
+		comment "Umgebung    : " + $InstallEnvSet$
+		Set $OfwTmp$ = strLength($InstallCommandLine$)
+		if $OfwTmp$ INT> "8191"
+			Set $OfwFailMsg$ = "Der Installeraufruf ist mit [install] environment " + $OfwTmp$ + " Zeichen lang. cmd.exe verarbeitet hoechstens 8191 - weniger Umgebungsvariablen, Features oder Argumente angeben."
+			Sub_ofw_fail
+		endif
+	endif
+endif
+
+if ($OfwFailed$ = "false") and not($InstallCmdPrefix$ = "")
 	comment "Installertyp: " + $InstallerType$
 	comment "Aufruf      : " + $InstallCommandLine$
 
