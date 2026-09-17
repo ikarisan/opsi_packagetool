@@ -714,6 +714,22 @@ bis zu vier je Produkt. Welche Produkte auf dem Server geklappt haben, meldet
 Mit *bei Fehler ganz abbrechen* hört es nach dem ersten fehlgeschlagenen Produkt auf; die
 übrigen gelten dann als fehlgeschlagen.
 
+**Properties beim Einspielen** ist `opsi-package-manager -p` und betrifft die
+**Vorgabewerte der Properties auf dem Depot** — nicht die Werte, die du in configed einem
+Client oder einer Gruppe gegeben hast; die bleiben immer.
+
+| Auswahl | Wirkung |
+|---|---|
+| `keep` (Vorgabe) | Die Vorgaben auf dem Depot bleiben; nur neu hinzugekommene Properties bekommen die aus dem Paket |
+| `package` | Die Vorgaben aus dem Paket gelten und überschreiben die auf dem Depot |
+
+Wichtig für geänderte Vorgaben: Setzt du in `product.toml` einen anderen `default` einer
+eigenen Property oder etwas unter `[property_defaults]`, kommt das mit `keep` auf einem
+schon eingespielten Produkt **nicht** an — dafür einmal mit `package` einspielen.
+`ask` (ein Dialog von `opsi-package-manager`) bietet das Panel nicht an: über SSH gibt es
+kein Terminal, das ihn beantworten könnte. Direkt auf dem Server geht
+`bash bin/build/opsi-build.sh --publish --properties ask <produkt>`.
+
 Die Produktversion in opsi wird automatisch aus der Datei übernommen. Du musst nirgends
 eine Versionsnummer eintragen.
 

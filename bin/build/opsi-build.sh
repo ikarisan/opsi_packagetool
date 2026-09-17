@@ -17,7 +17,10 @@
 #   --only-publish      nicht bauen, sondern das zuletzt gebaute Paket unter
 #                       build/<id>/ einspielen
 #   --depot <name>      Zieldepot fuer --publish
-#   --properties <modus> keep (Vorgabe) | default | ask
+#   --properties <modus> keep (Vorgabe) | package | ask - wie
+#                       opsi-package-manager -p: keep behaelt die Vorgaben
+#                       des Depots, package nimmt die aus dem Paket, ask
+#                       fragt (nur im Terminal sinnvoll)
 #   --no-package        nur build/<id>/ erzeugen, nicht paketieren
 #   --stop-on-error     nach dem ersten fehlgeschlagenen Produkt aufhoeren
 #
@@ -65,6 +68,10 @@ while [ $# -gt 0 ]; do
 done
 
 [ ${#PRODUCTS[@]} -eq 0 ] && die "Kein Produkt angegeben. Beispiel: $0 7zip   (oder --all)"
+case "$PROPMODE" in
+	keep|package|ask) ;;
+	*) die "--properties kennt nur keep, package oder ask, nicht: $PROPMODE" ;;
+esac
 
 if [ "${PRODUCTS[0]}" = "ALL" ]; then
 	PRODUCTS=()

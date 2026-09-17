@@ -1170,6 +1170,18 @@ class Runner:
 # Kopfloser Betrieb
 # =====================================================================
 
+# Werte fuer opsi-package-manager -p beim Einspielen - laut
+# "opsi-package-manager --help":
+#   keep    = keep depot defaults (default)
+#   package = use defaults from package
+# Es geht um die Vorgabewerte der Properties auf dem Depot; Werte, die in
+# configed einem Client oder einer Gruppe gegeben wurden, bleiben in jedem
+# Fall. "ask" oeffnet einen Dialog und taugt ueber SSH ohne Terminal
+# nicht - deshalb fehlt es hier. Bis Stand 16fd22c stand hier "default",
+# das opsi-package-manager nicht kennt.
+PROPERTIES_MODI = ("keep", "package")
+
+
 def run_cli(args):
     products = []
     steps = []
@@ -1199,6 +1211,10 @@ def run_cli(args):
         elif arg == "--properties":
             index += 1
             properties = args[index]
+            if properties not in PROPERTIES_MODI:
+                sys.stderr.write("--properties kennt nur: " + ", ".join(PROPERTIES_MODI)
+                                 + "\n")
+                return 2
         elif arg == "--stop-on-error":
             stop_on_error = True
         elif arg == "--cli":
@@ -1452,6 +1468,144 @@ class ZeilenFeld:
             rueckruf()
 
 
+class Blasenhilfe:
+    """
+    Ein Hinweis als kleines Fenster neben dem Mauszeiger ("Tooltip").
+
+    tkinter bringt so etwas nicht mit; idlelib.tooltip gehoert zur IDLE und
+    fehlt in manchen Python-Installationen. Das Fenster erscheint nach
+    einer kurzen Verzoegerung, bricht lange Texte um, bleibt auf dem
+    Bildschirm und verschwindet beim Verlassen, Klicken oder Tippen.
+
+    "status" ist optional ein Paar (setzen(text), zuruecksetzen()) - dann
+    steht der Text zusaetzlich in der Statuszeile des Hauptfensters.
+    """
+
+    VERZOEGERUNG_MS = 500
+    BREITE = 420            # Umbruchbreite bei 96 dpi, wird skaliert
+    HINTERGRUND = "#ffffe1"
+
+    def __init__(self, widget, text="", status=None, binden=True):
+        self.widget = widget
+        self.text = text
+        self.status = status
+        self.fenster = None
+        self.plan = None
+        if binden:
+            widget.bind("<Enter>", lambda _e: self.zeige_spaeter(), add="+")
+            for ereignis in ("<Leave>", "<ButtonPress>", "<KeyPress>"):
+                widget.bind(ereignis, lambda _e: self.verstecke(), add="+")
+            widget.bind("<Destroy>", lambda _e: self.verstecke(), add="+")
+
+    def zeige_spaeter(self, text=None):
+        if text is not None:
+            self.text = text
+        self.verstecke()
+        if not self.text:
+            return
+        if self.status:
+            self.status[0](self.text)
+        self.plan = self.widget.after(self.VERZOEGERUNG_MS, self._zeige)
+
+    def verstecke(self):
+        if self.plan is not None:
+            try:
+                self.widget.after_cancel(self.plan)
+            except Exception:  # noqa: BLE001 - Widget schon weg
+                pass
+            self.plan = None
+        if self.fenster is not None:
+            try:
+                self.fenster.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+            self.fenster = None
+            if self.status:
+                self.status[1]()
+        elif self.status and self.text:
+            self.status[1]()
+
+    def _zeige(self):
+        import tkinter as tk
+        self.plan = None
+        try:
+            if not self.widget.winfo_viewable():
+                return
+            faktor = self.widget.winfo_fpixels("1i") / 96.0
+            fenster = tk.Toplevel(self.widget)
+        except tk.TclError:
+            return
+        fenster.wm_overrideredirect(True)
+        try:
+            fenster.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        tk.Label(fenster, text=self.text, justify="left", background=self.HINTERGRUND,
+                 foreground="#000000", relief="solid", borderwidth=1,
+                 wraplength=int(self.BREITE * faktor), padx=6, pady=4).pack()
+        fenster.update_idletasks()
+        breite, hoehe = fenster.winfo_reqwidth(), fenster.winfo_reqheight()
+        x = self.widget.winfo_pointerx() + int(12 * faktor)
+        y = self.widget.winfo_pointery() + int(20 * faktor)
+        schirm_b, schirm_h = fenster.winfo_screenwidth(), fenster.winfo_screenheight()
+        if x + breite > schirm_b - 4:
+            x = max(4, schirm_b - breite - 4)
+        if y + hoehe > schirm_h - 4:
+            y = max(4, self.widget.winfo_pointery() - hoehe - int(8 * faktor))
+        fenster.wm_geometry("+{0}+{1}".format(x, y))
+        self.fenster = fenster
+
+
+def hinweis(widget, text, status=None):
+    """Haengt einen Hinweis an ein Bedienelement - siehe Blasenhilfe."""
+    Blasenhilfe(widget, text, status)
+    return widget
+
+
+class UeberschriftHinweise:
+    """
+    Hinweise fuer die Spaltenueberschriften eines Treeview. Eine
+    Ueberschrift ist kein eigenes Widget - welche gemeint ist, sagt erst
+    die Mausposition.
+    """
+
+    def __init__(self, tree, texte, status=None):
+        self.tree = tree
+        self.texte = texte
+        self.aktuell = None
+        self.blase = Blasenhilfe(tree, status=status, binden=False)
+        tree.bind("<Motion>", self._bewegt, add="+")
+        for ereignis in ("<Leave>", "<ButtonPress>"):
+            tree.bind(ereignis, lambda _e: self._weg(), add="+")
+
+    def _spalte(self, x, y):
+        if self.tree.identify_region(x, y) != "heading":
+            return None
+        kennung = self.tree.identify_column(x)
+        if kennung == "#0":
+            return "#0"
+        anzeige = self.tree.cget("displaycolumns")
+        if not anzeige or anzeige in ("#all", ("#all",)):
+            anzeige = self.tree.cget("columns")
+        try:
+            return anzeige[int(kennung[1:]) - 1]
+        except (ValueError, IndexError):
+            return None
+
+    def _bewegt(self, ereignis):
+        spalte = self._spalte(ereignis.x, ereignis.y)
+        if spalte == self.aktuell:
+            return
+        self._weg()
+        self.aktuell = spalte
+        if spalte in self.texte:
+            self.blase.zeige_spaeter(self.texte[spalte])
+
+    def _weg(self):
+        self.aktuell = None
+        self.blase.verstecke()
+
+
 class Gitternetz:
     """
     Duenne Linien zwischen den Zeilen und Spalten eines ttk.Treeview.
@@ -1555,12 +1709,24 @@ class BlockTabelle:
         leiste.pack(side="right", fill="y")
         knoepfe = ttk.Frame(self.widget)
         knoepfe.pack(fill="x", pady=(4, 0))
-        for text, befehl in (("Hinzufügen …", self.hinzufuegen),
-                             ("Bearbeiten …", self.bearbeiten),
-                             ("Entfernen", self.entfernen),
-                             ("Nach oben", lambda: self.verschieben(-1)),
-                             ("Nach unten", lambda: self.verschieben(1))):
-            ttk.Button(knoepfe, text=text, command=befehl).pack(side="left", padx=(0, 4))
+        for text, befehl, erklaerung in (
+                ("Hinzufügen …", self.hinzufuegen,
+                 "Legt einen neuen Block an. Er wird in einem eigenen Fenster "
+                 "ausgefüllt und beim Bestätigen sofort geprüft."),
+                ("Bearbeiten …", self.bearbeiten,
+                 "Öffnet den markierten Block zum Bearbeiten. Ein Doppelklick auf "
+                 "die Zeile tut dasselbe."),
+                ("Entfernen", self.entfernen,
+                 "Entfernt den markierten Block. In product.toml geschrieben wird "
+                 "erst mit „Übernehmen und weiter“."),
+                ("Nach oben", lambda: self.verschieben(-1),
+                 "Schiebt den markierten Block eine Zeile nach oben. Die Reihenfolge "
+                 "ist die, in der das Paket die Blöcke abarbeitet."),
+                ("Nach unten", lambda: self.verschieben(1),
+                 "Schiebt den markierten Block eine Zeile nach unten. Die Reihenfolge "
+                 "ist die, in der das Paket die Blöcke abarbeitet.")):
+            hinweis(ttk.Button(knoepfe, text=text, command=befehl), erklaerung).pack(
+                side="left", padx=(0, 4))
         self.tree.bind("<Double-1>", lambda _e: self.bearbeiten())
         self.fuelle()
 
@@ -1691,8 +1857,12 @@ def block_dialog(fenster, name, eintrag, pruefen):
 
     knoepfe = ttk.Frame(rahmen)
     knoepfe.grid(row=99, column=0, columnspan=2, sticky="e", pady=(10, 0))
-    ttk.Button(knoepfe, text="OK", command=ok).pack(side="left", padx=(0, 6))
-    ttk.Button(knoepfe, text="Abbrechen", command=dialog.destroy).pack(side="left")
+    hinweis(ttk.Button(knoepfe, text="OK", command=ok),
+            "Prüft den Block mit denselben Regeln wie beim Bauen und übernimmt ihn "
+            "in die Tabelle. Bei einem Fehler bleibt das Fenster offen und nennt "
+            "den Grund.").pack(side="left", padx=(0, 6))
+    hinweis(ttk.Button(knoepfe, text="Abbrechen", command=dialog.destroy),
+            "Schließt das Fenster, ohne den Block zu ändern.").pack(side="left")
     dialog.bind("<Escape>", lambda _e: dialog.destroy())
     dialog.lift()
     dialog.focus_force()
@@ -2299,10 +2469,14 @@ def zeige_review(parent, pruefung):
     knoepfe.pack(side="bottom", fill="x", pady=(10, 0))
     # Nicht "Abbrechen": das waere zweideutig, wenn mehrere Produkte
     # ausgewaehlt sind. Verworfen wird genau dieses eine.
-    ttk.Button(knoepfe, text="Dieses Produkt überspringen",
-               command=abbrechen).pack(side="right")
-    ttk.Button(knoepfe, text="Übernehmen und weiter",
-               command=uebernehmen).pack(side="right", padx=(0, 8))
+    hinweis(ttk.Button(knoepfe, text="Dieses Produkt überspringen", command=abbrechen),
+            "Verwirft alle Änderungen in diesem Fenster. Für dieses Produkt "
+            "entfallen die weiteren Schritte des laufenden Durchgangs; andere "
+            "ausgewählte Produkte laufen weiter.").pack(side="right")
+    hinweis(ttk.Button(knoepfe, text="Übernehmen und weiter", command=uebernehmen),
+            "Prüft alle Angaben und schreibt die geänderten in product.toml. "
+            "Bei einem Widerspruch bleibt das Fenster offen, und der Grund "
+            "steht darüber.").pack(side="right", padx=(0, 8))
     if review_mod.hat_fehler(pruefung):
         ttk.Label(knoepfe, foreground="#b00000", wraplength=520,
                   text="Mit diesen Befunden wird der Bau fehlschlagen.").pack(
@@ -2995,11 +3169,13 @@ def run_gui():
     bump_knopf = ttk.Checkbutton(options, text="Paketversion beim Hochladen erhöhen",
                                  variable=bump_var)
     bump_knopf.grid(row=0, column=0, sticky="w", padx=(0, 20))
-    ttk.Checkbutton(options, text="bei Fehler ganz abbrechen",
-                    variable=stop_var).grid(row=0, column=1, sticky="w", padx=(0, 20))
+    stop_knopf = ttk.Checkbutton(options, text="bei Fehler ganz abbrechen",
+                                 variable=stop_var)
+    stop_knopf.grid(row=0, column=1, sticky="w", padx=(0, 20))
     ttk.Label(options, text="Properties beim Einspielen:").grid(row=0, column=2, sticky="e")
-    ttk.Combobox(options, textvariable=prop_var, width=10, state="readonly",
-                 values=("keep", "default", "ask")).grid(row=0, column=3, sticky="w")
+    prop_auswahl = ttk.Combobox(options, textvariable=prop_var, width=10, state="readonly",
+                                values=PROPERTIES_MODI)
+    prop_auswahl.grid(row=0, column=3, sticky="w")
 
     # --- Aktionen ----------------------------------------------------
     # Zwei Gruppen, geordnet nach dem Ort: was auf diesem Rechner
@@ -3065,15 +3241,50 @@ def run_gui():
     # Schaltflaeche wieder verlaesst.
     state["ruhetext"] = "Bereit."
 
+    # Hinweise stehen in der Statuszeile UND als kleines Fenster am
+    # Mauszeiger - die Statuszeile ist einzeilig und schneidet lange
+    # Erklaerungen ab.
+    status_paar = (status_var.set, lambda: status_var.set(state["ruhetext"]))
+
     def mit_hinweis(widget, text):
         """
-        Laengere Erklaerung in der Statuszeile, solange die Maus auf der
-        Schaltflaeche steht. Damit koennen die Beschriftungen kurz
-        bleiben, ohne dass jemand raten muss, was ein Knopf tut.
+        Laengere Erklaerung, solange die Maus auf dem Bedienelement steht.
+        Damit koennen die Beschriftungen kurz bleiben, ohne dass jemand
+        raten muss, was ein Knopf tut.
         """
-        widget.bind("<Enter>", lambda _event: status_var.set(text))
-        widget.bind("<Leave>",
-                    lambda _event: status_var.set(state["ruhetext"]))
+        Blasenhilfe(widget, text, status_paar)
+        return widget
+
+    mit_hinweis(umbruch,
+                "Bricht lange Zeilen im Protokoll am Fensterrand um. Ohne Haken "
+                "bleibt jede Meldung in einer Zeile und lässt sich waagerecht rollen.")
+    UeberschriftHinweise(tree, {
+        "#0": "Die Produkt-ID, so wie das Verzeichnis unter products/ heißt. Das "
+              "Präfix aus framework.toml kommt erst beim Bauen dazu. Ein Klick auf "
+              "eine Überschrift sortiert die Liste, ein zweiter kehrt die Reihenfolge um.",
+        "type": "Der Installertyp aus product.toml, zum Beispiel msi, inno oder msu. "
+                "„nur Server“ steht bei Produkten, die es nur auf dem Server gibt.",
+        "version": "Produkt- und Paketversion, mit der lokal gebaut würde. Die "
+                   "Produktversion stammt aus der Analyse der Installerdatei oder "
+                   "aus [source] version, die Paketversion aus [package] version.",
+        "lokal_server": "Vergleicht „Version lokal“ mit „Version Server“. ✓ heißt "
+                        "gleich, ⯈ lokal neuer (Hochladen steht aus), ⯇ lokal älter "
+                        "und ✗ auf dem Server nicht vorhanden.",
+        "server": "Der Stand, der per Hochladen im Repository auf dem opsi-Server "
+                  "liegt. Die Spalte füllt sich erst nach „Serverstand abrufen“.",
+        "server_depot": "Vergleicht „Version Server“ mit „Version Depot“. ⯈ heißt: "
+                        "hochgeladen, aber noch nicht gebaut und eingespielt.",
+        "depot": "Der Stand, der auf dem Depot eingespielt ist - also das, was die "
+                 "Clients bekommen. Die Spalte füllt sich erst nach „Serverstand abrufen“.",
+        "server_dist": "Vergleicht „Version Server“ mit dem neuesten Paket in dist/, "
+                       "nicht das Depot. ⯈ heißt: Paket bauen und Paket abholen stehen aus.",
+        "dist": "Das neueste fertige Paket im lokalen Ordner dist/ bzw. im Ordner aus "
+                "[local] dist_dir.",
+        "installer": "Die Größe der Installerdatei unter files/. „fehlt“ heißt, dass "
+                     "keine Datei da ist; so lässt sich das Produkt nicht bauen.",
+        "probe": "Ob probe.json zur Installerdatei passt. „veraltet“ heißt, dass sich "
+                 "die Datei seit dem letzten Analysieren geändert hat.",
+    }, status_paar)
 
     def emit(line):
         messages.put(str(line))
@@ -3299,6 +3510,8 @@ def run_gui():
         id_var = tk.StringVar()
         eingabe = ttk.Entry(rahmen, textvariable=id_var, width=44)
         eingabe.grid(row=0, column=1, columnspan=2, sticky="we", pady=4)
+        mit_hinweis(eingabe, "Der Name des neuen Produkts. Unter diesem Namen entsteht "
+                             "das Verzeichnis products/<id>/.")
         ttk.Label(rahmen, foreground="#555555",
                   text="Kleinbuchstaben, Ziffern, Bindestrich. Wird auch der "
                        "Verzeichnisname.\nDas Präfix aus framework.toml kommt "
@@ -3309,15 +3522,20 @@ def run_gui():
         ttk.Separator(rahmen, orient="horizontal").grid(
             row=2, column=0, columnspan=3, sticky="we", pady=(12, 8))
 
-        ttk.Radiobutton(rahmen, text="Von dieser Adresse laden:",
-                        variable=quelle_var, value="url").grid(
+        mit_hinweis(ttk.Radiobutton(rahmen, text="Von dieser Adresse laden:",
+                                    variable=quelle_var, value="url"),
+                    "Lädt die Installerdatei aus dem Internet herunter. Die Adresse "
+                    "wird als [source] url gespeichert, damit „Von URL laden“ sie "
+                    "später wiederverwenden kann.").grid(
             row=3, column=0, columnspan=3, sticky="w")
         url_var = tk.StringVar()
         ttk.Entry(rahmen, textvariable=url_var, width=64).grid(
             row=4, column=0, columnspan=3, sticky="we", padx=(20, 0), pady=(2, 8))
 
-        ttk.Radiobutton(rahmen, text="Diese Datei verwenden:",
-                        variable=quelle_var, value="file").grid(
+        mit_hinweis(ttk.Radiobutton(rahmen, text="Diese Datei verwenden:",
+                                    variable=quelle_var, value="file"),
+                    "Übernimmt eine Installerdatei, die schon auf diesem Rechner "
+                    "liegt. Sie wird in das Produktverzeichnis kopiert.").grid(
             row=5, column=0, columnspan=3, sticky="w")
         datei_var = tk.StringVar()
         ttk.Entry(rahmen, textvariable=datei_var, width=52).grid(
@@ -3331,7 +3549,8 @@ def run_gui():
                 datei_var.set(pfad)
                 quelle_var.set("file")
 
-        ttk.Button(rahmen, text="Durchsuchen ...", command=waehlen).grid(
+        mit_hinweis(ttk.Button(rahmen, text="Durchsuchen ...", command=waehlen),
+                    "Öffnet die Dateiauswahl für eine MSI- oder EXE-Datei.").grid(
             row=6, column=2, sticky="e", pady=(2, 8))
 
         ttk.Label(rahmen, foreground="#555555", justify="left",
@@ -3395,9 +3614,12 @@ def run_gui():
             busy(True, "Neues Paket wird angelegt ...")
             threading.Thread(target=work, daemon=True).start()
 
-        ttk.Button(knopfleiste, text="Anlegen", command=anlegen).pack(
+        mit_hinweis(ttk.Button(knopfleiste, text="Anlegen", command=anlegen),
+                    "Legt das Produkt an, analysiert die Datei und öffnet danach das "
+                    "Bestätigungsfenster mit den ermittelten Angaben.").pack(
             side="right", padx=3)
-        ttk.Button(knopfleiste, text="Abbrechen", command=dialog.destroy).pack(
+        mit_hinweis(ttk.Button(knopfleiste, text="Abbrechen", command=dialog.destroy),
+                    "Schließt das Fenster, ohne etwas anzulegen.").pack(
             side="right", padx=3)
 
         eingabe.focus_set()
@@ -3440,19 +3662,31 @@ def run_gui():
             row=0, column=0, sticky="w", pady=4)
         modus_rahmen = ttk.Frame(rahmen)
         modus_rahmen.grid(row=0, column=1, sticky="w", pady=4)
-        ttk.Radiobutton(modus_rahmen, text="Bearbeiten", value="bearbeiten",
-                        variable=modus_var).pack(side="left")
-        ttk.Radiobutton(modus_rahmen, text="Kopieren", value="kopieren",
-                        variable=modus_var).pack(side="left", padx=(12, 0))
-        ttk.Radiobutton(modus_rahmen, text="Neu anlegen", value="neu",
-                        variable=modus_var).pack(side="left", padx=(12, 0))
+        mit_hinweis(ttk.Radiobutton(modus_rahmen, text="Bearbeiten", value="bearbeiten",
+                                    variable=modus_var),
+                    "Aktualisiert das als Vorlage gewählte Produkt, zum Beispiel mit "
+                    "dem Update des neuen Monats.").pack(side="left")
+        mit_hinweis(ttk.Radiobutton(modus_rahmen, text="Kopieren", value="kopieren",
+                                    variable=modus_var),
+                    "Legt ein neues Produkt an und übernimmt dafür die Angaben der "
+                    "Vorlage. Die Vorlage selbst bleibt unverändert.").pack(
+            side="left", padx=(12, 0))
+        mit_hinweis(ttk.Radiobutton(modus_rahmen, text="Neu anlegen", value="neu",
+                                    variable=modus_var),
+                    "Legt ein neues Produkt ohne Vorlage an. Alle Angaben werden aus "
+                    "den Dateien ermittelt oder von Hand eingetragen.").pack(
+            side="left", padx=(12, 0))
         ttk.Label(rahmen, text="Vorlage:").grid(row=1, column=0, sticky="w", pady=4)
         vorlage_box = ttk.Combobox(rahmen, textvariable=vorlage_var,
                                    values=vorhandene, width=42, state="readonly")
         vorlage_box.grid(row=1, column=1, sticky="we", pady=4)
+        mit_hinweis(vorlage_box, "Das vorhandene MSU-Produkt, das bearbeitet oder "
+                                 "kopiert wird.")
         ttk.Label(rahmen, text="Produkt-ID:").grid(row=2, column=0, sticky="w", pady=4)
         produkt_eingabe = ttk.Entry(rahmen, textvariable=produkt_var, width=42)
         produkt_eingabe.grid(row=2, column=1, sticky="we", pady=4)
+        mit_hinweis(produkt_eingabe, "Die Produkt-ID des Ergebnisses. Beim Bearbeiten "
+                                     "ist es die der Vorlage.")
         ttk.Label(rahmen, foreground="#555555",
                   text="Bearbeiten aktualisiert das gewaehlte Produkt. Kopieren "
                        "uebernimmt es als Vorlage; Neu anlegen beginnt leer.").grid(
@@ -3578,12 +3812,17 @@ def run_gui():
 
         dateiknoepfe = ttk.Frame(rahmen)
         dateiknoepfe.grid(row=8, column=0, columnspan=2, sticky="w", pady=(4, 0))
-        ttk.Button(dateiknoepfe, text="Hinzufügen ...",
-                   command=hinzufuegen).pack(side="left", padx=(0, 4))
-        ttk.Button(dateiknoepfe, text="Als Ziel markieren",
-                   command=als_ziel).pack(side="left", padx=4)
-        ttk.Button(dateiknoepfe, text="Entfernen",
-                   command=entfernen).pack(side="left", padx=4)
+        mit_hinweis(ttk.Button(dateiknoepfe, text="Hinzufügen ...", command=hinzufuegen),
+                    "Nimmt weitere MSU-Dateien in das Paket auf. Kopiert wird erst "
+                    "beim Übernehmen.").pack(side="left", padx=(0, 4))
+        mit_hinweis(ttk.Button(dateiknoepfe, text="Als Ziel markieren", command=als_ziel),
+                    "Macht die markierte Datei zum eigentlichen Update des Produkts. "
+                    "Alle anderen Dateien gelten als Checkpoint-Updates.").pack(
+            side="left", padx=4)
+        mit_hinweis(ttk.Button(dateiknoepfe, text="Entfernen", command=entfernen),
+                    "Nimmt die markierte Datei aus dem Paket. Beim Übernehmen wird "
+                    "sie auch aus dem Produktverzeichnis gelöscht, damit DISM sie "
+                    "nicht mehr heranzieht.").pack(side="left", padx=4)
 
         # --- Angaben ---------------------------------------------------
         ttk.Separator(rahmen, orient="horizontal").grid(
@@ -3751,8 +3990,13 @@ def run_gui():
         uebernehmen_knopf = ttk.Button(knopfleiste, text="Übernehmen",
                                        command=uebernehmen, state="disabled")
         uebernehmen_knopf.pack(side="right", padx=3)
-        ttk.Button(knopfleiste, text="Abbrechen",
-                   command=dialog.destroy).pack(side="right", padx=3)
+        mit_hinweis(uebernehmen_knopf,
+                    "Schreibt Dateien und Angaben in das Produkt und analysiert es "
+                    "neu. Die Schaltfläche wird erst aktiv, wenn alle nötigen "
+                    "Angaben vorhanden sind.")
+        mit_hinweis(ttk.Button(knopfleiste, text="Abbrechen", command=dialog.destroy),
+                    "Schließt das Fenster, ohne etwas zu verändern.").pack(
+            side="right", padx=3)
 
         # Vorhandene Dateien der gewaehlten Vorlage als Ausgangszustand.
         def lade_vorhandene():
@@ -3985,7 +4229,10 @@ def run_gui():
             root.clipboard_append(text.split("\n\n")[1] if "\n\n" in text else text)
             status_var.set("Public Key in die Zwischenablage kopiert.")
 
-        ttk.Button(window, text="Schlüssel kopieren", command=copy).pack(pady=(0, 8))
+        mit_hinweis(ttk.Button(window, text="Schlüssel kopieren", command=copy),
+                    "Kopiert den öffentlichen SSH-Schlüssel in die Zwischenablage, "
+                    "damit er auf dem Server in authorized_keys eingetragen werden "
+                    "kann.").pack(pady=(0, 8))
 
     def save_log():
         path = os.path.join(ROOT, "dist", "panel-log.txt")
@@ -4002,29 +4249,31 @@ def run_gui():
     bearbeiten.pack(side="left", padx=3)
     mit_hinweis(bearbeiten, display_step_hint("edit"))
     mit_hinweis(neues_paket,
-                "Legt ein neues Produkt an: Installerdatei von einer Adresse "
-                "laden oder eine vorhandene waehlen, analysieren und daraus "
-                "eine vorbefuellte product.toml erzeugen.")
+                "Legt ein neues Produkt an. Die Installerdatei wird von einer "
+                "Adresse geladen oder von diesem Rechner übernommen, analysiert, "
+                "und daraus entsteht eine vorbefüllte product.toml.")
     windows_update = ttk.Button(buttons, text="MSU-Update verwalten",
                                 command=do_windows_update)
     windows_update.pack(side="left", padx=3)
     mit_hinweis(windows_update,
-                "Verwaltet MSU-Update-Dateien in einem Produkt: vorhandenes "
-                "Produkt auswaehlen oder eine neue Produkt-ID eingeben, "
-                "Dateien, Erscheinungsdatum und Ziel-Buildnummer bestaetigen. "
-                "Mehrere Dateien sind der Normalfall - DISM sucht sich daraus "
-                "die noetigen Checkpoint-Updates.")
+                "Verwaltet die MSU-Dateien eines Windows-Update-Produkts. Du wählst "
+                "ein vorhandenes Produkt oder legst ein neues an und bestätigst "
+                "Dateien, Erscheinungsdatum und Ziel-Buildnummer. Mehrere Dateien "
+                "sind der Normalfall, weil DISM sich die nötigen "
+                "Checkpoint-Updates selbst heraussucht.")
     serverstand = ttk.Button(buttons, text="Serverstand abrufen",
                              command=do_serverstand)
     serverstand.pack(side="left", padx=3)
     mit_hinweis(serverstand,
-                "Fragt ueber SSH ab, welche Produkte auf dem Depot liegen, "
-                "mit Version und Datum. Setzt ein vorheriges Hochladen voraus.")
+                "Fragt über SSH ab, welche Produkte im Repository auf dem Server "
+                "und welche auf dem Depot liegen, jeweils mit Version. Danach "
+                "füllen sich die Spalten „Version Server“ und „Version Depot“. "
+                "Am Server wird dabei nichts verändert.")
     liste_neu = ttk.Button(buttons, text="Liste neu lesen",
                            command=lambda: refresh_tree())
     liste_neu.pack(side="left", padx=3)
-    mit_hinweis(liste_neu, "Liest die lokalen Produktverzeichnisse neu ein. "
-                           "Ohne Serververbindung.")
+    mit_hinweis(liste_neu, "Liest die lokalen Produktverzeichnisse unter products/ "
+                           "neu ein. Dafür wird keine Verbindung zum Server aufgebaut.")
 
     # Einzelschritte im festen Workflow-Raster:
     # sechs Spalten von links nach rechts (fetch -> ... -> retrieve),
@@ -4069,28 +4318,41 @@ def run_gui():
     alles = ttk.Button(actions, text="Alles ausführen",
                        command=lambda: start(list(DEFAULT_STEPS)))
     alles.pack(side="left", padx=3)
-    mit_hinweis(alles, "Führt nacheinander aus: " + ", ".join(
-        STEP_LABELS[s] for s in DEFAULT_STEPS) + ".")
+    mit_hinweis(alles, "Führt für alle ausgewählten Produkte nacheinander aus: "
+                + ", ".join(STEP_LABELS[s] for s in DEFAULT_STEPS)
+                + ". Auf dem Depot eingespielt wird dabei nichts.")
 
     alles_publish = ttk.Button(
         actions, text="Alles ausführen und einspielen",
         command=lambda: start(list(DEFAULT_STEPS) + ["publish"]))
     alles_publish.pack(side="left", padx=3)
     mit_hinweis(alles_publish,
-                "Wie 'Alles ausführen', zusätzlich wird das Paket auf dem "
-                "Depot eingespielt.")
+                "Wie „Alles ausführen“, zusätzlich wird das fertige Paket auf dem "
+                "Depot eingespielt. Danach steht es den Clients zur Verfügung.")
     state["ablauf_buttons"] = [alles, alles_publish]
+    mit_hinweis(prop_auswahl,
+                "Legt fest, welche Vorgabewerte der Properties beim Einspielen auf "
+                "dem Depot gelten. Mit keep bleiben die bisherigen Vorgaben des "
+                "Depots, nur neue Properties bekommen die aus dem Paket. Mit package "
+                "gelten die Vorgaben aus dem Paket, also auch geänderte Vorgaben aus "
+                "product.toml. Werte, die einzelnen Clients oder Gruppen gegeben "
+                "wurden, bleiben in beiden Fällen erhalten.")
     mit_hinweis(bump_knopf,
-                "Erhöht beim Hochladen [package] version in der lokalen "
-                "product.toml der ausgewählten Produkte um 1, unmittelbar "
-                "vorher. 'Paket bauen' allein erhöht nichts. Die Änderung "
-                "bleibt in deinem Repository.")
+                "Erhöht [package] version in der lokalen product.toml jedes "
+                "ausgewählten Produkts um 1, unmittelbar bevor hochgeladen wird. "
+                "„Paket bauen“ allein erhöht nichts. Hat sich die Produktversion "
+                "geändert, beginnt die Paketversion stattdessen wieder bei 1.")
+    mit_hinweis(stop_knopf,
+                "Bricht den ganzen Lauf nach dem ersten Produkt ab, bei dem ein "
+                "Schritt fehlschlägt. Ohne Haken werden die übrigen ausgewählten "
+                "Produkte trotzdem bearbeitet.")
 
     cancel_button = ttk.Button(actions, text="Abbrechen", command=do_cancel,
                                state="disabled")
     cancel_button.pack(side="right", padx=3)
-    mit_hinweis(cancel_button, "Beendet den laufenden Unterprozess und bricht "
-                               "die Kette ab.")
+    mit_hinweis(cancel_button, "Beendet den laufenden Schritt und bricht den restlichen "
+                               "Ablauf ab. Bereits erledigte Schritte werden nicht "
+                               "rückgängig gemacht.")
 
     # --- Menuezeile ---------------------------------------------------
     # Was hier steht, steht NICHT zusaetzlich als Schaltflaeche: zwei Orte
