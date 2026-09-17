@@ -365,6 +365,66 @@ def _version_und_paket(anzeige):
     return anzeige, 0
 
 
+# Die Ueberschrift der schmalen Vergleichsspalten. Als Zeichen (U+21D4)
+# waere der Pfeil nur so gross wie die Ueberschriftenschrift, und die gilt
+# in ttk fuer alle Spalten gemeinsam. Deshalb ein Bild: Tk 9 liest SVG
+# selbst, Text kennt dessen Renderer nicht - der Pfeil ist als Pfad
+# gezeichnet. Ohne SVG-Unterstuetzung bleibt es beim Zeichen.
+#
+# Zwei Eigenheiten von ttk: Ein Bild in der Spaltenueberschrift steht
+# immer am rechten Rand (Layout "side right") - dafuer der eigene Stil in
+# mittiges_ueberschriften_layout(). Und Bild und Text teilen sich dann
+# denselben Platz; der Sortierpfeil ist deshalb Teil des Bildes.
+PFEIL_ZEICHEN = "\u21d4"
+PFEIL_PFAD = ('<path d="M7 2 L2 7 L7 12 M17 2 L22 7 L17 12 M4 5 H20 M4 9 H20" '
+              'fill="none" stroke="#202020" stroke-width="1.8" '
+              'stroke-linecap="round" stroke-linejoin="round"/>')
+# Wie das Zeichen hinter den anderen Ueberschriften: ▲ aufsteigend, ▼ absteigend.
+SORTIER_PFAD = {None: "",
+                "auf": '<path d="M29 10 L32.5 4 L36 10 Z" fill="#202020"/>',
+                "ab": '<path d="M29 4 L36 4 L32.5 10 Z" fill="#202020"/>'}
+VERGLEICH_STIL = "Vergleich.Treeview"
+
+
+def pfeil_bilder(widget):
+    """
+    Die Doppelpfeile als Bilder in Bildschirmgroesse, je Sortierrichtung
+    (None, "auf", "ab") eines - oder None ohne SVG-Unterstuetzung.
+    """
+    import tkinter
+    faktor = widget.winfo_fpixels("1i") / 96.0
+    bilder = {}
+    try:
+        for richtung, sortierung in SORTIER_PFAD.items():
+            breite = 24 if richtung is None else 38
+            bilder[richtung] = tkinter.PhotoImage(
+                master=widget, format="svg",
+                data=('<svg xmlns="http://www.w3.org/2000/svg" width="{0}" height="{1}" '
+                      'viewBox="0 0 {2} 14">{3}{4}</svg>').format(
+                          round(breite * 0.85 * faktor), round(12 * faktor), breite,
+                          PFEIL_PFAD, sortierung))
+    except tkinter.TclError:
+        return None
+    return bilder
+
+
+def mittiges_ueberschriften_layout(style):
+    """
+    Der Stil VERGLEICH_STIL: wie Treeview, nur steht ein Bild in der
+    Spaltenueberschrift mittig statt am rechten Rand. Ueberschriften mit
+    Text sehen unveraendert aus - das Bild-Element ist bei ihnen leer.
+    """
+    style.layout(VERGLEICH_STIL + ".Heading", [
+        ("Treeheading.cell", {"sticky": "nswe"}),
+        ("Treeheading.border", {"sticky": "nswe", "children": [
+            ("Treeheading.padding", {"sticky": "nswe", "children": [
+                ("Treeheading.image", {"sticky": ""}),
+                ("Treeheading.text", {"sticky": "we"}),
+            ]}),
+        ]}),
+    ])
+
+
 def vergleich(links, rechts):
     """
     Das Zeichen zwischen zwei Versionsspalten, etwa "Version lokal" und
@@ -2432,6 +2492,9 @@ def run_gui():
     # und dist/ laese sich als Vergleich dieser beiden.
     columns = ("type", "version", "lokal_server", "server", "server_depot",
                "depot", "server_dist", "dist", "installer", "probe")
+    # Die schmalen Vergleichsspalten zeigen in der Ueberschrift einen
+    # Doppelpfeil wie U+21D4 - siehe PFEIL_SVG. server_dist vergleicht dabei
+    # Server gegen dist/, nicht Depot gegen dist/ - siehe V_SPALTEN.
     headings = {
         "type": "Typ", "version": "Version lokal", "lokal_server": "",
         "server": "Version Server", "server_depot": "", "depot": "Version Depot",
@@ -2443,7 +2506,11 @@ def run_gui():
               "installer": 85,
               "probe": 85}
 
-    tree = ttk.Treeview(middle, columns=columns, selectmode="extended", height=9)
+    state["pfeile"] = pfeil_bilder(root)
+    if state["pfeile"] is not None:
+        mittiges_ueberschriften_layout(ttk.Style())
+    tree = ttk.Treeview(middle, columns=columns, selectmode="extended", height=9,
+                        style=VERGLEICH_STIL if state["pfeile"] else "Treeview")
     tree.heading("#0", text="Produkt")
     tree.column("#0", width=180, anchor="w")
     for name in columns:
@@ -2458,6 +2525,12 @@ def run_gui():
     tree.tag_configure("nur_server", foreground="#606060")
     for _spalte in V_SPALTEN:
         tree.column(_spalte, anchor="center")
+    for _spalte in V_SPALTEN:
+        if state["pfeile"] is not None:
+            tree.heading(_spalte, image=state["pfeile"][None])
+        else:
+            headings[_spalte] = PFEIL_ZEICHEN
+            tree.heading(_spalte, text=PFEIL_ZEICHEN)
     for _tag, _farbe in (("v_gleich", "#1a7f37"), ("v_neuer", "#d97706"),
                          ("v_aelter", "#c62828"), ("v_fehlt", "#c62828")):
         tree.tag_configure(_tag, foreground=_farbe, font=("Segoe UI", 11, "bold"))
@@ -2590,6 +2663,10 @@ def run_gui():
         # Die Richtung an der Ueberschrift zeigen - sonst raet man, wie
         # der naechste Klick wirkt.
         for name in ("#0",) + columns:
+            if name in V_SPALTEN and state["pfeile"] is not None:
+                richtung = None if name != spalte else ("ab" if absteigend else "auf")
+                tree.heading(name, image=state["pfeile"][richtung])
+                continue
             text = "Produkt" if name == "#0" else headings[name]
             if name == spalte:
                 text += "  ▼" if absteigend else "  ▲"

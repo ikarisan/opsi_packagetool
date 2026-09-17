@@ -970,11 +970,11 @@ Alle Versionen stehen mit Produkt- **und** Paketversion da, so wie opsi sie schr
 | Spalte | Stand |
 |---|---|
 | *Version lokal* | deine `product.toml`; die Paketversion aus `[package] version` |
-| *(Zeichen)* | lokal gegen Server |
+| ⇔ *(Zeichen)* | lokal gegen Server |
 | *Version Server* | was per *Hochladen* im Repository auf dem Server liegt — **nicht** das Depot |
-| *(Zeichen)* | Server gegen Depot |
+| ⇔ *(Zeichen)* | Server gegen Depot |
 | *Version Depot* | was auf dem Depot eingespielt ist — das, was die Clients bekommen |
-| *(Zeichen)* | **Server** gegen dist/ — nicht Depot gegen dist/, siehe unten |
+| ⇔ *(Zeichen)* | **Server** gegen dist/ — nicht Depot gegen dist/, siehe unten |
 | *Version dist/* | das **neueste** Paket in `dist/` (bzw. `[local] dist_dir`) |
 
 Eine Version durchläuft die drei Stände von links nach rechts: lokal → *Hochladen* → Server →
