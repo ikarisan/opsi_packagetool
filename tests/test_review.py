@@ -1291,6 +1291,17 @@ class VorschauAufrufTest(ProduktKulisse):
             'TRANSFORMS="%ScriptPath%\\files\\firma.mst" MYPROP=1')
         self.assertEqual(meldung, '')
 
+    def test_eigene_properties_als_platzhalter(self):
+        zeile, meldung = REVIEW.vorschau_aufruf(
+            'nsis', 'files/setup.exe', 'beispiel',
+            {'install.args': '/NCRC',
+             'install.property_args': '-server "{property:zabbix_server}"\n'
+                                      'SOURCEIP={property:zabbix_sourceip}'})
+
+        self.assertTrue(zeile.endswith(
+            '/NCRC -server "<zabbix_server>" SOURCEIP=<zabbix_sourceip>'), zeile)
+        self.assertEqual(meldung, '')
+
     def test_inno_bekommt_komponenten(self):
         zeile, _ = REVIEW.vorschau_aufruf(
             'inno', 'files/setup.exe', 'beispiel', {'install.addLocal': 'main, help'})
@@ -1605,7 +1616,8 @@ class AlleAngabenTest(unittest.TestCase):
         'detect.displayName', 'detect.exePath', 'detect.msiProductCode',
         'detect.mode', 'detect.versionCommand', 'detect.targetBuild', 'detect.kb',
         'install.command', 'install.msiProperties', 'install.setupType',
-        'install.addLocal', 'install.tasks', 'install.args', 'install.environment',
+        'install.addLocal', 'install.tasks', 'install.args', 'install.property_args',
+        'install.environment',
         'install.exitCodesOk', 'install.blockingProcesses',
         'install.rebootBlockingProcesses', 'install.minSpaceMB', 'install.overinstall',
         'post.services', 'post.tasks', 'post.icon_name', 'post.icon_target',
@@ -1617,6 +1629,16 @@ class AlleAngabenTest(unittest.TestCase):
     def test_alle_einfachen_werte_sind_im_katalog(self):
         kennungen = {REVIEW.feld_id(f) for f in REVIEW.FELDER}
         self.assertEqual(self.ERWARTET - kennungen, set())
+
+    def test_argumente_aus_properties(self):
+        args = self.feld('install.args')
+        eigene = self.feld('install.property_args')
+        self.assertIn('Argumente aus Properties', REVIEW.pruefe_feldwert(
+            args, 'SERVER="{property:zabbix_server}"'))
+        self.assertIn('$Name$', REVIEW.pruefe_feldwert(args, 'SERVER=$zabbix_server$'))
+        self.assertEqual(REVIEW.pruefe_feldwert(
+            eigene, 'SERVER="{property:zabbix_server}"\n-p {property:p}'), '')
+        self.assertIn('keinen Platzhalter', REVIEW.pruefe_feldwert(eigene, '/quiet'))
 
     def test_erkennungswege_wie_im_bauwerkzeug(self):
         import sys

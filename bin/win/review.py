@@ -334,6 +334,15 @@ FELDER = (
      "gruppe": "Installeraufruf", "beschriftung": "Zusaetzliche Argumente",
      "form": "argumente",
      "nur_bei_regel": ("runtime_args", "extra")},
+    # Argumente mit Werten aus eigenen Properties - je Zeile eine Einheit,
+    # die bei leerer Property ganz entfaellt. Siehe property_arg_entries()
+    # in generate.py; die Properties selbst stehen als [[property]] in der
+    # Datei.
+    {"schluessel": "property_args", "sektion": "install", "art": "zeilen",
+     "gruppe": "Installeraufruf",
+     "beschriftung": "Argumente aus Properties (je Zeile, z. B. SERVER=\"{property:name}\")",
+     "form": "property_args",
+     "nur_bei_regel": ("runtime_args", "extra")},
     # Umgebungsvariablen nur fuer den Installer - er laeuft dann ueber
     # cmd.exe, siehe environment_entries() in generate.py. Nicht bei
     # Typen, deren Arbeit ein Dienst erledigt (MSI, MSU).
@@ -576,6 +585,17 @@ def pruefe_feldwert(feld, text):
             fehler = _pruefe_msi_eigenschaft(eintrag)
             if fehler:
                 return "{0}: {1}".format(feld["beschriftung"], fehler)
+    if form == "argumente" and "{property:" in text:
+        return ("{0}: {{property:...}} wirkt hier nicht - solche Argumente "
+                "gehoeren in 'Argumente aus Properties'.".format(feld["beschriftung"]))
+    if form == "argumente" and re.search(r"\$\w+\$", text):
+        return ("{0}: etwas der Form $Name$ ersetzt opsi-script am Client nicht. "
+                "Eigene Properties gehoeren als {{property:name}} in 'Argumente aus "
+                "Properties'.".format(feld["beschriftung"]))
+    if form == "property_args" and text:
+        fehler = _pruefe_property_args(text)
+        if fehler:
+            return "{0}: {1}".format(feld["beschriftung"], fehler)
     if form == "argumente" and '"' in text and "'" in text:
         # Dieselbe Grenze wie o_str() in generate.py, nur frueher: dort
         # bricht der Bau ab, lange nachdem das Fenster zu ist.
@@ -628,6 +648,27 @@ def _pruefe_msi_eigenschaft(eintrag):
         return ("'{0}': ein Wert mit Leerzeichen gehoert in doppelte "
                 "Anfuehrungszeichen, sonst liest msiexec nur den Teil bis zum "
                 "ersten Leerzeichen: {1}=\"{2}\"".format(eintrag, name, wert))
+    return ""
+
+
+def _pruefe_property_args(text):
+    """
+    Klartextfehler fuer das Feld Argumente aus Properties, oder "". Die
+    Regeln stehen in generate.property_arg_entries(); ob es die Property
+    gibt, prueft erst der Bau - das Fenster kennt die [[property]]-Bloecke
+    nicht.
+    """
+    pfad = BUILD_DIR
+    if pfad not in sys.path:
+        sys.path.insert(0, pfad)
+    try:
+        import generate
+    except Exception:  # noqa: BLE001 - ohne Bauwerkzeug prueft der Bau
+        return ""
+    try:
+        generate.property_arg_entries({"property_args": aus_text("zeilen", text)})
+    except generate.BuildError as fehler:
+        return str(fehler)
     return ""
 
 
@@ -863,6 +904,16 @@ def vorschau_aufruf(typ, installer, product_id, werte, transform="", aufgaben=()
             except generate.BuildError as fehler:
                 return "", str(fehler)
             teile.append(args)
+        if slot == "extra":
+            # Der Wert steht erst am Client fest: <name> statt Wert.
+            try:
+                eigene = generate.property_arg_entries(
+                    {"property_args": aus_text(
+                        "zeilen", werte.get("install.property_args", ""))})
+            except generate.BuildError as fehler:
+                return "", str(fehler)
+            teile += [generate.PROPERTY_PLATZHALTER.sub(
+                lambda treffer: "<" + treffer.group(1) + ">", e["text"]) for e in eigene]
 
     zeile = " ".join(teile)
     umgebung = aus_text("umgebung", werte.get("install.environment", ""))

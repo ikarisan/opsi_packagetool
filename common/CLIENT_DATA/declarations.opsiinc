@@ -131,6 +131,11 @@ DefVar $OfwPreRan$
 DefVar $OfwCmdName$
 DefVar $OfwCmdOnError$
 DefVar $OfwCmdCall$
+
+; [install] property_args - siehe Sub_ofw_product_property_args
+DefVar $OfwPropArg$
+DefVar $OfwPropValue$
+DefVar $OfwPropSkip$
 DefVar $OfwSkipped$
 DefVar $SkipReason$
 DefVar $DoInstall$

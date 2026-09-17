@@ -358,7 +358,7 @@ alle anderen Prüfungen laufen genauso.
 |---|---|
 | Produkt | Anzeigename, Beschreibung, Hinweis (mehrzeilig), Bild im Installationsfenster, Installertyp, Version, *Download-Adresse*, Paketversion, Priorität (−100 bis 100), Lizenz erforderlich, Mindest-Windows-Build |
 | Erkennung | Erkennungsmuster, Programmdatei, *MSI-ProductCode* (`msi`, `advancedmsi`), Erkennungsweg, Versionsbefehl, *Ziel-Buildnummer* und *KB-Nummer* (nur `msu`) |
-| Installeraufruf | *Installationsbefehl* (nur `generic`), *MSI-Eigenschaften* (nur `msi`, `advancedmsi`), *Transform-Datei* (nur `msi`), *Setup-Typ* (nur `inno`), *Features* (`msi`, `advancedmsi`, `inno`), *Aufgaben* (nur `inno`), *zusätzliche Argumente* (jeder Typ mit Installeraufruf außer `generic`), *Umgebungsvariablen* — darunter die **Vorschau des Aufrufs** |
+| Installeraufruf | *Installationsbefehl* (nur `generic`), *MSI-Eigenschaften* (nur `msi`, `advancedmsi`), *Transform-Datei* (nur `msi`), *Setup-Typ* (nur `inno`), *Features* (`msi`, `advancedmsi`, `inno`), *Aufgaben* (nur `inno`), *zusätzliche Argumente* und *Argumente aus Properties* (jeder Typ mit Installeraufruf außer `generic`), *Umgebungsvariablen* — darunter die **Vorschau des Aufrufs** |
 | Installation | Programme, die die Installation verhindern; Programme, die den automatischen Neustart verhindern; benötigter freier Platz; erfolgreiche Exitcodes; beim Aktualisieren überinstallieren |
 | Nach der Installation | abzuschaltende Dienste und geplante Aufgaben, Desktop-Verknüpfung (Name, Ziel, Arbeitsverzeichnis), Ziel für `payload/` |
 | Deinstallation | Lässt sich deinstallieren, Begründung, eigener Deinstallationsbefehl, Reste zum Aufräumen (Pfade und Registry) |
@@ -438,6 +438,7 @@ auf der Karte *Installeraufruf*. Sie greifen zu verschiedenen Zeitpunkten:
 | Setup-Typ (`install.setupType`, nur Inno) | am Client | Vorgabe der Property `setup_type`, daraus `/TYPE=client`. Sind zusätzlich Features gewählt, gelten die — Inno wechselt dann selbst auf den benutzerdefinierten Typ |
 | Aufgaben (`install.tasks`, nur Inno) | am Client | Vorgabe der Property `tasks`. Nicht eingetragen: nichts angehängt. Eine Auswahl: `/TASKS="desktopicon"`. Leere Auswahl: `/MERGETASKS="!desktopicon,!quicklaunchicon"` — ausdrücklich keine |
 | Zusätzliche Argumente (`install.args`) | am Client | unverändert ans Ende gehängt |
+| Argumente aus Properties (`install.property_args`) | am Client | je Zeile eine Einheit mit `{property:name}`; der Wert kommt aus einer eigenen Property, siehe unten |
 | Umgebungsvariablen (`install.environment`) | am Client | eine Zeile je Variable, `NAME=Wert`. Der Installer läuft dann über `cmd.exe`, siehe unten |
 
 **Umgebungsvariablen für den Installer.** Manche Installer lesen Einstellungen aus der
@@ -465,6 +466,60 @@ Installer in diesem Fall so:
   sich nur in Groß-/Kleinschreibung unterscheiden, leere Werte, `"` im Wert und alles der Form
   `$Name$`. `cmd.exe` verarbeitet höchstens 8191 Zeichen; der Bau prüft das, der Client prüft
   die fertige Zeile noch einmal und meldet sonst `failed`.
+
+**Eigene Properties im Installeraufruf.** Manche Software braucht je Client eigene Angaben bei
+der Installation — beim Zabbix-Agenten etwa die Adresse des Servers. Dafür bekommt das
+Produkt eigene Properties, die in configed je Client oder Gruppe eintragbar sind, und
+`install.property_args` sagt, wie ihr Wert in den Aufruf kommt:
+
+```toml
+[[property]]
+type        = "unicode"
+name        = "zabbix_server"
+description = "IP-Adresse des Zabbix-Servers"
+default     = "192.168.199.13"
+editable    = true
+required    = true        # leer -> das Paket bricht ab, bevor etwas geändert wird
+
+[[property]]
+type        = "unicode"
+name        = "zabbix_sourceip"
+description = "Quell-IP, wenn der Client mehrere Adressen hat (leer = weglassen)"
+default     = ""
+editable    = true
+
+[install]
+property_args = [
+    'SERVER="{property:zabbix_server}"',
+    'SOURCEIP="{property:zabbix_sourceip}"',
+]
+```
+
+Mit leerem `zabbix_sourceip` wird daraus am Client
+`msiexec /i "…" /qn … ALLUSERS=1 REBOOT=ReallySuppress SERVER="192.168.199.13"`.
+
+* **Jeder Listeneintrag ist eine Einheit.** Ist eine Property darin leer, entfällt der ganze
+  Eintrag samt Parametername; im Log steht dann `Property … ist leer - Argument entfaellt`.
+  Was zusammengehört, bestimmst du damit selbst — auch bei Installern, die Parameter und Wert
+  getrennt erwarten: `'-server "{property:zabbix_server}"'` ist ebenfalls **ein** Eintrag.
+  Soll ein Argument auch leer übergeben werden, gehört es fest nach `install.args`.
+* **`required = true`**: Ist die Property leer, meldet das Paket `failed` — geprüft, sobald
+  feststeht, dass installiert wird, und bevor eine Vorversion entfernt wird.
+* **Reihenfolge:** die Einträge stehen direkt hinter `install.args`. Installer, die einen Wert
+  an einer bestimmten Stelle mitten im Aufruf verlangen — etwa InstallShield innerhalb von
+  `/v"…"` — sind damit nicht abgedeckt.
+* **Werte:** Leerzeichen am Anfang und Ende fallen weg. Ein `"` im Wert zerbräche den Aufruf,
+  das Paket meldet dann `failed`. Enthält ein Wert Leerzeichen, gehören Anführungszeichen um
+  den Platzhalter, wie oben.
+* **Keine Passwörter:** der Wert steht im Klartext im Log (Zeile `Aufruf      :`) und in
+  configed.
+* `{property:…}` wirkt **nur** in `install.property_args`. In `args`, `msiProperties`,
+  `command` oder `environment` bricht der Bau ab — ebenso bei `$name$` in `install.args`:
+  opsi-script ersetzt das am Client nicht, es käme wörtlich beim Installer an.
+* Nur bei Typen, an deren Aufruf das Framework etwas anhängt, also nicht bei `generic` und
+  `files`. Die Property muss `type = "unicode"` ohne `multivalue` sein.
+* Das Fenster zeigt in der Vorschau `SERVER="<zabbix_server>"` — der Wert steht erst am
+  Client fest. Die `[[property]]`-Blöcke selbst werden in der Datei gepflegt.
 
 **Woher die Namen bei Inno kommen:** *Analysieren* liest sie direkt aus dem Setup — die
 Abschnitte `[Types]`, `[Components]` und `[Tasks]` stecken komprimiert darin. Unterstützt
@@ -1126,7 +1181,8 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `[[post.command]]` | PowerShell **nach** der Installation — etwa das Weggeräumte zurückholen, auf Wunsch auch nach einem Fehlschlag |
 | `cleanup.paths` / `cleanup.registry` | Reste, die nach der Deinstallation entfernt werden |
 | `[property_defaults]` | ändert den Vorgabewert einer Standard-Property für dieses Produkt |
-| `[[property]]` | zusätzliche, produkteigene Property |
+| `[[property]]` | zusätzliche, produkteigene Property: `type` (`unicode` oder `bool`), `name` (Kleinbuchstaben, Ziffern, `_`), `description`, `default`, `values`, `multivalue`, `editable`, `required` (leer → `failed`, nur `unicode`). `default = ""` heißt: keine Vorgabe |
+| `install.property_args` | Argumente mit Werten aus eigenen Properties, z. B. `['SERVER="{property:zabbix_server}"']`. Jeder Eintrag entfällt ganz, wenn eine Property darin leer ist — siehe *Eigene Properties im Installeraufruf* in Abschnitt 3.4 |
 
 **Felder von `[[pre.registry]]` und `[[post.registry]]`:**
 

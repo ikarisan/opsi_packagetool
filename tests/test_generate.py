@@ -804,6 +804,218 @@ class UmgebungBauTest(unittest.TestCase):
         self.assertIn('8191', str(ausnahme.exception))
 
 
+class EigenePropertyTest(unittest.TestCase):
+    """[[property]]-Bloecke und [install] property_args."""
+
+    def prop(self, **werte):
+        block = {'type': 'unicode', 'name': 'zabbix_server', 'description': 'Server',
+                 'default': '', 'editable': True}
+        block.update(werte)
+        return block
+
+    def fehler(self, funktion, *argumente):
+        with self.assertRaises(GEN.BuildError) as ausnahme:
+            funktion(*argumente)
+        return str(ausnahme.exception)
+
+    def test_gueltige_properties(self):
+        props = [self.prop(required=True), self.prop(name='flag', type='bool', default=False)]
+        self.assertEqual(GEN.own_property_entries({'property': props}), props)
+
+    def test_unbekannte_angabe(self):
+        self.assertIn('unbekannte Angabe(n) defualt', self.fehler(
+            GEN.own_property_entries, {'property': [self.prop(defualt='x')]}))
+
+    def test_name(self):
+        self.assertIn('Kleinbuchstaben', self.fehler(
+            GEN.own_property_entries, {'property': [self.prop(name='Zabbix-Server')]}))
+
+    def test_required_nur_bei_unicode(self):
+        self.assertIn('required gibt es nur', self.fehler(
+            GEN.own_property_entries,
+            {'property': [self.prop(type='bool', required=True, default=False)]}))
+        self.assertIn('required gibt es nur', self.fehler(
+            GEN.own_property_entries,
+            {'property': [self.prop(multivalue=True, required=True)]}))
+
+    def test_nicht_editierbar_ohne_werte(self):
+        self.assertIn('kein Wert eintragen', self.fehler(
+            GEN.own_property_entries, {'property': [self.prop(editable=False)]}))
+
+    def test_leere_vorgabe_ist_keine_vorgabe(self):
+        text = GEN.render_property(self.prop(required=True), {}, [], [])
+        self.assertIn('default = []', text)
+        self.assertIn('values = []', text)
+        self.assertNotIn('required', text)
+        text = GEN.render_property(self.prop(default='192.168.199.13'), {}, [], [])
+        self.assertIn('default = ["192.168.199.13"]', text)
+
+    def eintraege(self, args, typ='msi', props=None):
+        props = [self.prop(required=True), self.prop(name='zabbix_sourceip')] \
+            if props is None else props
+        return GEN.property_arg_entries({'property_args': args}, typ, props)
+
+    def test_eintraege_zerlegen(self):
+        (eins, zwei) = self.eintraege(['SERVER="{property:zabbix_server}"',
+                                       '-src {property:zabbix_sourceip}:{property:zabbix_server}'])
+        self.assertEqual(eins['stuecke'], [('text', 'SERVER="'),
+                                           ('property', 'zabbix_server', True),
+                                           ('text', '"')])
+        self.assertEqual(zwei['stuecke'], [('text', '-src '),
+                                           ('property', 'zabbix_sourceip', False),
+                                           ('text', ':'),
+                                           ('property', 'zabbix_server', True)])
+
+    def test_eintrag_ohne_platzhalter(self):
+        self.assertIn('gehoeren nach [install] args',
+                      self.fehler(self.eintraege, ['/quiet']))
+
+    def test_unbekannte_property(self):
+        self.assertIn("keine eigene Property 'gibtsnicht'",
+                      self.fehler(self.eintraege, ['X={property:gibtsnicht}']))
+
+    def test_bool_property(self):
+        props = [self.prop(name='flag', type='bool', default=False)]
+        self.assertIn('unicode', self.fehler(self.eintraege, ['X={property:flag}'],
+                                             'msi', props))
+
+    def test_unvollstaendiger_platzhalter(self):
+        self.assertIn('unvollstaendig', self.fehler(
+            self.eintraege, ['X={property:zabbix_server} Y={property:zabbix_sourceip']))
+
+    def test_variable_im_eintrag(self):
+        self.assertIn('$Name$', self.fehler(
+            self.eintraege, ['X={property:zabbix_server} $Foo$']))
+
+    def test_typ_ohne_angehaengte_argumente(self):
+        self.assertIn('generic', self.fehler(
+            self.eintraege, ['X={property:zabbix_server}'], 'generic'))
+
+    def test_ohne_typ_und_properties_nur_die_form(self):
+        (eintrag,) = GEN.property_arg_entries({'property_args': ['X={property:egal}']})
+        self.assertEqual(eintrag['stuecke'][1], ('property', 'egal', False))
+
+    def test_platzhalter_an_falscher_stelle(self):
+        for install in ({'args': 'SERVER={property:x}'},
+                        {'msiProperties': ['SERVER={property:x}']},
+                        {'environment': {'A': '{property:x}'}}):
+            self.assertIn('property_args', self.fehler(
+                GEN.check_property_placeholders, install, {}))
+        self.assertIn('property_args', self.fehler(
+            GEN.check_property_placeholders, {}, {'command': 'x {property:x}'}))
+
+    def test_variable_in_args(self):
+        self.assertIn('woertlich', self.fehler(
+            GEN.check_property_placeholders, {'args': 'SERVER=$zabbix_server$'}, {}))
+        GEN.check_property_placeholders({'args': '/S /D=%ProgramFiles%'}, {})
+
+    def test_sektion(self):
+        text = GEN.render_product_sections('demo', property_args=self.eintraege(
+            ['SERVER="{property:zabbix_server}"', 'SOURCEIP="{property:zabbix_sourceip}"']))
+        teil = text.split('[Sub_ofw_product_property_args]', 1)[1]
+        self.assertIn('trim(GetProductProperty("zabbix_server", ""))', teil)
+        self.assertIn("Set $OfwPropArg$  = $OfwPropArg$ + 'SERVER=\"'", teil)
+        self.assertIn('Set $InstallerArgs$ = $InstallerArgs$ + " " + $OfwPropArg$', teil)
+        # Nur die Pflicht-Property bricht ab; die Pruefung auf " gilt fuer beide.
+        server, quelle = teil.split('; SOURCEIP=')
+        self.assertIn('Die Property zabbix_server ist leer', server)
+        self.assertNotIn('ist leer, wird fuer die Installation', quelle)
+        self.assertIn('Die Property zabbix_sourceip enthaelt', quelle)
+        # Nichts, was opsi-script als Variable laese, ausser den eigenen.
+        erlaubt = {'$OfwPropArg$', '$OfwPropValue$', '$OfwPropSkip$', '$InstallerArgs$',
+                   '$OfwFailMsg$'}
+        self.assertEqual(set(GEN.re.findall(r'\$\w+\$', teil)) - erlaubt, set())
+
+    def test_sektion_ohne_eintraege(self):
+        text = GEN.render_product_sections('demo')
+        self.assertIn('[Sub_ofw_product_property_args]\n'
+                      'comment "Keine Argumente aus Properties konfiguriert."', text)
+
+    def test_setup_ruft_die_sektion_vor_jeder_aenderung(self):
+        wurzel = os.path.join(os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA')
+        with open(os.path.join(wurzel, 'setup.opsiscript'), encoding='utf-8') as handle:
+            setup = handle.read()
+        with open(os.path.join(wurzel, 'declarations.opsiinc'), encoding='utf-8') as handle:
+            deklarationen = handle.read()
+        position = setup.index('\tSub_ofw_product_property_args')
+        self.assertLess(setup.index('Sub_ofw_decide'), position)
+        self.assertLess(position, setup.index('\tSub_ofw_pre_install'))
+        self.assertLess(position, setup.index('\tSub_ofw_uninstall_existing'))
+        for name in ('$OfwPropArg$', '$OfwPropValue$', '$OfwPropSkip$'):
+            self.assertIn('DefVar ' + name, deklarationen)
+
+
+class EigenePropertyBauTest(unittest.TestCase):
+    """Ein Produkt mit eigenen Properties ganz bauen."""
+
+    setUp = DellBiosBauTest.setUp
+    tearDown = DellBiosBauTest.tearDown
+    baue = DellBiosBauTest.baue
+    wert = DellBiosBauTest.wert
+
+    TOML = (
+        '[product]\n'
+        'id   = "dell-bios-test"\n'
+        'name = "Property Test"\n'
+        '\n'
+        '[source]\n'
+        'installer = "files/bios.exe"\n'
+        'type      = "nsis"\n'
+        'version   = "1.0"\n'
+        '\n'
+        '[detect]\n'
+        'displayName = "Property Test*"\n'
+        '\n'
+        '[install]\n'
+        'args = "/S"\n'
+        '{version}'
+    )
+
+    PROPS = (
+        '\n[[property]]\n'
+        'type = "unicode"\n'
+        'name = "zabbix_server"\n'
+        'description = "Server"\n'
+        'default = "192.168.199.13"\n'
+        'editable = true\n'
+        'required = true\n'
+        '\n[[property]]\n'
+        'type = "unicode"\n'
+        'name = "zabbix_sourceip"\n'
+        'description = "Quelle"\n'
+        'default = ""\n'
+        'editable = true\n'
+    )
+
+    def lies(self, name):
+        with open(os.path.join(self.wurzel, 'build', 'dell-bios-test', name),
+                  encoding='utf-8') as handle:
+            return handle.read()
+
+    def test_bauen(self):
+        import tomllib
+        ohne = self.baue('')
+        mit = self.baue("property_args = ['-server \"{property:zabbix_server}\"', "
+                        "'-source {property:zabbix_sourceip}']\n" + self.PROPS)
+        # product.opsiinc aendert sich nicht - die Werte kommen am Client dazu.
+        self.assertEqual(ohne, mit)
+        self.assertEqual(self.wert(mit, 'InstallerArgs'), '/S')
+
+        sektionen = self.lies(os.path.join('CLIENT_DATA', 'product-sections.opsiinc'))
+        self.assertIn('GetProductProperty("zabbix_sourceip", "")', sektionen)
+
+        control = tomllib.loads(self.lies(os.path.join('OPSI', 'control.toml')))
+        eigene = {p['name']: p for p in control['ProductProperty']}
+        self.assertEqual(eigene['zabbix_server']['default'], ['192.168.199.13'])
+        self.assertEqual(eigene['zabbix_sourceip']['default'], [])
+        self.assertTrue(eigene['zabbix_sourceip']['editable'])
+
+    def test_unbekannte_property_bricht_ab(self):
+        with self.assertRaises(GEN.BuildError) as ausnahme:
+            self.baue("property_args = ['-x {property:fehlt}']\n")
+        self.assertIn("'fehlt'", str(ausnahme.exception))
+
+
 class NichtEntfernbarTest(unittest.TestCase):
     """
     Manche Produkte lassen sich nur installieren und aktualisieren, nie

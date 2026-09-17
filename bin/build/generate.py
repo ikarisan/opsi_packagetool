@@ -1069,6 +1069,243 @@ def o_ausdruck(value):
     return " + ".join(teile)
 
 
+# ---------------------------------------------------------------------
+# Eigene Properties im Installeraufruf - [install] property_args
+#
+#     [[property]]
+#     type        = "unicode"
+#     name        = "zabbix_server"
+#     description = "IP-Adresse des Zabbix-Servers"
+#     default     = "192.168.199.13"
+#     editable    = true
+#     required    = true
+#
+#     [install]
+#     property_args = ['SERVER="{property:zabbix_server}"', '-p "{property:p}"']
+#
+# Jeder Listeneintrag ist EINE Einheit: ist eine Property darin leer,
+# entfaellt der ganze Eintrag - Parametername eingeschlossen. Was
+# zusammengehoert, steht damit ausdruecklich in der Datei und wird nicht
+# aus Leerzeichen erraten; NAME="wert" geht so genauso wie -param "wert".
+# Mit required = true bricht das Paket bei leerem Wert stattdessen ab,
+# und zwar bevor am System etwas geaendert wird.
+#
+# Warum nicht einfach $zabbix_server$ in [install] args: opsi-script
+# ersetzt Variablen nur einmal. Ein $Name$ im Wert von $InstallerArgs$
+# bliebe am Client woertlich stehen - siehe check_no_variables(). Der Wert
+# kommt deshalb erst am Client ueber GetProductProperty und eine
+# Verkettung von Variablen hinein, dasselbe Muster wie bei $AddLocalArg$.
+# Die Sektion dafuer erzeugt render_property_args().
+# ---------------------------------------------------------------------
+PROPERTY_ANGABEN = {"type", "name", "description", "default", "values",
+                    "multivalue", "editable", "required"}
+PROPERTY_TYPEN = ("unicode", "bool")
+PROPERTY_NAME = re.compile(r"[a-z0-9_]+")
+PROPERTY_PLATZHALTER = re.compile(r"\{property:([^{}]*)\}")
+
+
+def own_property_entries(cfg):
+    """
+    Die geprueften [[property]]-Bloecke aus product.toml, unveraendert als
+    Liste von Dictionaries. Wirft BuildError mit Klartext.
+    """
+    eintraege = (cfg or {}).get("property", []) or []
+    if not isinstance(eintraege, list):
+        raise BuildError("Eigene Properties werden als [[property]]-Bloecke angegeben, "
+                         "nicht als [property].")
+    for nummer, prop in enumerate(eintraege, start=1):
+        ort = "[[property]] Nr. {0}".format(nummer)
+        if not isinstance(prop, dict):
+            raise BuildError(ort + ": ist kein Block mit type, name und description.")
+        name = prop.get("name")
+        if not isinstance(name, str) or not PROPERTY_NAME.fullmatch(name):
+            raise BuildError(ort + ": name fehlt oder ist unbrauchbar ('{0}'). Erlaubt sind "
+                             "Kleinbuchstaben, Ziffern und _.".format(name or ""))
+        ort += " (" + name + ")"
+        unbekannt = sorted(set(prop) - PROPERTY_ANGABEN)
+        if unbekannt:
+            raise BuildError(ort + ": unbekannte Angabe(n) " + ", ".join(unbekannt)
+                             + ". Moeglich sind: " + ", ".join(sorted(PROPERTY_ANGABEN)) + ".")
+        ptype = prop.get("type", "unicode")
+        if ptype not in PROPERTY_TYPEN:
+            raise BuildError(ort + ': type muss "unicode" oder "bool" sein.')
+        for schalter in ("multivalue", "editable", "required"):
+            if schalter in prop and not isinstance(prop[schalter], bool):
+                raise BuildError(ort + ": " + schalter + " muss true oder false sein "
+                                 "(ohne Anfuehrungszeichen).")
+        if prop.get("required") and (ptype != "unicode" or prop.get("multivalue")):
+            raise BuildError(ort + ': required gibt es nur bei type = "unicode" ohne '
+                             "multivalue.")
+        if (ptype == "unicode" and prop.get("editable") is False
+                and not prop.get("values")):
+            raise BuildError(ort + ": editable = false ohne values - in configed liesse "
+                             "sich dann kein Wert eintragen.")
+    return list(eintraege)
+
+
+def property_arg_entries(install, installer_type=None, properties=None):
+    """
+    Die geprueften Eintraege aus [install] property_args, je Eintrag
+    {"text": ..., "stuecke": [("text", s) | ("property", name, required)]}.
+
+    installer_type None ueberspringt die Pruefung gegen den Typ,
+    properties None die gegen die deklarierten Properties - so prueft das
+    Fenster im Panel die Form, ohne das ganze Produkt zu kennen.
+    Wirft BuildError mit Klartext.
+    """
+    roh = (install or {}).get("property_args")
+    if roh is None or roh == []:
+        return []
+    if not isinstance(roh, list) or not all(isinstance(e, str) for e in roh):
+        raise BuildError(
+            "[install] property_args muss eine Liste von Zeichenketten sein, zum Beispiel:\n"
+            "    property_args = ['SERVER=\"{property:zabbix_server}\"']")
+    if installer_type is not None:
+        spec = INSTALLER_TYPES[installer_type]
+        if not spec["needs_installer"] or "extra" not in spec["runtime_args"]:
+            raise BuildError(
+                '[install] property_args: bei source.type = "' + installer_type + '" '
+                "haengt das Framework nichts an den Installeraufruf an.")
+    bekannt = None
+    if properties is not None:
+        bekannt = {p["name"]: p for p in properties}
+    ergebnis = []
+    for eintrag in roh:
+        text = eintrag.strip()
+        ort = "[install] property_args '" + text + "'"
+        if not text:
+            raise BuildError("[install] property_args enthaelt einen leeren Eintrag.")
+        if any(ord(z) < 32 for z in text):
+            raise BuildError(ort + ": enthaelt einen Zeilenumbruch oder ein anderes "
+                                   "Steuerzeichen.")
+        if re.search(r"\$\w+\$", text):
+            raise BuildError(ort + ": enthaelt etwas der Form $Name$. opsi-script wuerde "
+                                   "das nicht ersetzen - Properties werden als "
+                                   "{property:name} angesprochen.")
+        stuecke = []
+        position = 0
+        for treffer in PROPERTY_PLATZHALTER.finditer(text):
+            if treffer.start() > position:
+                stuecke.append(("text", text[position:treffer.start()]))
+            name = treffer.group(1)
+            required = False
+            if bekannt is not None:
+                prop = bekannt.get(name)
+                if prop is None:
+                    raise BuildError(
+                        ort + ": es gibt keine eigene Property '" + name + "'. Sie muss "
+                        "als [[property]]-Block in product.toml stehen.")
+                if prop.get("type", "unicode") != "unicode" or prop.get("multivalue"):
+                    raise BuildError(
+                        ort + ": die Property '" + name + '\' muss type = "unicode" '
+                        "ohne multivalue sein - sonst gibt es keinen einzelnen Wert.")
+                required = bool(prop.get("required"))
+            elif not PROPERTY_NAME.fullmatch(name):
+                raise BuildError(ort + ": '" + name + "' ist kein Property-Name.")
+            stuecke.append(("property", name, required))
+            position = treffer.end()
+        if position < len(text):
+            stuecke.append(("text", text[position:]))
+        if not any(s[0] == "property" for s in stuecke):
+            raise BuildError(ort + ": enthaelt keinen Platzhalter {property:name}. Feste "
+                                   "Argumente gehoeren nach [install] args.")
+        if any(s[0] == "text" and "{property:" in s[1] for s in stuecke):
+            raise BuildError(ort + ": ein Platzhalter ist unvollstaendig. Die Form ist "
+                                   "{property:name}.")
+        for stueck in stuecke:
+            if stueck[0] == "text":
+                o_ausdruck(stueck[1])
+        ergebnis.append({"text": text, "stuecke": stuecke})
+    return ergebnis
+
+
+def check_property_placeholders(install, uninstall):
+    """
+    {property:...} wirkt nur in [install] property_args, und $Name$ in
+    [install] args bliebe am Client unersetzt. Beides bricht hier ab.
+    """
+    install = install or {}
+    orte = [("[install] args", install.get("args", "")),
+            ("[install] command", install.get("command", "")),
+            ("[uninstall] command", (uninstall or {}).get("command", ""))]
+    orte += [("[install] msiProperties", e) for e in install.get("msiProperties", []) or []]
+    umgebung = install.get("environment")
+    if isinstance(umgebung, dict):
+        orte += [("[install] environment", w) for w in umgebung.values()]
+    for ort, wert in orte:
+        if isinstance(wert, str) and "{property:" in wert:
+            raise BuildError(
+                ort + " enthaelt {property:...}. Properties wirken nur in "
+                "[install] property_args - dort ist jeder Eintrag eine Einheit, "
+                "die bei leerem Wert entfaellt.")
+    args = install.get("args", "")
+    if isinstance(args, str) and re.search(r"\$\w+\$", args):
+        raise BuildError(
+            "[install] args enthaelt etwas der Form $Name$:\n    " + args + "\n"
+            "opsi-script ersetzt das am Client nicht, es kaeme woertlich beim "
+            "Installer an. Eigene Properties gehoeren als {property:name} nach "
+            "[install] property_args.")
+
+
+def render_property_args(eintraege):
+    """
+    [Sub_ofw_product_property_args] - haengt die Eintraege aus
+    [install] property_args an $InstallerArgs$ an. Aufgerufen aus
+    setup.opsiscript, sobald feststeht, dass installiert wird, und bevor
+    am System etwas geaendert wird.
+    """
+    out = ["", "[Sub_ofw_product_property_args]"]
+    if not eintraege:
+        out.append('comment "Keine Argumente aus Properties konfiguriert."')
+        return out
+    for eintrag in eintraege:
+        out += [
+            "; " + eintrag["text"],
+            'Set $OfwPropArg$  = ""',
+            'Set $OfwPropSkip$ = ""',
+        ]
+        for stueck in eintrag["stuecke"]:
+            if stueck[0] == "text":
+                out.append("Set $OfwPropArg$  = $OfwPropArg$ + " + o_ausdruck(stueck[1]))
+                continue
+            _art, name, required = stueck
+            out += [
+                "Set $OfwPropValue$ = trim(GetProductProperty(" + o_str(name) + ', ""))',
+                'if $OfwPropValue$ = ""',
+                "\tSet $OfwPropSkip$ = " + o_str(name),
+            ]
+            if required:
+                out += [
+                    "\tSet $OfwFailMsg$ = " + o_str(
+                        "Die Property " + name + " ist leer, wird fuer die Installation "
+                        "aber benoetigt. Bitte in configed einen Wert eintragen."),
+                    "\tSub_ofw_fail",
+                ]
+            out += [
+                "endif",
+                "if not(strPos($OfwPropValue$, '\"') = \"0\")",
+                "\tSet $OfwFailMsg$ = " + o_str(
+                    "Die Property " + name + " enthaelt ein doppeltes "
+                    "Anfuehrungszeichen. Es zerbraeche den Installeraufruf."),
+                "\tSub_ofw_fail",
+                "endif",
+                "Set $OfwPropArg$  = $OfwPropArg$ + $OfwPropValue$",
+            ]
+        out += [
+            'if $OfwPropSkip$ = ""',
+            '\tif $InstallerArgs$ = ""',
+            "\t\tSet $InstallerArgs$ = $OfwPropArg$",
+            "\telse",
+            '\t\tSet $InstallerArgs$ = $InstallerArgs$ + " " + $OfwPropArg$',
+            "\tendif",
+            "else",
+            '\tcomment "Property " + $OfwPropSkip$ + " ist leer - Argument entfaellt: " + '
+            + o_ausdruck(eintrag["text"]),
+            "endif",
+        ]
+    return out
+
+
 def collect_payload(product_dir, cfg):
     """
     Ermittelt, welche Dateien aus payload/ wohin kopiert werden.
@@ -1565,13 +1802,19 @@ def build(root, product_id):
         install_cmd = render_install_command(
             installer_type, installer_name, opsi_id, install)
 
+    # Eigene Properties im Installeraufruf - siehe property_arg_entries().
+    check_property_placeholders(install, uninstall)
+    eigene_properties = own_property_entries(cfg)
+    eigene_argumente = property_arg_entries(install, installer_type, eigene_properties)
+
     # Umgebungsvariablen fuer den Installer - siehe environment_entries().
     # Die Laenge hier ist nur eine Untergrenze: %ScriptPath% und die
     # Properties kommen erst am Client dazu, dort wird noch einmal geprueft.
     umgebung_vorspann = environment_set(environment_entries(install, installer_type))
     if umgebung_vorspann:
         laenge = len(environment_wrap(
-            install_cmd + " " + str(install.get("args", "")), umgebung_vorspann))
+            " ".join([install_cmd, str(install.get("args", ""))]
+                     + [e["text"] for e in eigene_argumente]), umgebung_vorspann))
         if laenge > CMD_MAX_ZEICHEN:
             raise BuildError(
                 "Mit [install] environment laeuft der Installer ueber cmd.exe, und "
@@ -1691,6 +1934,7 @@ def build(root, product_id):
             post_registry=registry_entries(cfg, "post"),
             pre_commands=command_entries(cfg, "pre"),
             post_commands=command_entries(cfg, "post"),
+            property_args=eigene_argumente,
         ),
     )
 
@@ -1702,7 +1946,7 @@ def build(root, product_id):
         version=version,
         package_version=package_version,
         std_properties=std_props.get("property", []),
-        own_properties=cfg.get("property", []),
+        own_properties=eigene_properties,
         defaults=cfg.get("property_defaults", {}),
         feature_values=[f["name"] for f in probe.get("features", [])],
         feature_default=install.get("addLocal", []),
@@ -1909,7 +2153,7 @@ def _registry_sektionen(stamm, eintraege, befehl):
 
 
 def render_product_sections(product_id, pre_registry=(), post_registry=(),
-                            pre_commands=(), post_commands=()):
+                            pre_commands=(), post_commands=(), property_args=()):
     """
     product-sections.opsiinc: die Registry-Eintraege eines Produkts.
 
@@ -1919,6 +2163,7 @@ def render_product_sections(product_id, pre_registry=(), post_registry=(),
                                  uninstall = "remove" wieder heraus
       Sub_ofw_product_pre_commands   Befehle vor der Installation
       Sub_ofw_product_post_commands  Befehle nach der Installation
+      Sub_ofw_product_property_args  Argumente aus [install] property_args
 
     Die Eintraege kommen geprueft aus registry_entries(). Schluessel werden
     beim Rueckbau nicht geloescht, nur die einzelnen Werte: in einem
@@ -1963,6 +2208,7 @@ def render_product_sections(product_id, pre_registry=(), post_registry=(),
     out += _befehl_sektion("pre", pre_commands, lambda befehl: True)
     out += _befehl_sektion("post", post_commands,
                            lambda befehl: befehl["when"] == "success")
+    out += render_property_args(property_args)
     out.append("")
     return "\n".join(out)
 
@@ -2102,7 +2348,9 @@ def render_property(prop, defaults, feature_values, feature_default):
     values = list(prop.get("values", []))
     default = defaults.get(name, prop.get("default", []))
     if not isinstance(default, list):
-        default = [default]
+        # default = "" heisst: keine Vorgabe - nicht der leere Text als
+        # einziger Wert, den configed dann zur Auswahl anboete.
+        default = [default] if default != "" else []
 
     # Die features-Property wird aus dem Installer befuellt.
     if name == "features":

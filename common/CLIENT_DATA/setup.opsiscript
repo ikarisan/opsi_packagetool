@@ -40,6 +40,14 @@ if $OfwFailed$ = "false"
 	Sub_ofw_decide
 endif
 
+; Argumente aus eigenen Properties ([install] property_args) an den
+; Installeraufruf haengen. Erst hier, wenn feststeht, dass installiert
+; wird - und vor jeder Aenderung am System: eine leere Pflicht-Property
+; soll abbrechen, bevor eine Vorversion entfernt ist.
+if ($OfwFailed$ = "false") and ($DoInstall$ = "true")
+	Sub_ofw_product_property_args
+endif
+
 if ($OfwFailed$ = "false") and ($DoInstall$ = "true")
 	Sub_ofw_pre_install
 endif
