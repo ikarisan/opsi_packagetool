@@ -165,9 +165,18 @@ def entferne_pfad(pfad, ergebnis):
         ergebnis.append("FEHLER bei " + pfad + ": " + str(exc))
 
 
+# opsi-package-manager ohne -q oder -v startet immer seine curses-
+# Oberflaeche (opsi-utils 4.3, opsipackagemanager.py: "if not
+# self.config['quiet']: ... UserInterface(...)"). Die braucht ein echtes
+# Terminal; hier wird die Ausgabe aber mitgelesen, und es endete mit
+# "cbreak() returned ERR". -v setzt quiet und schreibt die Meldungen
+# stattdessen als Log - die Fehlermeldung bleibt also lesbar.
+PAKETMANAGER_ENTFERNEN = ("-v", "-r")
+
+
 def entferne_vom_depot(opsi_id, ergebnis):
     """
-    opsi-package-manager -r. Bewusst ohne --purge: die
+    opsi-package-manager -v -r. Bewusst ohne --purge: die
     ProductOnClient-Datensaetze bleiben stehen, damit nachvollziehbar
     bleibt, welcher Rechner das Produkt einmal bekommen hat.
     """
@@ -176,7 +185,7 @@ def entferne_vom_depot(opsi_id, ergebnis):
         ergebnis.append("FEHLER: opsi-package-manager nicht gefunden")
         return False
     try:
-        proc = subprocess.run([manager, "-r", opsi_id],
+        proc = subprocess.run([manager, *PAKETMANAGER_ENTFERNEN, opsi_id],
                               capture_output=True, text=True, check=False)
     except OSError as exc:
         ergebnis.append("FEHLER: opsi-package-manager: " + str(exc))

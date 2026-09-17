@@ -86,6 +86,32 @@ class BestandTest(unittest.TestCase):
         self.assertFalse(ergebnis['im_depot'])
 
 
+class PaketmanagerAufrufTest(unittest.TestCase):
+    """
+    opsi-package-manager ohne -q/-v startet curses und scheiterte ohne
+    Terminal mit "cbreak() returned ERR".
+    """
+
+    def test_ohne_curses_oberflaeche(self):
+        aufrufe = []
+
+        class Ergebnis:
+            returncode = 0
+            stdout = "removed"
+            stderr = ""
+
+        alt_which, alt_run = PR.shutil.which, PR.subprocess.run
+        PR.shutil.which = lambda _name: "/usr/bin/opsi-package-manager"
+        PR.subprocess.run = lambda befehl, **_kw: aufrufe.append(befehl) or Ergebnis()
+        try:
+            protokoll = []
+            self.assertTrue(PR.entferne_vom_depot("intern_git-scm", protokoll))
+        finally:
+            PR.shutil.which, PR.subprocess.run = alt_which, alt_run
+        self.assertEqual(aufrufe, [["/usr/bin/opsi-package-manager", "-v", "-r",
+                                    "intern_git-scm"]])
+
+
 class ProduktIdTest(unittest.TestCase):
     def test_pfadtraversierung_wird_vor_jedem_dateizugriff_abgelehnt(self):
         with tempfile.TemporaryDirectory() as tmpdir:
