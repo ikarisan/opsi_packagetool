@@ -2693,9 +2693,25 @@ def run_gui():
     buttons = ttk.Frame(top)
     buttons.grid(row=0, column=2, rowspan=3, sticky="e")
 
+    # --- Oben die Produktliste, unten das Protokoll ------------------
+    # Getrennt durch einen verschiebbaren Balken. Beim Vergroessern des
+    # Fensters waechst die Produktliste (stretch="always"), das Protokoll
+    # behaelt seine Hoehe - die Liste ist das, wovon man mehr sehen will.
+    # tk.PanedWindow, weil ttk keines hat; die Hintergrundfarbe kommt aus
+    # dem ttk-Thema, sonst stuende der Balken grau im Fenster.
+    hintergrund = ttk.Style().lookup("TFrame", "background") or "#f0f0f0"
+    teilung = tk.PanedWindow(root, orient="vertical", sashwidth=8, sashrelief="flat",
+                             showhandle=False, background=hintergrund,
+                             borderwidth=0)
+    teilung.pack(fill="both", expand=True)
+    oben = ttk.Frame(teilung)
+    unten = ttk.Frame(teilung)
+    teilung.add(oben, stretch="always", minsize=220)
+    teilung.add(unten, stretch="never", minsize=120)
+
     # --- Produktliste ------------------------------------------------
-    middle = ttk.Frame(root, padding=(10, 0))
-    middle.pack(fill="both", expand=False)
+    middle = ttk.Frame(oben, padding=(10, 0))
+    middle.pack(fill="both", expand=True)
 
     # Drei Staende nebeneinander, in der Reihenfolge, in der eine Version
     # sie durchlaeuft: lokal, im Repository auf dem Server (Hochladen), im
@@ -2901,7 +2917,7 @@ def run_gui():
         tree.heading(_name, command=lambda s=_name: sortiere(s))
 
     # --- Optionen ----------------------------------------------------
-    options = ttk.LabelFrame(root, text="Optionen", padding=(10, 6))
+    options = ttk.LabelFrame(oben, text="Optionen", padding=(10, 6))
     options.pack(fill="x", padx=10, pady=(8, 4))
 
     bump_var = tk.BooleanVar(value=False)
@@ -2921,17 +2937,17 @@ def run_gui():
     # Zwei Gruppen, geordnet nach dem Ort: was auf diesem Rechner
     # passiert und was auf dem Server. Dadurch bleiben die
     # Beschriftungen kurz, ohne mehrdeutig zu werden.
-    schritte = ttk.LabelFrame(root, text="Einzelschritte", padding=(10, 6))
+    schritte = ttk.LabelFrame(oben, text="Einzelschritte", padding=(10, 6))
     schritte.pack(fill="x", padx=10, pady=(4, 4))
 
-    actions = ttk.Frame(root, padding=(10, 4))
+    actions = ttk.Frame(oben, padding=(10, 4))
     actions.pack(fill="x")
 
-    progress = ttk.Progressbar(root, mode="indeterminate")
+    progress = ttk.Progressbar(oben, mode="indeterminate")
     progress.pack(fill="x", padx=10, pady=(0, 4))
 
     # --- Protokoll ---------------------------------------------------
-    log_frame = ttk.LabelFrame(root, text="Protokoll", padding=(6, 4))
+    log_frame = ttk.LabelFrame(unten, text="Protokoll", padding=(6, 4))
     log_frame.pack(fill="both", expand=True, padx=10, pady=(0, 8))
     log_box = ttk.Frame(log_frame)
     log_box.pack(fill="both", expand=True)

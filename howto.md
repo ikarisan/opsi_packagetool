@@ -993,6 +993,10 @@ im Repository auf dem Server gefunden wurden.
 Alle Versionen stehen mit Produkt- **und** Paketversion da, so wie opsi sie schreibt:
 `8.9.8-2`.
 
+Produktliste und Protokoll teilen sich das Fenster über einen verschiebbaren Balken direkt
+über dem *Protokoll*. Wird das Fenster größer (etwa im Vollbild), wächst die Produktliste;
+das Protokoll behält seine Höhe, bis du den Balken ziehst.
+
 | Spalte | Stand |
 |---|---|
 | *Version lokal* | deine `product.toml`; die Paketversion aus `[package] version` |
