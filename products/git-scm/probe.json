@@ -1,0 +1,20 @@
+{
+  "declared_type": "generic",
+  "detected_type": "inno",
+  "features": [],
+  "inno_note": "Komponenten und Aufgaben liessen sich nicht lesen: unbekannte Offsettabelle (Version 2)",
+  "installer": "git-scm-x64.exe",
+  "internal_name": "",
+  "original_filename": "",
+  "probed_at": "2026-09-17T08:58:54",
+  "product_code": "",
+  "product_name": "Git",
+  "setup_types": [],
+  "size": 65343712,
+  "tasks": [],
+  "version": "2.55.0.5",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "ProductVersion",
+  "version_trusted": true
+}
