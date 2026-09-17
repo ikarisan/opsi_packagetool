@@ -974,7 +974,8 @@ Alle Versionen stehen mit Produkt- **und** Paketversion da, so wie opsi sie schr
 | *Version Server* | was per *Hochladen* im Repository auf dem Server liegt — **nicht** das Depot |
 | *(Zeichen)* | Server gegen Depot |
 | *Version Depot* | was auf dem Depot eingespielt ist — das, was die Clients bekommen |
-| *Version dist/* | das **neueste** Paket in `dist/` (bzw. `[local] dist_dir`), davor das Zeichen, wie *Version Server* dazu steht |
+| *(Zeichen)* | **Server** gegen dist/ — nicht Depot gegen dist/, siehe unten |
+| *Version dist/* | das **neueste** Paket in `dist/` (bzw. `[local] dist_dir`) |
 
 Eine Version durchläuft die drei Stände von links nach rechts: lokal → *Hochladen* → Server →
 *Paket bauen* und *Auf Depot einspielen* → Depot. Links soll also nie älter sein als rechts.
@@ -994,11 +995,11 @@ Server und Depot — hochgeladen, aber noch nicht eingespielt. Ein Klick auf die
 Überschrift sortiert nach Zustand, das Fehlende zuerst.
 
 *Version dist/* hängt nicht in dieser Kette, sondern neben dem Depot: beide entstehen aus dem
-Stand auf dem Server. Das Zeichen steht deshalb in der Zelle selbst und vergleicht **Server
-gegen dist/**, gelesen wie oben mit dem Server als linkem Stand. `✓ 8.9.8-2` heißt: das
-abgeholte Paket entspricht dem Server. `⯈ 8.9.8-1` heißt: auf dem Server steht Neueres —
+Stand auf dem Server. Die schmale Spalte davor vergleicht deshalb **Server gegen dist/**,
+obwohl sie neben dem Depot steht — gelesen wie oben mit dem Server als linkem Stand. ✓ heißt:
+das abgeholte Paket entspricht dem Server. ⯈ heißt: auf dem Server steht Neueres —
 *Paket bauen* und *Paket abholen* stehen aus. *Paket bauen* allein holt nichts nach `dist/`.
-Ohne *Serverstand abrufen* steht nur die Version da.
+Ohne *Serverstand abrufen* bleibt die schmale Spalte leer.
 
 Farbig ist nur das Zeichen, nicht die Zeile. Die Zeile färbt sich nur bei Problemen mit den
 lokalen Quellen: dunkelrot, wenn die Installerdatei fehlt, braun bei veralteter `probe.json`.

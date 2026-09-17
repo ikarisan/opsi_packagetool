@@ -348,7 +348,13 @@ V_NEUER = ("⯈", "v_neuer")      # links neuer, rechts steht aus   orange
 V_AELTER = ("⯇", "v_aelter")    # links aelter als rechts          rot
 V_FEHLT = ("✗", "v_fehlt")      # rechts gar nicht vorhanden       rot
 V_REIHENFOLGE = {"✗": 0, "⯇": 1, "⯈": 2, "?": 3, "✓": 4, "": 5}
-V_SPALTEN = ("lokal_server", "server_depot")
+# server_dist steht zwischen "Version Depot" und "Version dist/", vergleicht
+# aber Server gegen dist/ - dist/ haengt nicht in der Kette, sondern wie das
+# Depot am Server. Frueher stand das Zeichen in der dist/-Zelle selbst; dort
+# konnte es nur so gross sein wie die Versionsnummer daneben, weil Tk eine
+# Zelle nur als Ganzes gestaltet, und sah neben den anderen Spalten winzig
+# aus.
+V_SPALTEN = ("lokal_server", "server_depot", "server_dist")
 
 
 def _version_und_paket(anzeige):
@@ -393,30 +399,6 @@ def vergleich(links, rechts):
     if ergebnis < 0:
         return V_AELTER
     return V_GLEICH
-
-
-def dist_anzeige(server, dist):
-    """
-    Die Zelle "Version dist/": die Version des neuesten Pakets dort, davor
-    das Zeichen, wie "Version Server" zu ihr steht - dieselbe Lesart wie in
-    den schmalen Spalten, mit dem Server als linkem Stand:
-
-      ✓ 8.9.8-2   gleich                                         gruen
-      ⯈ 8.9.8-1   Server neuer - bauen und abholen steht aus     orange
-      ⯇ 8.9.8-3   Server aelter als das Paket - ungewoehnlich    rot
-      ✗           kein Paket in dist/                            rot
-
-    Ohne abgefragten Serverstand steht nur die Version da. Rueckgabe
-    (text, tag).
-    """
-    dist = (dist or "").strip()
-    zeichen, tag = vergleich(server, dist)
-    if not zeichen or zeichen == "?":
-        return (dist, "")
-    tag = "d" + tag[1:]
-    if zeichen == V_FEHLT[0]:
-        return (zeichen, tag)
-    return (zeichen + " " + dist, tag)
 
 
 def zeilen_markierung(info):
@@ -493,10 +475,6 @@ def sortier_schluessel(spalte, wert):
     if spalte in V_SPALTEN:
         # Nach Zustand: zuerst, was fehlt, zuletzt, was stimmt.
         return V_REIHENFOLGE.get(wert, len(V_REIHENFOLGE))
-
-    if spalte == "dist":
-        # Das Zeichen vorn gehoert zum Vergleich, nicht zur Version.
-        wert = re.sub(r"^[^\d\w?-]+\s*", "", wert)
 
     if spalte in ("version", "server", "depot", "dist"):
         # (Produktversion, Paketversion): bei gleicher Produktversion
@@ -2453,14 +2431,16 @@ def run_gui():
     # Zelle selbst, vor der Version - eine Vergleichsspalte zwischen Depot
     # und dist/ laese sich als Vergleich dieser beiden.
     columns = ("type", "version", "lokal_server", "server", "server_depot",
-               "depot", "dist", "installer", "probe")
+               "depot", "server_dist", "dist", "installer", "probe")
     headings = {
         "type": "Typ", "version": "Version lokal", "lokal_server": "",
         "server": "Version Server", "server_depot": "", "depot": "Version Depot",
+        "server_dist": "",
         "dist": "Version dist/", "installer": "Installer", "probe": "probe.json",
     }
     widths = {"type": 85, "version": 120, "lokal_server": 34, "server": 120,
-              "server_depot": 34, "depot": 120, "dist": 140, "installer": 85,
+              "server_depot": 34, "depot": 120, "server_dist": 34, "dist": 120,
+              "installer": 85,
               "probe": 85}
 
     tree = ttk.Treeview(middle, columns=columns, selectmode="extended", height=9)
@@ -2481,8 +2461,6 @@ def run_gui():
     for _tag, _farbe in (("v_gleich", "#1a7f37"), ("v_neuer", "#d97706"),
                          ("v_aelter", "#c62828"), ("v_fehlt", "#c62828")):
         tree.tag_configure(_tag, foreground=_farbe, font=("Segoe UI", 11, "bold"))
-        # Dieselben Farben fuer die Zelle "Version dist/", in normaler Schrift.
-        tree.tag_configure("d" + _tag[1:], foreground=_farbe)
 
     def zelle_faerben(iid, spalte, tag):
         """
@@ -2554,9 +2532,9 @@ def run_gui():
                 werte["depot"] = "-" if abgefragt else ""
             zellen = {}
             for spalte, links, rechts in (("lokal_server", "version", "server"),
-                                          ("server_depot", "server", "depot")):
+                                          ("server_depot", "server", "depot"),
+                                          ("server_dist", "server", "dist")):
                 werte[spalte], zellen[spalte] = vergleich(werte[links], werte[rechts])
-            werte["dist"], zellen["dist"] = dist_anzeige(werte["server"], info["dist"])
             tag = zeilen_markierung(info)
 
             tree.insert("", "end", iid=product_id, text=product_id,

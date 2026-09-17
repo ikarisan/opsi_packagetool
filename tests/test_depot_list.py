@@ -253,7 +253,7 @@ class VergleichTest(unittest.TestCase):
         self.assertEqual(PANEL.vergleich('8.9.8-?', '8.9.8-1'), ('?', ''))
 
     def test_sortiert_nach_zustand(self):
-        for spalte in ('lokal_server', 'server_depot'):
+        for spalte in ('lokal_server', 'server_depot', 'server_dist'):
             schluessel = [PANEL.sortier_schluessel(spalte, z)
                           for z in ('✗', '⯇', '⯈', '?', '✓', '')]
 
@@ -313,19 +313,17 @@ class DistVersionTest(unittest.TestCase):
         self.assertEqual(PANEL.dist_verzeichnis({'local': {'dist_dir': self.dist}}), self.dist)
         self.assertEqual(PANEL.dist_verzeichnis({}), os.path.join(PANEL.ROOT, 'dist'))
 
-    def test_anzeige_gegen_den_server(self):
-        self.assertEqual(PANEL.dist_anzeige('8.9.8-2', '8.9.8-2'), ('✓ 8.9.8-2', 'd_gleich'))
-        # Dieselbe Lesart wie in den schmalen Spalten: Server links, dist/ rechts.
-        self.assertEqual(PANEL.dist_anzeige('8.9.8-3', '8.9.8-2'), ('⯈ 8.9.8-2', 'd_neuer'))
-        self.assertEqual(PANEL.dist_anzeige('8.9.8-2', '8.9.8-3'), ('⯇ 8.9.8-3', 'd_aelter'))
-        self.assertEqual(PANEL.dist_anzeige('8.9.8-2', '-'), ('✗', 'd_fehlt'))
+    def test_eigene_zeichenspalte_vor_dist(self):
+        """
+        Das Zeichen steht in einer eigenen schmalen Spalte, damit es so gross
+        ist wie in den anderen - in der dist/-Zelle konnte es nur so gross
+        sein wie die Versionsnummer daneben.
+        """
+        self.assertIn('server_dist', PANEL.V_SPALTEN)
+        self.assertEqual(PANEL.vergleich('8.9.8-2', '-'), PANEL.V_FEHLT)
 
-    def test_ohne_serverstand_nur_die_version(self):
-        self.assertEqual(PANEL.dist_anzeige('', '8.9.8-2'), ('8.9.8-2', ''))
-        self.assertEqual(PANEL.dist_anzeige('-', '8.9.8-2'), ('8.9.8-2', ''))
-
-    def test_sortiert_nach_version_nicht_nach_zeichen(self):
-        self.assertEqual(PANEL.sortier_schluessel('dist', '✓ 8.9.8-2'),
+    def test_sortiert_nach_version(self):
+        self.assertEqual(PANEL.sortier_schluessel('dist', '8.9.8-2'),
                          PANEL.sortier_schluessel('version', '8.9.8-2'))
 
 
