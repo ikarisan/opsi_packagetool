@@ -9,7 +9,10 @@ Sie erklärt nicht, was opsi ist — nur, was du in diesem Repository tun musst.
 
 **Windows-Arbeitsplatz** (hier wird heruntergeladen, analysiert und gesteuert)
 
-- Python 3.11 oder neuer, mit tkinter (in der Standardinstallation von python.org enthalten)
+- Python 3.11 oder neuer, mit tkinter (in der Standardinstallation von python.org enthalten).
+  Mit Tk 9 (Python 3.14 von python.org) sind die Vergleichszeichen in der Produktliste
+  farbig und die Pfeile in den Überschriften gezeichnet; mit Tk 8.6 funktioniert alles, nur
+  ohne Farbe und mit dem Pfeil als Schriftzeichen
 - OpenSSH-Client — in Windows 10/11 vorhanden, sonst über *Einstellungen → Apps → Optionale Features*
 - optional WSL mit `rsync` — dann wird nur Geändertes übertragen statt jedes Mal alles
 - optional 7-Zip — nützlich, um in einen unbekannten Installer hineinzusehen
@@ -69,7 +72,7 @@ erkennt beide Fälle und sagt dir im Klartext, was zu tun ist.
 ```toml
 [framework]
 name    = "opsi-Paketbau"
-version = "1.1.0"
+version = "1.2.0"
 
 [products]
 prefix = "intern_"
@@ -149,6 +152,14 @@ Im Menü *Server* → *Public Key anzeigen* → Schlüssel kopieren → auf dem 
 
 Meldet SSH sofort einen Fehler statt zu hängen, ist das Absicht: es wird bewusst nie nach
 einem Passwort gefragt. Fast immer fehlt dann nur der Schlüssel auf dem Server.
+
+**Bei jedem Start** gleicht das Panel die Werkzeuge mit dem Server ab: `bin/`, `common/`
+und `framework.toml` werden übertragen, wenn sie sich vom Stand auf dem Server
+unterscheiden — Produkte nicht. Im Protokoll steht nur dann etwas, wenn tatsächlich etwas
+übertragen wurde. Ohne Serververbindung bleibt der Abgleich stumm.
+
+**Hinweise:** Beim Überfahren eines Knopfs, Felds oder einer Spaltenüberschrift erscheint
+nach kurzer Zeit eine Erklärung als Blase am Mauszeiger und zugleich in der Statusleiste.
 
 ---
 
@@ -285,8 +296,8 @@ erscheint, damit am Client erkennbar ist, was gerade läuft:
 icon = "icon.png"
 ```
 
-Die Datei liegt neben `product.toml` im Produktverzeichnis. Ohne Eintrag bleibt das
-Fenster wie bisher.
+Die Datei liegt neben `product.toml` im Produktverzeichnis. Ohne Eintrag erscheint kein
+Bild.
 
 **Einfacher geht es über das Bestätigungsfenster** — dort gibt es auf der Registerkarte
 *Produkt* einen Knopf *Auswählen …*. Er kopiert die Datei beim Übernehmen ins
@@ -320,8 +331,8 @@ Fremdbibliothek nicht zu haben, und das Projekt kommt bewusst ohne aus. Bei eine
 Logo fällt es nicht auf; bei feinen Details liefert ein Bildbearbeitungsprogramm ein
 besseres 160×160-PNG. Die Bildunterschrift im Fenster sagt es dazu.
 
-Wer die `product.toml` von Hand pflegt, bekommt bei abweichender Größe wie bisher eine
-Warnung im Befund — gebaut wird trotzdem.
+Wer die `product.toml` von Hand pflegt, bekommt bei abweichender Größe eine Warnung im
+Befund — gebaut wird trotzdem.
 
 [opsi-bild]: https://docs.opsi.org/opsi-docs-de/4.3/clients/windows-client/softwareintegration.html
 
@@ -343,7 +354,7 @@ python bin\win\probe.py notepadplusplus
 Das schreibt `products/notepadplusplus/probe.json` mit Version, — bei MSI — ProductCode
 und Feature-Liste.
 
-**Danach erscheint ein Fenster mit den gelesenen Angaben.** Die Felder liegen auf sechs
+**Danach erscheint ein Fenster mit den gelesenen Angaben.** Die Felder liegen auf neun
 Registerkarten, weitgehend nach den Sektionen der `product.toml` — du findest ein Feld
 dort, wo es auch in der Datei steht.
 
@@ -454,7 +465,7 @@ unangetastet.
 Beides zugleich auf `nein` ist ein Widerspruch — dann soll vorher entfernt werden, ohne dass
 es einen Weg dahin gibt. Das Fenster meldet es, bevor es schließt; der Bau bricht sonst ab.
 
-**Wie der Installer aufgerufen wird**, bestimmen bei allen Typen außer `generic` drei Felder
+**Wie der Installer aufgerufen wird**, bestimmen bei allen Typen außer `generic` diese Felder
 auf der Karte *Installeraufruf*. Sie greifen zu verschiedenen Zeitpunkten:
 
 | Feld | Wann | Was daraus wird |
@@ -545,12 +556,12 @@ Mit leerem `zabbix_sourceip` wird daraus am Client
 * Nur bei Typen, an deren Aufruf das Framework etwas anhängt, also nicht bei `generic` und
   `files`. Die Property muss `type = "unicode"` ohne `multivalue` sein.
 * Das Fenster zeigt in der Vorschau `SERVER="<zabbix_server>"` — der Wert steht erst am
-  Client fest. Die `[[property]]`-Blöcke selbst werden in der Datei gepflegt.
+  Client fest. Die `[[property]]`-Blöcke selbst bearbeitest du auf der Karte *Properties*.
 
 **Woher die Namen bei Inno kommen:** *Analysieren* liest sie direkt aus dem Setup — die
 Abschnitte `[Types]`, `[Components]` und `[Tasks]` stecken komprimiert darin. Unterstützt
 sind Inno-Setup-Versionen ab 6.0 (Unicode); gemessen an 6.1 und 6.4. Ein Werkzeug wie
-`innounp` oder ein Probelauf mit `/SAVEINF` ist dafür nicht mehr nötig. Lässt sich ein Setup
+`innounp` oder ein Probelauf mit `/SAVEINF` ist dafür nicht nötig. Lässt sich ein Setup
 nicht lesen, bleibt die Auswahl leer, und der Grund steht in `probe.json` (`inno_note`) und
 in den Befunden — dann Namen von Hand eintragen.
 
@@ -589,7 +600,7 @@ Beim Übernehmen abgelehnt wird:
   darstellen.
 
 Ein Wert, der beim eingetragenen Typ nicht wirkt — `msiProperties` bei einem NSIS-Installer
-etwa —, wurde früher beim Bauen still übergangen. Der Abgleich meldet es jetzt als Warnung.
+etwa —, meldet der Abgleich als Warnung.
 
 *Übernehmen und weiter* schreibt Änderungen zurück in `product.toml`; Kommentare und
 Spaltenausrichtung bleiben erhalten. Wer nichts ändert, bestätigt nur — dann wird nichts
@@ -708,8 +719,8 @@ hochlädst und dann baust.
 
 **Je Phase eine SSH-Verbindung, egal wie viele Produkte ausgewählt sind:** eine zum
 Hochladen (das Archiv bzw. rsync samt Merkzettel), eine für *Paket bauen* und *Auf Depot
-einspielen* aller Produkte zusammen, eine zum Abholen, eine zum Aufräumen. Früher waren es
-bis zu vier je Produkt. Welche Produkte auf dem Server geklappt haben, meldet
+einspielen* aller Produkte zusammen, eine zum Abholen, eine zum Aufräumen. Welche Produkte
+auf dem Server geklappt haben, meldet
 `opsi-build.sh` in seiner letzten Zeile (`OFW-ERGEBNIS erfolgreich=… fehlgeschlagen=…`).
 Mit *bei Fehler ganz abbrechen* hört es nach dem ersten fehlgeschlagenen Produkt auf; die
 übrigen gelten dann als fehlgeschlagen.
@@ -993,11 +1004,11 @@ Knopf zu überlassen.
 *Serverstand abrufen* fragt über SSH zweierlei ab: was per *Hochladen* im Repository auf dem
 Server liegt, und welche Produkte mit deinem Präfix auf dem Depot eingespielt sind. Bewusst
 ein eigener Knopf: der Abruf braucht eine Serververbindung, und das Panel soll auch ohne
-benutzbar bleiben. Er setzt ein vorheriges *Hochladen* voraus, weil das Abfrageskript mit
-dem Repository auf den Server wandert.
+benutzbar bleiben. Das Abfrageskript kommt mit dem Werkzeugabgleich beim Start des Panels
+bzw. mit *Hochladen* auf den Server.
 
-**Nach *Hochladen*, *Paket bauen* und *Auf Depot einspielen*** — einzeln oder als Teil von
-*Alles ausführen* — ruft das Panel den Serverstand selbst ab, sobald mindestens ein Produkt
+**Nach *Hochladen*, *Paket bauen*, *Auf Depot einspielen* und *Server-Ordner
+bereinigen*** — einzeln oder als Teil von *Alles ausführen* — ruft das Panel den Serverstand selbst ab, sobald mindestens ein Produkt
 erfolgreich war. Die Liste zeigt danach also schon den neuen Stand. Nach einem Abbruch
 unterbleibt das; scheitert nur der Abgleich, steht es im Protokoll, der Lauf davor gilt
 trotzdem als gelungen.
@@ -1048,8 +1059,9 @@ das abgeholte Paket entspricht dem Server. ⯈ heißt: auf dem Server steht Neue
 *Paket bauen* und *Paket abholen* stehen aus. *Paket bauen* allein holt nichts nach `dist/`.
 Ohne *Serverstand abrufen* bleibt die schmale Spalte leer.
 
-Farbig ist nur das Zeichen, nicht die Zeile. Die Zeile färbt sich nur bei Problemen mit den
-lokalen Quellen: dunkelrot, wenn die Installerdatei fehlt, braun bei veralteter `probe.json`.
+Beim Überfahren eines Zeichens mit der Maus erklärt ein Hinweis, was es an dieser Stelle
+bedeutet. Farbig ist nur das Zeichen, nicht die Zeile. Die Zeile färbt sich nur bei
+Problemen mit den lokalen Quellen: dunkelrot, wenn die Installerdatei fehlt, braun bei veralteter `probe.json`.
 
 Außerdem:
 
@@ -1126,9 +1138,10 @@ nichts auf dem Spiel, was sich nicht wiederherstellen ließe.
 
 ### Was mit den Datensätzen geschieht
 
-Sie bleiben. Es wird `opsi-package-manager -r` benutzt, **nicht** `--purge`. Damit weiß
-opsi weiterhin, welcher Rechner das Produkt einmal bekommen hat — das ist nachvollziehbar
-und später noch zu gebrauchen. Wer die Datenbank wirklich leerräumen will, tut das von
+Sie bleiben. Es wird `opsi-package-manager -v -r` benutzt, **nicht** `--purge`. (`-v`
+schreibt die Meldungen als Log; ohne `-v` oder `-q` bräuchte `opsi-package-manager` ein
+Terminal.) Damit weiß opsi weiterhin, welcher Rechner das Produkt einmal bekommen hat — das
+ist nachvollziehbar und später noch zu gebrauchen. Wer die Datenbank wirklich leerräumen will, tut das von
 Hand auf dem Server.
 
 ### Abgrenzung zu *Server-Ordner bereinigen*
@@ -1159,8 +1172,8 @@ Rückfrage.
 | Jeder Schritt dauert ~15 s, funktioniert aber | Servername loest auf eine unerreichbare IPv6-Adresse auf | `address_family = "ipv4"` in `config.toml`; der Verbindungstest weist darauf hin |
 | `rsync: connection unexpectedly closed`, Code 255 | Schluesselrechte: WSL sieht Windows-Dateien als 0777 | wird automatisch behoben (`wsl_key_copy`); sonst `transport = "scp"` |
 | `Service address undefined` beim Publish | opsi-Dienst nicht erreichbar bzw. Benutzer nicht angemeldet | auf dem Server `opsi-package-manager` einmal von Hand pruefen |
-| `Auf dem Server gibt es bin/build/... noch nicht` | neues Serverskript, aber seit dem Update kein *Hochladen* | einmal *Hochladen* ausführen |
-| `opsi-build.sh hat keine Ergebniszeile geliefert` | auf dem Server liegt noch die alte Fassung des Skripts, oder es ist vorher abgebrochen | einmal *Hochladen*; sonst die Zeilen darüber im Protokoll |
+| `Auf dem Server gibt es bin/build/... noch nicht` | die Werkzeuge sind noch nicht auf dem Server, etwa weil beim Start des Panels keine Verbindung bestand | Panel neu starten oder einmal *Hochladen* |
+| `opsi-build.sh hat keine Ergebniszeile geliefert` | auf dem Server liegt eine andere Fassung des Skripts, oder es ist vorher abgebrochen | Panel neu starten oder einmal *Hochladen*; sonst die Zeilen darüber im Protokoll |
 | Client meldet `failed`, Log zeigt „Produkt ist danach nicht auffindbar" | `detect.displayName` passt nicht | Uninstall-Registry auf dem Client |
 | Client meldet `failed` mit Exitcode 1603 | Vorversion nicht sauber entfernt, oder Programm lief noch | MSI-Log, siehe unten |
 | Client bleibt auf `installed`, obwohl nichts passiert ist | kann nicht vorkommen — das Paket verifiziert nach der Installation | — |
