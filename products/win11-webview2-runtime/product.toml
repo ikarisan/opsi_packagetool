@@ -44,7 +44,7 @@ exitCodesOk       = [0, 3010, 1641]
 blockingProcesses = []   # TODO: Programme, die vorher nicht
                          # laufen duerfen, z.B. ["app.exe"]
 minSpaceMB        = 650   # geschaetzt
-command = "\"%ScriptPath%\\files\\win11-webview2-runtime-x64.exe /silent /install\""
+command = "\"%ScriptPath%\\files\\win11-webview2-runtime-x64.exe\" /silent /install"
 overinstall = true
 
 [uninstall]

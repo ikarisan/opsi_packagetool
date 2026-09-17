@@ -10,13 +10,18 @@ id              = "zabbix-agent2"
 name            = "Zabbix Agent 2"
 description     = "Agent für die Nutzung mit Zabbix. Dies ist kein LTS Paket. Für LTS bitte zabbix-agent2-lts nutzen."
 icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
-advice          = "Maschineninstallation fuer alle Benutzer."
+advice          = """Benötigt bei einer Neuinstallation zwingend Angaben zur IP-Adresse des Zabbix-Servers. Parameter sind:
+SERVER= (IP des Zabbix-Servers) [MANDATORY]
+SERVERACTIVE= (IP für Active-Checks)
+SOURCEIP= (wenn mehrere IP-Adressen vorhanden)
+NONMSICONFNAME= (hier kann man eine Konfigurationsdatei übergeben)
+usw."""
 priority        = 0
 licenseRequired = false
 min_os_build    = "19045"
 
 [package]
-version = 3
+version = 4
 
 [source]
 installer = "files/zabbix-agent2-x64.msi"
@@ -39,7 +44,7 @@ msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]
 # In der MSI vorhandene Features: AgentProgram, MSIPackageFeature, SenderProgram, GetProgram
 # Leere Liste bedeutet: der Standardumfang des Installers.
 addLocal          = []
-args              = ""
+args              = "argument=12"
 exitCodesOk       = [0, 3010, 1641]
 blockingProcesses = []   # TODO: Programme, die vorher nicht
                          # laufen duerfen, z.B. ["app.exe"]
