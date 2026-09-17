@@ -195,8 +195,8 @@ AUFGABEN_VORGABE = "(Vorgabe des Installers)"
 # ueber die Bildschirmhoehe gehoben - es ist so hoch wie seine hoechste
 # Karte. Sie ist auch die einzige, die ganz verschwinden darf: bei einem
 # Typ ohne Installeraufruf (files) steht darauf nichts.
-GRUPPEN = ("Produkt", "Erkennung", "Installeraufruf", "Installation",
-           "Nach der Installation", "Deinstallation")
+GRUPPEN = ("Produkt", "Erkennung", "Installeraufruf", "Properties", "Installation",
+           "Vorbereitung", "Nach der Installation", "Nachbereitung", "Deinstallation")
 
 # Die Erkennungswege - dieselben wie DETECT_MODES in generate.py; ein Test
 # haelt beide gleich. Hier als Abschrift, weil der Katalog beim Laden des
@@ -1410,6 +1410,8 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
         "dependency": dep_ziel,
         "dependency_einfach": dep_einfach,
         "dependency_auswahl": andere_produkte(product_id),
+        # Die Array-Tabellen ([[pre.registry]] ...) - siehe BLOECKE.
+        "bloecke": lade_bloecke(cfg),
     }
 
 
@@ -1728,6 +1730,599 @@ def setze_dependencies(product_id, ziele, log=print):
     with io.open(pfad, "w", encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(zeilen).rstrip("\n") + "\n")
     log("  Abhaengigkeiten: " + (", ".join(ziele) if ziele else "keine"))
+    return True
+
+
+# ---------------------------------------------------------------------
+# Array-Tabellen: [[pre.registry]], [[pre.command]], [[post.registry]],
+# [[post.command]], [[payload]], [[property]]
+# ---------------------------------------------------------------------
+#
+# Beschrieben in BLOECKE, einem Katalog wie FELDER: je Blockart die
+# Angaben, wie sie im Fenster erscheinen, und wo neue Bloecke in der Datei
+# landen. Geprueft wird mit denselben Funktionen, mit denen generate.py
+# baut - die Meldungen im Fenster sind also die, die sonst der Bau
+# braechte.
+#
+# Geschrieben wird Block fuer Block an Ort und Stelle, siehe
+# setze_bloecke(): unveraenderte Bloecke bleiben Zeichen fuer Zeichen
+# stehen, samt der Kommentare darueber.
+#
+# Arten einer Angabe:
+#   text     einzeilig
+#   code     mehrzeilig, als '''...''' geschrieben (PowerShell, Beschreibung)
+#   auswahl  eine der "werte"; die "vorgabe" wird nicht eigens geschrieben
+#   ja_nein  "", "ja", "nein" - leer heisst: nicht angegeben
+#   zeilen   Liste, ein Eintrag je Zeile
+#   wert     registry value bzw. property default - die Form haengt an
+#            einer anderen Angabe (type, multivalue), siehe _block_wert()
+
+HERKUNFT = "__herkunft__"
+# Reservierter Schluessel im Rueckgabewert des Fensters, wie "dependency":
+# {blockart: [bloecke]} fuer die geaenderten Arten.
+BLOECKE_SCHLUESSEL = "__bloecke__"
+JA_NEIN_LEER = ("", "ja", "nein")
+
+_REGISTRY_ANGABEN = (
+    {"schluessel": "key", "beschriftung": "Schluessel", "art": "text", "pflicht": True,
+     "hinweis": "z. B. HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Hersteller"},
+    {"schluessel": "name", "beschriftung": "Name", "art": "text", "immer": True,
+     "hinweis": "leer = der (Standard)-Wert des Schluessels"},
+    {"schluessel": "type", "beschriftung": "Typ", "art": "auswahl",
+     "werte": ("string", "expandstring", "dword", "qword", "multistring", "binary"),
+     "vorgabe": "string"},
+    {"schluessel": "value", "beschriftung": "Wert", "art": "wert", "pflicht": True,
+     "hinweis": "dword/qword: Zahl, auch 0x...; binary: \"00 01 0F\"; "
+                "multistring: ein Eintrag je Zeile"},
+    {"schluessel": "view", "beschriftung": "Ansicht", "art": "auswahl",
+     "werte": ("64", "32"), "vorgabe": "64",
+     "hinweis": "32 = der 32-Bit-Zweig (WOW6432Node)"},
+    {"schluessel": "uninstall", "beschriftung": "Beim Deinstallieren", "art": "auswahl",
+     "werte": ("remove", "keep"), "vorgabe": "remove"},
+)
+
+
+def _befehl_angaben(mit_when):
+    angaben = [
+        {"schluessel": "name", "beschriftung": "Name (fuers Log)", "art": "text",
+         "pflicht": True},
+        {"schluessel": "run", "beschriftung": "PowerShell", "art": "code",
+         "pflicht": True, "hoehe": 10, "zeilenende": True},
+        {"schluessel": "on_error", "beschriftung": "Bei Fehler", "art": "auswahl",
+         "werte": ("fail", "warn"), "vorgabe": "fail",
+         "hinweis": "fail = Paket schlaegt fehl, warn = nur Warnung"},
+    ]
+    if mit_when:
+        angaben.append(
+            {"schluessel": "when", "beschriftung": "Laeuft", "art": "auswahl",
+             "werte": ("success", "always"), "vorgabe": "success",
+             "hinweis": "always = auch nach einem Fehlschlag der Installation"})
+    return tuple(angaben)
+
+
+BLOECKE = (
+    {"name": "pre.registry", "gruppe": "Vorbereitung",
+     "titel": "Registry-Eintraege vor der Installation",
+     "angaben": _REGISTRY_ANGABEN, "spalten": ("key", "name", "type", "value"),
+     "vor": ("[post]", "[[post.", "[cleanup]", "[uninstall]")},
+    {"name": "pre.command", "gruppe": "Vorbereitung",
+     "titel": "PowerShell-Befehle vor der Installation",
+     "angaben": _befehl_angaben(False), "spalten": ("name", "on_error", "run"),
+     "vor": ("[post]", "[[post.", "[cleanup]", "[uninstall]")},
+    {"name": "post.registry", "gruppe": "Nachbereitung",
+     "titel": "Registry-Eintraege nach der Installation",
+     "angaben": _REGISTRY_ANGABEN, "spalten": ("key", "name", "type", "value"),
+     "vor": ("[cleanup]", "[uninstall]")},
+    {"name": "post.command", "gruppe": "Nachbereitung",
+     "titel": "PowerShell-Befehle nach der Installation",
+     "angaben": _befehl_angaben(True), "spalten": ("name", "when", "on_error", "run"),
+     "vor": ("[cleanup]", "[uninstall]")},
+    {"name": "payload", "gruppe": "Nach der Installation",
+     "titel": "Dateien aus payload/",
+     "angaben": (
+         {"schluessel": "from", "beschriftung": "Unterordner von payload/", "art": "text",
+          "hinweis": "leer = der ganze Ordner payload/"},
+         {"schluessel": "to", "beschriftung": "Ziel auf dem Client", "art": "text",
+          "pflicht": True, "hinweis": "z. B. %ProgramFiles64Dir%\\Programm\\plugins"},
+     ),
+     "spalten": ("from", "to"),
+     "vor": ("[detect]", "[install]", "[post]", "[[post.", "[cleanup]", "[uninstall]")},
+    {"name": "property", "gruppe": "Properties",
+     "titel": "Eigene Properties",
+     "angaben": (
+         {"schluessel": "name", "beschriftung": "Name", "art": "text", "pflicht": True,
+          "hinweis": "Kleinbuchstaben, Ziffern und _"},
+         {"schluessel": "type", "beschriftung": "Typ", "art": "auswahl",
+          "werte": ("unicode", "bool"), "vorgabe": "unicode", "immer": True},
+         {"schluessel": "description", "beschriftung": "Beschreibung", "art": "code",
+          "hoehe": 3, "immer": True},
+         {"schluessel": "values", "beschriftung": "Auswaehlbare Werte", "art": "zeilen",
+          "hinweis": "ein Wert je Zeile; leer = freie Eingabe"},
+         {"schluessel": "default", "beschriftung": "Vorgabe", "art": "wert", "immer": True,
+          "hinweis": "bool: ja/nein; bei multivalue ein Wert je Zeile"},
+         {"schluessel": "multivalue", "beschriftung": "Mehrfachauswahl", "art": "ja_nein"},
+         {"schluessel": "editable", "beschriftung": "Freie Eingabe", "art": "ja_nein"},
+         {"schluessel": "required", "beschriftung": "Pflicht (leer -> failed)",
+          "art": "ja_nein"},
+     ),
+     "spalten": ("name", "type", "default", "description"),
+     "vor": ("[install]", "[post]", "[[post.", "[cleanup]", "[uninstall]")},
+)
+
+
+def block_def(name):
+    for eintrag in BLOECKE:
+        if eintrag["name"] == name:
+            return eintrag
+    raise KeyError(name)
+
+
+def _block_liste(cfg, name):
+    """Die Bloecke einer Art aus einer geladenen TOML-Tabelle."""
+    knoten = cfg or {}
+    teile = name.split(".")
+    for teil in teile[:-1]:
+        knoten = knoten.get(teil, {}) if isinstance(knoten, dict) else {}
+    liste = knoten.get(teile[-1], []) if isinstance(knoten, dict) else []
+    return liste if isinstance(liste, list) else []
+
+
+def lade_bloecke(cfg):
+    """{name: [block, ...]} fuer alle Blockarten aus BLOECKE."""
+    return {b["name"]: [dict(e) for e in _block_liste(cfg, b["name"]) if isinstance(e, dict)]
+            for b in BLOECKE}
+
+
+def _generate():
+    pfad = BUILD_DIR
+    if pfad not in sys.path:
+        sys.path.insert(0, pfad)
+    try:
+        import generate
+        return generate
+    except Exception:  # noqa: BLE001 - ohne Bauwerkzeug prueft der Bau
+        return None
+
+
+def _als_zeilen(wert):
+    if isinstance(wert, list):
+        return "\n".join(str(w) for w in wert)
+    return "" if wert is None else str(wert)
+
+
+def _ist_bool_property(eintrag):
+    return str(eintrag.get("type", "unicode")) == "bool"
+
+
+def block_texte(name, eintrag):
+    """Ein Block als {angabe: Text}, so wie das Fenster ihn zeigt."""
+    texte = {}
+    for angabe in block_def(name)["angaben"]:
+        schluessel, art = angabe["schluessel"], angabe["art"]
+        if schluessel not in eintrag:
+            texte[schluessel] = angabe.get("vorgabe", "") if art == "auswahl" else ""
+            continue
+        wert = eintrag[schluessel]
+        if art == "ja_nein" or isinstance(wert, bool):
+            texte[schluessel] = "ja" if wert else "nein"
+        elif art in ("zeilen", "wert"):
+            texte[schluessel] = _als_zeilen(wert)
+        else:
+            texte[schluessel] = str(wert)
+    return texte
+
+
+def block_aus_texten(name, texte, original=None):
+    """
+    Das Gegenstueck zu block_texte(): der Block, wie er in die Datei
+    kommt. Angaben, die das Fenster nicht kennt, bleiben aus dem Original
+    erhalten. Eine Angabe, deren Text sich nicht geaendert hat, behaelt
+    ihren urspruenglichen Wert samt Datentyp - aus value = 1 wird nicht
+    still value = "1".
+    """
+    original = dict(original or {})
+    alt_texte = block_texte(name, original)
+    ergebnis = {}
+    for angabe in block_def(name)["angaben"]:
+        schluessel, art = angabe["schluessel"], angabe["art"]
+        text = texte.get(schluessel, "")
+        text = text if art in ("code", "zeilen", "wert") else text.strip()
+        if schluessel in original and text == alt_texte.get(schluessel):
+            ergebnis[schluessel] = original[schluessel]
+            continue
+        if art == "auswahl":
+            if not text or (text == angabe.get("vorgabe") and schluessel not in original
+                            and not angabe.get("immer")):
+                continue
+            ergebnis[schluessel] = text
+        elif art == "ja_nein":
+            if text in ("ja", "nein"):
+                ergebnis[schluessel] = text == "ja"
+        elif art == "zeilen":
+            zeilen = [z.strip() for z in text.splitlines() if z.strip()]
+            if zeilen or schluessel in original:
+                ergebnis[schluessel] = zeilen
+        elif art == "code":
+            text = text.rstrip()
+            if not text and not angabe.get("immer") and schluessel not in original:
+                continue
+            # Ein mehrzeiliger Befehl endet mit einem Zeilenumbruch - dann
+            # steht das schliessende Trennzeichen in der Datei auf eigener
+            # Zeile.
+            if angabe.get("zeilenende") and "\n" in text:
+                text += "\n"
+            ergebnis[schluessel] = text
+        elif art == "wert":
+            ergebnis[schluessel] = _block_wert(name, schluessel, text, texte)
+        else:
+            if not text and not angabe.get("immer") and not angabe.get("pflicht") \
+                    and schluessel not in original:
+                continue
+            ergebnis[schluessel] = text
+    for schluessel, wert in original.items():
+        if schluessel not in ergebnis and schluessel not in alt_texte:
+            ergebnis[schluessel] = wert
+    return ergebnis
+
+
+def _block_wert(name, schluessel, text, texte):
+    """registry value und property default: die Form haengt am Typ."""
+    zeilen = [z.strip() for z in text.splitlines() if z.strip()]
+    if name.endswith("registry"):
+        if texte.get("type", "string").strip() == "multistring":
+            return zeilen
+        return text.strip()
+    # property default
+    if texte.get("type", "unicode").strip() == "bool":
+        return text.strip().lower() in ("ja", "true", "1")
+    if texte.get("multivalue", "").strip() == "ja":
+        return zeilen
+    return text.strip()
+
+
+def block_zeile(name, eintrag):
+    """Die Spalten einer Zeile in der Tabelle des Fensters."""
+    texte = block_texte(name, eintrag)
+    zeile = []
+    for schluessel in block_def(name)["spalten"]:
+        text = " | ".join(t for t in texte.get(schluessel, "").splitlines() if t.strip())
+        zeile.append(text if len(text) <= 80 else text[:77] + "...")
+    return tuple(zeile)
+
+
+def pruefe_block(name, eintraege, cfg=None):
+    """
+    Klartextfehler fuer die Bloecke einer Art, oder "". Dieselben
+    Pruefungen wie beim Bauen; "cfg" ist der Rest der product.toml, soweit
+    eine Pruefung ihn braucht.
+    """
+    generate = _generate()
+    eintraege = [{k: v for k, v in e.items() if k != HERKUNFT} for e in eintraege]
+    for nummer, eintrag in enumerate(eintraege, start=1):
+        for angabe in block_def(name)["angaben"]:
+            wert = eintrag.get(angabe["schluessel"])
+            if angabe.get("pflicht") and (wert is None or wert == "" or wert == []):
+                return "[[{0}]] Nr. {1}: {2} fehlt.".format(
+                    name, nummer, angabe["beschriftung"])
+            if angabe["art"] == "text" and isinstance(wert, str) \
+                    and any(ord(z) < 32 for z in wert):
+                return "[[{0}]] Nr. {1}: {2} enthaelt einen Zeilenumbruch.".format(
+                    name, nummer, angabe["beschriftung"])
+    if generate is None:
+        return ""
+    try:
+        if name in ("pre.registry", "post.registry"):
+            abschnitt = name.split(".")[0]
+            generate.registry_entries({abschnitt: {"registry": eintraege}}, abschnitt)
+        elif name in ("pre.command", "post.command"):
+            abschnitt = name.split(".")[0]
+            generate.command_entries({abschnitt: {"command": eintraege}}, abschnitt)
+        elif name == "property":
+            generate.own_property_entries({"property": eintraege})
+            namen = [e.get("name") for e in eintraege]
+            doppelt = sorted({n for n in namen if namen.count(n) > 1})
+            if doppelt:
+                return "Die Property " + ", ".join(doppelt) + " steht mehrfach da."
+        elif name == "payload":
+            for nummer, eintrag in enumerate(eintraege, start=1):
+                for wert in (eintrag.get("from", ""), eintrag.get("to", "")):
+                    if "|" in str(wert) or ">>" in str(wert):
+                        return ("[[payload]] Nr. {0}: Pfade duerfen weder '|' noch '>>' "
+                                "enthalten.".format(nummer))
+            if eintraege and ((cfg or {}).get("post", {}) or {}).get("payload_target"):
+                return ("[[payload]] und [post] payload_target schliessen sich aus - "
+                        "bitte das Ziel fuer payload/ leeren.")
+    except generate.BuildError as fehler:
+        return str(fehler)
+    return ""
+
+
+def pruefe_bloecke(bloecke, werte):
+    """
+    Widersprueche zwischen den Bloecken und den Feldern des Fensters,
+    als Liste von Klartextfehlern. "werte" wie bei pruefe_felder().
+    """
+    fehler = []
+    cfg = {"post": {"payload_target": str(werte.get("post.payload_target", "")).strip()}}
+    for name, eintraege in bloecke.items():
+        meldung = pruefe_block(name, eintraege, cfg)
+        if meldung:
+            fehler.append(meldung)
+    generate = _generate()
+    if generate is not None and "install.property_args" in werte:
+        try:
+            generate.property_arg_entries(
+                {"property_args": aus_text("zeilen", werte["install.property_args"])},
+                None, [{k: v for k, v in e.items() if k != HERKUNFT}
+                       for e in bloecke.get("property", [])])
+        except generate.BuildError as meldung:
+            fehler.append(str(meldung))
+    return fehler
+
+
+# --- Schreiben ----------------------------------------------------------
+
+def _toml_block_wert(wert):
+    if isinstance(wert, bool):
+        return "true" if wert else "false"
+    if isinstance(wert, (int, float)):
+        return str(wert)
+    if isinstance(wert, list):
+        return "[" + ", ".join(_toml_block_wert(w) for w in wert) + "]"
+    text = str(wert)
+    if "\n" in text:
+        # Literal: im PowerShell-Text bleiben \ und " so, wie sie dastehen.
+        if "'''" not in text:
+            return "'''\n" + text + "'''"
+        innen = text.replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
+        return '"""\n' + innen + '"""'
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\t", "\\t") + '"'
+
+
+def render_block(name, eintrag):
+    """Die Zeilen eines Blocks, Schluessel ausgerichtet wie in den Vorlagen."""
+    reihenfolge = [a["schluessel"] for a in block_def(name)["angaben"]]
+    schluessel = [k for k in reihenfolge if k in eintrag]
+    schluessel += [k for k in eintrag if k not in schluessel and k != HERKUNFT]
+    breite = max((len(k) for k in schluessel), default=0)
+    zeilen = ["[[" + name + "]]"]
+    for k in schluessel:
+        zeilen += (k.ljust(breite) + " = " + _toml_block_wert(eintrag[k])).split("\n")
+    return zeilen
+
+
+_ANGABE_ZEILE = re.compile(r"^\s*([A-Za-z0-9_-]+)\s*=\s*")
+
+
+def _kommentar_start(text):
+    """Position eines Kommentars hinter einem Wert, oder -1."""
+    in_text = None
+    index = 0
+    while index < len(text):
+        zeichen = text[index]
+        if in_text:
+            if zeichen == "\\" and in_text == '"':
+                index += 1
+            elif zeichen == in_text:
+                in_text = None
+        elif zeichen in "\"'":
+            in_text = zeichen
+        elif zeichen == "#":
+            return index
+        index += 1
+    return -1
+
+
+def _block_anpassen(zeilen, name, alt, neu):
+    """
+    Aendert in einem vorhandenen Block (zeilen[0] ist der Kopf) nur die
+    Angaben, die sich geaendert haben: Reihenfolge, Ausrichtung und
+    Kommentare am Zeilenende bleiben. None, wenn der Block dafuer zu
+    ungewoehnlich aufgebaut ist - dann wird er neu geschrieben.
+    """
+    orte = {}
+    index = 1
+    while index < len(zeilen):
+        treffer = _ANGABE_ZEILE.match(zeilen[index])
+        if treffer:
+            ende = _ende_mehrzeilig(zeilen, index)
+            if ende is None:
+                return None
+            wert = zeilen[index][treffer.end():]
+            if ende == index and wert.startswith("[") and wert.count("[") != wert.count("]"):
+                return None          # Liste ueber mehrere Zeilen
+            orte[treffer.group(1)] = (index, ende)
+            index = ende
+        elif zeilen[index].strip() and not zeilen[index].lstrip().startswith("#"):
+            return None
+        index += 1
+    if set(orte) != set(alt):
+        return None
+
+    ergebnis = list(zeilen)
+    aenderungen = sorted(((orte[k], k) for k in alt if k not in neu or neu[k] != alt[k]),
+                         reverse=True)
+    for (anfang, ende), k in aenderungen:
+        if k not in neu:
+            del ergebnis[anfang:ende + 1]
+            continue
+        wert_text = _toml_block_wert(neu[k])
+        zeile = ergebnis[anfang]
+        kopf = _ANGABE_ZEILE.match(zeile).group(0)
+        rest = zeile[len(kopf):]
+        kommentar = _kommentar_start(rest) if ende == anfang else -1
+        rumpf = kopf + wert_text
+        if kommentar >= 0 and "\n" not in wert_text:
+            spalte = len(kopf) + kommentar
+            rumpf += " " * max(spalte - len(rumpf), 3) + rest[kommentar:]
+        ergebnis[anfang:ende + 1] = rumpf.split("\n")
+    dazu = [k for k in neu if k not in alt]
+    if dazu:
+        breite = max(len(k) for k in list(neu))
+        letzte = len(ergebnis)
+        while letzte > 1 and (not ergebnis[letzte - 1].strip()
+                              or ergebnis[letzte - 1].lstrip().startswith("#")):
+            letzte -= 1
+        neue_zeilen = []
+        for k in dazu:
+            neue_zeilen += (k.ljust(breite) + " = " + _toml_block_wert(neu[k])).split("\n")
+        ergebnis[letzte:letzte] = neue_zeilen
+    return ergebnis
+
+
+def _ist_kopf(zeile):
+    gestutzt = zeile.strip()
+    return gestutzt.startswith("[") and not gestutzt.startswith("[\"")
+
+
+def _block_bereiche(zeilen, name):
+    """
+    Wo die Bloecke einer Art in der Datei stehen: je Block (anfang, kopf,
+    ende). anfang schliesst Kommentarzeilen unmittelbar darueber ein, ende
+    ist exklusiv und laesst nachfolgende Leer- und Kommentarzeilen aus -
+    die gehoeren zum Naechsten.
+    """
+    kopf_muster = re.compile(r"^\s*\[\[\s*" + re.escape(name) + r"\s*\]\]\s*(#.*)?$")
+    koepfe = []
+    index = 0
+    while index < len(zeilen):
+        zeile = zeilen[index]
+        if _ist_kopf(zeile):
+            koepfe.append(index)
+        elif "=" in zeile and not zeile.lstrip().startswith("#"):
+            ende = _ende_mehrzeilig(zeilen, index)
+            if ende is None:
+                raise ReviewError("Ein mehrzeiliger Text in product.toml endet nicht - "
+                                  "bitte von Hand pruefen.")
+            index = ende
+        index += 1
+    bereiche = []
+    for nummer, kopf in enumerate(koepfe):
+        if not kopf_muster.match(zeilen[kopf]):
+            continue
+        naechster = koepfe[nummer + 1] if nummer + 1 < len(koepfe) else len(zeilen)
+        ende = naechster
+        while ende > kopf + 1 and (not zeilen[ende - 1].strip()
+                                   or zeilen[ende - 1].lstrip().startswith("#")):
+            ende -= 1
+        anfang = kopf
+        while anfang > 0 and zeilen[anfang - 1].lstrip().startswith("#"):
+            anfang -= 1
+        bereiche.append((anfang, kopf, ende))
+    return bereiche
+
+
+def _anker(zeilen, name):
+    """Wohin der erste Block einer Art kommt, die es noch nicht gibt."""
+    vor = block_def(name)["vor"]
+    for index, zeile in enumerate(zeilen):
+        gestutzt = zeile.strip()
+        if _ist_kopf(zeile) and gestutzt.startswith(vor):
+            while index > 0 and zeilen[index - 1].lstrip().startswith("#"):
+                index -= 1
+            return index
+    return len(zeilen)
+
+
+def _ohne_bloecke(cfg, name):
+    """Eine tiefe Kopie ohne die Bloecke dieser Art - fuer den Vergleich."""
+    kopie = json.loads(json.dumps(cfg, default=str))
+    knoten = kopie
+    teile = name.split(".")
+    for teil in teile[:-1]:
+        knoten = knoten.get(teil, {})
+    if isinstance(knoten, dict):
+        knoten.pop(teile[-1], None)
+    # Eine durch das Entfernen leer gewordene Tabelle [pre] zaehlt nicht.
+    if len(teile) > 1 and kopie.get(teile[0]) == {}:
+        kopie.pop(teile[0])
+    return kopie
+
+
+def setze_bloecke(product_id, name, eintraege, log=print):
+    """
+    Schreibt die Bloecke einer Art. "eintraege" sind Dictionaries wie aus
+    lade_bloecke(); HERKUNFT nennt den Platz des Blocks in der Datei (oder
+    fehlt bei einem neuen).
+
+    Unveraenderte Bloecke bleiben Zeichen fuer Zeichen stehen, geaenderte
+    werden ersetzt - der Kommentar darueber bleibt -, entfernte samt
+    Kommentar darueber geloescht. Bleibt die Reihenfolge, geschieht das
+    jeweils an Ort und Stelle; sonst stehen danach alle Bloecke der Art
+    dort, wo der erste stand.
+
+    Vor dem Schreiben wird das Ergebnis gelesen: stimmen die Bloecke nicht
+    genau oder hat sich sonst etwas veraendert, bleibt die Datei, wie sie
+    war, und es gibt einen ReviewError.
+    """
+    pfad = os.path.join(produkt_pfad(product_id), "product.toml")
+    with io.open(pfad, encoding="utf-8") as handle:
+        original = handle.read()
+    zeilen = original.splitlines()
+    cfg = tomllib.loads(original)
+    alt = _block_liste(cfg, name)
+    neu = [{k: v for k, v in e.items() if k != HERKUNFT} for e in eintraege]
+    if neu == alt:
+        return False
+    bereiche = _block_bereiche(zeilen, name)
+    if len(bereiche) != len(alt):
+        raise ReviewError(
+            "[[{0}]]: in product.toml stehen {1} Bloecke, gefunden wurden {2}. Die Datei "
+            "ist ungewoehnlich aufgebaut - bitte von Hand bearbeiten.".format(
+                name, len(alt), len(bereiche)))
+
+    stuecke = []
+    for eintrag, sauber in zip(eintraege, neu):
+        herkunft = eintrag.get(HERKUNFT)
+        if isinstance(herkunft, int) and 0 <= herkunft < len(alt):
+            anfang, kopf, ende = bereiche[herkunft]
+            if sauber == alt[herkunft]:
+                stuecke.append(zeilen[anfang:ende])
+            else:
+                stuecke.append(zeilen[anfang:kopf] + (
+                    _block_anpassen(zeilen[kopf:ende], name, alt[herkunft], sauber)
+                    or render_block(name, sauber)))
+        else:
+            stuecke.append(render_block(name, sauber))
+
+    herkuenfte = [e.get(HERKUNFT) for e in eintraege]
+    if alt and herkuenfte == list(range(len(alt))):
+        for nummer in reversed(range(len(alt))):
+            anfang, _kopf, ende = bereiche[nummer]
+            zeilen[anfang:ende] = stuecke[nummer]
+    else:
+        ziel = bereiche[0][0] if bereiche else _anker(zeilen, name)
+        for anfang, _kopf, ende in reversed(bereiche):
+            while ende < len(zeilen) and not zeilen[ende].strip():
+                ende += 1
+            del zeilen[anfang:ende]
+        einschub = []
+        for stueck in stuecke:
+            einschub += stueck + [""]
+        if not bereiche:
+            while ziel > 0 and ziel == len(zeilen) and not zeilen[ziel - 1].strip():
+                zeilen.pop()
+                ziel -= 1
+            if einschub and ziel > 0 and zeilen[ziel - 1].strip():
+                einschub = [""] + einschub
+        if ziel >= len(zeilen):
+            while einschub and not einschub[-1].strip():
+                einschub.pop()
+        zeilen[ziel:ziel] = einschub
+
+    text = "\n".join(zeilen) + "\n"
+    try:
+        geprueft = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as fehler:
+        raise ReviewError("[[{0}]]: das Ergebnis waere kein gueltiges TOML ({1}) - "
+                          "product.toml bleibt unveraendert.".format(name, fehler))
+    if _block_liste(geprueft, name) != neu or _ohne_bloecke(geprueft, name) != \
+            _ohne_bloecke(cfg, name):
+        raise ReviewError("[[{0}]]: das Ergebnis stimmt nicht mit der Eingabe ueberein - "
+                          "product.toml bleibt unveraendert.".format(name))
+    with io.open(pfad, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+    log("  [[{0}]]: {1} Block/Bloecke (vorher {2})".format(name, len(neu), len(alt)))
     return True
 
 
@@ -2052,6 +2647,23 @@ def setze_wert(pfad, sektion, schluessel, wert, art="text"):
     zeilen += ["", ziel, neuer_text]
     schreibe()
     return True
+
+
+def schreibe_aenderungen(product_id, geaendert, log=print):
+    """
+    Alles, was das Fenster geaendert hat: Abhaengigkeiten, Bloecke und
+    einfache Werte. Eine Stelle fuer beide Wege ins Fenster - Analysieren
+    und Neues Paket anlegen.
+    """
+    geaendert = dict(geaendert)
+    if "dependency" in geaendert:
+        setze_dependencies(product_id, geaendert.pop("dependency"), log)
+    for name, eintraege in geaendert.pop(BLOECKE_SCHLUESSEL, {}).items():
+        try:
+            setze_bloecke(product_id, name, eintraege, log)
+        except ReviewError as fehler:
+            log("  NICHT uebernommen - " + str(fehler))
+    return uebernehmen(product_id, geaendert, log)
 
 
 def uebernehmen(product_id, werte, log=print):

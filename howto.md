@@ -359,12 +359,38 @@ alle anderen Prüfungen laufen genauso.
 | Produkt | Anzeigename, Beschreibung, Hinweis (mehrzeilig), Bild im Installationsfenster, Installertyp, Version, *Download-Adresse*, Paketversion, Priorität (−100 bis 100), Lizenz erforderlich, Mindest-Windows-Build |
 | Erkennung | Erkennungsmuster, Programmdatei, *MSI-ProductCode* (`msi`, `advancedmsi`), Erkennungsweg, Versionsbefehl, *Ziel-Buildnummer* und *KB-Nummer* (nur `msu`) |
 | Installeraufruf | *Installationsbefehl* (nur `generic`), *MSI-Eigenschaften* (nur `msi`, `advancedmsi`), *Transform-Datei* (nur `msi`), *Setup-Typ* (nur `inno`), *Features* (`msi`, `advancedmsi`, `inno`), *Aufgaben* (nur `inno`), *zusätzliche Argumente* und *Argumente aus Properties* (jeder Typ mit Installeraufruf außer `generic`), *Umgebungsvariablen* — darunter die **Vorschau des Aufrufs** |
+| Properties | Tabelle der eigenen Properties (`[[property]]`) |
 | Installation | Programme, die die Installation verhindern; Programme, die den automatischen Neustart verhindern; benötigter freier Platz; erfolgreiche Exitcodes; beim Aktualisieren überinstallieren |
-| Nach der Installation | abzuschaltende Dienste und geplante Aufgaben, Desktop-Verknüpfung (Name, Ziel, Arbeitsverzeichnis), Ziel für `payload/` |
+| Vorbereitung | Tabellen `[[pre.registry]]` und `[[pre.command]]` |
+| Nach der Installation | abzuschaltende Dienste und geplante Aufgaben, Desktop-Verknüpfung (Name, Ziel, Arbeitsverzeichnis), Ziel für `payload/`, Tabelle `[[payload]]` |
+| Nachbereitung | Tabellen `[[post.registry]]` und `[[post.command]]` |
 | Deinstallation | Lässt sich deinstallieren, Begründung, eigener Deinstallationsbefehl, Reste zum Aufräumen (Pfade und Registry) |
 
-Noch nicht im Fenster, nur in der Datei: die Blöcke `[[pre.registry]]`, `[[post.registry]]`,
-`[[pre.command]]`, `[[post.command]]`, `[[payload]]`, `[[property]]` und `[property_defaults]`.
+**Die Blöcke** (`[[pre.registry]]`, `[[pre.command]]`, `[[post.registry]]`,
+`[[post.command]]`, `[[payload]]`, `[[property]]`) stehen als Tabellen auf ihren Karten —
+je Block eine Zeile, mit *Hinzufügen*, *Bearbeiten* (auch Doppelklick), *Entfernen*,
+*Nach oben* und *Nach unten*. Bearbeitet wird ein Block in einem eigenen Fenster mit
+seinen Angaben; *OK* prüft ihn sofort mit denselben Regeln wie der Bau und bleibt bei einem
+Fehler offen. Die Felder sind dieselben wie in Abschnitt 11.1 beschrieben:
+
+* **Registry:** Schlüssel, Name (leer = Standardwert), Typ, Wert (bei `multistring` ein
+  Eintrag je Zeile), Ansicht 64/32, beim Deinstallieren entfernen oder behalten.
+* **PowerShell-Befehle:** Name fürs Log, der Befehl selbst (mehrzeilig), bei Fehler
+  `fail`/`warn`, bei `[[post.command]]` zusätzlich `success`/`always`.
+* **payload:** Unterordner von `payload/` und Ziel. Gemeinsam mit *Ziel für payload/*
+  (`post.payload_target`) geht es nicht — das Fenster sagt es beim Übernehmen.
+* **Properties:** Name, Typ, Beschreibung, auswählbare Werte (je Zeile), Vorgabe,
+  Mehrfachauswahl, freie Eingabe, Pflicht. Beim Übernehmen wird zusätzlich geprüft, ob
+  jede Property aus *Argumente aus Properties* noch existiert.
+
+Geschrieben wird **Block für Block**: Unveränderte Blöcke bleiben Zeichen für Zeichen stehen,
+bei einem geänderten Block nur die geänderten Zeilen — Kommentare am Zeilenende und die
+Reihenfolge der Angaben bleiben. Ein entfernter Block nimmt den Kommentar direkt darüber
+mit. Nach dem Verschieben stehen alle Blöcke dieser Art dort, wo der erste stand. Bevor die
+Datei geschrieben wird, liest das Panel das Ergebnis zur Probe; stimmt etwas nicht, bleibt
+`product.toml` unverändert und das Protokoll sagt `NICHT uebernommen`.
+
+Nur in der Datei: `[property_defaults]` und abweichende Abhängigkeiten (siehe *Setzt voraus*).
 
 
 *Kursive* Felder erscheinen nur beim passenden Installertyp — und zwar sofort, wenn du den

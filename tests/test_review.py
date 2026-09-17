@@ -18,6 +18,7 @@ import importlib.util
 import io
 import os
 import tempfile
+import tomllib
 import unittest
 
 
@@ -792,7 +793,9 @@ class FeldkatalogTest(unittest.TestCase):
         fast nichts - dann gehoert sie zu einer anderen dazu.
         """
         for gruppe in REVIEW.GRUPPEN:
-            anzahl = len([f for f in REVIEW.FELDER if f['gruppe'] == gruppe])
+            # Eine Blocktabelle ist so gross wie drei Felder.
+            anzahl = len([f for f in REVIEW.FELDER if f['gruppe'] == gruppe]) \
+                + 3 * len([b for b in REVIEW.BLOECKE if b['gruppe'] == gruppe])
 
             self.assertGreaterEqual(anzahl, 3, gruppe + ' traegt nur ' + str(anzahl))
 
@@ -812,6 +815,7 @@ class FeldkatalogTest(unittest.TestCase):
             immer = [f for f in REVIEW.FELDER
                      if f['gruppe'] == gruppe
                      and 'nur_bei_typ' not in f and 'nur_bei_regel' not in f]
+            immer += [b for b in REVIEW.BLOECKE if b['gruppe'] == gruppe]
 
             self.assertTrue(immer, gruppe + ' haette keinen festen Inhalt')
 
@@ -1785,6 +1789,193 @@ class PaketversionVorschlagTest(ProduktKulisse):
     def test_ohne_vorigen_stand_nichts(self):
         feld, _ = self.pruefung({}, {'version': '140.17.0.0'})
         self.assertEqual(feld['vorschlag'], '6')
+
+
+BLOCK_PRODUKT = r"""[product]
+id   = "beispiel"
+name = "Beispiel"
+
+[install]
+args = ""
+
+[[pre.registry]]
+key   = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Demo"
+name  = "Eins"
+type  = "dword"
+value = 1          # Kommentar bleibt
+
+# Erklaerung zum zweiten Eintrag
+[[pre.registry]]
+key   = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Demo"
+name  = "Zwei"
+type  = "dword"
+value = "2"
+
+[post]
+services = []
+
+# Richtlinie
+[[post.registry]]
+key   = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Demo"
+name  = "Drei"
+type  = "string"
+value = "a b"
+
+[cleanup]
+paths = []
+
+"""
+
+
+class BloeckeTest(ProduktKulisse):
+    """
+    Stufe 2: die Array-Tabellen im Fenster bearbeiten. Unveraendertes
+    bleibt Zeichen fuer Zeichen stehen - geprueft am Text, nicht nur am
+    gelesenen TOML.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.lege_an('beispiel', BLOCK_PRODUKT)
+
+    def text(self):
+        with io.open(os.path.join(REVIEW.ROOT, 'products', 'beispiel', 'product.toml'),
+                     encoding='utf-8') as handle:
+            return handle.read()
+
+    def bloecke(self, name):
+        return [dict(e, **{REVIEW.HERKUNFT: i}) for i, e in
+                enumerate(REVIEW.lade_bloecke(REVIEW.lade_toml('beispiel'))[name])]
+
+    def schreibe(self, name, eintraege):
+        return REVIEW.setze_bloecke('beispiel', name, eintraege, log=lambda _z: None)
+
+    def test_katalog_passt_zum_bauwerkzeug(self):
+        import sys
+        sys.path.insert(0, REVIEW.BUILD_DIR)
+        import generate
+        registry = REVIEW.block_def('pre.registry')['angaben']
+        self.assertEqual({a['schluessel'] for a in registry}, generate.REGISTRY_ANGABEN)
+        typen = next(a for a in registry if a['schluessel'] == 'type')['werte']
+        self.assertEqual(set(typen), set(generate.REGISTRY_TYPEN))
+        befehl = REVIEW.block_def('post.command')['angaben']
+        self.assertEqual({a['schluessel'] for a in befehl}, generate.BEFEHL_ANGABEN)
+        eigene = REVIEW.block_def('property')['angaben']
+        self.assertEqual({a['schluessel'] for a in eigene}, generate.PROPERTY_ANGABEN)
+        for block in REVIEW.BLOECKE:
+            self.assertIn(block['gruppe'], REVIEW.GRUPPEN, block['name'])
+
+    def test_unveraendert_nichts_geschrieben(self):
+        vorher = self.text()
+        for block in REVIEW.BLOECKE:
+            self.assertFalse(self.schreibe(block['name'], self.bloecke(block['name'])))
+        self.assertEqual(self.text(), vorher)
+
+    def test_eine_angabe_aendern_laesst_den_rest_stehen(self):
+        vorher = self.text()
+        liste = self.bloecke('pre.registry')
+        texte = REVIEW.block_texte('pre.registry', liste[0])
+        texte['value'] = '5'
+        liste[0] = dict(REVIEW.block_aus_texten('pre.registry', texte, liste[0]),
+                        **{REVIEW.HERKUNFT: 0})
+        self.assertTrue(self.schreibe('pre.registry', liste))
+
+        self.assertEqual(self.text(), vorher.replace(
+            'value = 1          # Kommentar bleibt', 'value = "5"        # Kommentar bleibt'))
+
+    def test_unveraenderter_text_behaelt_den_datentyp(self):
+        liste = self.bloecke('pre.registry')
+        texte = REVIEW.block_texte('pre.registry', liste[0])
+        self.assertEqual(REVIEW.block_aus_texten('pre.registry', texte, liste[0])['value'], 1)
+
+    def test_entfernen_nimmt_den_kommentar_darueber_mit(self):
+        self.schreibe('pre.registry', self.bloecke('pre.registry')[:1])
+        text = self.text()
+        self.assertNotIn('Erklaerung zum zweiten Eintrag', text)
+        self.assertNotIn('"Zwei"', text)
+        self.assertIn('# Richtlinie', text)
+        self.assertEqual(len(tomllib.loads(text)['pre']['registry']), 1)
+
+    def test_umsortieren(self):
+        liste = self.bloecke('pre.registry')
+        liste.reverse()
+        self.schreibe('pre.registry', liste)
+        namen = [e['name'] for e in tomllib.loads(self.text())['pre']['registry']]
+        self.assertEqual(namen, ['Zwei', 'Eins'])
+        self.assertLess(self.text().index('# Erklaerung'), self.text().index('"Eins"'))
+
+    def test_neue_blockart_an_der_richtigen_stelle(self):
+        befehl = REVIEW.block_aus_texten('post.command', {
+            'name': 'Aufraeumen', 'run': 'Remove-Item "C:\\a b\\x"\n$x = \'y\'',
+            'on_error': 'warn', 'when': 'always'})
+        self.assertEqual(REVIEW.pruefe_block('post.command', [befehl]), '')
+        self.schreibe('post.command', [befehl])
+
+        text = self.text()
+        self.assertLess(text.index('[[post.command]]'), text.index('[cleanup]'))
+        gelesen = tomllib.loads(text)['post']['command'][0]
+        self.assertEqual(gelesen['run'], 'Remove-Item "C:\\a b\\x"\n$x = \'y\'\n')
+        self.assertIn("run      = " + "'" * 3, text)
+
+    def test_befehl_mit_drei_hochkommas(self):
+        befehl = REVIEW.block_aus_texten('pre.command', {
+            'name': 'Hier', 'run': "$t = @'\n" + "'" * 3 + "\n'@\nWrite-Output \"\"\"x\"\"\""})
+        self.schreibe('pre.command', [befehl])
+        gelesen = tomllib.loads(self.text())['pre']['command'][0]['run']
+        self.assertEqual(gelesen, befehl['run'])
+
+    def test_property_mit_auswahl(self):
+        prop = REVIEW.block_aus_texten('property', {
+            'name': 'tls', 'type': 'unicode', 'description': 'TLS',
+            'values': 'unencrypted\npsk\ncert', 'default': 'psk',
+            'multivalue': 'nein', 'editable': 'nein', 'required': ''})
+        self.assertEqual(prop, {'name': 'tls', 'type': 'unicode', 'description': 'TLS',
+                                'values': ['unencrypted', 'psk', 'cert'],
+                                'default': 'psk', 'multivalue': False,
+                                'editable': False})
+        self.assertEqual(REVIEW.pruefe_block('property', [prop]), '')
+        self.schreibe('property', [prop])
+        text = self.text()
+        self.assertEqual(tomllib.loads(text)['property'], [prop])
+        self.assertLess(text.index('[[property]]'), text.index('[install]'))
+
+    def test_pruefung_wie_beim_bauen(self):
+        falsch = REVIEW.block_aus_texten('pre.registry', {
+            'key': 'HKEY_CURRENT_USER\\Software\\X', 'name': 'a', 'type': 'string',
+            'value': 'b'})
+        self.assertIn('HKEY_CURRENT_USER', REVIEW.pruefe_block('pre.registry', [falsch]))
+        ohne = REVIEW.block_aus_texten('pre.command', {'name': 'x', 'run': ''})
+        self.assertIn('PowerShell fehlt', REVIEW.pruefe_block('pre.command', [ohne]))
+        doppelt = [{'name': 'a', 'type': 'unicode'}, {'name': 'a', 'type': 'unicode'}]
+        self.assertIn('mehrfach', REVIEW.pruefe_block('property', doppelt))
+
+    def test_property_args_gegen_die_properties(self):
+        fehler = REVIEW.pruefe_bloecke(
+            {'property': [{'name': 'da', 'type': 'unicode'}]},
+            {'install.property_args': 'A={property:da}\nB={property:weg}'})
+        self.assertEqual(len(fehler), 1)
+        self.assertIn("'weg'", fehler[0])
+
+    def test_ungueltiges_ergebnis_wird_nicht_geschrieben(self):
+        vorher = self.text()
+        with self.assertRaises(REVIEW.ReviewError):
+            self.schreibe('pre.registry', [{'key': float('nan')}])
+        self.assertEqual(self.text(), vorher)
+
+    def test_schreibe_aenderungen_nimmt_bloecke_und_felder(self):
+        prop = {'name': 'server', 'type': 'unicode', 'description': 'S', 'default': ''}
+        REVIEW.schreibe_aenderungen('beispiel', {
+            REVIEW.BLOECKE_SCHLUESSEL: {'property': [prop]},
+            'install.args': '/quiet'}, log=lambda _z: None)
+        gelesen = tomllib.loads(self.text())
+        self.assertEqual(gelesen['property'], [prop])
+        self.assertEqual(gelesen['install']['args'], '/quiet')
+
+    def test_sammle_liefert_die_bloecke(self):
+        pruefung = REVIEW.sammle('beispiel', {})
+        self.assertEqual([e['name'] for e in pruefung['bloecke']['pre.registry']],
+                         ['Eins', 'Zwei'])
+        self.assertEqual(pruefung['bloecke']['payload'], [])
 
 
 class LaufzeitbestandteileTest(unittest.TestCase):

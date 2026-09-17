@@ -846,12 +846,7 @@ class Runner:
             self.log(zeile)
         if geaendert:
             self.log("  in product.toml uebernommen:")
-            # Die Abhaengigkeit ist ein Tabellenblock, kein Einzelwert -
-            # sie wird getrennt geschrieben.
-            if "dependency" in geaendert:
-                review_mod.setze_dependencies(
-                    product_id, geaendert.pop("dependency"), self.log)
-            review_mod.uebernehmen(product_id, geaendert, self.log)
+            review_mod.schreibe_aenderungen(product_id, geaendert, self.log)
         self.paketversion_neu_beginnen(product_id, version_vorher, data,
                                        ausdruecklich="package.version" in geaendert)
 
@@ -1457,6 +1452,193 @@ class ZeilenFeld:
             rueckruf()
 
 
+class BlockTabelle:
+    """
+    Die Bloecke einer Art ([[pre.registry]] ...) als Tabelle mit
+    Hinzufuegen, Bearbeiten, Entfernen und Verschieben. Was eine Angabe
+    ist und wie sie geprueft wird, steht in review.BLOECKE - hier ist nur
+    die Oberflaeche.
+
+    Jeder Block traegt review.HERKUNFT, seinen Platz in der Datei. Daran
+    erkennt setze_bloecke(), was unveraendert stehen bleiben kann.
+    """
+
+    def __init__(self, eltern, name, eintraege, fenster):
+        from tkinter import ttk
+        self.name = name
+        self.fenster = fenster
+        self.definition = review_mod.block_def(name)
+        self.original = [dict(e) for e in eintraege]
+        self.eintraege = [dict(e, **{review_mod.HERKUNFT: i})
+                          for i, e in enumerate(eintraege)]
+        self.widget = ttk.LabelFrame(eltern, text=self.definition["titel"], padding=6)
+        spalten = self.definition["spalten"]
+        titel = {a["schluessel"]: a["beschriftung"] for a in self.definition["angaben"]}
+        kasten = ttk.Frame(self.widget)
+        kasten.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(kasten, columns=spalten, show="headings", height=5,
+                                 selectmode="browse")
+        for spalte in spalten:
+            self.tree.heading(spalte, text=titel[spalte], anchor="w")
+            self.tree.column(spalte, width=140 if spalte != spalten[-1] else 320,
+                             anchor="w")
+        leiste = ttk.Scrollbar(kasten, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=leiste.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        leiste.pack(side="right", fill="y")
+        knoepfe = ttk.Frame(self.widget)
+        knoepfe.pack(fill="x", pady=(4, 0))
+        for text, befehl in (("Hinzufügen …", self.hinzufuegen),
+                             ("Bearbeiten …", self.bearbeiten),
+                             ("Entfernen", self.entfernen),
+                             ("Nach oben", lambda: self.verschieben(-1)),
+                             ("Nach unten", lambda: self.verschieben(1))):
+            ttk.Button(knoepfe, text=text, command=befehl).pack(side="left", padx=(0, 4))
+        self.tree.bind("<Double-1>", lambda _e: self.bearbeiten())
+        self.fuelle()
+
+    def fuelle(self, auswahl=None):
+        self.tree.delete(*self.tree.get_children())
+        for index, eintrag in enumerate(self.eintraege):
+            self.tree.insert("", "end", iid=str(index),
+                             values=review_mod.block_zeile(self.name, eintrag))
+        if auswahl is not None and 0 <= auswahl < len(self.eintraege):
+            self.tree.selection_set(str(auswahl))
+            self.tree.see(str(auswahl))
+
+    def gewaehlt(self):
+        auswahl = self.tree.selection()
+        return int(auswahl[0]) if auswahl else None
+
+    def werte(self):
+        return [dict(e) for e in self.eintraege]
+
+    def geaendert(self):
+        sauber = [{k: v for k, v in e.items() if k != review_mod.HERKUNFT}
+                  for e in self.eintraege]
+        return sauber != self.original
+
+    def pruefe_mit(self, index, eintrag):
+        """Die Meldung fuer die ganze Liste, wenn eintrag an index stuende."""
+        liste = self.werte()
+        if index is None:
+            liste.append(eintrag)
+        else:
+            liste[index] = eintrag
+        return review_mod.pruefe_block(self.name, liste)
+
+    def hinzufuegen(self):
+        eintrag = block_dialog(self.fenster, self.name, None,
+                               lambda e: self.pruefe_mit(None, e))
+        if eintrag is not None:
+            self.eintraege.append(eintrag)
+            self.fuelle(len(self.eintraege) - 1)
+
+    def bearbeiten(self):
+        index = self.gewaehlt()
+        if index is None:
+            return
+        alt = self.eintraege[index]
+        eintrag = block_dialog(self.fenster, self.name, alt,
+                               lambda e: self.pruefe_mit(index, e))
+        if eintrag is not None:
+            if review_mod.HERKUNFT in alt:
+                eintrag[review_mod.HERKUNFT] = alt[review_mod.HERKUNFT]
+            self.eintraege[index] = eintrag
+            self.fuelle(index)
+
+    def entfernen(self):
+        index = self.gewaehlt()
+        if index is None:
+            return
+        del self.eintraege[index]
+        self.fuelle(min(index, len(self.eintraege) - 1))
+
+    def verschieben(self, richtung):
+        index = self.gewaehlt()
+        if index is None or not 0 <= index + richtung < len(self.eintraege):
+            return
+        liste = self.eintraege
+        liste[index], liste[index + richtung] = liste[index + richtung], liste[index]
+        self.fuelle(index + richtung)
+
+
+def block_dialog(fenster, name, eintrag, pruefen):
+    """
+    Bearbeitet einen Block in einem eigenen Fenster. Rueckgabe: der
+    Block oder None bei Abbruch. "pruefen(block)" liefert eine
+    Klartextmeldung oder "" - bei einer Meldung bleibt das Fenster offen.
+    """
+    import tkinter as tk
+    from tkinter import ttk
+
+    definition = review_mod.block_def(name)
+    texte = review_mod.block_texte(name, eintrag or {})
+    dialog = tk.Toplevel(fenster)
+    dialog.title(("Bearbeiten: " if eintrag else "Neu: ") + "[[" + name + "]]")
+    rahmen = ttk.Frame(dialog, padding=12)
+    rahmen.pack(fill="both", expand=True)
+    rahmen.columnconfigure(1, weight=1)
+    felder = {}
+    for zeile, angabe in enumerate(definition["angaben"]):
+        art = angabe["art"]
+        oben = art in ("code", "zeilen", "wert")
+        ttk.Label(rahmen, text=angabe["beschriftung"] + ":").grid(
+            row=zeile * 2, column=0, sticky="nw" if oben else "w", padx=(0, 10), pady=(6, 0))
+        wert = texte.get(angabe["schluessel"], "")
+        if art in ("code", "zeilen", "wert"):
+            variable = ZeilenFeld(rahmen, wert, hoehe=angabe.get("hoehe", 3 if art == "zeilen" else 2))
+            widget = variable.widget
+            if art == "code" and angabe.get("zeilenende"):
+                widget.configure(font="TkFixedFont", width=80)
+        elif art in ("auswahl", "ja_nein"):
+            variable = tk.StringVar(value=wert)
+            werte = angabe["werte"] if art == "auswahl" else review_mod.JA_NEIN_LEER
+            widget = ttk.Combobox(rahmen, textvariable=variable, values=list(werte),
+                                  state="readonly", width=20)
+        else:
+            variable = tk.StringVar(value=wert)
+            widget = ttk.Entry(rahmen, textvariable=variable, width=60)
+        widget.grid(row=zeile * 2, column=1, sticky="ew" if art not in ("auswahl", "ja_nein")
+                    else "w", pady=(6, 0))
+        if angabe.get("hinweis"):
+            ttk.Label(rahmen, text=angabe["hinweis"], foreground="#555").grid(
+                row=zeile * 2 + 1, column=1, sticky="w")
+        felder[angabe["schluessel"]] = variable
+
+    meldung = tk.StringVar()
+    ttk.Label(rahmen, textvariable=meldung, foreground="#b00000", wraplength=700,
+              justify="left").grid(row=98, column=0, columnspan=2, sticky="w", pady=(10, 0))
+    ergebnis = {"wert": None}
+
+    def ok():
+        neu = review_mod.block_aus_texten(
+            name, {k: v.get() for k, v in felder.items()},
+            {k: v for k, v in (eintrag or {}).items() if k != review_mod.HERKUNFT})
+        fehler = pruefen(neu)
+        if fehler:
+            meldung.set(fehler)
+            return
+        ergebnis["wert"] = neu
+        dialog.destroy()
+
+    knoepfe = ttk.Frame(rahmen)
+    knoepfe.grid(row=99, column=0, columnspan=2, sticky="e", pady=(10, 0))
+    ttk.Button(knoepfe, text="OK", command=ok).pack(side="left", padx=(0, 6))
+    ttk.Button(knoepfe, text="Abbrechen", command=dialog.destroy).pack(side="left")
+    dialog.bind("<Escape>", lambda _e: dialog.destroy())
+    dialog.lift()
+    dialog.focus_force()
+    dialog.grab_set()
+    dialog.wait_window()
+    # Das Bestaetigungsfenster ist selbst modal - den Griff zurueckgeben.
+    try:
+        fenster.grab_set()
+    except tk.TclError:
+        pass
+    return ergebnis["wert"]
+
+
 class FeatureAuswahl:
     """
     Die Features aus probe.json als Mehrfachauswahl, ebenfalls mit der
@@ -2004,6 +2186,27 @@ def zeige_review(parent, pruefung):
             # Grund mit ihr.
             einwand_var.set("\n".join("• " + e for e in einwaende))
             return
+        # Bloecke: nur die geaenderten Arten pruefen und schreiben. Ein
+        # schon fehlerhafter, unveraenderter Block soll nicht verhindern,
+        # dass sich anderes speichern laesst - den meldet der Bau.
+        bloecke = {t.name: t.werte() for t in block_tabellen if t.geaendert()}
+        werte_jetzt = {f["schluessel"]: eingaben[f["schluessel"]].get()
+                       for f in pruefung["felder"]}
+        pruef_bloecke = dict(bloecke)
+        args_alt = next((str(f["bisher"]) for f in pruefung["felder"]
+                         if f["schluessel"] == "install.property_args"), "")
+        if "property" in bloecke or werte_jetzt.get("install.property_args", "").strip() \
+                != args_alt.strip():
+            pruef_bloecke.setdefault("property", next(
+                t.werte() for t in block_tabellen if t.name == "property"))
+        else:
+            werte_jetzt.pop("install.property_args", None)
+        einwaende = review_mod.pruefe_bloecke(pruef_bloecke, werte_jetzt)
+        if einwaende:
+            einwand_var.set("\n".join("• " + e for e in einwaende))
+            return
+        if bloecke:
+            geaendert[review_mod.BLOECKE_SCHLUESSEL] = bloecke
         if dep_liste is not None:
             gewaehlt = [dep_liste.get(i) for i in dep_liste.curselection()]
             if gewaehlt != list(pruefung["dependency"]):
@@ -2138,6 +2341,13 @@ def zeige_review(parent, pruefung):
     nach_gruppe = {}
     for feld in pruefung["felder"]:
         nach_gruppe.setdefault(feld.get("gruppe", "Sonstiges"), []).append(feld)
+    # Die Array-Tabellen ([[pre.registry]] ...) stehen unter den Feldern
+    # ihrer Karte; eine Karte kann auch nur aus ihnen bestehen.
+    bloecke_nach_gruppe = {}
+    for _block in review_mod.BLOECKE:
+        bloecke_nach_gruppe.setdefault(_block["gruppe"], []).append(_block["name"])
+        nach_gruppe.setdefault(_block["gruppe"], [])
+    block_tabellen = []
     reihenfolge = [g for g in review_mod.GRUPPEN if g in nach_gruppe]
     reihenfolge += [g for g in nach_gruppe if g not in reihenfolge]
 
@@ -2146,7 +2356,7 @@ def zeige_review(parent, pruefung):
         blatt = ttk.Frame(buch, padding=10)
         buch.add(blatt, text=" " + gruppe + " ")
         blatt.columnconfigure(2, weight=1)
-        if not ist_neu:
+        if not ist_neu and nach_gruppe[gruppe]:
             ttk.Label(blatt, text="bisher", foreground="#777").grid(
                 row=0, column=1, sticky="w", padx=(0, 10))
             ttk.Label(blatt, text="wird gebaut mit", foreground="#777").grid(
@@ -2282,6 +2492,13 @@ def zeige_review(parent, pruefung):
                                                    justify="left")
             aufruf_vorschau["meldung"].pack(anchor="w", pady=(4, 0))
 
+        for nummer, block_name in enumerate(bloecke_nach_gruppe.get(gruppe, [])):
+            tabelle = BlockTabelle(blatt, block_name,
+                                   pruefung.get("bloecke", {}).get(block_name, []), fenster)
+            tabelle.widget.grid(row=len(nach_gruppe[gruppe]) + 2 + nummer, column=0,
+                                columnspan=3, sticky="ew", pady=(10, 0))
+            block_tabellen.append(tabelle)
+
         karten.append((blatt, karten_felder))
 
     def zeige_typabhaengige(*_e):
@@ -2309,7 +2526,7 @@ def zeige_review(parent, pruefung):
         for blatt, karten_felder in karten:
             uebrig = any(
                 (not feld.get("nur_bei_typ")) or aktuell in feld["nur_bei_typ"]
-                for feld, _w in karten_felder)
+                for feld, _w in karten_felder) or not karten_felder
             buch.tab(blatt, state="normal" if uebrig else "hidden")
 
     if typ_variable["wert"] is not None:
@@ -3086,7 +3303,7 @@ def run_gui():
                             emit(zeile)
                         if geaendert:
                             emit("in product.toml uebernommen:")
-                            review_mod.uebernehmen(produkt, geaendert, emit)
+                            review_mod.schreibe_aenderungen(produkt, geaendert, emit)
                 except Exception as exc:  # noqa: BLE001
                     emit("FEHLER: " + str(exc))
                 messages.put(("done", "Bereit."))
