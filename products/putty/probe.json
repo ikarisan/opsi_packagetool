@@ -27,7 +27,7 @@
   "installer": "putty-x64.msi",
   "manufacturer": "Simon Tatham",
   "msi_wrapper": false,
-  "probed_at": "2026-09-16T18:59:06",
+  "probed_at": "2026-09-17T16:06:03",
   "product_code": "{3B0346D3-155D-43E5-9561-B9BE51CF2EB6}",
   "product_name": "PuTTY release 0.85 (64-bit)",
   "size": 3846144,

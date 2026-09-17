@@ -22,7 +22,7 @@
   "installer": "7z-x64.msi",
   "manufacturer": "Igor Pavlov",
   "msi_wrapper": false,
-  "probed_at": "2026-09-16T18:58:55",
+  "probed_at": "2026-09-17T16:05:38",
   "product_code": "{23170F69-40C1-2702-2603-000001000000}",
   "product_name": "7-Zip 26.03 (x64 edition)",
   "size": 2007040,
