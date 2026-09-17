@@ -1452,6 +1452,73 @@ class ZeilenFeld:
             rueckruf()
 
 
+class Gitternetz:
+    """
+    Duenne Linien zwischen den Zeilen und Spalten eines ttk.Treeview.
+
+    ttk kennt keine Gitterlinien. Deshalb liegen 1 Punkt schmale Rahmen
+    ueber der Tabelle, neu gesetzt, sobald sich etwas verschiebt: Groesse,
+    Spaltenbreite, Rollen, neuer Inhalt. Gezeichnet wird gesammelt im
+    naechsten Leerlauf, nicht bei jedem Ereignis einzeln.
+    """
+
+    FARBE = "#dcdcdc"
+
+    def __init__(self, tree):
+        self.tree = tree
+        self.linien = []
+        self.geplant = False
+        for ereignis in ("<Configure>", "<B1-Motion>", "<ButtonRelease-1>", "<MouseWheel>",
+                         "<KeyRelease>", "<<TreeviewSelect>>"):
+            tree.bind(ereignis, self.planen, add="+")
+
+    def planen(self, *_argumente):
+        if not self.geplant:
+            self.geplant = True
+            self.tree.after_idle(self.zeichne)
+
+    def _linie(self, nummer):
+        import tkinter as tk
+        while nummer >= len(self.linien):
+            linie = tk.Frame(self.tree, background=self.FARBE, borderwidth=0,
+                             highlightthickness=0)
+            # Ein Klick genau auf die Linie geht an die Tabelle weiter,
+            # samt Strg/Umschalt fuer die Mehrfachauswahl.
+            for ereignis in ("<ButtonPress-1>", "<ButtonRelease-1>"):
+                linie.bind(ereignis, lambda e, art=ereignis: self.tree.event_generate(
+                    art, x=e.x_root - self.tree.winfo_rootx(),
+                    y=e.y_root - self.tree.winfo_rooty(), state=e.state))
+            self.linien.append(linie)
+        return self.linien[nummer]
+
+    def zeichne(self):
+        self.geplant = False
+        tree = self.tree
+        sichtbar = []
+        for iid in tree.get_children(""):
+            kasten = tree.bbox(iid)
+            if kasten:
+                sichtbar.append(kasten)
+        nummer = 0
+        if sichtbar:
+            oben = sichtbar[0][1]
+            breite = tree.winfo_width()
+            hoehe = tree.winfo_height() - oben
+            x = 0
+            spalten = ["#0"] if "tree" in str(tree.cget("show")) else []
+            spalten += list(tree.cget("displaycolumns") if tree.cget("displaycolumns")
+                            not in ("#all", ("#all",)) else tree.cget("columns"))
+            for spalte in spalten[:-1]:
+                x += int(tree.column(spalte, "width"))
+                self._linie(nummer).place(x=x - 1, y=oben, width=1, height=hoehe)
+                nummer += 1
+            for _x, y, _b, h in sichtbar:
+                self._linie(nummer).place(x=0, y=y + h - 1, width=breite, height=1)
+                nummer += 1
+        for linie in self.linien[nummer:]:
+            linie.place_forget()
+
+
 class BlockTabelle:
     """
     Die Bloecke einer Art ([[pre.registry]] ...) als Tabelle mit
@@ -2750,7 +2817,8 @@ def run_gui():
         tree.heading(name, text=headings[name])
         tree.column(name, width=widths[name], anchor="w")
     scroll = ttk.Scrollbar(middle, orient="vertical", command=tree.yview)
-    tree.configure(yscrollcommand=scroll.set)
+    gitter = Gitternetz(tree)
+    tree.configure(yscrollcommand=lambda *a: (scroll.set(*a), gitter.planen()))
     tree.pack(side="left", fill="both", expand=True)
     scroll.pack(side="right", fill="y")
     tree.tag_configure("stale", foreground="#b06000")
