@@ -122,7 +122,7 @@ LOKALE_SCHRITTE = ("fetch", "probe", "edit")
 
 # Schritte, die den Stand auf dem Server veraendern. Nach ihnen gleicht das
 # Panel die Liste von selbst mit dem Server ab.
-SCHRITTE_MIT_SERVERWIRKUNG = ("sync", "build", "publish")
+SCHRITTE_MIT_SERVERWIRKUNG = ("sync", "build", "publish", "cleanup")
 
 
 def serverabgleich_noetig(steps, ok):
@@ -347,7 +347,14 @@ V_GLEICH = ("✓", "v_gleich")    # gleich                         gruen
 V_NEUER = ("⯈", "v_neuer")      # links neuer, rechts steht aus   orange
 V_AELTER = ("⯇", "v_aelter")    # links aelter als rechts          rot
 V_FEHLT = ("✗", "v_fehlt")      # rechts gar nicht vorhanden       rot
-V_REIHENFOLGE = {"✗": 0, "⯇": 1, "⯈": 2, "?": 3, "✓": 4, "": 5}
+# Nur zwischen "Version lokal" und "Version Server": hochgeladen, aber auf
+# dem Server noch nicht gebaut - siehe vergleich_lokal_server().
+# U+26ED statt U+2699: das bekannte Zahnrad holt sich Windows fuer
+# "Segoe UI" aus Segoe UI Emoji, und bei 11 Punkt sieht es dort aus wie
+# eine Blume. U+26ED gibt es nur in Segoe UI Symbol (in Windows
+# enthalten) und ist damit immer dasselbe Zahnrad.
+V_BAUEN = ("\u26ed", "v_bauen")  # gleich, aber nicht gebaut        orange
+V_REIHENFOLGE = {"✗": 0, "⯇": 1, "⯈": 2, "\u26ed": 3, "?": 4, "✓": 5, "": 6}
 # server_dist steht zwischen "Version Depot" und "Version dist/", vergleicht
 # aber Server gegen dist/ - dist/ haengt nicht in der Kette, sondern wie das
 # Depot am Server. Frueher stand das Zeichen in der dist/-Zelle selbst; dort
@@ -598,6 +605,24 @@ def dist_verzeichnis(cfg=None):
     """Das lokale Ziel von "Paket abholen" - [local] dist_dir aus config.toml."""
     dist = str(((cfg or {}).get("local", {}) or {}).get("dist_dir") or "dist")
     return dist if os.path.isabs(dist) else os.path.join(ROOT, dist)
+
+
+def vergleich_lokal_server(lokal, server, gebaut=None):
+    """
+    Die Spalte zwischen "Version lokal" und "Version Server". Wie
+    vergleich(), mit einer Ausnahme: der Haken steht nur, wenn der
+    hochgeladene Stand auf dem Server auch gebaut ist. Sonst ⛭ - es fehlt
+    "Paket bauen".
+
+    "gebaut" ist die Version des Pakets unter build/ auf dem Server
+    ("<version>-<paket>", "" wenn keines). None heisst: der Server hat
+    dazu nichts gesagt (alte Fassung von depot-list.py) - dann bleibt es
+    beim blossen Vergleich.
+    """
+    ergebnis = vergleich(lokal, server)
+    if ergebnis == V_GLEICH and gebaut is not None and gebaut != (server or "").strip():
+        return V_BAUEN
+    return ergebnis
 
 
 def dist_version(product_id, dist_dir):
@@ -1564,22 +1589,27 @@ def hinweis(widget, text, status=None):
 
 class UeberschriftHinweise:
     """
-    Hinweise fuer die Spaltenueberschriften eines Treeview. Eine
-    Ueberschrift ist kein eigenes Widget - welche gemeint ist, sagt erst
-    die Mausposition.
+    Hinweise fuer die Spaltenueberschriften eines Treeview und, wo
+    angegeben, fuer einzelne Zellen. Weder eine Ueberschrift noch eine
+    Zelle ist ein eigenes Widget - was gemeint ist, sagt erst die
+    Mausposition.
+
+    "zellen" ordnet einer Spalte {Zellinhalt: Text} zu. Gebraucht fuer
+    die Vergleichsspalten: das Zeichen allein erklaert sich nicht.
     """
 
-    def __init__(self, tree, texte, status=None):
+    def __init__(self, tree, texte, status=None, zellen=None):
         self.tree = tree
         self.texte = texte
+        self.zellen = zellen or {}
         self.aktuell = None
         self.blase = Blasenhilfe(tree, status=status, binden=False)
         tree.bind("<Motion>", self._bewegt, add="+")
         for ereignis in ("<Leave>", "<ButtonPress>"):
             tree.bind(ereignis, lambda _e: self._weg(), add="+")
 
-    def _spalte(self, x, y):
-        if self.tree.identify_region(x, y) != "heading":
+    def _spalte(self, x, y, bereich="heading"):
+        if self.tree.identify_region(x, y) != bereich:
             return None
         kennung = self.tree.identify_column(x)
         if kennung == "#0":
@@ -1594,12 +1624,21 @@ class UeberschriftHinweise:
 
     def _bewegt(self, ereignis):
         spalte = self._spalte(ereignis.x, ereignis.y)
-        if spalte == self.aktuell:
+        text = self.texte.get(spalte) if spalte else None
+        stelle = ("kopf", spalte)
+        if spalte is None and self.zellen:
+            spalte = self._spalte(ereignis.x, ereignis.y, "cell")
+            zeile = self.tree.identify_row(ereignis.y)
+            if spalte in self.zellen and zeile:
+                inhalt = str(self.tree.set(zeile, spalte)).strip()
+                text = self.zellen[spalte].get(inhalt)
+                stelle = ("zelle", spalte, zeile, inhalt)
+        if stelle == self.aktuell:
             return
         self._weg()
-        self.aktuell = spalte
-        if spalte in self.texte:
-            self.blase.zeige_spaeter(self.texte[spalte])
+        self.aktuell = stelle
+        if text:
+            self.blase.zeige_spaeter(text)
 
     def _weg(self):
         self.aktuell = None
@@ -3007,6 +3046,7 @@ def run_gui():
             headings[_spalte] = PFEIL_ZEICHEN
             tree.heading(_spalte, text=PFEIL_ZEICHEN)
     for _tag, _farbe in (("v_gleich", "#1a7f37"), ("v_neuer", "#d97706"),
+                         ("v_bauen", "#d97706"),
                          ("v_aelter", "#c62828"), ("v_fehlt", "#c62828")):
         tree.tag_configure(_tag, foreground=_farbe, font=("Segoe UI", 11, "bold"))
 
@@ -3079,10 +3119,12 @@ def run_gui():
             else:
                 werte["depot"] = "-" if abgefragt else ""
             zellen = {}
-            for spalte, links, rechts in (("lokal_server", "version", "server"),
-                                          ("server_depot", "server", "depot"),
+            for spalte, links, rechts in (("server_depot", "server", "depot"),
                                           ("server_dist", "server", "dist")):
                 werte[spalte], zellen[spalte] = vergleich(werte[links], werte[rechts])
+            werte["lokal_server"], zellen["lokal_server"] = vergleich_lokal_server(
+                werte["version"], werte["server"],
+                hochgeladen.get("gebaut") if hochgeladen else None)
             tag = zeilen_markierung(info)
 
             tree.insert("", "end", iid=product_id, text=product_id,
@@ -3268,8 +3310,10 @@ def run_gui():
                    "Produktversion stammt aus der Analyse der Installerdatei oder "
                    "aus [source] version, die Paketversion aus [package] version.",
         "lokal_server": "Vergleicht „Version lokal“ mit „Version Server“. ✓ heißt "
-                        "gleich, ⯈ lokal neuer (Hochladen steht aus), ⯇ lokal älter "
-                        "und ✗ auf dem Server nicht vorhanden.",
+                        "gleich und auf dem Server gebaut, \u26ed gleich, aber noch "
+                        "nicht gebaut (Paket bauen steht aus), ⯈ lokal neuer "
+                        "(Hochladen steht aus), ⯇ lokal älter und ✗ auf dem Server "
+                        "nicht vorhanden.",
         "server": "Der Stand, der per Hochladen im Repository auf dem opsi-Server "
                   "liegt. Die Spalte füllt sich erst nach „Serverstand abrufen“.",
         "server_depot": "Vergleicht „Version Server“ mit „Version Depot“. ⯈ heißt: "
@@ -3284,7 +3328,39 @@ def run_gui():
                      "keine Datei da ist; so lässt sich das Produkt nicht bauen.",
         "probe": "Ob probe.json zur Installerdatei passt. „veraltet“ heißt, dass sich "
                  "die Datei seit dem letzten Analysieren geändert hat.",
-    }, status_paar)
+    }, status_paar, zellen={
+        "lokal_server": {
+            V_GLEICH[0]: "Stimmt mit dem OPSI-Paket auf dem Server überein.",
+            V_BAUEN[0]: "Dateien übertragen, aber „Paket bauen“ muss noch ausgeführt "
+                        "werden.",
+            V_FEHLT[0]: "Paket ist auf dem Server nicht vorhanden.",
+            V_NEUER[0]: "Lokal liegt eine neuere Version als auf dem Server. "
+                        "„Hochladen“ muss noch ausgeführt werden.",
+            V_AELTER[0]: "Auf dem Server liegt eine neuere Version als lokal, etwa "
+                         "von einem anderen Rechner hochgeladen.",
+            "?": "Die Versionen lassen sich nicht vergleichen, weil eine davon "
+                 "nicht lesbar ist.",
+        },
+        "server_depot": {
+            V_GLEICH[0]: "Das Depot hat denselben Stand wie der Server.",
+            V_FEHLT[0]: "Das Produkt ist auf dem Depot nicht eingespielt.",
+            V_NEUER[0]: "Auf dem Server liegt eine neuere Version als auf dem Depot. "
+                        "„Paket bauen“ und „Auf Depot einspielen“ stehen noch aus.",
+            V_AELTER[0]: "Auf dem Depot ist eine neuere Version eingespielt, als auf "
+                         "dem Server liegt.",
+            "?": "Die Versionen lassen sich nicht vergleichen, weil eine davon "
+                 "nicht lesbar ist.",
+        },
+        "server_dist": {
+            V_GLEICH[0]: "Das neueste Paket in dist/ entspricht dem Stand auf dem Server.",
+            V_FEHLT[0]: "In dist/ liegt kein Paket dieses Produkts.",
+            V_NEUER[0]: "Auf dem Server liegt eine neuere Version als in dist/. "
+                        "„Paket bauen“ und „Paket abholen“ stehen noch aus.",
+            V_AELTER[0]: "In dist/ liegt eine neuere Version, als auf dem Server liegt.",
+            "?": "Die Versionen lassen sich nicht vergleichen, weil eine davon "
+                 "nicht lesbar ist.",
+        },
+    })
 
     def emit(line):
         messages.put(str(line))

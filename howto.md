@@ -1031,6 +1031,7 @@ Die schmale Spalte zwischen zwei Ständen zeigt, wie der linke zum rechten steht
 |---|---|---|
 | grüner ✓ | gleich | nichts |
 | oranges ⯈ | links neuer — rechts steht noch aus | zwischen lokal und Server *Hochladen*, zwischen Server und Depot *Paket bauen* und *Auf Depot einspielen* |
+| oranges ⛭ | nur zwischen lokal und Server: gleich hochgeladen, aber auf dem Server **noch nicht gebaut** (kein passendes Paket unter `build/<id>/`) | *Paket bauen* |
 | rotes ⯇ | links **älter** als rechts — ungewöhnlich, etwa von einem anderen Rechner hochgeladen | nachsehen |
 | rotes ✗ | rechts gar nicht vorhanden (`-`) | wie bei ⯈ |
 | `?` | nicht vergleichbar, eine Version ist nicht lesbar | Protokoll von *Serverstand abrufen* |

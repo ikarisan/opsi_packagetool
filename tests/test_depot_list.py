@@ -143,6 +143,50 @@ class DepotListHomeTest(unittest.TestCase):
         self.assertEqual(MODULE.read_home(self.wurzel, ''), [])
 
 
+class GebautesPaketTest(unittest.TestCase):
+    """Welches Paket auf dem Server unter build/<id>/ fertig gebaut liegt."""
+
+    def setUp(self):
+        self._ordner = tempfile.TemporaryDirectory()
+        self.wurzel = self._ordner.name
+
+    def tearDown(self):
+        self._ordner.cleanup()
+
+    def lege(self, name, *dateien):
+        verzeichnis = os.path.join(self.wurzel, 'build', name)
+        os.makedirs(verzeichnis, exist_ok=True)
+        for datei in dateien:
+            open(os.path.join(verzeichnis, datei), 'wb').close()
+
+    def test_paket_mit_praefix(self):
+        self.lege('firefox', 'intern_firefox_156.0.0.0-4.opsi', 'intern_firefox_156.0.0.0-4.opsi.md5',
+                  'intern_firefox_156.0.0.0-4.opsi.zsync')
+        self.assertEqual(MODULE.gebautes_paket(self.wurzel, 'firefox', 'intern_'), '156.0.0.0-4')
+
+    def test_bindestrich_und_unterstrich_in_der_version(self):
+        self.lege('a', 'a_1.0-rc_2-11.opsi')
+        self.assertEqual(MODULE.gebautes_paket(self.wurzel, 'a'), '1.0-rc_2-11')
+
+    def test_nicht_gebaut(self):
+        self.assertEqual(MODULE.gebautes_paket(self.wurzel, 'fehlt', 'intern_'), '')
+        self.lege('b')
+        self.assertEqual(MODULE.gebautes_paket(self.wurzel, 'b', 'intern_'), '')
+
+    def test_fremdes_produkt_mit_gleichem_anfang(self):
+        self.lege('foo', 'intern_foo_bar_1.0-1.opsi')
+        self.assertEqual(MODULE.gebautes_paket(self.wurzel, 'foo', 'intern_'), 'bar_1.0-1')
+        self.lege('foo_bar', 'intern_foo_bar_1.0-1.opsi')
+        self.assertEqual(MODULE.gebautes_paket(self.wurzel, 'foo_bar', 'intern_'), '1.0-1')
+
+    def test_read_home_meldet_den_baustand(self):
+        verzeichnis = os.path.join(self.wurzel, 'products', 'a')
+        _schreibe(verzeichnis, 'product.toml', '[source]\nversion = "1.2"\n\n[package]\nversion = 3\n')
+        self.assertEqual(MODULE.read_home(self.wurzel, 'intern_')[0]['gebaut'], '')
+        self.lege('a', 'intern_a_1.2-3.opsi')
+        self.assertEqual(MODULE.read_home(self.wurzel, 'intern_')[0]['gebaut'], '1.2-3')
+
+
 class OpsiCliPackageListParseTest(unittest.TestCase):
     def test_parses_cli_package_list_output(self):
         payload = [
@@ -231,6 +275,25 @@ class VergleichTest(unittest.TestCase):
         self.assertEqual(PANEL.vergleich('4.19.1.0-1', '4.18.26080.3-9'),
                          ('⯈', 'v_neuer'))
 
+    def test_hochgeladen_aber_nicht_gebaut(self):
+        """Der Haken steht erst, wenn der hochgeladene Stand auch gebaut ist."""
+        self.assertEqual(PANEL.vergleich_lokal_server('8.9.8-4', '8.9.8-4', '8.9.8-3'),
+                         ('\u26ed', 'v_bauen'))
+        self.assertEqual(PANEL.vergleich_lokal_server('8.9.8-4', '8.9.8-4', ''),
+                         ('\u26ed', 'v_bauen'))
+        self.assertEqual(PANEL.vergleich_lokal_server('8.9.8-4', '8.9.8-4', '8.9.8-4'),
+                         ('✓', 'v_gleich'))
+
+    def test_ohne_baustand_wie_bisher(self):
+        """Eine alte depot-list.py auf dem Server liefert "gebaut" nicht."""
+        self.assertEqual(PANEL.vergleich_lokal_server('8.9.8-4', '8.9.8-4', None),
+                         ('✓', 'v_gleich'))
+
+    def test_andere_zeichen_bleiben(self):
+        self.assertEqual(PANEL.vergleich_lokal_server('8.9.8-5', '8.9.8-4', ''),
+                         ('⯈', 'v_neuer'))
+        self.assertEqual(PANEL.vergleich_lokal_server('8.9.8-4', '-', ''), PANEL.V_FEHLT)
+
     def test_links_aelter(self):
         self.assertEqual(PANEL.vergleich('8.9.8-1', '8.9.8-2'), ('⯇', 'v_aelter'))
         self.assertEqual(PANEL.vergleich('8.9.7-5', '8.9.8-1'), ('⯇', 'v_aelter'))
@@ -255,7 +318,7 @@ class VergleichTest(unittest.TestCase):
     def test_sortiert_nach_zustand(self):
         for spalte in ('lokal_server', 'server_depot', 'server_dist'):
             schluessel = [PANEL.sortier_schluessel(spalte, z)
-                          for z in ('✗', '⯇', '⯈', '?', '✓', '')]
+                          for z in ('✗', '⯇', '⯈', '\u26ed', '?', '✓', '')]
 
             self.assertEqual(schluessel, sorted(schluessel), spalte)
 

@@ -345,7 +345,7 @@ def read_home(root, prefix=""):
         if roh is None and not problem:
             continue
         eintrag = {"id": prefix + name, "version": "", "package_version": "",
-                   "problem": problem}
+                   "problem": problem, "gebaut": gebautes_paket(root, name, prefix)}
         if roh is not None:
             try:
                 cfg = tomllib.loads(roh.decode("utf-8", "replace"))
@@ -367,6 +367,39 @@ def read_home(root, prefix=""):
             eintrag["package_version"] = "" if paket in (None, "") else str(paket)
         produkte.append(eintrag)
     return produkte
+
+
+def gebautes_paket(root, name, prefix=""):
+    """
+    Die Version des Pakets, das auf dem Server fertig gebaut unter
+    build/<name>/ liegt, als "<version>-<paketversion>" - "" wenn keines da
+    ist.
+
+    "Hochladen" legt nur die Quellen ins Repository; gebaut ist damit noch
+    nichts. generate.py leert build/<name>/ vor jedem Bau, und
+    opsi-makepackage legt dort genau ein Paket
+    <praefix><name>_<version>-<paketversion>.opsi ab. Scheitert das
+    Paketieren, fehlt es - genau das soll auffallen.
+    """
+    verzeichnis = os.path.join(root, "build", name)
+    try:
+        namen = os.listdir(verzeichnis)
+    except OSError:
+        return ""
+    anfang = prefix + name + "_"
+    gefunden = []
+    for datei in namen:
+        if not (datei.startswith(anfang) and datei.endswith(".opsi")):
+            continue
+        rest = datei[len(anfang):-len(".opsi")]
+        version, trenner, paket = rest.rpartition("-")
+        if trenner and version and paket.isdigit():
+            try:
+                zeit = os.path.getmtime(os.path.join(verzeichnis, datei))
+            except OSError:
+                zeit = 0
+            gefunden.append((zeit, version + "-" + paket))
+    return max(gefunden)[1] if gefunden else ""
 
 
 def paketversion_wie_beim_bauen(version):
