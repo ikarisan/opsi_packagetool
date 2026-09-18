@@ -32,8 +32,13 @@ products/<id>/     product.toml, probe.json, version.json, check.json,
                    files/, payload/
 framework.toml     Projektname, Version, Produkt-Praefix, Depot-Pfad
 bin/win/           Windows: fetch, probe, inno, review, newproduct, msuimport,
-                   transport, ofwhttp, versioncheck, Panel (opsi_panel.py,
-                   Starter sync.ps1)
+                   transport, ofwhttp, versioncheck
+                   Panel in Schichten: opsi_panel.py baut das Fenster,
+                   panel_stand (was vorliegt), panel_ablauf (was getan
+                   wird, auch --cli), panel_bausteine (Widgets),
+                   panel_tabelle (die Produktliste), panel_review,
+                   panel_paket, panel_msu, panel_pruefadresse,
+                   panel_loeschen (die Fenster); Starter sync.ps1
 bin/build/         Ubuntu:  generate.py, opsi-build.sh, depot-list.py,
                    product-remove.py
 docs/              Vertiefung zu den schwierigen Typen
@@ -476,7 +481,7 @@ Umlaute enthalten.
 python -m unittest discover -s tests
 ```
 
-592 Tests in elf Dateien:
+609 Tests in dreizehn Dateien:
 
 | Datei | Prüft |
 |---|---|
@@ -490,6 +495,8 @@ python -m unittest discover -s tests
 | `test_depot_list.py` | Serverstand, gebaute Pakete, Versionsvergleich und Sortierung der Vergleichszeichen; aus dem Panel Ablauf eines Laufs, Paketversion, Serverabgleich und Werkzeugabgleich |
 | `test_product_remove.py` | Sperren beim Löschen, Aufruf von `opsi-package-manager` |
 | `test_opsi_build.py` | `opsi-build.sh` mit `--no-package` in einem Wegwerf-Repository, sofern `bash` und `python3` vorhanden sind |
+| `test_panel_tabelle.py` | Die Produktliste an einem echten Tk-Baum im versteckten Fenster: Zeilen aus `products/`, Vergleichszeichen, Sortierung, Zeilen nur vom Server, Auswahl |
+| `test_panel_module.py` | Die Aufteilung selbst: kein Modul holt `tkinter` beim Import, der kopflose Kern kennt es gar nicht, kein Dialog importiert das Fenster, keine Funktion vergibt einen Modulnamen |
 
 Dazu rendert `python bin/build/generate.py --selftest` jeden Installertyp und prüft die
 `$`-Invariante.
