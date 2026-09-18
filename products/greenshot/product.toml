@@ -16,7 +16,7 @@ licenseRequired = false
 min_os_build    = "19045"
 
 [package]
-version = 3
+version = 4
 
 [source]
 installer = "files/greenshot-x64.exe"
@@ -37,12 +37,13 @@ exePath        = ""   # optional: Rueckfallebene, z.B.
 [install]
 msiProperties     = []
 addLocal          = ["disablesnippingtool", "greenshot", "plugins\\confluence", "plugins\\jira", "plugins\\office", "plugins\\win10"]
-args              = ""
+args              = "/ALLUSERS"
 exitCodesOk       = [0, 3010, 1641]
 blockingProcesses = []   # TODO: Programme, die vorher nicht
                          # laufen duerfen, z.B. ["app.exe"]
 minSpaceMB        = 200   # geschaetzt
 tasks = ["startup"]
+setupType = "custom"
 
 [uninstall]
 command  = ""   # optional: eigene Deinstallation statt der
