@@ -17,7 +17,7 @@ min_os_build    = "19045"
 
 
 [package]
-version = 4
+version = 5
 
 [source]
 installer = "files/filezilla-x64.exe"
