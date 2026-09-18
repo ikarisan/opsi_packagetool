@@ -28,10 +28,12 @@ common/            Framework - die Quelle der Wahrheit
   CLIENT_DATA/     setup/uninstall.opsiscript, declarations, ofw-*.opsiinc
                    (kennen keinen Installertyp - der kommt aus product.opsiinc)
   OPSI/            preinst/postinst, properties.d/standard.toml
-products/<id>/     product.toml, probe.json, version.json, files/, payload/
+products/<id>/     product.toml, probe.json, version.json, check.json,
+                   files/, payload/
 framework.toml     Projektname, Version, Produkt-Praefix, Depot-Pfad
 bin/win/           Windows: fetch, probe, inno, review, newproduct, msuimport,
-                   transport, ofwhttp, Panel (opsi_panel.py, Starter sync.ps1)
+                   transport, ofwhttp, versioncheck, Panel (opsi_panel.py,
+                   Starter sync.ps1)
 bin/build/         Ubuntu:  generate.py, opsi-build.sh, depot-list.py,
                    product-remove.py
 docs/              Vertiefung zu den schwierigen Typen
@@ -441,9 +443,19 @@ ein Lauf beim Hochfahren soll nicht warten. Gesammelt wird in einem ersten Durch
 bekäme man bei drei Programmen drei Fristen nacheinander. Nach dem Beenden wird nachgeprüft;
 was dann noch läuft, ist ein Fehlschlag mit Namen statt ein rätselhafter Exitcode.
 
+**Die Herstellerversion wird gespeichert, nicht abgefragt, wenn man sie braucht.** Das
+Framework arbeitet an zwei Stellen: dort, wo es Internet gibt, und dort, wo der opsi-Server
+steht. Nur am ersten Ort lässt sich beim Hersteller nachfragen, sichtbar sein muss die
+Antwort an beiden. Deshalb legt `versioncheck.py` sie als `products/<id>/check.json` ab —
+klein, Text, versioniert wie `probe.json`. Die Spalte *Version Hersteller* liest nur diese
+Datei und braucht selbst kein Netz. Aus demselben Grund läuft die Prüfung **nur auf
+Anforderung**: in „Alles ausführen" liefe sie am Server in lauter Zeitüberschreitungen.
+Verglichen wird ohne Paketversion und ohne abschließende Nullgruppen — die MSI sagt
+`156.0.0.0`, der Hersteller `156.0`, und beides ist derselbe Stand.
+
 **Tests hängen nicht an `products/`.** Was dort liegt, hängt am jeweiligen opsi-Server, ist
-bis auf `product.toml`, `probe.json` und `version.json` nicht versioniert und kann jederzeit
-verschwinden. Die Tests bauen sich ihre Produkte deshalb in einem Wegwerfverzeichnis selbst.
+bis auf `product.toml`, `probe.json`, `version.json` und `check.json` nicht versioniert und
+kann jederzeit verschwinden. Die Tests bauen sich ihre Produkte deshalb in einem Wegwerfverzeichnis selbst.
 
 **opsi-Skripte sind reines ASCII.** Damit gibt es keine Frage nach der Kodierung —
 deutsche Texte werden ohne Umlaute geschrieben. `product.toml` und die Dokumentation dürfen
@@ -457,11 +469,12 @@ Umlaute enthalten.
 python -m unittest discover -s tests
 ```
 
-510 Tests in zehn Dateien:
+559 Tests in elf Dateien:
 
 | Datei | Prüft |
 |---|---|
 | `test_generate.py` | Typtabelle, `$`-Invariante, Blöcke, eigene Properties und `property_args`, Inno-Aufgaben, Abbruchpfade des Baus |
+| `test_versioncheck.py` | Auswertung der Herstellerauskunft (JSON-Pfad, Ausdruck, Grenzfälle), `check.json` über einen Fehlschlag hinweg, Suche im Evergreen-Katalog, Vergleich Hersteller gegen lokal |
 | `test_probe.py` | Typerkennung in beiden Kodierungen, Blockgrenze |
 | `test_inno.py` | Setup-Typen, Komponenten und Aufgaben aus im Test erzeugten Setups, dazu echte Installer, sofern sie vorliegen |
 | `test_review.py` | Befunde, Feldkatalog, Zurückschreiben einzelner Zeilen und ganzer Blöcke, Merkposten, Vorschau des Aufrufs, Bildgröße; dazu Stellen der opsi-Skripte (Installer-Log, Erkennungswege, Dell-BIOS) |

@@ -328,6 +328,47 @@ def probe_download(url, cfg=None):
     return ziel, name
 
 
+def get_text(url, cfg=None, max_bytes=1048576, accept="application/json"):
+    """
+    Holt eine kleine Textantwort und gibt sie als Zeichenkette zurueck.
+
+    Fuer Abfragen, bei denen die Antwort selbst die Auskunft ist - etwa
+    die Versionsangabe eines Herstellers. Anders als download() landet
+    dabei nichts auf der Platte.
+
+    max_bytes begrenzt, was gelesen wird. Eine Versionsauskunft ist ein
+    paar Kilobyte gross; antwortet eine Adresse stattdessen mit einer
+    Webseite oder gar der Datei selbst, bricht der Abruf ab, statt
+    Speicher zu fuellen.
+
+    Bewusst ohne Wiederholungsversuche: Der Aufrufer prueft oft viele
+    Adressen nacheinander, und eine haengende darf die Reihe nicht um
+    Minuten verlaengern. Der Fehler steht danach in der Zeile dieses
+    einen Produkts.
+    """
+    opener, proxy = build_opener(cfg)
+    kopfzeilen = list(opener.addheaders)
+    if accept:
+        opener.addheaders = kopfzeilen + [("Accept", accept)]
+    try:
+        with opener.open(url, timeout=TIMEOUT) as response:
+            # Ein Byte mehr als erlaubt, damit sich "zu gross" von
+            # "gerade noch passend" unterscheiden laesst.
+            rohdaten = response.read(max_bytes + 1)
+            zeichensatz = response.headers.get_content_charset() or "utf-8"
+    except Exception as exc:  # noqa: BLE001 - wird sofort uebersetzt
+        raise DownloadError(explain(exc, url, proxy))
+    finally:
+        opener.addheaders = kopfzeilen
+
+    if len(rohdaten) > max_bytes:
+        raise ContentError(
+            "Die Antwort ist groesser als {0} KB - das sieht nicht nach einer "
+            "Versionsauskunft aus.\n  URL: {1}".format(max_bytes // 1024, url)
+        )
+    return rohdaten.decode(zeichensatz, "replace")
+
+
 def resolve_final_url(url, cfg=None):
     """Folgt Weiterleitungen und liefert die Zieladresse (fuer Dateinamen)."""
     opener, proxy = build_opener(cfg)

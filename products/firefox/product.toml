@@ -31,6 +31,10 @@ version = 5
 installer = "files/FirefoxSetup-x64.msi"
 type      = "msi"
 url       = "https://download.mozilla.org/?product=firefox-msi-latest-ssl&os=win64&lang=de"
+# Versionspruefung: dieselbe Auskunft, aus der auch der Evergreen-Katalog
+# den Firefox-Stand liest.
+checkUrl  = "https://product-details.mozilla.org/1.0/firefox_versions.json"
+checkJson = "LATEST_FIREFOX_VERSION"
 
 version   = ""
 

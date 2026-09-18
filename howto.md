@@ -750,6 +750,57 @@ Vergisst du Schritt 2, bricht der Build ab und sagt genau das:
 FEHLER: probe.json passt nicht zur vorliegenden Installerdatei.
 ```
 
+### Veraltete Pakete finden
+
+Bleibt die Frage davor: Woher weißt du, dass es eine neue Version *gibt*? Dafür gibt es die
+Spalte **Version Hersteller** und den Knopf *Versionen prüfen*. Er fragt bei jedem Produkt
+die hinterlegte Adresse ab und trägt ein, was dort steht; das Zeichen daneben vergleicht mit
+deinem Stand. ⯈ heißt: Der Hersteller ist weiter.
+
+**Eingerichtet wird das je Produkt** mit drei Schlüsseln in `[source]`:
+
+```toml
+[source]
+checkUrl   = "https://product-details.mozilla.org/1.0/firefox_versions.json"
+checkJson  = "LATEST_FIREFOX_VERSION"
+checkRegex = ""
+```
+
+`checkUrl` ist **nicht** die Download-Adresse: Geladen wird eine Datei, gefragt wird eine
+Auskunft. `checkJson` greift in die Antwort — Punktschreibweise, eine Zahl adressiert eine
+Liste (`assets.0.name`). `checkRegex` holt aus dem Ergebnis heraus, was wirklich die Version
+ist; Gruppe 1 zählt. Firefox ESR zeigt, wofür das gut ist: Mozilla nennt dort
+`140.16.0esr`, und `([0-9.]+)` macht `140.16.0` daraus. Für alles auf GitHub passt
+`https://api.github.com/repos/<owner>/<repo>/releases/latest` mit `checkJson = "tag_name"`
+und `checkRegex = "v?([0-9.]+)"`.
+
+**Woher man die Adresse bekommt** — die eigentliche Arbeit, und dafür gibt es den Menüpunkt
+*Produkt → Prüfadresse suchen …*. Er durchsucht den öffentlichen Katalog
+[EUCPilots/evergreen-apps](https://github.com/EUCPilots/evergreen-apps), rund 570 Manifeste,
+je eines pro Anwendung; das Feld `Get.Update.Uri` darin ist genau diese Adresse. Nach der
+Auswahl holt *Adresse prüfen* die Antwort und stellt die in Frage kommenden Felder zur Wahl,
+damit `checkJson` nicht geraten werden muss. Findet die Namensähnlichkeit nichts, hilft das
+Suchfeld: „Eclipse Temurin JRE" heißt dort `AdoptiumTemurin21`.
+
+Nicht alles steht in dem Katalog — TortoiseGit, FileZilla und Sizer fehlen zum Beispiel.
+Dann hilft ein Blick in die `update.ps1` des passenden Chocolatey-Pakets, `winget show --id
+<PackageIdentifier>` oder eben die GitHub-Releases-API.
+
+**Wo das Ergebnis liegt:** in `products/<id>/check.json`, neben `probe.json`. Das ist
+Absicht: Geprüft wird auf dem Rechner mit Internet, angesehen auch auf dem am opsi-Server.
+Dort füllt sich die Spalte trotzdem, mit dem Stand vom letzten Mal.
+
+Drei Dinge, die die Prüfung **nicht** tut:
+
+* Sie durchsucht keine Downloadseiten. Wo es keine maschinenlesbare Auskunft gibt, bleibt
+  die Spalte leer — warum das so ist, steht in [docs/download-adressen.md](docs/download-adressen.md).
+* Sie lädt nichts. Das bleibt *Von URL laden*, und ob die neue Version taugt, entscheidest du.
+* Sie läuft nicht von selbst. Weder beim Start noch bei *Alles ausführen* — am opsi-Server
+  gäbe es dafür kein Internet, und jeder Start liefe in Zeitüberschreitungen.
+
+Scheitert ein Abruf, bleibt die zuletzt bekannte Version stehen und der Grund steht im
+Protokoll. Eine Störung im Netz soll nicht löschen, was gestern noch galt.
+
 ---
 
 ## 5. Pakete, die nur Dateien ausrollen
@@ -1028,6 +1079,8 @@ das Protokoll behält seine Höhe, bis du den Balken ziehst.
 
 | Spalte | Stand |
 |---|---|
+| *Version Hersteller* | was beim Hersteller aktuell ist, zuletzt abgefragt von *Versionen prüfen*. Gehört nicht zur Kette unten — siehe *Veraltete Pakete finden* in Abschnitt 4 |
+| ⇔ *(Zeichen)* | Hersteller gegen lokal; verglichen wird nur die Produktversion |
 | *Version lokal* | deine `product.toml`; die Paketversion aus `[package] version` |
 | ⇔ *(Zeichen)* | lokal gegen Server |
 | *Version Server* | was per *Hochladen* im Repository auf dem Server liegt — **nicht** das Depot |
@@ -1217,6 +1270,9 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json` |
 | `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
 | `source.url` | Download-Adresse für *Von URL laden*. Wurde eine Datei geladen, läuft *Analysieren* danach automatisch. Leer = Datei wird von Hand abgelegt |
+| `source.checkUrl` | Adresse, die die aktuelle Version des Herstellers als maschinenlesbare Auskunft liefert — **nicht** die Download-Adresse. Füllt die Spalte *Version Hersteller*. Leer = keine Prüfung. Siehe *Veraltete Pakete finden* in Abschnitt 4 |
+| `source.checkJson` | Feld in der JSON-Antwort, in Punktschreibweise: `LATEST_FIREFOX_VERSION`, `tag_name`, `assets.0.name`. Leer = die ganze Antwort gilt als Text |
+| `source.checkRegex` | zieht Gruppe 1 aus dem Ergebnis, z. B. `v?([0-9.]+)` für GitHub-Tags oder `([0-9.]+)` für `140.16.0esr`. Leer = Wert unverändert |
 | `detect.displayName` | Suchmuster für die Uninstall-Registry, `*` am Anfang/Ende erlaubt |
 | `detect.msiProductCode` | übersteuert den Code aus `probe.json` |
 | `detect.exePath` | Rückfallebene, wenn kein Registry-Eintrag existiert |

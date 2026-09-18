@@ -27,6 +27,12 @@ transform = ""
 # beim naechsten Release des Herstellers tot. Dann entweder
 # hier anpassen oder die Datei von Hand ablegen.
 url       = "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.8/npp.8.9.8.Installer.x64.msi"
+# Versionspruefung ueber die GitHub-Releases-API. Der Tag heisst "v8.9.8",
+# deshalb holt checkRegex die Nummer heraus. Genau daran sieht man auch,
+# wann die Adresse oben tot ist.
+checkUrl   = "https://api.github.com/repos/notepad-plus-plus/notepad-plus-plus/releases/latest"
+checkJson  = "tag_name"
+checkRegex = "v?([0-9.]+)"
 
 [detect]
 displayName    = "Notepad++*"   # aus der MSI abgeleitet

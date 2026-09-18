@@ -1,0 +1,6 @@
+{
+  "fehler": "",
+  "geprueft_am": "2026-09-18T18:29:20",
+  "url": "https://api.adoptium.net/v3/assets/latest/21/hotspot?os=windows&jvm_impl=hotspot",
+  "version": "jdk-21.0.12.1+1"
+}

@@ -27,6 +27,9 @@ transform = ""
 # beim naechsten Release des Herstellers tot. Dann entweder
 # hier anpassen oder die Datei von Hand ablegen.
 url       = "https://github.com/git-for-windows/git/releases/download/v2.55.0.windows.5/Git-2.55.0.5-64-bit.exe"
+checkUrl = "https://api.github.com/repos/git-for-windows/git/releases/latest"
+checkJson = "tag_name"
+checkRegex = "(\\d+.*)"
 
 [detect]
 displayName    = ""   # TODO: so, wie das Programm in

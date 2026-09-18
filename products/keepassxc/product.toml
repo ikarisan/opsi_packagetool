@@ -30,6 +30,9 @@ url       = "https://github.com/keepassxreboot/keepassxc/releases/download/2.7.1
 # Eine firmeneigene Anpassung als Transform hier eintragen, z.B.
 # transform = "files/keepassxc-firma.mst"
 transform = ""
+checkUrl = "https://api.github.com/repos/keepassxreboot/keepassxc/releases/latest"
+checkJson = "tag_name"
+checkRegex = "(\\d+(\\.\\d+){1,3})"
 
 [detect]
 displayName    = "KeePassXC*"

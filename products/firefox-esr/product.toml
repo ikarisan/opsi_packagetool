@@ -27,6 +27,11 @@ type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json 
 transform = ""
 url       = "https://download.mozilla.org/?product=firefox-esr-msi-latest-ssl&os=win64&lang=de"   # optional: Adresse fuer "Von URL laden"
+# Versionspruefung: Mozilla nennt den ESR-Stand als "140.16.0esr", deshalb
+# holt checkRegex die reine Versionsnummer heraus.
+checkUrl   = "https://product-details.mozilla.org/1.0/firefox_versions.json"
+checkJson  = "FIREFOX_ESR"
+checkRegex = "([0-9.]+)"
 
 [detect]
 displayName    = "Mozilla Firefox ESR*"   # aus der MSI abgeleitet

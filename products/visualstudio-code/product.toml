@@ -24,6 +24,9 @@ type      = "inno"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (1.137.0)
 transform = ""
 url       = "https://code.visualstudio.com/sha/download?build=stable&os=win32-x64"
+checkUrl = "https://update.code.visualstudio.com/api/releases/stable"
+checkJson = ".0"
+checkRegex = "\\d+\\.\\d+\\.\\d+"
 
 [detect]
 displayName    = "Microsoft Visual Studio Code*"

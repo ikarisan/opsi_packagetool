@@ -38,6 +38,7 @@ import newproduct as newproduct_mod  # noqa: E402
 import probe as probe_mod          # noqa: E402
 import review as review_mod        # noqa: E402
 import transport                   # noqa: E402
+import versioncheck                # noqa: E402
 
 try:
     import tomllib
@@ -76,6 +77,11 @@ STEP_LABELS = {
     # Kein Schritt im Ablaufraster, sondern ein eigener Knopf - siehe
     # step_edit().
     "edit": "Paket bearbeiten",
+    # Ebenfalls ein eigener Knopf, und bewusst NICHT in ALL_STEPS: die
+    # Pruefung braucht Internet, das es nur auf dem Staging-System gibt.
+    # In "Alles ausfuehren" liefe sie am opsi-Server in lauter
+    # Zeitueberschreitungen - siehe step_check().
+    "check": "Versionen prüfen",
 }
 
 # Laengere Erklaerung, erscheint beim Ueberfahren in der Statuszeile.
@@ -94,6 +100,8 @@ STEP_HINTS = {
     "publish": "Spielt das gebaute Paket mit opsi-package-manager auf dem "
                "Depot ein.",
     "retrieve": "Holt .opsi, .opsi.md5 und .opsi.zsync vom Server nach dist/.",
+    "check": "Fragt bei der in [source] checkUrl hinterlegten Adresse nach, "
+             "welche Version der Hersteller anbietet. Braucht Internet.",
 }
 
 # Die Schritte, gruppiert danach, WESSEN Dateien betroffen sind.
@@ -114,11 +122,11 @@ NUR_SERVER = "@server:"
 
 # Schritte, die ein lokales Produktverzeichnis brauchen. Fuer eine Zeile,
 # die es nur auf dem Server gibt, sind sie sinnlos und werden ausgegraut.
-BRAUCHT_LOKAL = ("fetch", "probe", "edit", "sync", "build")
+BRAUCHT_LOKAL = ("fetch", "probe", "edit", "check", "sync", "build")
 
 # Schritte, die auf diesem Rechner laufen. Runner.run fuehrt sie fuer alle
 # Produkte aus, BEVOR hochgeladen wird - alles uebrige danach.
-LOKALE_SCHRITTE = ("fetch", "probe", "edit")
+LOKALE_SCHRITTE = ("fetch", "probe", "edit", "check")
 
 # Schritte, die den Stand auf dem Server veraendern. Nach ihnen gleicht das
 # Panel die Liste von selbst mit dem Server ab.
@@ -361,7 +369,9 @@ V_REIHENFOLGE = {"✗": 0, "⯇": 1, "⯈": 2, "\u26ed": 3, "?": 4, "✓": 5, ""
 # konnte es nur so gross sein wie die Versionsnummer daneben, weil Tk eine
 # Zelle nur als Ganzes gestaltet, und sah neben den anderen Spalten winzig
 # aus.
-V_SPALTEN = ("lokal_server", "server_depot", "server_dist")
+# hersteller_lokal steht ganz links: der Hersteller ist der Anfang der
+# Kette, alles Weitere folgt ihm nach.
+V_SPALTEN = ("hersteller_lokal", "lokal_server", "server_depot", "server_dist")
 
 
 def _version_und_paket(anzeige):
@@ -543,7 +553,7 @@ def sortier_schluessel(spalte, wert):
         # Nach Zustand: zuerst, was fehlt, zuletzt, was stimmt.
         return V_REIHENFOLGE.get(wert, len(V_REIHENFOLGE))
 
-    if spalte in ("version", "server", "depot", "dist"):
+    if spalte in ("version", "server", "depot", "dist", "hersteller"):
         # (Produktversion, Paketversion): bei gleicher Produktversion
         # entscheidet die Paketversion, und zwar als Zahl - sonst kaeme
         # "-10" vor "-2". Getrennt und nicht aneinandergehaengt, sonst
@@ -623,6 +633,51 @@ def vergleich_lokal_server(lokal, server, gebaut=None):
     if ergebnis == V_GLEICH and gebaut is not None and gebaut != (server or "").strip():
         return V_BAUEN
     return ergebnis
+
+
+def ohne_nachnullen(version):
+    """
+    "156.0.0.0" -> "156": abschliessende Nullgruppen zaehlen nicht.
+
+    Die Installerdatei nennt vier Stellen, der Hersteller zwei. Ohne
+    diese Kuerzung stuende bei jedem aktuellen Produkt ein rotes ⯇ -
+    gemessen an Firefox 156.0 gegen die 156.0.0.0 aus der MSI.
+    """
+    teile = version.split(".")
+    while len(teile) > 1 and teile[-1].isdigit() and int(teile[-1]) == 0:
+        teile.pop()
+    return ".".join(teile)
+
+
+def vergleich_hersteller(hersteller, lokal):
+    """
+    Die Spalte zwischen "Version Hersteller" und "Version lokal".
+
+    Wie vergleich(), mit zwei Unterschieden - beide daher, dass hier
+    zwei Zaehlweisen aufeinandertreffen:
+
+      * ohne die Paketversion, denn der Hersteller kennt keine. Sonst
+        bekaeme "156.0" gegen "156.0-5" ein rotes ⯇, weil die fehlende
+        Paketversion als 0 zaehlt;
+      * ohne abschliessende Nullgruppen, siehe ohne_nachnullen().
+
+    Leer, solange nichts geprueft ist oder die lokale Version unbekannt
+    ist. Dass sie fehlt, sagt bereits die Spalte probe.json; ein rotes
+    Zeichen zusaetzlich waere nur Laerm.
+    """
+    hersteller, lokal = (hersteller or "").strip(), (lokal or "").strip()
+    if not hersteller or hersteller == "-" or lokal in ("", "-"):
+        return ("", "")
+    if "?" in hersteller or "?" in lokal:
+        return ("?", "")
+    ergebnis = compare_versions(
+        ohne_nachnullen(hersteller),
+        ohne_nachnullen(_version_und_paket(lokal)[0]))
+    if ergebnis > 0:
+        return V_NEUER
+    if ergebnis < 0:
+        return V_AELTER
+    return V_GLEICH
 
 
 def dist_version(product_id, dist_dir):
@@ -706,6 +761,13 @@ def product_status(product_id, dist_dir=None):
 
     # Die zurueckgeholten Pakete tragen die opsi-ID, also mit Praefix.
     info["dist"] = dist_version(product_id, dist_dir or dist_verzeichnis()) or "-"
+
+    # Was beim Hersteller steht, kommt aus check.json - geschrieben von
+    # "Versionen pruefen" dort, wo es Internet gibt, gelesen ueberall.
+    pruefung = versioncheck.lies(product_id)
+    info["hersteller"] = pruefung.get("version", "")
+    info["hersteller_geprueft"] = pruefung.get("geprueft_am", "")
+    info["hersteller_fehler"] = pruefung.get("fehler", "")
     return info
 
 
@@ -843,6 +905,35 @@ class Runner:
                      "product.toml steht. " + STEP_LABELS["probe"]
                      + " fuellt die Vorschlaege aus der Datei.")
         self.pruefung_vorlegen(product_id, stand, stand, modus="bearbeiten")
+
+    def step_check(self, product_id):
+        """
+        Fragt beim Hersteller nach und schreibt products/<id>/check.json.
+
+        Laeuft nur auf Anforderung, nie als Teil von "Alles ausfuehren":
+        Auf dem Rechner am opsi-Server gibt es kein Internet, und jeder
+        Lauf endete dort in einer Zeitueberschreitung je Produkt.
+
+        Ein Fehlschlag ist hier kein Grund, das Produkt als gescheitert zu
+        fuehren - er sagt etwas ueber die Adresse, nicht ueber das Paket.
+        Deshalb steht er im Protokoll, ohne eine Ausnahme auszuloesen.
+        """
+        self.check_stop()
+        ergebnis = versioncheck.pruefe(product_id, cfg=self.config)
+        if ergebnis is None:
+            self.log("--- {0}: {1} - keine [source] checkUrl hinterlegt.".format(
+                STEP_LABELS["check"], product_id))
+            return None
+        if ergebnis["fehler"]:
+            self.log("--- {0}: {1} - FEHLER".format(STEP_LABELS["check"], product_id))
+            for zeile in ergebnis["fehler"].splitlines():
+                self.log("    " + zeile)
+            if ergebnis["version"]:
+                self.log("    Zuletzt bekannt war: " + ergebnis["version"])
+        else:
+            self.log("--- {0}: {1} - Hersteller: {2}".format(
+                STEP_LABELS["check"], product_id, ergebnis["version"]))
+        return ergebnis
 
     def pruefung_vorlegen(self, product_id, data, vorher, modus="analyse"):
         """
@@ -1010,7 +1101,7 @@ class Runner:
         Uebernommene erreichten den Server damit erst beim naechsten Mal -
         gebaut wurde bis dahin still der alte Stand.
         """
-        steps = [s for s in steps if s in ALL_STEPS or s in ("cleanup", "edit")]
+        steps = [s for s in steps if s in ALL_STEPS or s in ("cleanup", "edit", "check")]
         if not products:
             self.log("Kein Produkt ausgewaehlt.")
             return [], []
@@ -1262,7 +1353,7 @@ def run_cli(args):
 
     # cleanup ist bewusst kein Default-Schritt: es entfernt nur temporaere
     # Server-Artefakte und bleibt damit eine explizite, sichere Option.
-    allowed = set(ALL_STEPS) | {"cleanup", "edit"}
+    allowed = set(ALL_STEPS) | {"cleanup", "edit", "check"}
     unknown = [s for s in steps if s not in allowed]
     if unknown:
         sys.stderr.write("Unbekannte Schritte: " + ", ".join(unknown) + "\n")
@@ -3003,18 +3094,21 @@ def run_gui():
     # Depot aus dem Stand auf dem Server. Das Zeichen steht deshalb in der
     # Zelle selbst, vor der Version - eine Vergleichsspalte zwischen Depot
     # und dist/ laese sich als Vergleich dieser beiden.
-    columns = ("type", "version", "lokal_server", "server", "server_depot",
+    columns = ("type", "hersteller", "hersteller_lokal", "version",
+               "lokal_server", "server", "server_depot",
                "depot", "server_dist", "dist", "installer", "probe")
     # Die schmalen Vergleichsspalten zeigen in der Ueberschrift einen
     # Doppelpfeil wie U+21D4 - siehe PFEIL_SVG. server_dist vergleicht dabei
     # Server gegen dist/, nicht Depot gegen dist/ - siehe V_SPALTEN.
     headings = {
-        "type": "Typ", "version": "Version lokal", "lokal_server": "",
+        "type": "Typ", "hersteller": "Version Hersteller", "hersteller_lokal": "",
+        "version": "Version lokal", "lokal_server": "",
         "server": "Version Server", "server_depot": "", "depot": "Version Depot",
         "server_dist": "",
         "dist": "Version dist/", "installer": "Installer", "probe": "probe.json",
     }
-    widths = {"type": 85, "version": 120, "lokal_server": 34, "server": 120,
+    widths = {"type": 85, "hersteller": 120, "hersteller_lokal": 34,
+              "version": 120, "lokal_server": 34, "server": 120,
               "server_depot": 34, "depot": 120, "server_dist": 34, "dist": 120,
               "installer": 85,
               "probe": 85}
@@ -3125,6 +3219,8 @@ def run_gui():
             werte["lokal_server"], zellen["lokal_server"] = vergleich_lokal_server(
                 werte["version"], werte["server"],
                 hochgeladen.get("gebaut") if hochgeladen else None)
+            werte["hersteller_lokal"], zellen["hersteller_lokal"] = (
+                vergleich_hersteller(werte["hersteller"], werte["version"]))
             tag = zeilen_markierung(info)
 
             tree.insert("", "end", iid=product_id, text=product_id,
@@ -3306,6 +3402,13 @@ def run_gui():
               "eine Überschrift sortiert die Liste, ein zweiter kehrt die Reihenfolge um.",
         "type": "Der Installertyp aus product.toml, zum Beispiel msi, inno oder msu. "
                 "„nur Server“ steht bei Produkten, die es nur auf dem Server gibt.",
+        "hersteller": "Die Version, die beim Hersteller aktuell ist - zuletzt "
+                      "abgefragt von „Versionen prüfen“. Die Spalte bleibt leer, "
+                      "solange in product.toml keine [source] checkUrl steht.",
+        "hersteller_lokal": "Vergleicht „Version Hersteller“ mit „Version lokal“. "
+                            "⯈ heißt: Der Hersteller ist weiter, ein Update steht an. "
+                            "✓ heißt: aktuell. Verglichen wird nur die Produktversion, "
+                            "denn eine Paketversion kennt der Hersteller nicht.",
         "version": "Produkt- und Paketversion, mit der lokal gebaut würde. Die "
                    "Produktversion stammt aus der Analyse der Installerdatei oder "
                    "aus [source] version, die Paketversion aus [package] version.",
@@ -3329,6 +3432,15 @@ def run_gui():
         "probe": "Ob probe.json zur Installerdatei passt. „veraltet“ heißt, dass sich "
                  "die Datei seit dem letzten Analysieren geändert hat.",
     }, status_paar, zellen={
+        "hersteller_lokal": {
+            V_GLEICH[0]: "Das Paket ist auf dem Stand des Herstellers.",
+            V_NEUER[0]: "Beim Hersteller gibt es eine neuere Version. „Von URL "
+                        "laden“ und „Analysieren“ stehen an.",
+            V_AELTER[0]: "Lokal liegt eine neuere Version als beim Hersteller - "
+                         "etwa eine Vorabfassung oder eine zurückgezogene Version.",
+            "?": "Die Versionen lassen sich nicht vergleichen, weil eine davon "
+                 "nicht lesbar ist.",
+        },
         "lokal_server": {
             V_GLEICH[0]: "Stimmt mit dem OPSI-Paket auf dem Server überein.",
             V_BAUEN[0]: "Dateien übertragen, aber „Paket bauen“ muss noch ausgeführt "
@@ -3484,13 +3596,19 @@ def run_gui():
         for knopf in state.get("ablauf_buttons", []):
             knopf.configure(state="disabled" if sperren else "normal")
 
-    def start(steps, need_selection=True):
+    def start(steps, need_selection=True, produkte=None, nachher=None):
+        """
+        produkte: ausdrueckliche Liste statt der Auswahl im Baum - fuer
+        Aktionen, die ohne Auswahl sinnvoll ueber alles laufen.
+        nachher: laeuft im Arbeitsfaden nach dem Durchgang, fuer eine
+        abschliessende Zeile im Protokoll.
+        """
         if state["worker"] and state["worker"].is_alive():
             messagebox.showinfo("Läuft bereits",
                                 "Es läuft noch eine Aktion. Bitte abwarten "
                                 "oder abbrechen.")
             return
-        products = selected_products()
+        products = list(produkte) if produkte is not None else selected_products()
         if need_selection and not products:
             if selection_nur_server():
                 # Ausgewaehlt wurde etwas, nur eben ausschliesslich
@@ -3523,6 +3641,8 @@ def run_gui():
                     hole_serverstand("nach " + ", ".join(
                         display_step_label(s) for s in steps
                         if s in SCHRITTE_MIT_SERVERWIRKUNG))
+                if nachher is not None and not runner.stop_flag.is_set():
+                    nachher(products)
             except Exception:  # noqa: BLE001 - nie stumm scheitern
                 emit("FEHLER: unerwarteter Abbruch")
                 for line in traceback.format_exc().splitlines():
@@ -4288,6 +4408,262 @@ def run_gui():
         busy(True, "Serverstand wird abgerufen ...")
         threading.Thread(target=work, daemon=True).start()
 
+    def do_versionen_pruefen():
+        """
+        Fragt bei den Herstellern nach. Ohne Auswahl laeuft es ueber alle
+        Produkte, fuer die eine [source] checkUrl hinterlegt ist - genau
+        das ist der uebliche Fall: einmal am Tag wissen wollen, was
+        ansteht.
+        """
+        produkte = [p for p in selected_products()
+                    if versioncheck.hat_pruefadresse(p)]
+        ohne_adresse = [p for p in selected_products() if p not in produkte]
+        if not selected_products():
+            produkte = [p for p in list_products() if versioncheck.hat_pruefadresse(p)]
+            ohne_adresse = []
+        if not produkte:
+            messagebox.showinfo(
+                "Keine Prüfadresse",
+                "Für die Auswahl ist keine Prüfung eingerichtet.\n\n"
+                "Dazu gehört in product.toml unter [source] eine checkUrl. "
+                "Der Menüpunkt „Produkt → Prüfadresse suchen …“ hilft beim "
+                "Eintragen.")
+            return
+        if ohne_adresse:
+            emit("Ohne [source] checkUrl, deshalb übersprungen: "
+                 + ", ".join(ohne_adresse))
+
+        def zusammenfassung(geprueft):
+            veraltet = []
+            for product_id in geprueft:
+                stand = product_status(product_id)
+                zeichen, _tag = vergleich_hersteller(stand.get("hersteller", ""),
+                                                     stand.get("version", ""))
+                if zeichen == V_NEUER[0]:
+                    veraltet.append("{0} ({1} -> {2})".format(
+                        product_id, stand.get("version", "?"),
+                        stand.get("hersteller", "?")))
+            emit("")
+            if veraltet:
+                emit("{0} Produkt(e) veraltet:".format(len(veraltet)))
+                for zeile in veraltet:
+                    emit("  " + zeile)
+            else:
+                emit("Alle geprüften Produkte sind auf dem Stand des Herstellers.")
+
+        start(["check"], produkte=produkte, nachher=zusammenfassung)
+
+    def do_pruefadresse():
+        """
+        Sucht die Pruefadresse eines Produkts im Katalog EUCPilots/
+        evergreen-apps und traegt sie samt checkJson in die product.toml.
+
+        Fremder Katalog, bewusst nur als Nachschlagewerk: Ist er nicht
+        erreichbar oder hat er seine Struktur geaendert, bleibt es bei
+        einer Meldung - eingetragen wird dann von Hand. Geraten wird
+        nichts; was nicht eindeutig dasteht, waehlt der Benutzer aus.
+        """
+        produkte = selected_products()
+        if len(produkte) != 1:
+            messagebox.showinfo(
+                "Ein Produkt auswählen",
+                "Bitte genau ein Produkt in der Liste auswählen. Die Prüfadresse "
+                "gehört zu einem bestimmten Hersteller und lässt sich nicht für "
+                "mehrere Produkte auf einmal eintragen.")
+            return
+        product_id = produkte[0]
+        toml_pfad = os.path.join(ROOT, "products", product_id, "product.toml")
+        source = {}
+        try:
+            source = versioncheck.lies_source(product_id)
+        except versioncheck.CheckError as exc:
+            messagebox.showerror("product.toml", str(exc))
+            return
+
+        busy(True, "Katalog wird gelesen ...")
+        root.update_idletasks()
+        try:
+            namen = versioncheck.evergreen_liste(ofwhttp.load_config())
+            anzeigename = (review_mod.lade_toml(product_id).get("product", {})
+                           or {}).get("name", "")
+            vorschlaege = versioncheck.evergreen_vorschlaege(
+                namen, product_id, anzeigename)
+        except versioncheck.CheckError as exc:
+            busy(False, "Bereit.")
+            emit("Prüfadresse suchen: " + str(exc))
+            messagebox.showerror("Katalog nicht lesbar", str(exc))
+            return
+        finally:
+            busy(False, "Bereit.")
+
+        fenster = tk.Toplevel(root)
+        fenster.title("Prüfadresse suchen - " + product_id)
+        fenster.transient(root)
+        rahmen = ttk.Frame(fenster, padding=10)
+        rahmen.pack(fill="both", expand=True)
+
+        ttk.Label(rahmen, text=(
+            "Vorschläge aus dem Katalog EUCPilots/evergreen-apps ({0} Manifeste). "
+            "Ein Manifest\nauswählen - die Adresse steht dort unter Get.Update.Uri."
+        ).format(len(namen))).pack(anchor="w")
+
+        auswahl = tk.Listbox(rahmen, height=6, exportselection=False)
+
+        # Ein Suchfeld, weil die Namensaehnlichkeit nicht alles findet:
+        # "Eclipse Temurin JRE" heisst dort AdoptiumTemurin21, und
+        # manches - TortoiseGit, FileZilla - fehlt im Katalog ganz.
+        suche_var = tk.StringVar()
+
+        def fuellen(*_args):
+            auswahl.delete(0, "end")
+            text = suche_var.get().strip()
+            treffer = (versioncheck.evergreen_suche(namen, text) if text
+                       else (vorschlaege or namen))
+            for name in treffer[:200]:
+                auswahl.insert("end", name)
+
+        suchzeile = ttk.Frame(rahmen)
+        suchzeile.pack(fill="x", pady=(4, 2))
+        ttk.Label(suchzeile, text="Suchen", width=12).pack(side="left")
+        ttk.Entry(suchzeile, textvariable=suche_var).pack(
+            side="left", fill="x", expand=True)
+        suche_var.trace_add("write", fuellen)
+        fuellen()
+        auswahl.pack(fill="x", pady=(2, 8))
+        if not vorschlaege:
+            ttk.Label(rahmen, text=(
+                "Nichts Ähnliches gefunden - oben steht der ganze Katalog. Mit dem "
+                "Suchfeld\neingrenzen, oder die Adresse von Hand eintragen.")).pack(
+                    anchor="w")
+
+        url_var = tk.StringVar(value=(source.get("checkUrl") or "").strip())
+        json_var = tk.StringVar(value=(source.get("checkJson") or "").strip())
+        regex_var = tk.StringVar(value=(source.get("checkRegex") or "").strip())
+
+        for beschriftung, variable in (("checkUrl", url_var),
+                                       ("checkJson", json_var),
+                                       ("checkRegex", regex_var)):
+            zeile = ttk.Frame(rahmen)
+            zeile.pack(fill="x", pady=2)
+            ttk.Label(zeile, text=beschriftung, width=12).pack(side="left")
+            ttk.Entry(zeile, textvariable=variable, width=70).pack(
+                side="left", fill="x", expand=True)
+
+        hinweis = tk.Text(rahmen, height=6, wrap="word")
+        hinweis.pack(fill="both", expand=True, pady=(8, 4))
+
+        def sage(text):
+            hinweis.delete("1.0", "end")
+            hinweis.insert("1.0", text)
+
+        sage("Ein Manifest auswählen, danach „Adresse prüfen“: die Antwort wird "
+             "abgerufen und die in Frage kommenden Felder zur Auswahl gestellt.")
+
+        def manifest_waehlen(_event=None):
+            if not auswahl.curselection():
+                return
+            name = auswahl.get(auswahl.curselection()[0])
+            busy(True, "Manifest wird gelesen ...")
+            root.update_idletasks()
+            try:
+                daten = versioncheck.evergreen_manifest(name, ofwhttp.load_config())
+                adresse, ausdruck, erklaerung = versioncheck.manifest_vorschlag(daten)
+            except versioncheck.CheckError as exc:
+                sage(str(exc))
+                return
+            finally:
+                busy(False, "Bereit.")
+            if not adresse:
+                sage(erklaerung)
+                return
+            url_var.set(adresse)
+            text = "Aus " + name + ": " + adresse
+            if ausdruck and not regex_var.get().strip():
+                # MatchVersion des Katalogs ist dasselbe wie checkRegex.
+                regex_var.set(ausdruck)
+                text += "\nAusdruck aus dem Manifest übernommen: " + ausdruck
+            sage(text + "\n\nJetzt „Adresse prüfen“ - daraus ergibt sich checkJson.")
+
+        auswahl.bind("<<ListboxSelect>>", manifest_waehlen)
+
+        def adresse_pruefen():
+            url = url_var.get().strip()
+            if not url:
+                sage("Erst eine Adresse eintragen oder ein Manifest auswählen.")
+                return
+            busy(True, "Adresse wird abgerufen ...")
+            root.update_idletasks()
+            try:
+                antwort = ofwhttp.get_text(url, cfg=ofwhttp.load_config())
+            except ofwhttp.DownloadError as exc:
+                sage(str(exc))
+                return
+            finally:
+                busy(False, "Bereit.")
+
+            kandidaten = versioncheck.json_auswahl(antwort)
+            if not kandidaten:
+                version, fehler = versioncheck.hole_version(
+                    {"checkUrl": url, "checkJson": json_var.get().strip(),
+                     "checkRegex": regex_var.get().strip()}, ofwhttp.load_config())
+                sage("Die Antwort ist kein JSON - dann gilt sie als Rohtext und "
+                     "checkRegex zieht die Version heraus.\n\n"
+                     + ("Ergebnis: " + version if version else fehler))
+                return
+            felder.delete(0, "end")
+            for pfad, wert in kandidaten:
+                felder.insert("end", "{0} = {1}".format(pfad, wert))
+            sage("Aus der Antwort: unten das Feld anklicken, in dem die Version "
+                 "steht. Steht dort mehr als die Version (etwa „140.16.0esr“), "
+                 "gehört zusätzlich ein checkRegex wie ([0-9.]+) dazu.")
+
+        felder = tk.Listbox(rahmen, height=8, exportselection=False)
+        felder.pack(fill="both", expand=True, pady=(0, 6))
+
+        def feld_waehlen(_event=None):
+            if not felder.curselection():
+                return
+            eintrag = felder.get(felder.curselection()[0])
+            json_var.set(eintrag.split(" = ")[0])
+            version, fehler = versioncheck.hole_version(
+                {"checkUrl": url_var.get().strip(), "checkJson": json_var.get(),
+                 "checkRegex": regex_var.get().strip()}, ofwhttp.load_config())
+            sage("Ergebnis mit diesen Angaben: " + (version or fehler))
+
+        felder.bind("<<ListboxSelect>>", feld_waehlen)
+
+        def uebernehmen():
+            for schluessel, variable in (("checkUrl", url_var),
+                                         ("checkJson", json_var),
+                                         ("checkRegex", regex_var)):
+                wert = variable.get().strip()
+                review_mod.setze_wert(toml_pfad, "source", schluessel, wert)
+                emit("  product.toml: [source] {0} = \"{1}\"".format(schluessel, wert))
+            fenster.destroy()
+            # Gleich einmal ausfuehren: so steht das Ergebnis sofort in der
+            # Spalte, und eine unpassende Angabe faellt jetzt auf und nicht
+            # erst beim naechsten Sammellauf.
+            try:
+                ergebnis = versioncheck.pruefe(product_id, cfg=ofwhttp.load_config())
+            except versioncheck.CheckError as exc:
+                emit("  " + str(exc))
+                ergebnis = None
+            if ergebnis and ergebnis["fehler"]:
+                emit("  Probelauf fehlgeschlagen: " + versioncheck.kurz(
+                    ergebnis["fehler"]))
+            elif ergebnis:
+                emit("  Probelauf: Hersteller meldet " + ergebnis["version"])
+            refresh_tree()
+
+        knoepfe = ttk.Frame(rahmen)
+        knoepfe.pack(fill="x")
+        ttk.Button(knoepfe, text="Adresse prüfen",
+                   command=adresse_pruefen).pack(side="left")
+        ttk.Button(knoepfe, text="Übernehmen",
+                   command=uebernehmen).pack(side="right")
+        ttk.Button(knoepfe, text="Abbrechen",
+                   command=fenster.destroy).pack(side="right", padx=6)
+
     def do_pubkey():
         try:
             text = Runner(log=emit).server().public_key_text()
@@ -4337,6 +4713,15 @@ def run_gui():
                 "Dateien, Erscheinungsdatum und Ziel-Buildnummer. Mehrere Dateien "
                 "sind der Normalfall, weil DISM sich die nötigen "
                 "Checkpoint-Updates selbst heraussucht.")
+    versionen = ttk.Button(buttons, text=STEP_LABELS["check"],
+                           command=do_versionen_pruefen)
+    versionen.pack(side="left", padx=3)
+    mit_hinweis(versionen,
+                "Fragt bei den Herstellern nach der aktuellen Version und füllt "
+                "die Spalte „Version Hersteller“. Ohne Auswahl laufen alle "
+                "Produkte mit hinterlegter [source] checkUrl. Braucht Internet; "
+                "das Ergebnis bleibt in check.json und ist danach auch ohne "
+                "Verbindung sichtbar.")
     serverstand = ttk.Button(buttons, text="Serverstand abrufen",
                              command=do_serverstand)
     serverstand.pack(side="left", padx=3)
@@ -4448,6 +4833,11 @@ def run_gui():
                               command=do_neues_paket)
     menue_produkt.add_command(label="MSU-Update verwalten ...",
                               command=do_windows_update)
+    menue_produkt.add_separator()
+    menue_produkt.add_command(label=STEP_LABELS["check"],
+                              command=do_versionen_pruefen)
+    menue_produkt.add_command(label="Prüfadresse suchen ...",
+                              command=do_pruefadresse)
     menue_produkt.add_separator()
     menue_produkt.add_command(label="Liste neu lesen",
                               command=lambda: refresh_tree())

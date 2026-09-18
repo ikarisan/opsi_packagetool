@@ -229,6 +229,19 @@ FELDER = (
     {"schluessel": "url", "sektion": "source", "art": "text",
      "gruppe": "Produkt", "beschriftung": "Download-Adresse",
      "form": "url", "nur_bei_regel": ("needs_installer", True)},
+    # Die Versionspruefung. Getrennt von der Download-Adresse, weil beide
+    # selten dieselbe sind: geladen wird die Datei, gefragt wird eine
+    # Auskunft. Wo die Adresse herkommt, steht in howto.md; der Menuepunkt
+    # "Pruefadresse suchen" traegt sie ein.
+    {"schluessel": "checkUrl", "sektion": "source", "art": "text",
+     "gruppe": "Produkt", "beschriftung": "Versionspruefung: Adresse",
+     "form": "url"},
+    {"schluessel": "checkJson", "sektion": "source", "art": "text",
+     "gruppe": "Produkt",
+     "beschriftung": "Versionspruefung: Feld im JSON (leer = Rohtext)"},
+    {"schluessel": "checkRegex", "sektion": "source", "art": "text",
+     "gruppe": "Produkt",
+     "beschriftung": "Versionspruefung: Ausdruck, Gruppe 1 zaehlt"},
     {"schluessel": "version", "sektion": "package", "art": "zahl",
      "gruppe": "Produkt", "beschriftung": "Paketversion"},
     # opsi erlaubt -100 bis 100; hoeher wird frueher installiert.

@@ -51,6 +51,11 @@ bin/win/config.toml
 # Schreibt bin/win/msuimport.py.
 !/products/*/version.json
 
+# Die zuletzt beim Hersteller gefundene Version. Klein, Text, und auf
+# dem Rechner am opsi-Server nicht neu zu beschaffen - dort gibt es kein
+# Internet. Schreibt bin/win/versioncheck.py.
+!/products/*/check.json
+
 # Ausnahme: handgeschrieben und nicht wiederbeschaffbar - die
 # Firefox-Unternehmensrichtlinie (DisableAppUpdate, DisableTelemetry,
 # Homepage). Wer weitere solche Dateien anlegt, traegt sie hier ein.
