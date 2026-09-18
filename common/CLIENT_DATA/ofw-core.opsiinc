@@ -44,6 +44,10 @@ Set $PropDesktopIcon$       = GetProductProperty("desktop_icon", "false")
 Set $PropDisableAutoupdate$ = GetProductProperty("disable_autoupdate", "true")
 Set $PropKillProcesses$     = GetProductProperty("kill_running_processes", "false")
 Set $PropKillWaitSeconds$   = GetProductProperty("kill_wait_seconds", "120")
+; Vorgabe kommt aus dem Paket (install.rebootBlockingProcesses), die
+; Property darf sie je Client ersetzen.
+Set $RebootBlockingProcesses$ = GetProductProperty("reboot_blocking_processes", $DefaultRebootBlockingProcesses$)
+Sub_ofw_normalize_reboot_blocking
 Set $PropRebootPolicy$      = GetProductProperty("reboot_policy", "suppress")
 Set $PropDebugLogging$      = GetProductProperty("debug_logging", "false")
 Set $PropCopyToLocal$       = GetProductProperty("copy_to_local", "false")
@@ -174,6 +178,9 @@ if $VerifyAfterReboot$ = "true"
 endif
 comment "Property existing_install = " + $PropExistingInstall$
 comment "Property copy_to_local    = " + $PropCopyToLocal$
+if not($RebootBlockingProcesses$ = "")
+	comment "Neustartsperre           = " + $RebootBlockingProcesses$
+endif
 comment "==================================================================="
 
 [Sub_ofw_normalize_features]
@@ -183,6 +190,22 @@ Set $EffectiveFeatures$ = stringReplace($EffectiveFeatures$, '"', "")
 Set $EffectiveFeatures$ = stringReplace($EffectiveFeatures$, "'", "")
 Set $EffectiveFeatures$ = stringReplace($EffectiveFeatures$, " ", "")
 Set $EffectiveFeatures$ = trim($EffectiveFeatures$)
+
+; Wie oben, dazu zwei Eigenheiten dieser Liste: sie kommt aus configed
+; und wird von Hand getippt. Get-Process erwartet den blossen Namen, ein
+; getipptes "OUTLOOK.EXE" faende also nichts - deshalb weg mit der
+; Endung. Kleingeschrieben wird gleich mit, weil Get-Process die
+; Schreibweise ohnehin nicht unterscheidet und das Log so einheitlich
+; bleibt.
+[Sub_ofw_normalize_reboot_blocking]
+Set $RebootBlockingProcesses$ = lower($RebootBlockingProcesses$)
+Set $RebootBlockingProcesses$ = stringReplace($RebootBlockingProcesses$, "[", "")
+Set $RebootBlockingProcesses$ = stringReplace($RebootBlockingProcesses$, "]", "")
+Set $RebootBlockingProcesses$ = stringReplace($RebootBlockingProcesses$, '"', "")
+Set $RebootBlockingProcesses$ = stringReplace($RebootBlockingProcesses$, "'", "")
+Set $RebootBlockingProcesses$ = stringReplace($RebootBlockingProcesses$, " ", "")
+Set $RebootBlockingProcesses$ = stringReplace($RebootBlockingProcesses$, ".exe", "")
+Set $RebootBlockingProcesses$ = trim($RebootBlockingProcesses$)
 
 [Sub_ofw_normalize_tasks]
 Set $EffectiveTasks$ = stringReplace($EffectiveTasks$, "[", "")

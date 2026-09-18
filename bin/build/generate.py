@@ -1894,8 +1894,10 @@ def build(root, product_id):
         set_line("BlockingProcesses", processes),
         # Zweite, unabhaengige Liste: diese Prozesse verhindern nicht die
         # Installation, sondern ausschliesslich den automatischen
-        # Neustart danach.
-        set_line("RebootBlockingProcesses",
+        # Neustart danach. Nur die VORGABE - der Client liest die
+        # Property reboot_blocking_processes, die in configed je Client
+        # abweichen darf.
+        set_line("DefaultRebootBlockingProcesses",
                  ",".join(normalize_processes(
                      install.get("rebootBlockingProcesses", [])))),
         set_line("RebootStyle", spec["reboot_style"]),
@@ -1950,6 +1952,8 @@ def build(root, product_id):
         defaults=cfg.get("property_defaults", {}),
         feature_values=[f["name"] for f in probe.get("features", [])],
         feature_default=install.get("addLocal", []),
+        reboot_blocking=normalize_processes(
+            install.get("rebootBlockingProcesses", [])),
         tasks=(tasks_default, tasks_all),
         setup_types=(type_default, types_all),
         dependencies=render_dependencies(cfg, root, prefix, pid, warnings),
@@ -2329,7 +2333,8 @@ def _befehl_sektion(teil, befehle, bedingt_auf_erfolg):
     return out
 
 
-def render_property(prop, defaults, feature_values, feature_default):
+def render_property(prop, defaults, feature_values, feature_default,
+                    reboot_blocking=()):
     """Erzeugt einen [[ProductProperty]]-Block."""
     name = prop["name"]
     ptype = prop.get("type", "unicode")
@@ -2351,6 +2356,16 @@ def render_property(prop, defaults, feature_values, feature_default):
         # default = "" heisst: keine Vorgabe - nicht der leere Text als
         # einziger Wert, den configed dann zur Auswahl anboete.
         default = [default] if default != "" else []
+
+    # Aus dem Paket befuellt statt aus standard.toml: die Namen haengen
+    # am Produkt, die Property gibt es trotzdem ueberall. Die Vorgabe
+    # steht auch unter values - sonst zeigte configed eine Auswahl ohne
+    # einen einzigen Eintrag, und die Vorgabe liesse sich nach dem
+    # Abwaehlen nicht wieder herstellen.
+    if name == "reboot_blocking_processes":
+        if not default:
+            default = list(reboot_blocking)
+        values = list(values) + [v for v in default if v not in values]
 
     # Die features-Property wird aus dem Installer befuellt.
     if name == "features":
@@ -2374,7 +2389,8 @@ def render_property(prop, defaults, feature_values, feature_default):
 
 def render_control(cfg, pid, version, package_version, std_properties,
                    own_properties, defaults, feature_values, feature_default,
-                   dependencies=(), tasks=(None, []), setup_types=(None, [])):
+                   dependencies=(), tasks=(None, []), setup_types=(None, []),
+                   reboot_blocking=()):
     product = cfg.get("product", {})
     out = [
         "# ERZEUGT von bin/build/generate.py - nicht von Hand aendern.",
@@ -2416,7 +2432,8 @@ def render_control(cfg, pid, version, package_version, std_properties,
                 "deklariert.".format(prop["name"])
             )
         seen.add(prop["name"])
-        out.append(render_property(prop, defaults, feature_values, feature_default))
+        out.append(render_property(prop, defaults, feature_values, feature_default,
+                                   reboot_blocking))
         out.append("")
 
     # Typ- und Aufgaben-Property nur dort, wo es sie gibt - sonst stuende

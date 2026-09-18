@@ -457,7 +457,7 @@ Umlaute enthalten.
 python -m unittest discover -s tests
 ```
 
-505 Tests in zehn Dateien:
+510 Tests in zehn Dateien:
 
 | Datei | Prüft |
 |---|---|

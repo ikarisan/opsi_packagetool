@@ -55,6 +55,19 @@ default = false
 
 [[property]]
 type = "unicode"
+name = "reboot_blocking_processes"
+description = """Programme, bei denen NIE automatisch neu gestartet wird (Namen ohne .exe).
+Sticht jede reboot_policy: laeuft eines davon, bleibt der Neustart aus und muss von Hand
+erfolgen. Die Vorgabe kommt aus install.rebootBlockingProcesses des Pakets; hier laesst sie
+sich je Client oder Gruppe aendern, ohne neu zu bauen. Nicht zu verwechseln mit
+kill_running_processes - das betrifft die Installation, nicht den Neustart."""
+default = []
+values = []
+multivalue = true
+editable = true
+
+[[property]]
+type = "unicode"
 name = "kill_wait_seconds"
 description = """Frist in Sekunden, bevor blockierende Programme hart beendet werden.
 Wirkt nur bei kill_running_processes = true. Waehrend der Frist steht im opsi-Fenster, was

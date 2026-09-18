@@ -1441,6 +1441,87 @@ class InnoAufgabenSkriptTest(unittest.TestCase):
             self.assertIn('DefVar $' + name + '$', dekl)
 
 
+class NeustartsperreTest(unittest.TestCase):
+    """
+    install.rebootBlockingProcesses ist nur noch die VORGABE einer
+    Property. Gilt am Client etwas anderes, soll das ohne neues Paket
+    gehen - wie bei features und tasks.
+    """
+
+    setUp = DellBiosBauTest.setUp
+    tearDown = DellBiosBauTest.tearDown
+
+    TOML = (
+        '[product]\n'
+        'id   = "dell-bios-test"\n'
+        'name = "Dell BIOS Test"\n'
+        '\n'
+        '[source]\n'
+        'installer = "files/bios.exe"\n'
+        'type      = "delldup"\n'
+        'version   = "1.44.0"\n'
+        '\n'
+        '[install]\n'
+        'exitCodesOk = [0]\n'
+        'rebootBlockingProcesses = ["OUTLOOK", "WINWORD.exe"]\n'
+        '{extra}'
+    )
+
+    def baue(self, extra=''):
+        with open(os.path.join(self.produkt, 'product.toml'), 'w',
+                  encoding='utf-8') as handle:
+            handle.write(self.TOML.format(extra=extra))
+        GEN.build(self.wurzel, 'dell-bios-test')
+        gebaut = os.path.join(self.wurzel, 'build', 'dell-bios-test')
+        with open(os.path.join(gebaut, 'CLIENT_DATA', 'product.opsiinc'),
+                  encoding='utf-8') as handle:
+            produkt = handle.read()
+        with open(os.path.join(gebaut, 'OPSI', 'control.toml'),
+                  encoding='utf-8') as handle:
+            control = handle.read()
+        return produkt, control
+
+    def _property_block(self, control):
+        stelle = control.index('name = "reboot_blocking_processes"')
+        ende = control.find('[[ProductProperty]]', stelle)
+        return control[stelle:ende if ende > 0 else len(control)]
+
+    def test_vorgabe_steht_als_property_im_paket(self):
+        produkt, control = self.baue()
+        block = self._property_block(control)
+
+        # Die Namen ohne .exe - Get-Process erwartet den blossen Namen.
+        self.assertIn('default = ["OUTLOOK", "WINWORD"]', block)
+        # Auch unter values, sonst liesse sich die Vorgabe in configed
+        # nicht wieder herstellen, wenn sie einmal abgewaehlt ist.
+        self.assertIn('values = ["OUTLOOK", "WINWORD"]', block)
+        self.assertIn('multivalue = true', block)
+        self.assertIn('Set $DefaultRebootBlockingProcesses$ = "OUTLOOK,WINWORD"',
+                      produkt)
+
+    def test_property_defaults_sticht_das_paket(self):
+        _produkt, control = self.baue(
+            '\n[property_defaults]\n'
+            'reboot_blocking_processes = ["EXCEL"]\n')
+        block = self._property_block(control)
+
+        self.assertIn('default = ["EXCEL"]', block)
+
+    def test_client_liest_die_property_und_normalisiert(self):
+        wurzel = os.path.join(os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA')
+        with open(os.path.join(wurzel, 'ofw-core.opsiinc'), encoding='utf-8') as handle:
+            kern = handle.read()
+
+        self.assertIn('Set $RebootBlockingProcesses$ = GetProductProperty('
+                      '"reboot_blocking_processes", $DefaultRebootBlockingProcesses$)',
+                      kern)
+        block = kern[kern.index('[Sub_ofw_normalize_reboot_blocking]'):]
+        block = block[:block.index('[Sub_ofw_normalize_tasks]')]
+        # Aus configed getippt: "OUTLOOK.EXE" faende Get-Process nicht.
+        self.assertIn('lower($RebootBlockingProcesses$)', block)
+        self.assertIn('stringReplace($RebootBlockingProcesses$, ".exe", "")', block)
+
+
 class BildmasseTest(unittest.TestCase):
     """
     Die Masse kommen aus dem Dateikopf, ohne Bibliothek - das Projekt

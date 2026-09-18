@@ -360,7 +360,7 @@ FELDER = (
     # davon genauso wie ein Windows-Update.
     {"schluessel": "rebootBlockingProcesses", "sektion": "install",
      "art": "liste", "gruppe": "Installation",
-     "beschriftung": "Verhindern den automatischen Neustart"},
+     "beschriftung": "Verhindern den automatischen Neustart (Vorgabe)"},
     {"schluessel": "minSpaceMB", "sektion": "install", "art": "zahl",
      "gruppe": "Installation", "beschriftung": "Freier Platz noetig (MB)"},
     {"schluessel": "exitCodesOk", "sektion": "install", "art": "zahlenliste",

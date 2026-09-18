@@ -984,10 +984,12 @@ Zwei Properties, die du kennen solltest:
 | `reboot_policy` | bei `suppress` unterbleibt der Neustart. Dann ist der Client **nicht** gepatcht, bis jemand ihn startet — das Log sagt das deutlich |
 | `copy_to_local` | steht bei Update-Produkten auf `true` und sollte dort bleiben (siehe Abschnitt 6) |
 
-Dazu kommt in `product.toml` die Liste `install.rebootBlockingProcesses`. Läuft einer
+Dazu kommt die Liste `install.rebootBlockingProcesses` aus `product.toml` — sie ist die
+Vorgabe der Property `reboot_blocking_processes` und damit je Client änderbar. Läuft einer
 dieser Prozesse, wird **nie** automatisch neu gestartet — unabhängig von `reboot_policy`.
 Nicht zu verwechseln mit `install.blockingProcesses`: die verhindert die Installation,
-diese hier nur den Neustart danach.
+diese hier nur den Neustart danach. Die Namen werden ohne `.exe` und ohne Rücksicht auf
+Groß- und Kleinschreibung verglichen; ein getipptes `OUTLOOK.EXE` wirkt also auch.
 
 ### 7.5 Deinstallieren geht nicht
 
@@ -1225,7 +1227,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `install.command` | vollständige Kommandozeile bei `type = "generic"` |
 | `install.exitCodesOk` | Exitcodes, die als Erfolg gelten |
 | `install.blockingProcesses` | Programme, die vorher nicht laufen dürfen (`.exe` optional) — sie verhindern die **Installation**. Was daraus am Client wird, steht unter *Blockierende Programme* in 11.3 |
-| `install.rebootBlockingProcesses` | Programme, bei denen **nie** automatisch neu gestartet wird. Sticht jede `reboot_policy`. Nicht zu verwechseln mit der Zeile darüber: diese hier verhindert nur den **Neustart**, nicht die Installation |
+| `install.rebootBlockingProcesses` | **Vorgabe** der Property `reboot_blocking_processes`: Programme, bei denen **nie** automatisch neu gestartet wird. Sticht jede `reboot_policy`. In configed je Client änderbar, ohne neu zu bauen. Nicht zu verwechseln mit der Zeile darüber: diese hier verhindert nur den **Neustart**, nicht die Installation |
 | `install.minSpaceMB` | geforderter freier Speicher |
 | `uninstall.command` | eigene Deinstallation statt der automatisch ermittelten |
 | `uninstall.possible` | `false` für Produkte, bei denen die Aktion *Deinstallieren* nichts ausrichten kann — Windows-Updates, geflashte Firmware, die Defender-Plattform. Sie meldet dann einen Fehlschlag statt stillen Erfolg. Vorbelegt aus dem Installertyp (`msu` und `delldup` sind `false`) |
@@ -1348,6 +1350,7 @@ Diese sind in allen Produkten vorhanden und pro Client oder Gruppe einstellbar.
 | `disable_autoupdate` | `true` | Hersteller-Updater abschalten |
 | `kill_running_processes` | `false` | blockierende Programme beenden statt abzubrechen — siehe unten |
 | `kill_wait_seconds` | `120` | Frist, bevor hart beendet wird: `0`, `60`, `120`, `300` oder `600` |
+| `reboot_blocking_processes` | aus dem Paket | Programme, bei denen **nie** automatisch neu gestartet wird. Vorgabe aus `install.rebootBlockingProcesses`, hier je Client änderbar |
 | `reboot_policy` | `suppress` | `suppress` · `allow` · `strict` |
 | `debug_logging` | `false` | ausführliches Protokoll |
 | `copy_to_local` | `false` | Installerdateien erst lokal kopieren, dann von dort installieren |

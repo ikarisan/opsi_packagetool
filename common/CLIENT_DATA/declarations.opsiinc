@@ -31,6 +31,9 @@ DefVar $DetectKb$
 DefVar $DetectVersionCommand$
 DefVar $VerifyAfterReboot$
 DefVar $BlockingProcesses$
+; Vorgabe aus install.rebootBlockingProcesses; was am Client
+; tatsaechlich gilt, steht danach in $RebootBlockingProcesses$.
+DefVar $DefaultRebootBlockingProcesses$
 DefVar $RebootBlockingProcesses$
 DefVar $RebootStyle$
 DefVar $ProductIcon$
