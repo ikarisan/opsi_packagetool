@@ -33,6 +33,7 @@ PANEL_MODULE = (
     'panel_pruefadresse',
     'panel_review',
     'panel_stand',
+    'panel_tabelle',
 )
 
 # Die beiden, die von der Oberflaeche gar nichts wissen duerfen.
