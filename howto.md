@@ -1092,6 +1092,12 @@ Depot keinen Zeitstempel (nur `productId`, `productType`, `productVersion`,
 Produktverzeichnisses auf dem Depot. Es ändert sich auch, wenn dort jemand von Hand etwas
 anfasst.
 
+**Fremde Produkte fehlen in der Liste.** Gefiltert wird nach dem Präfix aus
+`framework.toml`, also zeigt die Liste nur, was aus diesem Framework stammt. Pakete von uib
+— etwa `opsi-win-driver-update` für Treiber, siehe
+[docs/treiber-updates.md](docs/treiber-updates.md) — liegen auf demselben Depot, tauchen
+hier aber nicht auf. Für sie ist configed zuständig.
+
 ---
 
 ## 9. Ein Produkt vom Server entfernen

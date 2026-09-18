@@ -519,3 +519,14 @@ bereitstellen, neu starten — ob sofort, regelt die Property `reboot_policy` �
 `Win32_BIOS` gegen `source.version` prüfen. Vorher prüft das Skript Hersteller, Netzteil und
 BitLocker. Welcher Test vor dem Einsatz auf einem entbehrlichen Gerät nötig ist, steht in
 [docs/dell-bios.md](docs/dell-bios.md).
+
+---
+
+## Was bewusst außerhalb bleibt
+
+**Gerätetreiber.** Dafür gibt es mit `opsi-win-driver-update` ein fertiges uib-Produkt: Es
+verteilt die Treiber, die im Treiberrepository eines Netboot-Produkts liegen, und ordnet sie
+über Hersteller und Modell aus der Inventarisierung zu. Das ist ein eigener Mechanismus mit
+eigenen Verzeichnissen — hier wäre nichts zu bauen, sondern nur nachzubauen. Wie der Weg
+aussieht, was er voraussetzt und welche Treiber ihn überhaupt wert sind, steht in
+[docs/treiber-updates.md](docs/treiber-updates.md).
