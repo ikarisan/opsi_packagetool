@@ -1,17 +1,19 @@
 # =====================================================================
-# dell-latitude5501-bios - erzeugt von bin/win/newproduct.py
+# dell-latitude5501-bios - System-BIOS fuer Dell Latitude 5501
 # ---------------------------------------------------------------------
-# Die mit TODO markierten Stellen muessen Sie noch ausfuellen.
-# Alles andere stammt aus der Analyse der Installerdatei.
+# Die EXE ist ein Dell Update Package: sie flasht nicht selbst, sondern
+# stellt die Firmware bereit. Geflasht wird beim naechsten POST, vor
+# Windows - deshalb laeuft das Paket zweistufig (bereitstellen, neu
+# starten, nachpruefen). Einzelheiten in docs/dell-bios.md.
 # =====================================================================
-# HINWEIS: Der Installertyp konnte nicht erkannt werden - source.type von Hand setzen.
 
 [product]
 id              = "dell-latitude5501-bios"
-name            = "Dell Firmware Update"
-description     = ""            # TODO: kurze Beschreibung
-icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
-advice          = "Maschineninstallation fuer alle Benutzer."
+name            = "Dell Latitude 5501 System-BIOS"
+description     = "System-BIOS 1.44.0 fuer Dell Latitude 5401/5501 und Precision 3541 (Dell Treiber-ID CJD8N, 14.01.2026)."
+icon            = ""
+advice          = """Wird beim naechsten Neustart geflasht. Netzteil anschliessen und das Geraet
+waehrend des Vorgangs nicht ausschalten."""
 priority        = 0
 licenseRequired = false
 min_os_build    = "19045"
@@ -21,47 +23,64 @@ version = 1
 
 [source]
 installer = "files/dell-latitude5501-bios-x64.exe"
-type      = ""   # TODO: probe.py konnte den Typ nicht
-                 # erkennen. Zulaessig sind:
-                 # advancedmsi, delldup, files, generic, inno,
-                 # installshield, installshield-pftw, msi, msu, nsis,
-                 # selfextract
-version   = ""   # leer = Wert aus probe.json (4.2.95)
+type      = "delldup"
+# Pflicht bei delldup: die BIOS-Version von der Dell-Downloadseite. Die
+# aus der Datei gelesene 4.2.95 ist die Version des Update-Werkzeugs
+# (DFU.exe), nicht die des BIOS. Verglichen wird gegen
+# Win32_BIOS.SMBIOSBIOSVersion.
+version   = "1.44.0"
 transform = ""
-url       = ""   # optional: Adresse fuer "Von URL laden"
+# Dell verteilt BIOS-Dateien nur ueber modell- und versionsgebundene
+# Adressen - eine versionslose gibt es nicht, die Datei wird von Hand
+# abgelegt.
+url       = ""
 
 [detect]
-displayName    = ""   # TODO: so, wie das Programm in
-                      # Apps & Features steht, mit * am Ende.
-                      # Aus einer EXE nicht ableitbar - einmal
-                      # von Hand installieren und nachsehen.
-msiProductCode = ""   # leer = Wert aus probe.json
-exePath        = ""   # optional: Rueckfallebene, z.B.
-                      # "%ProgramFiles64Dir%\\Programm\\app.exe"
+# Ein BIOS steht in keinem Uninstall-Schluessel. Der Erkennungsweg
+# ergibt sich aus dem Typ: Win32_BIOS gegen [source] version.
+displayName    = ""
+msiProductCode = ""
+exePath        = ""
 
 [install]
 msiProperties     = []
 addLocal          = []
+# Die Schalter /s und /l= setzt das Framework selbst. Bewusst NICHT /r:
+# das DUP wuerde mitten im Lauf neu starten, opsi bekaeme kein Ergebnis
+# und niemand pruefte nach. Den Neustart regelt reboot_policy.
 args              = ""
-exitCodesOk       = [0, 3010, 1641]
-blockingProcesses = []   # TODO: Programme, die vorher nicht
-                         # laufen duerfen, z.B. ["app.exe"]
-minSpaceMB        = 200   # geschaetzt
+# Ein DUP gibt keine Windows-Installer-Codes zurueck; 2 (Neustart
+# noetig) und 3 (nichts zu tun) bewertet das Framework ueber die
+# Typtabelle.
+exitCodesOk       = [0]
+blockingProcesses = []
+# Vorgabe fuer die Property reboot_blocking_processes: laeuft eines
+# dieser Programme, startet opsi nie von selbst neu. Je Client in
+# configed aenderbar.
+rebootBlockingProcesses = ["OUTLOOK", "WINWORD", "EXCEL", "POWERPNT",
+                           "ms-teams", "firefox", "chrome", "msedge"]
+minSpaceMB        = 500
 
 [uninstall]
-command  = ""   # optional: eigene Deinstallation statt der
-                # automatisch ermittelten
-# possible = false   # setzen, wenn sich das Produkt NUR installieren
-#                    # und aktualisieren laesst. Dann wird
-#                    # ueberinstalliert statt vorher entfernt.
-# note     = "Begruendung, die dann im Log steht."
+# possible und note kommen aus der Typtabelle: eine geflashte Firmware
+# laesst sich nicht deinstallieren, und beim Aktualisieren wird
+# ueberinstalliert statt vorher entfernt.
+command  = ""
+
+[property_defaults]
+# Erst der Neustart flasht. Ohne ihn bliebe das Geraet auf dem alten
+# BIOS, und die Nachpruefung des zweiten Durchgangs fiele aus.
+reboot_policy = "allow"
+# Ein DUP von der Depot-Freigabe zu starten ist riskant: es entpackt
+# und legt die Firmware ab. Lokal kopieren kostet 22 MB und einen
+# Augenblick.
+copy_to_local = true
 
 [post]
-icon_name        = ""   # optional: Desktop-Verknuepfung
+icon_name        = ""
 icon_target      = ""
 icon_working_dir = ""
 
 [cleanup]
-paths    = []   # TODO: Reste, die der Deinstaller stehen laesst
+paths    = []
 registry = []
-
