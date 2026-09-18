@@ -18,20 +18,25 @@ import io
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 
 
 def _lade(name, datei):
+    # sys.modules-Eintrag: siehe die Erklaerung in test_depot_list.py.
+    if name in sys.modules:
+        return sys.modules[name]
     pfad = os.path.join(os.path.dirname(__file__), '..', 'bin', 'win', datei)
     spec = importlib.util.spec_from_file_location(name, pfad)
     modul = importlib.util.module_from_spec(spec)
+    sys.modules[name] = modul
     spec.loader.exec_module(modul)
     return modul
 
 
 VC = _lade('versioncheck', 'versioncheck.py')
-PANEL = _lade('opsi_panel', 'opsi_panel.py')
+STAND = _lade('panel_stand', 'panel_stand.py')
 
 # Gemessen am 18.09.2026 an product-details.mozilla.org - gekuerzt auf
 # das, worauf es hier ankommt.
@@ -617,71 +622,71 @@ class VergleichHerstellerTest(unittest.TestCase):
 
     def test_gleich_trotz_paketversion(self):
         # Der eigentliche Grund fuer die eigene Funktion.
-        self.assertEqual(PANEL.vergleich_hersteller("156.0", "156.0-5"),
-                         PANEL.V_GLEICH)
+        self.assertEqual(STAND.vergleich_hersteller("156.0", "156.0-5"),
+                         STAND.V_GLEICH)
 
     def test_gleich_trotz_stellenzahl(self):
         # Der zweite gemessene Fall: die MSI nennt vier Stellen, Mozilla
         # zwei. Ohne Kuerzung stuende bei jedem aktuellen Produkt ein
         # rotes "der Hersteller ist hinter uns".
-        self.assertEqual(PANEL.vergleich_hersteller("156.0", "156.0.0.0-5"),
-                         PANEL.V_GLEICH)
-        self.assertEqual(PANEL.vergleich_hersteller("140.16.0", "140.16.0.0-1"),
-                         PANEL.V_GLEICH)
+        self.assertEqual(STAND.vergleich_hersteller("156.0", "156.0.0.0-5"),
+                         STAND.V_GLEICH)
+        self.assertEqual(STAND.vergleich_hersteller("140.16.0", "140.16.0.0-1"),
+                         STAND.V_GLEICH)
 
     def test_nachnullen_verdecken_keine_neuerung(self):
         # Gekuerzt wird nur, was hinten Null ist - eine echte Erhoehung
         # darf dabei nicht verschwinden.
-        self.assertEqual(PANEL.vergleich_hersteller("156.0.1", "156.0.0.0-5"),
-                         PANEL.V_NEUER)
-        self.assertEqual(PANEL.ohne_nachnullen("26.03.00.0"), "26.03")
-        self.assertEqual(PANEL.ohne_nachnullen("0.0.0"), "0")
+        self.assertEqual(STAND.vergleich_hersteller("156.0.1", "156.0.0.0-5"),
+                         STAND.V_NEUER)
+        self.assertEqual(STAND.ohne_nachnullen("26.03.00.0"), "26.03")
+        self.assertEqual(STAND.ohne_nachnullen("0.0.0"), "0")
 
     def test_nur_so_genau_wie_der_hersteller(self):
         # Gemessen: Zabbix veroeffentlicht 7.4.14, die MSI fuehrt
         # 7.4.14.2400; LibreOffice meldet 26.8.0 zu einer MSI 26.8.0.3.
         # Die zusaetzliche Stelle ist keine neuere Version.
-        self.assertEqual(PANEL.vergleich_hersteller("7.4.14", "7.4.14.2400-1"),
-                         PANEL.V_GLEICH)
-        self.assertEqual(PANEL.vergleich_hersteller("26.8.0", "26.8.0.3-2"),
-                         PANEL.V_GLEICH)
+        self.assertEqual(STAND.vergleich_hersteller("7.4.14", "7.4.14.2400-1"),
+                         STAND.V_GLEICH)
+        self.assertEqual(STAND.vergleich_hersteller("26.8.0", "26.8.0.3-2"),
+                         STAND.V_GLEICH)
 
     def test_kuerzen_verdeckt_keine_neuerung(self):
         # Gekuerzt wird nur, was der Hersteller gar nicht nennt - eine
         # Erhoehung in seinen eigenen Stellen bleibt sichtbar.
-        self.assertEqual(PANEL.vergleich_hersteller("7.4.15", "7.4.14.2400-1"),
-                         PANEL.V_NEUER)
-        self.assertEqual(PANEL.vergleich_hersteller("26.8.1", "26.8.0.3-2"),
-                         PANEL.V_NEUER)
+        self.assertEqual(STAND.vergleich_hersteller("7.4.15", "7.4.14.2400-1"),
+                         STAND.V_NEUER)
+        self.assertEqual(STAND.vergleich_hersteller("26.8.1", "26.8.0.3-2"),
+                         STAND.V_NEUER)
 
     def test_genauerer_hersteller_wird_nicht_gekuerzt(self):
         # Andersherum wird nichts weggeworfen: Nennt der Hersteller mehr
         # Stellen als die Datei, ist das echte Information.
-        self.assertEqual(PANEL.vergleich_hersteller("2.55.0.5", "2.55.0-1"),
-                         PANEL.V_NEUER)
+        self.assertEqual(STAND.vergleich_hersteller("2.55.0.5", "2.55.0-1"),
+                         STAND.V_NEUER)
 
     def test_hersteller_weiter(self):
-        self.assertEqual(PANEL.vergleich_hersteller("157.0", "156.0-5"),
-                         PANEL.V_NEUER)
+        self.assertEqual(STAND.vergleich_hersteller("157.0", "156.0-5"),
+                         STAND.V_NEUER)
 
     def test_lokal_weiter(self):
-        self.assertEqual(PANEL.vergleich_hersteller("155.0", "156.0-1"),
-                         PANEL.V_AELTER)
+        self.assertEqual(STAND.vergleich_hersteller("155.0", "156.0-1"),
+                         STAND.V_AELTER)
 
     def test_leer_solange_nichts_geprueft_ist(self):
-        self.assertEqual(PANEL.vergleich_hersteller("", "156.0-5"), ("", ""))
+        self.assertEqual(STAND.vergleich_hersteller("", "156.0-5"), ("", ""))
 
     def test_leer_ohne_lokale_version(self):
         # Dass die lokale Version fehlt, sagt schon die Spalte probe.json.
-        self.assertEqual(PANEL.vergleich_hersteller("156.0", "-"), ("", ""))
-        self.assertEqual(PANEL.vergleich_hersteller("156.0", ""), ("", ""))
+        self.assertEqual(STAND.vergleich_hersteller("156.0", "-"), ("", ""))
+        self.assertEqual(STAND.vergleich_hersteller("156.0", ""), ("", ""))
 
     def test_unlesbar(self):
-        self.assertEqual(PANEL.vergleich_hersteller("156.0", "?-1")[0], "?")
+        self.assertEqual(STAND.vergleich_hersteller("156.0", "?-1")[0], "?")
 
     def test_spalte_ist_eine_vergleichsspalte(self):
         # Sonst bliebe sie linksbuendig und ohne Doppelpfeil-Ueberschrift.
-        self.assertIn("hersteller_lokal", PANEL.V_SPALTEN)
+        self.assertIn("hersteller_lokal", STAND.V_SPALTEN)
 
 
 class ReviewFelderTest(unittest.TestCase):

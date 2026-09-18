@@ -17,35 +17,32 @@ Zwei Betriebsarten:
 Der kopflose Kern ist derselbe Code, den die Oberflaeche benutzt. Die
 Oberflaeche ist nur eine Huelle darum - deshalb laesst sich alles auch
 ohne Bildschirm automatisieren.
+
+Diese Datei baut das Fenster. Was dahintersteht, liegt daneben:
+
+  panel_stand.py    was vorliegt - Projekt, Produkte, Versionen
+  panel_ablauf.py   was getan wird - die Schritte, der Runner, --cli
 """
 
 import os
 import re
-import shlex
 import shutil
-import subprocess
 import sys
 import threading
-import time
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import fetch as fetch_mod          # noqa: E402
 import ofwhttp                     # noqa: E402
 import msuimport as msuimport_mod  # noqa: E402
 import newproduct as newproduct_mod  # noqa: E402
+import panel_ablauf as ablauf  # noqa: E402
+import panel_stand as stand    # noqa: E402
 import probe as probe_mod          # noqa: E402
 import review as review_mod        # noqa: E402
 import transport                   # noqa: E402
 import versioncheck                # noqa: E402
 
-try:
-    import tomllib
-except ModuleNotFoundError:
-    tomllib = None
-
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Die Oberflaeche benutzt Umlaute. Damit dieselben Texte im kopflosen
 # Betrieb nicht an der Kodierung der Windows-Konsole scheitern, wird die
@@ -56,330 +53,6 @@ for _strom in (sys.stdout, sys.stderr):
         _strom.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, OSError):
         pass
-
-ALL_STEPS = ("fetch", "probe", "sync", "build", "publish", "retrieve")
-DEFAULT_STEPS = ("fetch", "probe", "sync", "build", "retrieve")
-
-# Beschriftungen der Schritte. Die Schluessel (fetch, probe, ...) sind
-# die Namen fuer --steps auf der Kommandozeile und bleiben unveraendert;
-# hier steht nur, was der Benutzer liest.
-#
-# Die Buttons sind in der Oberflaeche danach gruppiert, WO ein Schritt
-# laeuft. Dadurch muss nicht in jeder Beschriftung "Server" stehen -
-# das sagt schon die Gruppe.
-STEP_LABELS = {
-    "fetch": "Von URL laden",
-    "probe": "Analysieren",
-    "sync": "Hochladen",
-    "build": "Paket bauen",
-    "publish": "Auf Depot einspielen",
-    "retrieve": "Paket abholen",
-    # Kein Schritt im Ablaufraster, sondern ein eigener Knopf - siehe
-    # step_edit().
-    "edit": "Paket bearbeiten",
-    # Ebenfalls ein eigener Knopf, und bewusst NICHT in ALL_STEPS: die
-    # Pruefung braucht Internet, das es nur auf dem Staging-System gibt.
-    # In "Alles ausfuehren" liefe sie am opsi-Server in lauter
-    # Zeitueberschreitungen - siehe step_check().
-    "check": "Versionen prüfen",
-}
-
-# Laengere Erklaerung, erscheint beim Ueberfahren in der Statuszeile.
-STEP_HINTS = {
-    "fetch": "Lädt die Installerdatei von der in product.toml hinterlegten "
-             "Adresse ([source] url) herunter. Danach läuft 'Analysieren' "
-             "automatisch.",
-    "edit": "Öffnet das Bestätigungsfenster mit allen Angaben aus "
-            "product.toml, ohne die Installerdatei neu zu analysieren.",
-    "probe": "Liest Version, MSI-ProductCode und Features aus der "
-             "Installerdatei und schreibt probe.json.",
-    "sync": "Überträgt das Repository auf den opsi-Server "
-            "(rsync über WSL bzw. scp).",
-    "build": "Führt auf dem Server opsi-build.sh aus: erzeugt das "
-             "Quellverzeichnis und ruft opsi-makepackage auf.",
-    "publish": "Spielt das gebaute Paket mit opsi-package-manager auf dem "
-               "Depot ein.",
-    "retrieve": "Holt .opsi, .opsi.md5 und .opsi.zsync vom Server nach dist/.",
-    "check": "Fragt bei der in [source] checkUrl hinterlegten Adresse nach, "
-             "welche Version der Hersteller anbietet. Braucht Internet.",
-}
-
-# Die Schritte, gruppiert danach, WESSEN Dateien betroffen sind.
-#
-# Nicht danach, wo die Arbeit ablaeuft: "Hochladen" und "Paket abholen"
-# betreffen Dateien auf diesem Rechner - das eine verschickt sie, das
-# andere holt sie nach dist/. "Paket bauen" und "Auf Depot einspielen"
-# fassen lokal dagegen nichts an, die laufen vollstaendig auf dem Server.
-STEP_GROUPS = (
-    ("Auf diesem Rechner:", ("fetch", "probe", "sync", "retrieve")),
-    ("Auf dem Server:", ("build", "publish")),
-)
-
-
-# Praefix der iid im Baum fuer Zeilen, die es nur auf dem Server gibt.
-# Damit kollidieren sie nicht mit den lokalen Produkt-IDs.
-NUR_SERVER = "@server:"
-
-# Schritte, die ein lokales Produktverzeichnis brauchen. Fuer eine Zeile,
-# die es nur auf dem Server gibt, sind sie sinnlos und werden ausgegraut.
-BRAUCHT_LOKAL = ("fetch", "probe", "edit", "check", "sync", "build")
-
-# Schritte, die auf diesem Rechner laufen. Runner.run fuehrt sie fuer alle
-# Produkte aus, BEVOR hochgeladen wird - alles uebrige danach.
-LOKALE_SCHRITTE = ("fetch", "probe", "edit", "check")
-
-# Schritte, die den Stand auf dem Server veraendern. Nach ihnen gleicht das
-# Panel die Liste von selbst mit dem Server ab.
-SCHRITTE_MIT_SERVERWIRKUNG = ("sync", "build", "publish", "cleanup")
-
-
-def serverabgleich_noetig(steps, ok):
-    """
-    Ob nach einem Lauf der Serverstand neu abgerufen wird: wenn einer der
-    Schritte den Server veraendert hat und mindestens ein Produkt dabei
-    erfolgreich war. Ohne das zeigten "Version Server" und "Version Depot"
-    nach dem Einspielen weiter den alten Stand, und die Zeichen dazwischen
-    behaupteten, es stuende noch etwas aus.
-    """
-    return bool(ok) and any(step in SCHRITTE_MIT_SERVERWIRKUNG for step in steps)
-
-
-class Stopped(Exception):
-    """Der Benutzer hat den ganzen Durchgang abgebrochen."""
-
-
-class Uebersprungen(Exception):
-    """
-    Der Benutzer hat nur dieses eine Produkt verworfen.
-
-    Unterschied zu Stopped: dort endet der ganze Durchgang, hier geht es
-    mit dem naechsten Produkt weiter. Wer bei einem von fuenf Produkten
-    im Bestaetigungsfenster abbricht, meint selten alle fuenf.
-    """
-
-
-def load_framework(root=None):
-    """framework.toml aus dem Wurzelverzeichnis - Praefix und Depot-Pfad."""
-    path = os.path.join(root or ROOT, "framework.toml")
-    if not os.path.isfile(path) or tomllib is None:
-        return {}
-    try:
-        with open(path, "rb") as handle:
-            return tomllib.load(handle)
-    except (OSError, tomllib.TOMLDecodeError):
-        return {}
-
-
-def product_prefix():
-    return (load_framework().get("products", {}).get("prefix") or "").strip()
-
-
-def depot_path():
-    return (load_framework().get("depot", {}).get("path")
-            or "/var/lib/opsi/depot").strip()
-
-
-def projekt_name(root=None):
-    """Anzeigename des Projekts mit Rueckfall fuer aeltere Einstellungen."""
-    return str(load_framework(root).get("framework", {}).get(
-        "name", "opsi-Paketbau")).strip() or "opsi-Paketbau"
-
-
-def projekt_versionsinfo(root=None, ausfuehren=subprocess.run):
-    """Offizielle Framework-Version mit dem Git-Stand der Arbeitskopie."""
-    wurzel = root or ROOT
-    framework = load_framework(wurzel).get("framework", {})
-    name = projekt_name(wurzel)
-    version = str(framework.get(
-        "version", "unbekannt")).strip() or "unbekannt"
-    try:
-        revision = ausfuehren(
-            ["git", "-C", wurzel, "rev-parse", "--short=9", "HEAD"],
-            capture_output=True, text=True, check=False).stdout.strip()
-        if not revision:
-            return name + " v" + version + "\nGit-Stand nicht verfuegbar."
-        dirty = ausfuehren(
-            ["git", "-C", wurzel, "status", "--porcelain"],
-            capture_output=True, text=True, check=False).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return name + " v" + version + "\nGit-Stand nicht verfuegbar."
-    text = "{0} v{1}-{2}".format(name, version, revision)
-    return text + ("\nArbeitsbaum enthaelt lokale Aenderungen." if dirty else "")
-
-
-def display_step_label(step):
-    """Hilfsfunktion fuer GUI-Labels: cleanup ist ein direkter Button,
-    nicht Teil des normalen Workflow-Rasters."""
-    if step == "cleanup":
-        return "Server-Ordner bereinigen"
-    return STEP_LABELS[step]
-
-
-def display_step_hint(step):
-    """Hilfsfunktion fuer GUI-Tooltips: cleanup ist als eigener Button
-    bewusst nicht im normalem Schritt-Set vorhanden."""
-    if step == "cleanup":
-        return (
-            "Entfernt nur Build- und Dist-Artefakte auf dem Server, aber "
-            "nicht den produktiven Source-Checkout unter products/."
-        )
-    return STEP_HINTS[step]
-
-
-def server_cleanup_command(product_id, remote_root):
-    """
-    Entfernt nur Server-Artefakte, nie den Source-Checkout in products/.
-
-    Sicheres Verhalten:
-      - build/<pid> wird geloescht
-      - Paketdateien in dist/ mit dem Produktpraefix werden geloescht
-      - products/<pid> bleibt vollstaendig intakt
-    """
-    remote_root = (remote_root or "").strip().rstrip("/")
-    if not remote_root:
-        raise ValueError("remote_root darf nicht leer sein")
-
-    product_prefix_value = product_prefix()
-    build_dir = remote_root + "/build/" + product_id
-    dist_prefix = remote_root + "/dist/" + product_prefix_value + product_id + "_"
-    escaped_build = build_dir.replace('"', '\\"')
-    escaped_prefix = dist_prefix.replace('"', '\\"')
-    return (
-        'rm -rf -- "{build_dir}"; '
-        'for path in "{dist_prefix}"*; do '
-        'if [ -e "$path" ]; then rm -rf -- "$path"; fi; '
-        'done; true'.format(build_dir=escaped_build, dist_prefix=escaped_prefix)
-    )
-
-
-def aufraeum_befehl(produkte, remote_root):
-    """Das Aufraeumen aller Produkte in EINEM Aufruf - siehe server_cleanup_command()."""
-    return "; ".join(server_cleanup_command(p, remote_root) for p in produkte)
-
-
-# Letzte Zeile von opsi-build.sh: welche Produkte geklappt haben.
-ERGEBNIS_MARKE = "OFW-ERGEBNIS"
-
-
-def server_befehl(remote_root, produkte, bauen, einspielen, properties="keep",
-                  depot="", stop_on_error=False):
-    """
-    Der EINE Aufruf von opsi-build.sh fuer alle Produkte einer Serverphase.
-
-    Frueher gab es je Produkt eine SSH-Verbindung fuers Bauen und eine
-    fuers Einspielen. opsi-build.sh nimmt aber ohnehin mehrere Produkte
-    und --publish; das Panel nutzte das nur nicht.
-
-    Jeder uebernommene Wert geht durch shlex.quote: Produkt-IDs, der Pfad
-    auf dem Server, Properties-Modus und Depot stammen aus Dateien, die
-    jemand von Hand pflegt.
-    """
-    argumente = []
-    if einspielen:
-        argumente.append("--publish" if bauen else "--only-publish")
-        argumente += ["--properties", properties or "keep"]
-        if depot:
-            argumente += ["--depot", depot]
-    if stop_on_error:
-        argumente.append("--stop-on-error")
-    argumente += list(produkte)
-    return "cd {0} && bash bin/build/opsi-build.sh {1}".format(
-        shlex.quote(remote_root), " ".join(shlex.quote(a) for a in argumente))
-
-
-def lies_ergebnis(ausgabe):
-    """
-    (erfolgreich, fehlgeschlagen) aus der Ergebniszeile von opsi-build.sh.
-
-    None, wenn sie fehlt: dann ist das Skript vorher abgebrochen, oder auf
-    dem Server liegt noch eine Fassung ohne diese Zeile.
-    """
-    for zeile in reversed((ausgabe or "").splitlines()):
-        zeile = zeile.strip()
-        if not zeile.startswith(ERGEBNIS_MARKE + " "):
-            continue
-        felder = {}
-        for teil in zeile.split()[1:]:
-            name, _, wert = teil.partition("=")
-            felder[name] = [p for p in wert.split(",") if p]
-        return felder.get("erfolgreich", []), felder.get("fehlgeschlagen", [])
-    return None
-
-
-def format_zeit(zeitstempel):
-    """Sekunden seit Epoche als kurzes Datum. 0 bedeutet unbekannt."""
-    if not zeitstempel:
-        return ""
-    try:
-        return time.strftime("%d.%m.%Y %H:%M", time.localtime(float(zeitstempel)))
-    except (ValueError, OSError):
-        return ""
-
-
-def normalize_product_version(version):
-    """Entfernt Paket-Revisionssuffixe wie '-1' oder '-3' aus einer
-    Produktversion, damit '8.9.8-1' und '8.9.8' als dieselbe Version
-    gelten."""
-    text = str(version or "").strip()
-    if not text:
-        return ""
-    return re.sub(r"-\d+$", "", text)
-
-
-def versionsanzeige(version, paket):
-    """
-    Produkt- und Paketversion so, wie opsi sie schreibt: "8.9.8-2".
-
-    Dieselbe Form in "Version lokal" und "Version Server". Frueher stand
-    links nur die Produktversion - ein mit --bump neu gebautes, aber noch
-    nicht eingespieltes Paket unterschied sich vom Server aber gerade in
-    der Paketversion, und die war links nicht zu sehen.
-
-    Leer, wenn keine der beiden bekannt ist; die Aufrufer setzen dann ihr
-    eigenes Zeichen. Fehlt nur eine, steht an ihrer Stelle "?".
-    """
-    version = str(version or "").strip()
-    paket = str(paket or "").strip()
-    if not version and not paket:
-        return ""
-    return "{0}-{1}".format(version or "?", paket or "?")
-
-
-# Die schmalen Vergleichsspalten zwischen zwei Versionsspalten: Zeichen
-# und Tag, der die Zelle einfaerbt. Die Staende folgen aufeinander -
-# lokal, dann Server, dann Depot -, links soll also nie aelter sein als
-# rechts.
-V_GLEICH = ("✓", "v_gleich")    # gleich                         gruen
-# Ausgefuellte Dreiecke statt ▶/◀: die sind in Segoe UI nur halb so gross
-# wie der Haken und gingen in der Liste unter.
-V_NEUER = ("⯈", "v_neuer")      # links neuer, rechts steht aus   orange
-V_AELTER = ("⯇", "v_aelter")    # links aelter als rechts          rot
-V_FEHLT = ("✗", "v_fehlt")      # rechts gar nicht vorhanden       rot
-# Nur zwischen "Version lokal" und "Version Server": hochgeladen, aber auf
-# dem Server noch nicht gebaut - siehe vergleich_lokal_server().
-# U+26ED statt U+2699: das bekannte Zahnrad holt sich Windows fuer
-# "Segoe UI" aus Segoe UI Emoji, und bei 11 Punkt sieht es dort aus wie
-# eine Blume. U+26ED gibt es nur in Segoe UI Symbol (in Windows
-# enthalten) und ist damit immer dasselbe Zahnrad.
-V_BAUEN = ("\u26ed", "v_bauen")  # gleich, aber nicht gebaut        orange
-V_REIHENFOLGE = {"✗": 0, "⯇": 1, "⯈": 2, "\u26ed": 3, "?": 4, "✓": 5, "": 6}
-# server_dist steht zwischen "Version Depot" und "Version dist/", vergleicht
-# aber Server gegen dist/ - dist/ haengt nicht in der Kette, sondern wie das
-# Depot am Server. Frueher stand das Zeichen in der dist/-Zelle selbst; dort
-# konnte es nur so gross sein wie die Versionsnummer daneben, weil Tk eine
-# Zelle nur als Ganzes gestaltet, und sah neben den anderen Spalten winzig
-# aus.
-# hersteller_lokal steht ganz links: der Hersteller ist der Anfang der
-# Kette, alles Weitere folgt ihm nach.
-V_SPALTEN = ("hersteller_lokal", "lokal_server", "server_depot", "server_dist")
-
-
-def _version_und_paket(anzeige):
-    """ "8.9.8-2" -> ("8.9.8", 2); ohne Paketversion 0."""
-    treffer = re.match(r"^(.*)-(\d+)$", anzeige)
-    if treffer:
-        return treffer.group(1), int(treffer.group(2))
-    return anzeige, 0
 
 
 # Die Ueberschrift der schmalen Vergleichsspalten. Als Zeichen (U+21D4)
@@ -442,130 +115,6 @@ def mittiges_ueberschriften_layout(style):
     ])
 
 
-def vergleich(links, rechts):
-    """
-    Das Zeichen zwischen zwei Versionsspalten, etwa "Version lokal" und
-    "Version Server". Verglichen wird, was in den Spalten steht - Produkt-
-    und Paketversion ("8.9.8-2").
-
-      ✓  gleich                                  gruen
-      ⯈  links neuer, rechts steht noch aus       orange
-      ⯇  links aelter als rechts                  rot
-      ✗  rechts gar nicht vorhanden ("-")         rot
-      ?  nicht vergleichbar, Version unlesbar
-
-    Leer, solange rechts nichts abgefragt ist ("") oder links nichts
-    vorhanden ist. Rueckgabe (zeichen, tag).
-    """
-    links, rechts = (links or "").strip(), (rechts or "").strip()
-    if not rechts or links in ("", "-"):
-        return ("", "")
-    if rechts == "-":
-        return V_FEHLT
-    if "?" in links or "?" in rechts:
-        return ("?", "")
-    links_version, links_paket = _version_und_paket(links)
-    rechts_version, rechts_paket = _version_und_paket(rechts)
-    ergebnis = compare_versions(links_version, rechts_version)
-    if ergebnis == 0:
-        # Gleiche Produktversion: dann entscheidet die Paketversion, als
-        # Zahl - sonst kaeme -10 vor -9.
-        ergebnis = (links_paket > rechts_paket) - (links_paket < rechts_paket)
-    if ergebnis > 0:
-        return V_NEUER
-    if ergebnis < 0:
-        return V_AELTER
-    return V_GLEICH
-
-
-def zeilen_markierung(info):
-    """
-    Die Farbe einer Produktzeile - nur noch fuer Probleme mit den lokalen
-    Quellen: ohne Installerdatei oder mit veralteter probe.json laesst
-    sich ohnehin nicht bauen.
-
-    Wie die Versionen zueinander stehen, zeigen die farbigen Zeichen in
-    den Vergleichsspalten, Zelle fuer Zelle. Eine eingefaerbte ganze Zeile
-    haette nur einen der beiden Vergleiche zeigen koennen.
-    """
-    if info.get("braucht_installer") and info.get("installer") == "fehlt":
-        return "missing"
-    if info.get("braucht_installer") and info.get("probe") != "aktuell":
-        return "stale"
-    return ""
-
-
-def compare_versions(left, right):
-    """Vergleicht Produktversionen ohne Paketrevisionssuffixe.
-
-    Rueckgabe: -1, 0, 1 analog zu Python-Comparison.
-    """
-    left_text = normalize_product_version(left)
-    right_text = normalize_product_version(right)
-    if not left_text and not right_text:
-        return 0
-    if not left_text:
-        return -1
-    if not right_text:
-        return 1
-    if left_text == right_text:
-        return 0
-
-    def key(text):
-        parts = []
-        for part in re.split(r"[._-]", str(text)):
-            if not part:
-                continue
-            if part.isdigit():
-                parts.append((0, int(part)))
-            else:
-                parts.append((1, part.lower()))
-        return tuple(parts)
-
-    left_key = key(left_text)
-    right_key = key(right_text)
-    if left_key < right_key:
-        return -1
-    if left_key > right_key:
-        return 1
-    return 0
-
-
-def sortier_schluessel(spalte, wert):
-    """
-    Wonach eine Spalte sortiert wird.
-
-    Textvergleich taugt hier fuer die wenigsten Spalten: "26.10.0" kaeme
-    vor "26.8.0". Deshalb je Spalte ein eigener Schluessel.
-
-    Wichtig: je Spalte muss immer derselbe Typ herauskommen, sonst
-    scheitert der Vergleich zwischen zwei Zeilen.
-    """
-    wert = (wert or "").strip()
-
-    if spalte == "installer":
-        try:
-            return float(wert.split()[0].replace(",", "."))
-        except (ValueError, IndexError):
-            return -1.0
-
-    if spalte in V_SPALTEN:
-        # Nach Zustand: zuerst, was fehlt, zuletzt, was stimmt.
-        return V_REIHENFOLGE.get(wert, len(V_REIHENFOLGE))
-
-    if spalte in ("version", "server", "depot", "dist", "hersteller"):
-        # (Produktversion, Paketversion): bei gleicher Produktversion
-        # entscheidet die Paketversion, und zwar als Zahl - sonst kaeme
-        # "-10" vor "-2". Getrennt und nicht aneinandergehaengt, sonst
-        # stuende 8.9.8-2 hinter 8.9.8.1-1.
-        norm = normalize_product_version(wert)
-        paket = re.search(r"-(\d+)$", wert)
-        return (tuple(int(t) for t in re.findall(r"\d+", norm)),
-                int(paket.group(1)) if paket else 0)
-
-    return wert.lower()
-
-
 def msu_modus_zustand(modus, vorhandene, vorlage=""):
     """Startzustand der drei Arbeitsweisen im MSU-Verwaltungsdialog."""
     vorlage = vorlage if vorlage in vorhandene else (vorhandene[0] if vorhandene else "")
@@ -574,810 +123,6 @@ def msu_modus_zustand(modus, vorhandene, vorlage=""):
     if modus == "kopieren":
         return {"vorlage": vorlage, "produkt": "", "laden": bool(vorlage)}
     return {"vorlage": "", "produkt": "", "laden": False}
-
-
-# =====================================================================
-# Zustand der Produkte fuer die Uebersicht
-# =====================================================================
-
-def list_products():
-    base = os.path.join(ROOT, "products")
-    if not os.path.isdir(base):
-        return []
-    return sorted(name for name in os.listdir(base)
-                  if os.path.isfile(os.path.join(base, name, "product.toml")))
-
-
-def lade_source(product_id):
-    """
-    Der [source]-Abschnitt eines Produkts, oder ein leerer.
-    Eine kaputte product.toml ist hier kein Abbruchgrund - der Aufrufer
-    will nur wissen, um was fuer ein Produkt es sich handelt.
-    """
-    pfad = os.path.join(ROOT, "products", product_id, "product.toml")
-    try:
-        with open(pfad, "rb") as handle:
-            return tomllib.load(handle).get("source", {}) or {}
-    except Exception:  # noqa: BLE001
-        return {}
-
-
-def lade_source_typ(product_id):
-    return str(lade_source(product_id).get("type", ""))
-
-
-def lade_installer_name(product_id):
-    """Dateiname aus [source] installer, ohne Verzeichnis."""
-    return os.path.basename(str(lade_source(product_id).get("installer", "")))
-
-
-def dist_verzeichnis(cfg=None):
-    """Das lokale Ziel von "Paket abholen" - [local] dist_dir aus config.toml."""
-    dist = str(((cfg or {}).get("local", {}) or {}).get("dist_dir") or "dist")
-    return dist if os.path.isabs(dist) else os.path.join(ROOT, dist)
-
-
-def vergleich_lokal_server(lokal, server, gebaut=None):
-    """
-    Die Spalte zwischen "Version lokal" und "Version Server". Wie
-    vergleich(), mit einer Ausnahme: der Haken steht nur, wenn der
-    hochgeladene Stand auf dem Server auch gebaut ist. Sonst ⛭ - es fehlt
-    "Paket bauen".
-
-    "gebaut" ist die Version des Pakets unter build/ auf dem Server
-    ("<version>-<paket>", "" wenn keines). None heisst: der Server hat
-    dazu nichts gesagt (alte Fassung von depot-list.py) - dann bleibt es
-    beim blossen Vergleich.
-    """
-    ergebnis = vergleich(lokal, server)
-    if ergebnis == V_GLEICH and gebaut is not None and gebaut != (server or "").strip():
-        return V_BAUEN
-    return ergebnis
-
-
-def ohne_nachnullen(version):
-    """
-    "156.0.0.0" -> "156": abschliessende Nullgruppen zaehlen nicht.
-
-    Die Installerdatei nennt vier Stellen, der Hersteller zwei. Ohne
-    diese Kuerzung stuende bei jedem aktuellen Produkt ein rotes ⯇ -
-    gemessen an Firefox 156.0 gegen die 156.0.0.0 aus der MSI.
-    """
-    teile = version.split(".")
-    while len(teile) > 1 and teile[-1].isdigit() and int(teile[-1]) == 0:
-        teile.pop()
-    return ".".join(teile)
-
-
-def vergleich_hersteller(hersteller, lokal):
-    """
-    Die Spalte zwischen "Version Hersteller" und "Version lokal".
-
-    Wie vergleich(), mit zwei Unterschieden - beide daher, dass hier
-    zwei Zaehlweisen aufeinandertreffen:
-
-      * ohne die Paketversion, denn der Hersteller kennt keine. Sonst
-        bekaeme "156.0" gegen "156.0-5" ein rotes ⯇, weil die fehlende
-        Paketversion als 0 zaehlt;
-      * ohne abschliessende Nullgruppen, siehe ohne_nachnullen().
-
-    Leer, solange nichts geprueft ist oder die lokale Version unbekannt
-    ist. Dass sie fehlt, sagt bereits die Spalte probe.json; ein rotes
-    Zeichen zusaetzlich waere nur Laerm.
-    """
-    hersteller, lokal = (hersteller or "").strip(), (lokal or "").strip()
-    if not hersteller or hersteller == "-" or lokal in ("", "-"):
-        return ("", "")
-    if "?" in hersteller or "?" in lokal:
-        return ("?", "")
-
-    links = ohne_nachnullen(hersteller)
-    rechts = ohne_nachnullen(_version_und_paket(lokal)[0])
-
-    # Nur so genau vergleichen, wie der Hersteller es sagt. Der Zabbix-Agent
-    # steht lokal als 7.4.14.2400 in der MSI, waehrend Zabbix schlicht
-    # 7.4.14 veroeffentlicht; LibreOffice meldet 26.8.0 zu einer MSI
-    # 26.8.0.3. Ohne diese Kuerzung stuende dort dauerhaft ein rotes ⯇ -
-    # "der Hersteller ist hinter uns" -, nur weil die Datei eine Stelle
-    # mehr fuehrt. Was der Hersteller nicht veroeffentlicht, laesst sich
-    # eben auch nicht vergleichen.
-    stellen = len(links.split("."))
-    teile = rechts.split(".")
-    if len(teile) > stellen:
-        rechts = ".".join(teile[:stellen])
-
-    ergebnis = compare_versions(links, rechts)
-    if ergebnis > 0:
-        return V_NEUER
-    if ergebnis < 0:
-        return V_AELTER
-    return V_GLEICH
-
-
-def dist_version(product_id, dist_dir):
-    """
-    Produkt- und Paketversion des neuesten Pakets dieses Produkts in dist/,
-    als "8.9.8-2" - oder "", wenn keines da ist.
-
-    Aus dem Dateinamen, so wie opsi ihn vergibt: <opsi-id>_<version>-<paket>.opsi.
-    Bleiben aeltere Pakete liegen, zaehlt das neueste; frueher stand hier
-    nur "ja", sobald irgendeines da war.
-    """
-    if not dist_dir or not os.path.isdir(dist_dir):
-        return ""
-    rumpf = product_prefix() + product_id + "_"
-    gefunden = []
-    for name in os.listdir(dist_dir):
-        if not (name.startswith(rumpf) and name.endswith(".opsi")):
-            continue
-        kern = name[len(rumpf):-len(".opsi")]
-        version, paket = _version_und_paket(kern)
-        # Ein Produkt "foo" darf nicht die Pakete von "foo_bar" sehen: dort
-        # bliebe "bar_1.0" - ein Unterstrich kommt in einer opsi-Version
-        # nicht vor.
-        if not paket or not version or "_" in version:
-            continue
-        gefunden.append((version, paket))
-    if not gefunden:
-        return ""
-    import functools
-    neuestes = max(gefunden, key=functools.cmp_to_key(
-        lambda a, b: compare_versions(a[0], b[0]) or (a[1] > b[1]) - (a[1] < b[1])))
-    return versionsanzeige(*neuestes)
-
-
-def product_status(product_id, dist_dir=None):
-    """Alles, was die Uebersicht ueber ein Produkt anzeigt."""
-    directory = os.path.join(ROOT, "products", product_id)
-    info = {
-        "id": product_id, "type": "?", "version": "-", "package": "-",
-        "installer": "fehlt", "probe": "fehlt", "dist": "-",
-        "braucht_installer": True,
-    }
-
-    try:
-        with open(os.path.join(directory, "product.toml"), "rb") as handle:
-            cfg = tomllib.load(handle)
-    except Exception:  # noqa: BLE001 - defekte TOML soll die Liste nicht sprengen
-        info["type"] = "product.toml fehlerhaft"
-        return info
-
-    source = cfg.get("source", {})
-    info["type"] = source.get("type", "?")
-    info["package"] = str(cfg.get("package", {}).get("version", "-"))
-    info["braucht_installer"] = review_mod.braucht_installer(product_id)
-
-    if not info["braucht_installer"]:
-        # Typen wie "files" arbeiten ohne Installerdatei und ohne
-        # probe.json. Diese Felder sind dort nicht fehlerhaft, sondern
-        # schlicht nicht anwendbar.
-        info["installer"] = "-"
-        info["probe"] = "-"
-        info["version"] = review_mod.paketversion(source.get("version") or "-")
-
-    rel = source.get("installer", "")
-    path = os.path.join(directory, rel.replace("/", os.sep)) if rel else ""
-    size = os.path.getsize(path) if path and os.path.isfile(path) else 0
-    if info["braucht_installer"] and size:
-        info["installer"] = "{0:.1f} MB".format(size / 1048576)
-
-    probe_path = os.path.join(directory, "probe.json")
-    if info["braucht_installer"] and os.path.isfile(probe_path):
-        import json
-        try:
-            with open(probe_path, encoding="utf-8") as handle:
-                data = json.load(handle)
-            info["version"] = review_mod.paketversion(
-                source.get("version") or data.get("version") or "-")
-            info["probe"] = "aktuell" if data.get("size") == size and size else "veraltet"
-        except Exception:  # noqa: BLE001
-            info["probe"] = "unlesbar"
-
-    # Die zurueckgeholten Pakete tragen die opsi-ID, also mit Praefix.
-    info["dist"] = dist_version(product_id, dist_dir or dist_verzeichnis()) or "-"
-
-    # Was beim Hersteller steht, kommt aus check.json - geschrieben von
-    # "Versionen pruefen" dort, wo es Internet gibt, gelesen ueberall.
-    pruefung = versioncheck.lies(product_id)
-    info["hersteller"] = pruefung.get("version", "")
-    info["hersteller_geprueft"] = pruefung.get("geprueft_am", "")
-    info["hersteller_fehler"] = pruefung.get("fehler", "")
-    return info
-
-
-def erhoehe_paketversion(product_id, log=print):
-    """
-    Erhoeht [package] version in der LOKALEN product.toml um 1.
-
-    Lokal und vor dem Hochladen. Frueher erhoehte opsi-build.sh --bump die
-    Kopie auf dem Server: die kam nie zurueck, und das naechste Hochladen
-    ueberschrieb sie wieder mit dem alten Wert. Der Haken fuehrte so immer
-    nur zu "lokal + 1", und ein Bau ohne Haken erzeugte danach ein Paket
-    mit NIEDRIGERER Paketversion als das bereits eingespielte.
-
-    Geschrieben wird ueber review.setze_wert() - nur die eine Zeile, samt
-    Kommentar und Ausrichtung.
-
-    Rueckgabe: die neue Paketversion, oder None, wenn in product.toml
-    keine ganzzahlige [package] version steht. Die Datei bleibt dann
-    unveraendert.
-    """
-    pfad = os.path.join(ROOT, "products", product_id, "product.toml")
-    with open(pfad, "rb") as handle:
-        bisher = tomllib.load(handle).get("package", {}).get("version")
-    if isinstance(bisher, str) and bisher.strip().isdigit():
-        bisher = int(bisher)
-    if isinstance(bisher, bool) or not isinstance(bisher, int):
-        log("  WARNUNG: in product.toml steht keine ganzzahlige [package] "
-            "version ({0!r}) - nicht erhoeht.".format(bisher))
-        return None
-    neu = bisher + 1
-    review_mod.setze_wert(pfad, "package", "version", neu, art="zahl")
-    log("  Paketversion {0} -> {1} (lokal in product.toml)".format(bisher, neu))
-    return neu
-
-
-# =====================================================================
-# Der Kern - wird von CLI und Oberflaeche gleichermassen benutzt
-# =====================================================================
-
-class Runner:
-    def __init__(self, log=print, bump=False, properties="keep",
-                 stop_on_error=False, review_hook=None):
-        self.log = log
-        self.bump = bump
-        self.properties = properties
-        self.stop_on_error = stop_on_error
-        # Setzt die grafische Oberflaeche: bekommt das Ergebnis der
-        # Analyse und liefert die bestaetigten Werte zurueck. Im
-        # kopflosen Betrieb bleibt der Haken leer - dort darf nichts
-        # auf eine Eingabe warten, deshalb werden die Befunde nur
-        # protokolliert.
-        self.review_hook = review_hook
-        # Produkte, deren Paketversion in diesem Lauf wegen einer neuen
-        # Produktversion auf 1 gesetzt wurde - dort wird beim Hochladen
-        # nicht zusaetzlich erhoeht.
-        self._neu_begonnen = set()
-        self.stop_flag = threading.Event()
-        self._server = None
-        self._config = None
-        self._synced = False
-
-    # --- Hilfen ------------------------------------------------------
-
-    def check_stop(self):
-        if self.stop_flag.is_set():
-            raise Stopped()
-
-    @property
-    def config(self):
-        if self._config is None:
-            self._config = ofwhttp.load_config()
-        return self._config
-
-    def server(self):
-        if self._server is None:
-            if not os.path.isfile(ofwhttp.CONFIG_PATH):
-                raise transport.TransportError(
-                    "Es gibt noch keine bin/win/config.toml.\n"
-                    "Vorlage kopieren und ausfuellen:\n"
-                    "    copy bin\\win\\config.example.toml bin\\win\\config.toml"
-                )
-            self._server = transport.Server(self.config)
-        return self._server
-
-    # --- Einzelschritte ----------------------------------------------
-
-    def step_fetch(self, product_id):
-        """Rueckgabe: Pfad der geladenen Datei, None ohne [source] url."""
-        self.check_stop()
-        self.log("--- " + STEP_LABELS["fetch"] + ": " + product_id)
-        return fetch_mod.fetch_product(product_id, cfg=self.config, log=self.log,
-                                       erinnern=False)
-
-    def step_probe(self, product_id):
-        self.check_stop()
-        self.log("--- " + STEP_LABELS["probe"] + ": " + product_id)
-        # Ein reines Dateipaket hat keinen Installer, aus dem sich etwas
-        # lesen liesse. Das ist kein Fehler, sondern die Bauart - also
-        # nicht analysieren, aber sehr wohl das Bestaetigungsfenster
-        # zeigen: gerade dort werden Beschreibung und Abhaengigkeit
-        # gepflegt, und ein Dateipaket ist der haeufigste Fall fuer eine
-        # Abhaengigkeit ueberhaupt.
-        if not review_mod.braucht_installer(product_id):
-            self.log("  Kein Installer in diesem Pakettyp - nichts auszulesen.")
-            self.pruefung_vorlegen(product_id, {}, {})
-            return
-        # Den bisherigen Stand sichern, bevor probe.json ueberschrieben
-        # wird - erst der Vergleich beider Staende zeigt, was sich
-        # geaendert hat.
-        vorher = review_mod.lade_probe(product_id)
-        data, out_path = probe_mod.probe_product(product_id)
-        self.log("  Version : {0}   [{1}]".format(
-            data.get("version") or "NICHT ERMITTELBAR", data.get("version_source", "")))
-        if data.get("product_code"):
-            self.log("  Code    : " + data["product_code"])
-        if data.get("features"):
-            self.log("  Features: " + ", ".join(f["name"] for f in data["features"]))
-        self.log("  geschrieben: " + out_path)
-
-        self.pruefung_vorlegen(product_id, data, vorher)
-
-    def step_edit(self, product_id):
-        """
-        Dasselbe Fenster wie nach dem Analysieren, aber mit der
-        vorhandenen probe.json: zum Aendern von product.toml, ohne die
-        Installerdatei erneut zu lesen. Alter und neuer Stand sind
-        dieselbe Datei - Befunde ueber Aenderungen am Installer entfallen
-        deshalb, alle uebrigen Pruefungen bleiben.
-        """
-        self.check_stop()
-        self.log("--- " + STEP_LABELS["edit"] + ": " + product_id)
-        stand = review_mod.lade_probe(product_id)
-        if not stand and review_mod.braucht_installer(product_id):
-            self.log("  Noch keine probe.json - die Felder zeigen nur, was in "
-                     "product.toml steht. " + STEP_LABELS["probe"]
-                     + " fuellt die Vorschlaege aus der Datei.")
-        self.pruefung_vorlegen(product_id, stand, stand, modus="bearbeiten")
-
-    def step_check(self, product_id):
-        """
-        Fragt beim Hersteller nach und schreibt products/<id>/check.json.
-
-        Laeuft nur auf Anforderung, nie als Teil von "Alles ausfuehren":
-        Auf dem Rechner am opsi-Server gibt es kein Internet, und jeder
-        Lauf endete dort in einer Zeitueberschreitung je Produkt.
-
-        Ein Fehlschlag ist hier kein Grund, das Produkt als gescheitert zu
-        fuehren - er sagt etwas ueber die Adresse, nicht ueber das Paket.
-        Deshalb steht er im Protokoll, ohne eine Ausnahme auszuloesen.
-        """
-        self.check_stop()
-        ergebnis = versioncheck.pruefe(product_id, cfg=self.config)
-        if ergebnis is None:
-            self.log("--- {0}: {1} - keine [source] checkUrl hinterlegt.".format(
-                STEP_LABELS["check"], product_id))
-            return None
-        if ergebnis["fehler"]:
-            self.log("--- {0}: {1} - FEHLER".format(STEP_LABELS["check"], product_id))
-            for zeile in ergebnis["fehler"].splitlines():
-                self.log("    " + zeile)
-            if ergebnis["version"]:
-                self.log("    Zuletzt bekannt war: " + ergebnis["version"])
-        else:
-            self.log("--- {0}: {1} - Hersteller: {2}".format(
-                STEP_LABELS["check"], product_id, ergebnis["version"]))
-        return ergebnis
-
-    def pruefung_vorlegen(self, product_id, data, vorher, modus="analyse"):
-        """
-        Abgleich mit product.toml, dann dem Benutzer vorlegen.
-
-        Eigene Methode, weil zwei Wege hierher fuehren: der normale nach
-        dem Auslesen einer Installerdatei, und der eines Dateipakets, bei
-        dem es nichts auszulesen gibt. Beide sollen dasselbe Fenster
-        sehen.
-        """
-        version_vorher = review_mod.produktversion(
-            review_mod.lade_toml(product_id), vorher)
-        pruefung = review_mod.sammle(product_id, data, vorher)
-        pruefung["modus"] = modus
-        review_mod.protokolliere(pruefung, self.log)
-        if not pruefung["befunde"]:
-            self.log("  Abgleich mit product.toml: nichts zu bemerken.")
-
-        if self.review_hook is None:
-            self.paketversion_neu_beginnen(product_id, version_vorher, data)
-            return
-        geaendert = self.review_hook(pruefung)
-        if geaendert is None:          # verworfen
-            raise Uebersprungen()
-        for zeile in geaendert.pop(BILD_MELDUNGEN, []):
-            self.log(zeile)
-        if geaendert:
-            self.log("  in product.toml uebernommen:")
-            review_mod.schreibe_aenderungen(product_id, geaendert, self.log)
-        self.paketversion_neu_beginnen(product_id, version_vorher, data,
-                                       ausdruecklich="package.version" in geaendert)
-
-    def paketversion_neu_beginnen(self, product_id, version_vorher, probe,
-                                  ausdruecklich=False):
-        """
-        Hat sich die Produktversion geaendert - durch eine neue Datei oder
-        ein geaendertes [source] version -, beginnt die Paketversion
-        wieder bei 1. Eine im Fenster ausdruecklich eingetragene
-        Paketversion bleibt stehen.
-        """
-        version_jetzt = review_mod.produktversion(
-            review_mod.lade_toml(product_id), probe)
-        if not version_vorher or not version_jetzt or version_vorher == version_jetzt:
-            return
-        self._neu_begonnen.add(product_id)
-        if ausdruecklich:
-            return
-        pfad = os.path.join(ROOT, "products", product_id, "product.toml")
-        with open(pfad, "rb") as handle:
-            bisher = tomllib.load(handle).get("package", {}).get("version")
-        if bisher == 1:
-            return
-        review_mod.setze_wert(pfad, "package", "version", 1, art="zahl")
-        self.log("  Paketversion {0} -> 1: neue Produktversion {1} (bisher {2}).".format(
-            bisher, version_jetzt, version_vorher))
-
-    def step_sync(self, products=None):
-        """Laeuft je Durchgang nur einmal, das Repository ist gemeinsam."""
-        self.check_stop()
-        if self._synced:
-            self.log("--- " + STEP_LABELS["sync"] + ": in diesem Durchgang bereits erledigt")
-            return
-        server = self.server()
-        self.log("--- " + STEP_LABELS["sync"] + " nach {0}:{1}  ({2})".format(
-            server.target, server.remote, transport.mode_description(server.mode)))
-        server.sync_up(log=self.log, products=products)
-        self._synced = True
-
-    # Die Serverschritte arbeiten je Phase fuer ALLE Produkte in einer
-    # Verbindung. Frueher waren es bis zu vier Verbindungen je Produkt -
-    # bauen, einspielen, auflisten, abholen -, jede mit eigener Anmeldung.
-
-    def step_server(self, produkte, bauen, einspielen):
-        """
-        Bauen und/oder Einspielen fuer alle Produkte in EINER Verbindung.
-        Rueckgabe: die Produkte, die geklappt haben.
-        """
-        server = self.server()
-        was = [STEP_LABELS[s] for s, an in (("build", bauen), ("publish", einspielen))
-               if an]
-        self.log("")
-        self.log("--- " + " und ".join(was) + ": " + ", ".join(produkte))
-        # Bewusst ohne --bump: die Paketversion ist zu diesem Zeitpunkt
-        # schon lokal erhoeht und hochgeladen, siehe erhoehe_paketversion().
-        befehl = server_befehl(server.remote, produkte, bauen, einspielen,
-                               self.properties, server.depot, self.stop_on_error)
-        # Einige Versionen von opsi-package-manager initialisieren curses
-        # auch im Batch-Betrieb und brauchen dafuer ein TTY.
-        code, ausgabe = server.ssh(befehl, log=self.log, check=False, tty=einspielen)
-        ergebnis = lies_ergebnis(ausgabe)
-        if ergebnis is None:
-            raise transport.TransportError(
-                "opsi-build.sh hat keine Ergebniszeile geliefert (Rueckgabewert "
-                "{0}). Entweder ist es vorher abgebrochen - der Grund steht "
-                "darueber -, oder auf dem Server liegt noch die alte Fassung: "
-                "einmal '{1}' ausfuehren.".format(code, STEP_LABELS["sync"]))
-        erfolgreich, fehlgeschlagen = ergebnis
-        offen = [p for p in produkte if p not in erfolgreich and p not in fehlgeschlagen]
-        if offen:
-            self.log("Nicht mehr bearbeitet: " + ", ".join(offen))
-        return [p for p in produkte if p in erfolgreich]
-
-    def step_abholen(self, produkte):
-        """Holt die Pakete aller Produkte in EINER Verbindung zurueck."""
-        server = self.server()
-        dest = dist_verzeichnis(self.config)
-        self.log("")
-        self.log("--- " + STEP_LABELS["retrieve"] + ": " + ", ".join(produkte)
-                 + " -> " + dest)
-        geholt = server.fetch_packages_many(produkte, dest, log=self.log)
-        fehlen = [p for p in produkte if not geholt.get(p)]
-        if fehlen:
-            self.log("Kein fertiges Paket auf dem Server fuer: " + ", ".join(fehlen)
-                     + " - wurde '" + STEP_LABELS["build"] + "' schon ausgefuehrt?")
-        return [p for p in produkte if geholt.get(p)]
-
-    def step_aufraeumen(self, produkte):
-        """Raeumt die Server-Artefakte aller Produkte in EINER Verbindung auf."""
-        server = self.server()
-        self.log("")
-        self.log("--- " + display_step_label("cleanup") + ": " + ", ".join(produkte))
-        server.ssh(aufraeum_befehl(produkte, server.remote), log=self.log)
-        return list(produkte)
-
-    def _phase(self, produkte, aufgabe):
-        """
-        Eine Serverphase fuer alle Produkte.
-        Rueckgabe: (erfolgreiche Produkte, ganzen Lauf abbrechen)
-        """
-        try:
-            self.check_stop()
-            erfolgreich = aufgabe(produkte)
-        except Stopped:
-            self.log("Abgebrochen.")
-            return [], True
-        except Exception as exc:  # noqa: BLE001
-            self.log("")
-            self.log("FEHLER: " + str(exc))
-            erfolgreich = []
-        if self.stop_flag.is_set():
-            self.log("Abgebrochen.")
-            return erfolgreich, True
-        if self.stop_on_error and len(erfolgreich) < len(produkte):
-            self.log("Abbruch, weil 'bei Fehler ganz abbrechen' gesetzt ist.")
-            return erfolgreich, True
-        return erfolgreich, False
-
-    # --- Ablauf ------------------------------------------------------
-
-    def run(self, products, steps):
-        """
-        Fuehrt steps fuer jedes Produkt aus.
-        Rueckgabe: (erfolgreiche, fehlgeschlagene)
-
-        Die Reihenfolge ist fest, egal wie steps sortiert ist:
-
-          1. auf diesem Rechner, fuer alle Produkte: Von URL laden,
-             Analysieren, Paketversion erhoehen (nur wenn hochgeladen wird)
-          2. einmal hochladen
-          3. auf dem Server, je Phase EIN Aufruf fuer alle Produkte:
-             bauen und einspielen, dann abholen, dann aufraeumen
-
-        Frueher lief das Hochladen vorweg. Eine in diesem Durchgang frisch
-        geladene Datei, ihre probe.json und alles im Bestaetigungsfenster
-        Uebernommene erreichten den Server damit erst beim naechsten Mal -
-        gebaut wurde bis dahin still der alte Stand.
-        """
-        steps = [s for s in steps if s in ALL_STEPS or s in ("cleanup", "edit", "check")]
-        if not products:
-            self.log("Kein Produkt ausgewaehlt.")
-            return [], []
-        if not steps:
-            self.log("Kein Schritt ausgewaehlt.")
-            return [], []
-
-        # Die Paketversion wird beim HOCHLADEN erhoeht - lokal, unmittelbar
-        # davor. Nicht beim Bauen: das erhoehte zuerst nur, wenn im selben
-        # Lauf gebaut wurde, und ein reines "Hochladen" mit gesetztem Haken
-        # liess die Paketversion stehen. Und wer erst hochlaedt und dann
-        # mit stehendem Haken baut, bekaeme sonst zwei Nummern auf einmal.
-        erhoehen = self.bump and "sync" in steps
-
-        self._synced = False
-        started = time.time()
-        self.log("=" * 67)
-        self.log("Schritte: " + ", ".join(display_step_label(s) for s in steps))
-        self.log("Produkte: " + ", ".join(products))
-        self.log("=" * 67)
-        if self.bump and not erhoehen:
-            self.log("Hinweis: 'Paketversion beim Hochladen erhoehen' wirkt beim "
-                     + STEP_LABELS["sync"] + ". Ohne diesen Schritt bleibt die "
-                     "Paketversion, wie sie ist - gebaut wird der zuletzt "
-                     "hochgeladene Stand.")
-
-        def ist_lokal(product_id):
-            return os.path.isfile(
-                os.path.join(ROOT, "products", product_id, "product.toml"))
-
-        lokale = [s for s in steps if s in LOKALE_SCHRITTE]
-        entfernte = [s for s in steps if s not in LOKALE_SCHRITTE and s != "sync"]
-        ok, failed = [], []
-        abgebrochen = False
-
-        # --- 1. auf diesem Rechner -----------------------------------
-        for product_id in products:
-            if not ist_lokal(product_id):
-                # Zweite Absicherung neben dem Ausgrauen in der Oberflaeche:
-                # ohne lokales Produktverzeichnis sind die meisten Schritte
-                # gegenstandslos. Das betrifft auch den kopflosen Betrieb.
-                offen = [s for s in steps if s in BRAUCHT_LOKAL]
-                if offen:
-                    self.log("Kein lokales Produktverzeichnis products/"
-                             + product_id + "/ - folgende Schritte entfallen: "
-                             + ", ".join(STEP_LABELS[s] for s in offen))
-                continue
-            if not lokale and not erhoehen:
-                continue
-            self._kopf(product_id, "auf diesem Rechner")
-            erfolg, abgebrochen = self._ausfuehren(product_id, lokale, erhoehen)
-            if not erfolg:
-                failed.append(product_id)
-            if abgebrochen:
-                break
-
-        verbleibend = [p for p in products if p not in failed]
-        if abgebrochen:
-            return self._abschluss(started, ok, failed)
-
-        # --- 2. einmal hochladen -------------------------------------
-        # Gilt fuer das ganze Repository, deshalb nicht je Produkt.
-        if "sync" in steps and any(ist_lokal(p) for p in verbleibend):
-            try:
-                self.step_sync([p for p in verbleibend if ist_lokal(p)])
-            except Stopped:
-                self.log("Abgebrochen.")
-                return self._abschluss(started, ok, failed + verbleibend)
-            except Exception as exc:  # noqa: BLE001
-                self.log("FEHLER beim Sync: " + str(exc))
-                self.log("Ohne Hochladen haben Bauen und Einspielen keinen Sinn - Abbruch.")
-                return self._abschluss(started, ok, failed + verbleibend)
-
-        # --- 3. auf dem Server ---------------------------------------
-        # Je Phase EINE Verbindung fuer alle Produkte.
-        beteiligt = []
-        for product_id in verbleibend:
-            if ist_lokal(product_id) or [s for s in entfernte if s not in BRAUCHT_LOKAL]:
-                beteiligt.append(product_id)
-            else:
-                self.log("Nichts zu tun fuer " + product_id + ".")
-        erfolg = {p: True for p in beteiligt}
-
-        def noch_dabei():
-            return [p for p in beteiligt if erfolg[p]]
-
-        def eintragen(produkte, erfolgreich):
-            for p in produkte:
-                if p not in erfolgreich:
-                    erfolg[p] = False
-
-        bauen, einspielen = "build" in entfernte, "publish" in entfernte
-        if bauen or einspielen:
-            ziel = [p for p in noch_dabei() if ist_lokal(p) or not bauen]
-            ohne = [p for p in noch_dabei() if p not in ziel]
-            if ohne:
-                self.log("Ohne lokales Produktverzeichnis wird nicht gebaut und "
-                         "damit auch nicht eingespielt: " + ", ".join(ohne))
-                eintragen(ohne, [])
-            if ziel:
-                erfolgreich, abgebrochen = self._phase(
-                    ziel, lambda produkte: self.step_server(produkte, bauen, einspielen))
-                eintragen(ziel, erfolgreich)
-
-        for step, aufgabe in (("retrieve", self.step_abholen),
-                              ("cleanup", self.step_aufraeumen)):
-            if step not in entfernte or not noch_dabei():
-                continue
-            if abgebrochen:
-                # Wer diese Phase nicht mehr erreicht, hat nicht alles hinter sich.
-                eintragen(noch_dabei(), [])
-                continue
-            ziel = noch_dabei()
-            erfolgreich, abgebrochen = self._phase(ziel, aufgabe)
-            eintragen(ziel, erfolgreich)
-
-        ok = [p for p in beteiligt if erfolg[p]]
-        failed += [p for p in beteiligt if not erfolg[p]]
-        return self._abschluss(started, ok, failed)
-
-    def _kopf(self, product_id, wo):
-        self.log("")
-        self.log("#" * 67)
-        self.log("# " + product_id + "   (" + wo + ")")
-        self.log("#" * 67)
-
-    def _ausfuehren(self, product_id, schritte, erhoehen=False):
-        """
-        Fuehrt die Schritte fuer ein Produkt aus.
-        Rueckgabe: (erfolgreich, ganzer Lauf abbrechen)
-        """
-        try:
-            for step in schritte:
-                ergebnis = getattr(self, "step_" + step)(product_id)
-                # Eine frisch geladene Datei ist ohne Analysieren nicht zu
-                # bauen - probe.json passte nicht mehr, und der Build bricht
-                # ab. Deshalb gleich hinterher, wenn wirklich eine Datei
-                # kam (ohne [source] url liefert "Von URL laden" nichts) und
-                # "Analysieren" nicht ohnehin schon zu den Schritten gehoert.
-                if step == "fetch" and ergebnis and "probe" not in schritte:
-                    self.log("  Datei geladen - " + STEP_LABELS["probe"]
-                             + " laeuft automatisch.")
-                    self.step_probe(product_id)
-            # Erst nach Laden und Analysieren: wer im Bestaetigungsfenster
-            # verwirft, bekommt auch keine neue Paketversion.
-            if erhoehen and product_id in self._neu_begonnen:
-                self.log("--- Paketversion bleibt bei 1: neue Produktversion, "
-                         "'Paketversion beim Hochladen erhoehen' entfaellt.")
-            elif erhoehen:
-                self.check_stop()
-                self.log("--- Paketversion erhoehen: " + product_id)
-                erhoehe_paketversion(product_id, log=self.log)
-            return True, False
-        except Uebersprungen:
-            self.log("Verworfen - weiter mit dem naechsten Produkt.")
-            return False, False
-        except Stopped:
-            self.log("Abgebrochen.")
-            return False, True
-        except Exception as exc:  # noqa: BLE001
-            self.log("")
-            self.log("FEHLER bei " + product_id + ": " + str(exc))
-            if self.stop_on_error:
-                self.log("Abbruch, weil 'bei Fehler ganz abbrechen' gesetzt ist.")
-                return False, True
-            self.log("Weiter mit dem naechsten Produkt.")
-            return False, False
-
-    def _abschluss(self, started, ok, failed):
-        """Schlusszeile ins Protokoll; Rueckgabe wie run()."""
-        seconds = int(time.time() - started)
-        self.log("")
-        self.log("=" * 67)
-        self.log("Fertig nach {0} s: {1} erfolgreich{2}, {3} fehlgeschlagen{4}".format(
-            seconds, len(ok), " (" + ", ".join(ok) + ")" if ok else "",
-            len(failed), " (" + ", ".join(failed) + ")" if failed else ""))
-        self.log("=" * 67)
-        return ok, failed
-
-
-# =====================================================================
-# Kopfloser Betrieb
-# =====================================================================
-
-# Werte fuer opsi-package-manager -p beim Einspielen - laut
-# "opsi-package-manager --help":
-#   keep    = keep depot defaults (default)
-#   package = use defaults from package
-# Es geht um die Vorgabewerte der Properties auf dem Depot; Werte, die in
-# configed einem Client oder einer Gruppe gegeben wurden, bleiben in jedem
-# Fall. "ask" oeffnet einen Dialog und taugt ueber SSH ohne Terminal
-# nicht - deshalb fehlt es hier. Bis Stand 16fd22c stand hier "default",
-# das opsi-package-manager nicht kennt.
-PROPERTIES_MODI = ("keep", "package")
-
-
-def run_cli(args):
-    products = []
-    steps = []
-    bump = False
-    publish = False
-    properties = "keep"
-    stop_on_error = False
-    use_all = False
-
-    index = 0
-    while index < len(args):
-        arg = args[index]
-        if arg == "--products":
-            index += 1
-            products.extend(part for part in args[index].split(",") if part)
-        elif arg == "--all":
-            use_all = True
-        elif arg == "--steps":
-            index += 1
-            steps.extend(part for part in args[index].split(",") if part)
-        elif arg == "--all-steps":
-            steps.extend(DEFAULT_STEPS)
-        elif arg == "--publish":
-            publish = True
-        elif arg == "--bump":
-            bump = True
-        elif arg == "--properties":
-            index += 1
-            properties = args[index]
-            if properties not in PROPERTIES_MODI:
-                sys.stderr.write("--properties kennt nur: " + ", ".join(PROPERTIES_MODI)
-                                 + "\n")
-                return 2
-        elif arg == "--stop-on-error":
-            stop_on_error = True
-        elif arg == "--cli":
-            pass
-        else:
-            sys.stderr.write("Unbekannte Option: " + arg + "\n")
-            return 2
-        index += 1
-
-    if use_all:
-        products = list_products()
-    if not products:
-        sys.stderr.write(
-            "Kein Produkt angegeben. --products <id[,id]> oder --all verwenden.\n")
-        return 2
-    if not steps:
-        steps = list(DEFAULT_STEPS)
-    if publish and "publish" not in steps:
-        steps.append("publish")
-
-    # cleanup ist bewusst kein Default-Schritt: es entfernt nur temporaere
-    # Server-Artefakte und bleibt damit eine explizite, sichere Option.
-    allowed = set(ALL_STEPS) | {"cleanup", "edit", "check"}
-    unknown = [s for s in steps if s not in allowed]
-    if unknown:
-        sys.stderr.write("Unbekannte Schritte: " + ", ".join(unknown) + "\n")
-        sys.stderr.write("Zulaessig: " + ", ".join(sorted(allowed)) + "\n")
-        return 2
-
-    runner = Runner(log=lambda line: print(line, flush=True), bump=bump,
-                    properties=properties, stop_on_error=stop_on_error)
-    _ok, failed = runner.run(products, steps)
-    return 1 if failed else 0
 
 
 # =====================================================================
@@ -2394,12 +1139,6 @@ class InnoAuswahl:
             rueckruf()
 
 
-# Reservierter Schluessel im Rueckgabewert von zeige_review(): kein
-# Feld der product.toml, sondern die Protokollzeilen des Bildschreibens.
-# Dasselbe Muster wie "dependency".
-BILD_MELDUNGEN = "__bildmeldungen__"
-
-
 def bild_verkleinern(tk, foto, faktor):
     """
     Verkleinert ein PhotoImage exakt auf das Verhaeltnis "faktor".
@@ -2600,7 +1339,7 @@ def zeige_review(parent, pruefung):
         meldungen = []
         uebernimm_bild(meldungen.append)
         if meldungen:
-            geaendert[BILD_MELDUNGEN] = meldungen
+            geaendert[ablauf.BILD_MELDUNGEN] = meldungen
 
         ergebnis["wert"] = geaendert
         fenster.destroy()
@@ -2654,7 +1393,7 @@ def zeige_review(parent, pruefung):
     # Ohne die raeumt Python es ab und das Bild verschwindet wieder -
     # der Klassiker bei tkinter.
     bildzustand = {"quelle": "", "bild": None, "text": None, "foto": None}
-    produkt_dir = os.path.join(ROOT, "products", pruefung["produkt"])
+    produkt_dir = os.path.join(stand.ROOT, "products", pruefung["produkt"])
     # Die Vorschau des Installeraufrufs auf der Karte Installation. Nicht
     # "vorschau" - so heisst in der Kartenschleife schon der Rahmen der
     # Bildvorschau, und der ueberschrieb dieses Dictionary.
@@ -3040,7 +1779,7 @@ def run_gui():
 
     messages = queue.Queue()
     root = tk.Tk()
-    root.title(projekt_name())
+    root.title(stand.projekt_name())
     root.geometry("1280x800")
     root.minsize(1280, 800)
 
@@ -3055,7 +1794,7 @@ def run_gui():
         # erst nach "Serverstand abrufen" bekannt.
         "home": {},
         "server_abgefragt": False,
-        "prefix": product_prefix(),
+        "prefix": stand.product_prefix(),
         # Sortierung der Produktliste: (Spalte, absteigend). "#0" ist die
         # Namensspalte des Baums.
         "sortierung": ("#0", False),
@@ -3145,9 +1884,9 @@ def run_gui():
     tree.tag_configure("stale", foreground="#b06000")
     tree.tag_configure("missing", foreground="#a00000")
     tree.tag_configure("nur_server", foreground="#606060")
-    for _spalte in V_SPALTEN:
+    for _spalte in stand.V_SPALTEN:
         tree.column(_spalte, anchor="center")
-    for _spalte in V_SPALTEN:
+    for _spalte in stand.V_SPALTEN:
         if state["pfeile"] is not None:
             tree.heading(_spalte, image=state["pfeile"][None])
         else:
@@ -3191,12 +1930,12 @@ def run_gui():
         abgefragt = state.get("server_abgefragt", False)
         gesehen = set()
         try:
-            dist_dir = dist_verzeichnis(ofwhttp.load_config())
+            dist_dir = stand.dist_verzeichnis(ofwhttp.load_config())
         except Exception:  # noqa: BLE001 - ohne config.toml gilt dist/
-            dist_dir = dist_verzeichnis()
+            dist_dir = stand.dist_verzeichnis()
 
-        for product_id in list_products():
-            info = product_status(product_id, dist_dir)
+        for product_id in stand.list_products():
+            info = stand.product_status(product_id, dist_dir)
             opsi_id = state["prefix"] + product_id
             eintrag = server.get(opsi_id)
             hochgeladen = home.get(opsi_id)
@@ -3208,12 +1947,12 @@ def run_gui():
             # da ist, und warum, sagt die Spalte probe.json.
             werte = dict(info)
             if info["version"] not in ("", "-"):
-                werte["version"] = versionsanzeige(
+                werte["version"] = stand.versionsanzeige(
                     info["version"],
                     "" if info["package"] == "-" else info["package"])
 
             if hochgeladen:
-                werte["server"] = versionsanzeige(
+                werte["server"] = stand.versionsanzeige(
                     hochgeladen.get("version"),
                     hochgeladen.get("package_version")) or "?"
             else:
@@ -3222,20 +1961,20 @@ def run_gui():
                 # "?" heisst: im Depot vorhanden, die Version aber nicht
                 # lesbar. Der Grund steht im Protokoll von "Serverstand
                 # abrufen".
-                werte["depot"] = versionsanzeige(
+                werte["depot"] = stand.versionsanzeige(
                     eintrag.get("version"), eintrag.get("package_version")) or "?"
             else:
                 werte["depot"] = "-" if abgefragt else ""
             zellen = {}
             for spalte, links, rechts in (("server_depot", "server", "depot"),
                                           ("server_dist", "server", "dist")):
-                werte[spalte], zellen[spalte] = vergleich(werte[links], werte[rechts])
-            werte["lokal_server"], zellen["lokal_server"] = vergleich_lokal_server(
+                werte[spalte], zellen[spalte] = stand.vergleich(werte[links], werte[rechts])
+            werte["lokal_server"], zellen["lokal_server"] = stand.vergleich_lokal_server(
                 werte["version"], werte["server"],
                 hochgeladen.get("gebaut") if hochgeladen else None)
             werte["hersteller_lokal"], zellen["hersteller_lokal"] = (
-                vergleich_hersteller(werte["hersteller"], werte["version"]))
-            tag = zeilen_markierung(info)
+                stand.vergleich_hersteller(werte["hersteller"], werte["version"]))
+            tag = stand.zeilen_markierung(info)
 
             tree.insert("", "end", iid=product_id, text=product_id,
                         values=tuple(werte[name] for name in columns),
@@ -3251,19 +1990,19 @@ def run_gui():
             hochgeladen = home.get(opsi_id)
             werte = {name: "" for name in columns}
             werte["type"] = "nur Server"
-            werte["server"] = (versionsanzeige(
+            werte["server"] = (stand.versionsanzeige(
                 hochgeladen.get("version"), hochgeladen.get("package_version"))
                 or "?") if hochgeladen else "-"
-            werte["depot"] = (versionsanzeige(
+            werte["depot"] = (stand.versionsanzeige(
                 eintrag.get("version"), eintrag.get("package_version"))
                 or "?") if eintrag else "-"
             # Ohne lokales Produkt bleibt der Vergleich lokal/Server leer.
-            werte["server_depot"], zelltag = vergleich(werte["server"], werte["depot"])
-            tree.insert("", "end", iid=NUR_SERVER + opsi_id, text=opsi_id,
+            werte["server_depot"], zelltag = stand.vergleich(werte["server"], werte["depot"])
+            tree.insert("", "end", iid=stand.NUR_SERVER + opsi_id, text=opsi_id,
                         values=tuple(werte[name] for name in columns),
                         tags=("nur_server",))
             if zelltag:
-                zelle_faerben(NUR_SERVER + opsi_id, "server_depot", zelltag)
+                zelle_faerben(stand.NUR_SERVER + opsi_id, "server_depot", zelltag)
 
         for iid in selected:
             if tree.exists(iid):
@@ -3281,7 +2020,7 @@ def run_gui():
 
         def schluessel(iid):
             wert = tree.item(iid, "text") if spalte == "#0" else tree.set(iid, spalte)
-            return sortier_schluessel(spalte, wert)
+            return stand.sortier_schluessel(spalte, wert)
 
         zeilen.sort(key=schluessel, reverse=absteigend)
         for platz, iid in enumerate(zeilen):
@@ -3290,7 +2029,7 @@ def run_gui():
         # Die Richtung an der Ueberschrift zeigen - sonst raet man, wie
         # der naechste Klick wirkt.
         for name in ("#0",) + columns:
-            if name in V_SPALTEN and state["pfeile"] is not None:
+            if name in stand.V_SPALTEN and state["pfeile"] is not None:
                 richtung = None if name != spalte else ("ab" if absteigend else "auf")
                 tree.heading(name, image=state["pfeile"][richtung])
                 continue
@@ -3326,7 +2065,7 @@ def run_gui():
     stop_knopf.grid(row=0, column=1, sticky="w", padx=(0, 20))
     ttk.Label(options, text="Properties beim Einspielen:").grid(row=0, column=2, sticky="e")
     prop_auswahl = ttk.Combobox(options, textvariable=prop_var, width=10, state="readonly",
-                                values=PROPERTIES_MODI)
+                                values=ablauf.PROPERTIES_MODI)
     prop_auswahl.grid(row=0, column=3, sticky="w")
 
     # --- Aktionen ----------------------------------------------------
@@ -3447,42 +2186,42 @@ def run_gui():
                  "die Datei seit dem letzten Analysieren geändert hat.",
     }, status_paar, zellen={
         "hersteller_lokal": {
-            V_GLEICH[0]: "Das Paket ist auf dem Stand des Herstellers.",
-            V_NEUER[0]: "Beim Hersteller gibt es eine neuere Version. „Von URL "
+            stand.V_GLEICH[0]: "Das Paket ist auf dem Stand des Herstellers.",
+            stand.V_NEUER[0]: "Beim Hersteller gibt es eine neuere Version. „Von URL "
                         "laden“ und „Analysieren“ stehen an.",
-            V_AELTER[0]: "Lokal liegt eine neuere Version als beim Hersteller - "
+            stand.V_AELTER[0]: "Lokal liegt eine neuere Version als beim Hersteller - "
                          "etwa eine Vorabfassung oder eine zurückgezogene Version.",
             "?": "Die Versionen lassen sich nicht vergleichen, weil eine davon "
                  "nicht lesbar ist.",
         },
         "lokal_server": {
-            V_GLEICH[0]: "Stimmt mit dem OPSI-Paket auf dem Server überein.",
-            V_BAUEN[0]: "Dateien übertragen, aber „Paket bauen“ muss noch ausgeführt "
+            stand.V_GLEICH[0]: "Stimmt mit dem OPSI-Paket auf dem Server überein.",
+            stand.V_BAUEN[0]: "Dateien übertragen, aber „Paket bauen“ muss noch ausgeführt "
                         "werden.",
-            V_FEHLT[0]: "Paket ist auf dem Server nicht vorhanden.",
-            V_NEUER[0]: "Lokal liegt eine neuere Version als auf dem Server. "
+            stand.V_FEHLT[0]: "Paket ist auf dem Server nicht vorhanden.",
+            stand.V_NEUER[0]: "Lokal liegt eine neuere Version als auf dem Server. "
                         "„Hochladen“ muss noch ausgeführt werden.",
-            V_AELTER[0]: "Auf dem Server liegt eine neuere Version als lokal, etwa "
+            stand.V_AELTER[0]: "Auf dem Server liegt eine neuere Version als lokal, etwa "
                          "von einem anderen Rechner hochgeladen.",
             "?": "Die Versionen lassen sich nicht vergleichen, weil eine davon "
                  "nicht lesbar ist.",
         },
         "server_depot": {
-            V_GLEICH[0]: "Das Depot hat denselben Stand wie der Server.",
-            V_FEHLT[0]: "Das Produkt ist auf dem Depot nicht eingespielt.",
-            V_NEUER[0]: "Auf dem Server liegt eine neuere Version als auf dem Depot. "
+            stand.V_GLEICH[0]: "Das Depot hat denselben Stand wie der Server.",
+            stand.V_FEHLT[0]: "Das Produkt ist auf dem Depot nicht eingespielt.",
+            stand.V_NEUER[0]: "Auf dem Server liegt eine neuere Version als auf dem Depot. "
                         "„Paket bauen“ und „Auf Depot einspielen“ stehen noch aus.",
-            V_AELTER[0]: "Auf dem Depot ist eine neuere Version eingespielt, als auf "
+            stand.V_AELTER[0]: "Auf dem Depot ist eine neuere Version eingespielt, als auf "
                          "dem Server liegt.",
             "?": "Die Versionen lassen sich nicht vergleichen, weil eine davon "
                  "nicht lesbar ist.",
         },
         "server_dist": {
-            V_GLEICH[0]: "Das neueste Paket in dist/ entspricht dem Stand auf dem Server.",
-            V_FEHLT[0]: "In dist/ liegt kein Paket dieses Produkts.",
-            V_NEUER[0]: "Auf dem Server liegt eine neuere Version als in dist/. "
+            stand.V_GLEICH[0]: "Das neueste Paket in dist/ entspricht dem Stand auf dem Server.",
+            stand.V_FEHLT[0]: "In dist/ liegt kein Paket dieses Produkts.",
+            stand.V_NEUER[0]: "Auf dem Server liegt eine neuere Version als in dist/. "
                         "„Paket bauen“ und „Paket abholen“ stehen noch aus.",
-            V_AELTER[0]: "In dist/ liegt eine neuere Version, als auf dem Server liegt.",
+            stand.V_AELTER[0]: "In dist/ liegt eine neuere Version, als auf dem Server liegt.",
             "?": "Die Versionen lassen sich nicht vergleichen, weil eine davon "
                  "nicht lesbar ist.",
         },
@@ -3586,12 +2325,12 @@ def run_gui():
 
     def selected_products():
         """Nur die lokal vorhandenen Produkte der Auswahl."""
-        return [iid for iid in tree.selection() if not iid.startswith(NUR_SERVER)]
+        return [iid for iid in tree.selection() if not iid.startswith(stand.NUR_SERVER)]
 
     def selection_nur_server():
         """True, wenn ausgewaehlt wurde, aber ausschliesslich Server-Zeilen."""
         auswahl = tree.selection()
-        return bool(auswahl) and all(iid.startswith(NUR_SERVER) for iid in auswahl)
+        return bool(auswahl) and all(iid.startswith(stand.NUR_SERVER) for iid in auswahl)
 
     def aktualisiere_schaltflaechen(*_event):
         """
@@ -3603,7 +2342,7 @@ def run_gui():
         if state["worker"] and state["worker"].is_alive():
             return
         sperren = selection_nur_server()
-        for step in BRAUCHT_LOKAL:
+        for step in ablauf.BRAUCHT_LOKAL:
             knopf = state["step_buttons"].get(step)
             if knopf is not None:
                 knopf.configure(state="disabled" if sperren else "normal")
@@ -3640,21 +2379,21 @@ def run_gui():
                                     "Mehrfachauswahl mit Strg oder Umschalt.")
             return
 
-        runner = Runner(log=emit, bump=bump_var.get(),
+        runner = ablauf.Runner(log=emit, bump=bump_var.get(),
                         properties=prop_var.get(), stop_on_error=stop_var.get(),
                         review_hook=review_anfrage)
         state["runner"] = runner
-        busy(True, "Läuft: " + ", ".join(display_step_label(s) for s in steps))
+        busy(True, "Läuft: " + ", ".join(ablauf.display_step_label(s) for s in steps))
 
         def work():
             try:
                 ok, _failed = runner.run(products, list(steps))
                 # Im selben Arbeitsfaden und vor "done": das anschliessende
                 # Auffrischen der Liste zeigt dann schon den neuen Stand.
-                if serverabgleich_noetig(steps, ok) and not runner.stop_flag.is_set():
+                if ablauf.serverabgleich_noetig(steps, ok) and not runner.stop_flag.is_set():
                     hole_serverstand("nach " + ", ".join(
-                        display_step_label(s) for s in steps
-                        if s in SCHRITTE_MIT_SERVERWIRKUNG))
+                        ablauf.display_step_label(s) for s in steps
+                        if s in ablauf.SCHRITTE_MIT_SERVERWIRKUNG))
                 if nachher is not None and not runner.stop_flag.is_set():
                     nachher(products)
             except Exception:  # noqa: BLE001 - nie stumm scheitern
@@ -3683,7 +2422,7 @@ def run_gui():
             emit("")
             emit("--- Verbindungstest")
             try:
-                server = Runner(log=emit).server()
+                server = ablauf.Runner(log=emit).server()
                 emit("[1/2] SSH nach " + server.target)
                 server.test(log=emit)
                 emit("      SSH: in Ordnung")
@@ -3812,7 +2551,7 @@ def run_gui():
                                                      neu_angelegt=True)
                         review_mod.protokolliere(pruefung, emit)
                         geaendert = review_anfrage(pruefung)
-                        for zeile in (geaendert or {}).pop(BILD_MELDUNGEN, []):
+                        for zeile in (geaendert or {}).pop(ablauf.BILD_MELDUNGEN, []):
                             emit(zeile)
                         if geaendert:
                             emit("in product.toml uebernommen:")
@@ -3863,8 +2602,8 @@ def run_gui():
                  + "). Die Felder muessen von Hand gefuellt werden.")
 
         # --- Arbeitsweise --------------------------------------------
-        vorhandene = [p for p in list_products()
-                      if lade_source_typ(p) == "msu"]
+        vorhandene = [p for p in stand.list_products()
+                      if stand.lade_source_typ(p) == "msu"]
         modus_var = tk.StringVar(value="bearbeiten" if vorhandene else "neu")
         vorlage_var = tk.StringVar(value=(vorhandene[0] if vorhandene else ""))
         produkt_var = tk.StringVar()
@@ -4220,7 +2959,7 @@ def run_gui():
             product.toml des Produkts steht.
             """
             produkt = vorlage_var.get().strip().lower()
-            produkt_dir = os.path.join(ROOT, "products", produkt)
+            produkt_dir = os.path.join(stand.ROOT, "products", produkt)
             files_dir = os.path.join(produkt_dir, "files")
             dateien.clear()
             ziel_name["wert"] = ""
@@ -4248,7 +2987,7 @@ def run_gui():
                         "signatur": gemerkt.get("signature", ""),
                         "herkunft": "liegt bereits im Produkt",
                     }
-                aktueller = lade_installer_name(produkt)
+                aktueller = stand.lade_installer_name(produkt)
                 if aktueller in dateien:
                     ziel_name["wert"] = aktueller
 
@@ -4313,7 +3052,7 @@ def run_gui():
         braucht den Server, das Fenster den Hauptthread - deshalb der
         Umweg ueber loesch_anfrage().
         """
-        auswahl = [iid.replace(NUR_SERVER, "") for iid in tree.selection()]
+        auswahl = [iid.replace(stand.NUR_SERVER, "") for iid in tree.selection()]
         if not auswahl:
             messagebox.showinfo(
                 "Nichts ausgewählt",
@@ -4325,10 +3064,10 @@ def run_gui():
             emit("")
             emit("--- Auf dem Server löschen: " + ", ".join(auswahl))
             try:
-                server = Runner(log=emit).server()
+                server = ablauf.Runner(log=emit).server()
                 emit("Sehe nach, was auf dem Server liegt ...")
                 befunde = server.product_inventory(
-                    depot_path(), product_prefix(), auswahl, log=emit)
+                    stand.depot_path(), stand.product_prefix(), auswahl, log=emit)
                 for befund in befunde:
                     emit("  %s: %d Eintrag/Eintraege, %d Client(s)%s" % (
                         befund["produkt"], len(befund["eintraege"]),
@@ -4342,7 +3081,7 @@ def run_gui():
                     return
 
                 server.product_remove(
-                    depot_path(), product_prefix(), auswahl,
+                    stand.depot_path(), stand.product_prefix(), auswahl,
                     antwort["teile"], force=antwort["force"], log=emit)
                 emit("Fertig.")
             except Exception as exc:  # noqa: BLE001
@@ -4365,9 +3104,9 @@ def run_gui():
         emit("")
         emit("--- Serverstand abrufen" + (" (" + anlass + ")" if anlass else ""))
         try:
-            server = Runner(log=emit).server()
-            prefix = product_prefix()
-            pfad = depot_path()
+            server = ablauf.Runner(log=emit).server()
+            prefix = stand.product_prefix()
+            pfad = stand.depot_path()
             emit("Depot {0} auf {1}, Filter '{2}'".format(
                 pfad, server.target, prefix or "(keiner)"))
             produkte, hochgeladen = server.serverstand(pfad, prefix, log=emit)
@@ -4384,9 +3123,9 @@ def run_gui():
             for p in produkte:
                 version = p.get("version") or ""
                 paket = p.get("package_version") or ""
-                stand = versionsanzeige(version, paket) or "?"
+                stand = stand.versionsanzeige(version, paket) or "?"
                 emit("  {0:<32} {1:<16} {2}".format(
-                    p["id"], stand, format_zeit(p.get("mtime", 0))))
+                    p["id"], stand, stand.format_zeit(p.get("mtime", 0))))
                 if p.get("problem"):
                     ohne_version += 1
                     emit("      ^ " + p["problem"])
@@ -4433,7 +3172,7 @@ def run_gui():
                     if versioncheck.hat_pruefadresse(p)]
         ohne_adresse = [p for p in selected_products() if p not in produkte]
         if not selected_products():
-            produkte = [p for p in list_products() if versioncheck.hat_pruefadresse(p)]
+            produkte = [p for p in stand.list_products() if versioncheck.hat_pruefadresse(p)]
             ohne_adresse = []
         if not produkte:
             messagebox.showinfo(
@@ -4450,10 +3189,10 @@ def run_gui():
         def zusammenfassung(geprueft):
             veraltet = []
             for product_id in geprueft:
-                stand = product_status(product_id)
-                zeichen, _tag = vergleich_hersteller(stand.get("hersteller", ""),
+                stand = stand.product_status(product_id)
+                zeichen, _tag = stand.vergleich_hersteller(stand.get("hersteller", ""),
                                                      stand.get("version", ""))
-                if zeichen == V_NEUER[0]:
+                if zeichen == stand.V_NEUER[0]:
                     veraltet.append("{0} ({1} -> {2})".format(
                         product_id, stand.get("version", "?"),
                         stand.get("hersteller", "?")))
@@ -4495,7 +3234,7 @@ def run_gui():
                 "mehrere Produkte auf einmal eintragen.")
             return
         product_id = produkte[0]
-        toml_pfad = os.path.join(ROOT, "products", product_id, "product.toml")
+        toml_pfad = os.path.join(stand.ROOT, "products", product_id, "product.toml")
         try:
             source = versioncheck.lies_source(product_id)
         except versioncheck.CheckError as exc:
@@ -4813,7 +3552,7 @@ def run_gui():
 
     def do_pubkey():
         try:
-            text = Runner(log=emit).server().public_key_text()
+            text = ablauf.Runner(log=emit).server().public_key_text()
         except Exception as exc:  # noqa: BLE001
             text = str(exc)
         window = tk.Toplevel(root)
@@ -4834,7 +3573,7 @@ def run_gui():
                     "kann.").pack(pady=(0, 8))
 
     def save_log():
-        path = os.path.join(ROOT, "dist", "panel-log.txt")
+        path = os.path.join(stand.ROOT, "dist", "panel-log.txt")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(log_widget.get("1.0", "end"))
@@ -4843,10 +3582,10 @@ def run_gui():
     neues_paket = ttk.Button(buttons, text="Neues Paket anlegen",
                              command=do_neues_paket)
     neues_paket.pack(side="left", padx=3)
-    bearbeiten = ttk.Button(buttons, text=STEP_LABELS["edit"],
+    bearbeiten = ttk.Button(buttons, text=ablauf.STEP_LABELS["edit"],
                             command=lambda: start(["edit"]))
     bearbeiten.pack(side="left", padx=3)
-    mit_hinweis(bearbeiten, display_step_hint("edit"))
+    mit_hinweis(bearbeiten, ablauf.display_step_hint("edit"))
     mit_hinweis(neues_paket,
                 "Legt ein neues Produkt an. Die Installerdatei wird von einer "
                 "Adresse geladen oder von diesem Rechner übernommen, analysiert, "
@@ -4860,7 +3599,7 @@ def run_gui():
                 "Dateien, Erscheinungsdatum und Ziel-Buildnummer. Mehrere Dateien "
                 "sind der Normalfall, weil DISM sich die nötigen "
                 "Checkpoint-Updates selbst heraussucht.")
-    versionen = ttk.Button(buttons, text=STEP_LABELS["check"],
+    versionen = ttk.Button(buttons, text=ablauf.STEP_LABELS["check"],
                            command=do_versionen_pruefen)
     versionen.pack(side="left", padx=3)
     mit_hinweis(versionen,
@@ -4888,13 +3627,13 @@ def run_gui():
     # zwei Zeilen nach Ort (Rechner/Server). Dadurch bleibt die
     # Reihenfolge lesbar, ohne dass zwei Schritte untereinander liegen.
     state["step_buttons"] = {"edit": bearbeiten}
-    gruppen_zeile = {gruppe: index for index, (gruppe, _s) in enumerate(STEP_GROUPS)}
+    gruppen_zeile = {gruppe: index for index, (gruppe, _s) in enumerate(ablauf.STEP_GROUPS)}
     schritt_zeile = {}
-    for gruppe, steps in STEP_GROUPS:
+    for gruppe, steps in ablauf.STEP_GROUPS:
         for step in steps:
             schritt_zeile[step] = gruppen_zeile[gruppe]
 
-    for zeile, (gruppe, _steps) in enumerate(STEP_GROUPS):
+    for zeile, (gruppe, _steps) in enumerate(ablauf.STEP_GROUPS):
         ttk.Label(schritte, text=gruppe).grid(
             row=zeile, column=0, sticky="w", padx=(0, 10), pady=2)
 
@@ -4903,36 +3642,36 @@ def run_gui():
     # beginnen.
     schritte.columnconfigure(0, minsize=160)
 
-    for spalte in range(1, len(ALL_STEPS) + 1):
+    for spalte in range(1, len(ablauf.ALL_STEPS) + 1):
         # Gleiche Breite ueber alle Schrittspalten, auch wenn einzelne
         # Zellen absichtlich leer bleiben.
         schritte.columnconfigure(spalte, weight=1, uniform="ablauf", minsize=145)
 
-    for spalte, step in enumerate(ALL_STEPS, start=1):
+    for spalte, step in enumerate(ablauf.ALL_STEPS, start=1):
         zeile = schritt_zeile.get(step)
         if zeile is None:
             continue
         knopf = ttk.Button(
             schritte,
-            text=STEP_LABELS[step],
+            text=ablauf.STEP_LABELS[step],
             command=lambda s=step: start([s]),
             width=18,
         )
         knopf.grid(row=zeile, column=spalte, sticky="ew", padx=4, pady=3)
-        mit_hinweis(knopf, display_step_hint(step))
+        mit_hinweis(knopf, ablauf.display_step_hint(step))
         state["step_buttons"][step] = knopf
 
     # Ganzer Ablauf
     alles = ttk.Button(actions, text="Alles ausführen",
-                       command=lambda: start(list(DEFAULT_STEPS)))
+                       command=lambda: start(list(ablauf.DEFAULT_STEPS)))
     alles.pack(side="left", padx=3)
     mit_hinweis(alles, "Führt für alle ausgewählten Produkte nacheinander aus: "
-                + ", ".join(STEP_LABELS[s] for s in DEFAULT_STEPS)
+                + ", ".join(ablauf.STEP_LABELS[s] for s in ablauf.DEFAULT_STEPS)
                 + ". Auf dem Depot eingespielt wird dabei nichts.")
 
     alles_publish = ttk.Button(
         actions, text="Alles ausführen und einspielen",
-        command=lambda: start(list(DEFAULT_STEPS) + ["publish"]))
+        command=lambda: start(list(ablauf.DEFAULT_STEPS) + ["publish"]))
     alles_publish.pack(side="left", padx=3)
     mit_hinweis(alles_publish,
                 "Wie „Alles ausführen“, zusätzlich wird das fertige Paket auf dem "
@@ -4981,7 +3720,7 @@ def run_gui():
     menue_produkt.add_command(label="MSU-Update verwalten ...",
                               command=do_windows_update)
     menue_produkt.add_separator()
-    menue_produkt.add_command(label=STEP_LABELS["check"],
+    menue_produkt.add_command(label=ablauf.STEP_LABELS["check"],
                               command=do_versionen_pruefen)
     menue_produkt.add_command(label="Prüfadresse suchen ...",
                               command=do_pruefadresse)
@@ -5007,7 +3746,7 @@ def run_gui():
     menue_info = tk.Menu(menubar, tearoff=0)
     menue_info.add_command(
         label="Version anzeigen",
-        command=lambda: messagebox.showinfo("Info", projekt_versionsinfo(),
+        command=lambda: messagebox.showinfo("Info", stand.projekt_versionsinfo(),
                                             parent=root))
     menubar.add_cascade(label="Info", menu=menue_info)
 
@@ -5067,7 +3806,7 @@ def run_gui():
         """
         def work():
             try:
-                runner = Runner(log=lambda _zeile: None)
+                runner = ablauf.Runner(log=lambda _zeile: None)
                 server = runner.server()
                 lokal = transport.tool_manifest()
                 entfernt = server.read_tool_manifest()
@@ -5118,7 +3857,7 @@ def run_gui():
     refresh_tree()
     probe_environment()
     gleiche_werkzeuge_ab()
-    emit(projekt_name() + " bereit.")
+    emit(stand.projekt_name() + " bereit.")
     emit("Produkte oben auswählen (Mehrfachauswahl mit Strg), dann einen "
          "Schritt oder 'Alles ausführen'.")
     emit("")
@@ -5131,9 +3870,9 @@ def main(argv):
     if "--cli" in argv or "--help" in argv or "-h" in argv:
         if "--help" in argv or "-h" in argv:
             print(__doc__)
-            print("Schritte: " + ", ".join(ALL_STEPS))
+            print("Schritte: " + ", ".join(ablauf.ALL_STEPS))
             return 0
-        return run_cli(argv[1:])
+        return ablauf.run_cli(argv[1:])
     return run_gui()
 
 

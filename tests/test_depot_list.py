@@ -2,6 +2,7 @@ import datetime as dt
 import importlib.util
 import os
 import shlex
+import sys
 import tempfile
 import unittest
 
@@ -11,10 +12,29 @@ SPEC = importlib.util.spec_from_file_location('depot_list', MODULE_PATH)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
-PANEL_PATH = os.path.join(os.path.dirname(__file__), '..', 'bin', 'win', 'opsi_panel.py')
-PANEL_SPEC = importlib.util.spec_from_file_location('opsi_panel', PANEL_PATH)
-PANEL = importlib.util.module_from_spec(PANEL_SPEC)
-PANEL_SPEC.loader.exec_module(PANEL)
+def _lade(name, datei):
+    """
+    Laedt ein Werkzeug aus bin/win/ unter seinem Namen.
+
+    Der Eintrag in sys.modules ist wichtig und keine Zierde: panel_ablauf
+    importiert panel_stand. Ohne den Eintrag entstuende dabei eine ZWEITE
+    Ausgabe von panel_stand, und ein hier umgebogenes STAND.ROOT gaelte
+    fuer den Runner nicht - die Pruefung liefe still gegen das echte
+    Repository.
+    """
+    if name in sys.modules:
+        return sys.modules[name]
+    pfad = os.path.join(os.path.dirname(__file__), '..', 'bin', 'win', datei)
+    spec = importlib.util.spec_from_file_location(name, pfad)
+    modul = importlib.util.module_from_spec(spec)
+    sys.modules[name] = modul
+    spec.loader.exec_module(modul)
+    return modul
+
+
+STAND = _lade('panel_stand', 'panel_stand.py')
+ABLAUF = _lade('panel_ablauf', 'panel_ablauf.py')
+PANEL = _lade('opsi_panel', 'opsi_panel.py')
 
 
 def _schreibe(opsi_dir, name, inhalt):
@@ -226,9 +246,9 @@ class OpsiCliPackageListParseTest(unittest.TestCase):
 
 class VersionComparisonTest(unittest.TestCase):
     def test_package_suffix_does_not_change_product_version(self):
-        self.assertEqual(PANEL.compare_versions('8.9.8-1', '8.9.8'), 0)
-        self.assertLess(PANEL.compare_versions('8.9.7', '8.9.8'), 0)
-        self.assertGreater(PANEL.compare_versions('8.9.9', '8.9.8'), 0)
+        self.assertEqual(STAND.compare_versions('8.9.8-1', '8.9.8'), 0)
+        self.assertLess(STAND.compare_versions('8.9.7', '8.9.8'), 0)
+        self.assertGreater(STAND.compare_versions('8.9.9', '8.9.8'), 0)
 
 
 class VersionsanzeigeTest(unittest.TestCase):
@@ -239,20 +259,20 @@ class VersionsanzeigeTest(unittest.TestCase):
     """
 
     def test_produkt_und_paketversion(self):
-        self.assertEqual(PANEL.versionsanzeige('8.9.8', '2'), '8.9.8-2')
-        self.assertEqual(PANEL.versionsanzeige('2026.08.11', 1), '2026.08.11-1')
+        self.assertEqual(STAND.versionsanzeige('8.9.8', '2'), '8.9.8-2')
+        self.assertEqual(STAND.versionsanzeige('2026.08.11', 1), '2026.08.11-1')
 
     def test_nichts_bekannt_bleibt_leer(self):
         """Das eigene Zeichen setzt der Aufrufer: "?" oder "-"."""
-        self.assertEqual(PANEL.versionsanzeige('', None), '')
+        self.assertEqual(STAND.versionsanzeige('', None), '')
 
     def test_eine_haelfte_fehlt(self):
-        self.assertEqual(PANEL.versionsanzeige('8.9.8', ''), '8.9.8-?')
-        self.assertEqual(PANEL.versionsanzeige(None, '3'), '?-3')
+        self.assertEqual(STAND.versionsanzeige('8.9.8', ''), '8.9.8-?')
+        self.assertEqual(STAND.versionsanzeige(None, '3'), '?-3')
 
     def test_markierung_rechnet_weiter_ohne_paketversion(self):
         """Ein neuer Paketstand allein ist keine abweichende Produktversion."""
-        self.assertEqual(PANEL.compare_versions('8.9.8-1', '8.9.8-2'), 0)
+        self.assertEqual(STAND.compare_versions('8.9.8-1', '8.9.8-2'), 0)
 
 
 class VergleichTest(unittest.TestCase):
@@ -266,58 +286,58 @@ class VergleichTest(unittest.TestCase):
     """
 
     def test_der_fall_aus_dem_panel(self):
-        self.assertEqual(PANEL.vergleich('4.18.26080.3-3', '4.18.26080.3-3'),
+        self.assertEqual(STAND.vergleich('4.18.26080.3-3', '4.18.26080.3-3'),
                          ('✓', 'v_gleich'))
-        self.assertEqual(PANEL.vergleich('4.18.26080.3-3', '4.18.26080.3-1'),
+        self.assertEqual(STAND.vergleich('4.18.26080.3-3', '4.18.26080.3-1'),
                          ('⯈', 'v_neuer'))
 
     def test_links_neuer_in_der_produktversion(self):
-        self.assertEqual(PANEL.vergleich('4.19.1.0-1', '4.18.26080.3-9'),
+        self.assertEqual(STAND.vergleich('4.19.1.0-1', '4.18.26080.3-9'),
                          ('⯈', 'v_neuer'))
 
     def test_hochgeladen_aber_nicht_gebaut(self):
         """Der Haken steht erst, wenn der hochgeladene Stand auch gebaut ist."""
-        self.assertEqual(PANEL.vergleich_lokal_server('8.9.8-4', '8.9.8-4', '8.9.8-3'),
+        self.assertEqual(STAND.vergleich_lokal_server('8.9.8-4', '8.9.8-4', '8.9.8-3'),
                          ('\u26ed', 'v_bauen'))
-        self.assertEqual(PANEL.vergleich_lokal_server('8.9.8-4', '8.9.8-4', ''),
+        self.assertEqual(STAND.vergleich_lokal_server('8.9.8-4', '8.9.8-4', ''),
                          ('\u26ed', 'v_bauen'))
-        self.assertEqual(PANEL.vergleich_lokal_server('8.9.8-4', '8.9.8-4', '8.9.8-4'),
+        self.assertEqual(STAND.vergleich_lokal_server('8.9.8-4', '8.9.8-4', '8.9.8-4'),
                          ('✓', 'v_gleich'))
 
     def test_ohne_baustand_wie_bisher(self):
         """Eine alte depot-list.py auf dem Server liefert "gebaut" nicht."""
-        self.assertEqual(PANEL.vergleich_lokal_server('8.9.8-4', '8.9.8-4', None),
+        self.assertEqual(STAND.vergleich_lokal_server('8.9.8-4', '8.9.8-4', None),
                          ('✓', 'v_gleich'))
 
     def test_andere_zeichen_bleiben(self):
-        self.assertEqual(PANEL.vergleich_lokal_server('8.9.8-5', '8.9.8-4', ''),
+        self.assertEqual(STAND.vergleich_lokal_server('8.9.8-5', '8.9.8-4', ''),
                          ('⯈', 'v_neuer'))
-        self.assertEqual(PANEL.vergleich_lokal_server('8.9.8-4', '-', ''), PANEL.V_FEHLT)
+        self.assertEqual(STAND.vergleich_lokal_server('8.9.8-4', '-', ''), STAND.V_FEHLT)
 
     def test_links_aelter(self):
-        self.assertEqual(PANEL.vergleich('8.9.8-1', '8.9.8-2'), ('⯇', 'v_aelter'))
-        self.assertEqual(PANEL.vergleich('8.9.7-5', '8.9.8-1'), ('⯇', 'v_aelter'))
+        self.assertEqual(STAND.vergleich('8.9.8-1', '8.9.8-2'), ('⯇', 'v_aelter'))
+        self.assertEqual(STAND.vergleich('8.9.7-5', '8.9.8-1'), ('⯇', 'v_aelter'))
 
     def test_paketversion_wird_als_zahl_verglichen(self):
-        self.assertEqual(PANEL.vergleich('8.9.8-10', '8.9.8-9'), ('⯈', 'v_neuer'))
+        self.assertEqual(STAND.vergleich('8.9.8-10', '8.9.8-9'), ('⯈', 'v_neuer'))
 
     def test_rechts_nicht_vorhanden(self):
-        self.assertEqual(PANEL.vergleich('8.9.8-1', '-'), ('✗', 'v_fehlt'))
+        self.assertEqual(STAND.vergleich('8.9.8-1', '-'), ('✗', 'v_fehlt'))
 
     def test_leer_solange_nichts_abgefragt_ist(self):
-        self.assertEqual(PANEL.vergleich('8.9.8-1', ''), ('', ''))
+        self.assertEqual(STAND.vergleich('8.9.8-1', ''), ('', ''))
 
     def test_leer_ohne_linken_stand(self):
-        self.assertEqual(PANEL.vergleich('-', '8.9.8-1'), ('', ''))
-        self.assertEqual(PANEL.vergleich('-', '-'), ('', ''))
+        self.assertEqual(STAND.vergleich('-', '8.9.8-1'), ('', ''))
+        self.assertEqual(STAND.vergleich('-', '-'), ('', ''))
 
     def test_unlesbare_version(self):
-        self.assertEqual(PANEL.vergleich('8.9.8-1', '?'), ('?', ''))
-        self.assertEqual(PANEL.vergleich('8.9.8-?', '8.9.8-1'), ('?', ''))
+        self.assertEqual(STAND.vergleich('8.9.8-1', '?'), ('?', ''))
+        self.assertEqual(STAND.vergleich('8.9.8-?', '8.9.8-1'), ('?', ''))
 
     def test_sortiert_nach_zustand(self):
         for spalte in ('lokal_server', 'server_depot', 'server_dist'):
-            schluessel = [PANEL.sortier_schluessel(spalte, z)
+            schluessel = [STAND.sortier_schluessel(spalte, z)
                           for z in ('✗', '⯇', '⯈', '\u26ed', '?', '✓', '')]
 
             self.assertEqual(schluessel, sorted(schluessel), spalte)
@@ -329,10 +349,10 @@ class VergleichTest(unittest.TestCase):
         veraltet = {'braucht_installer': True, 'installer': '1.0 MB', 'probe': 'veraltet'}
         dateipaket = {'braucht_installer': False, 'installer': '-', 'probe': '-'}
 
-        self.assertEqual(PANEL.zeilen_markierung(ok), '')
-        self.assertEqual(PANEL.zeilen_markierung(ohne_datei), 'missing')
-        self.assertEqual(PANEL.zeilen_markierung(veraltet), 'stale')
-        self.assertEqual(PANEL.zeilen_markierung(dateipaket), '')
+        self.assertEqual(STAND.zeilen_markierung(ok), '')
+        self.assertEqual(STAND.zeilen_markierung(ohne_datei), 'missing')
+        self.assertEqual(STAND.zeilen_markierung(veraltet), 'stale')
+        self.assertEqual(STAND.zeilen_markierung(dateipaket), '')
 
 
 class DistVersionTest(unittest.TestCase):
@@ -344,11 +364,11 @@ class DistVersionTest(unittest.TestCase):
     def setUp(self):
         self._ordner = tempfile.TemporaryDirectory()
         self.dist = self._ordner.name
-        self._praefix = PANEL.product_prefix
-        PANEL.product_prefix = lambda: 'firma_'
+        self._praefix = STAND.product_prefix
+        STAND.product_prefix = lambda: 'firma_'
 
     def tearDown(self):
-        PANEL.product_prefix = self._praefix
+        STAND.product_prefix = self._praefix
         self._ordner.cleanup()
 
     def lege(self, *namen):
@@ -358,23 +378,23 @@ class DistVersionTest(unittest.TestCase):
     def test_neuestes_paket_zaehlt(self):
         self.lege('firma_foo_1.9.0-3.opsi', 'firma_foo_1.10.0-1.opsi',
                   'firma_foo_1.10.0-1.opsi.md5', 'firma_foo_1.10.0-1.opsi.zsync')
-        self.assertEqual(PANEL.dist_version('foo', self.dist), '1.10.0-1')
+        self.assertEqual(STAND.dist_version('foo', self.dist), '1.10.0-1')
 
     def test_paketversion_als_zahl(self):
         self.lege('firma_foo_2.0-9.opsi', 'firma_foo_2.0-10.opsi')
-        self.assertEqual(PANEL.dist_version('foo', self.dist), '2.0-10')
+        self.assertEqual(STAND.dist_version('foo', self.dist), '2.0-10')
 
     def test_fremdes_produkt_mit_gleichem_anfang(self):
         self.lege('firma_foo_bar_3.0-1.opsi')
-        self.assertEqual(PANEL.dist_version('foo', self.dist), '')
-        self.assertEqual(PANEL.dist_version('foo_bar', self.dist), '3.0-1')
+        self.assertEqual(STAND.dist_version('foo', self.dist), '')
+        self.assertEqual(STAND.dist_version('foo_bar', self.dist), '3.0-1')
 
     def test_ohne_verzeichnis(self):
-        self.assertEqual(PANEL.dist_version('foo', os.path.join(self.dist, 'fehlt')), '')
+        self.assertEqual(STAND.dist_version('foo', os.path.join(self.dist, 'fehlt')), '')
 
     def test_verzeichnis_aus_der_konfiguration(self):
-        self.assertEqual(PANEL.dist_verzeichnis({'local': {'dist_dir': self.dist}}), self.dist)
-        self.assertEqual(PANEL.dist_verzeichnis({}), os.path.join(PANEL.ROOT, 'dist'))
+        self.assertEqual(STAND.dist_verzeichnis({'local': {'dist_dir': self.dist}}), self.dist)
+        self.assertEqual(STAND.dist_verzeichnis({}), os.path.join(STAND.ROOT, 'dist'))
 
     def test_eigene_zeichenspalte_vor_dist(self):
         """
@@ -382,17 +402,17 @@ class DistVersionTest(unittest.TestCase):
         ist wie in den anderen - in der dist/-Zelle konnte es nur so gross
         sein wie die Versionsnummer daneben.
         """
-        self.assertIn('server_dist', PANEL.V_SPALTEN)
-        self.assertEqual(PANEL.vergleich('8.9.8-2', '-'), PANEL.V_FEHLT)
+        self.assertIn('server_dist', STAND.V_SPALTEN)
+        self.assertEqual(STAND.vergleich('8.9.8-2', '-'), STAND.V_FEHLT)
 
     def test_sortiert_nach_version(self):
-        self.assertEqual(PANEL.sortier_schluessel('dist', '8.9.8-2'),
-                         PANEL.sortier_schluessel('version', '8.9.8-2'))
+        self.assertEqual(STAND.sortier_schluessel('dist', '8.9.8-2'),
+                         STAND.sortier_schluessel('version', '8.9.8-2'))
 
 
 class VersionsSortierungTest(unittest.TestCase):
     def schluessel(self, wert):
-        return PANEL.sortier_schluessel('version', wert)
+        return STAND.sortier_schluessel('version', wert)
 
     def test_paketversion_entscheidet_bei_gleicher_produktversion(self):
         self.assertLess(self.schluessel('8.9.8-2'), self.schluessel('8.9.8-10'))
@@ -407,7 +427,7 @@ class VersionsSortierungTest(unittest.TestCase):
 
     def test_alle_versionsspalten_sortieren_gleich(self):
         for spalte in ('server', 'depot'):
-            self.assertEqual(PANEL.sortier_schluessel(spalte, '8.9.8-2'),
+            self.assertEqual(STAND.sortier_schluessel(spalte, '8.9.8-2'),
                              self.schluessel('8.9.8-2'), spalte)
 
 
@@ -428,7 +448,7 @@ class ProjektVersionsinfoTest(unittest.TestCase):
                       encoding='utf-8') as handle:
                 handle.write('[framework]\nname = "Mein Paketbau"\n'
                              'version = "1.0.0"\n')
-            text = PANEL.projekt_versionsinfo(tmpdir, ausfuehren)
+            text = STAND.projekt_versionsinfo(tmpdir, ausfuehren)
 
         self.assertEqual(text, 'Mein Paketbau v1.0.0-a1522acd8')
 
@@ -439,7 +459,7 @@ class ProjektVersionsinfoTest(unittest.TestCase):
             with open(os.path.join(tmpdir, 'framework.toml'), 'w',
                       encoding='utf-8') as handle:
                 handle.write('[framework]\nversion = "1.0.0"\n')
-            text = PANEL.projekt_versionsinfo(
+            text = STAND.projekt_versionsinfo(
                 tmpdir, lambda _befehl, **_kwargs: self.Ergebnis(next(antworten)))
 
         self.assertIn('v1.0.0-a1522acd8', text)
@@ -451,7 +471,7 @@ class ProjektVersionsinfoTest(unittest.TestCase):
                       encoding='utf-8') as handle:
                 handle.write('[framework]\nversion = "1.0.0"\n')
 
-            self.assertEqual(PANEL.projekt_name(tmpdir), 'opsi-Paketbau')
+            self.assertEqual(STAND.projekt_name(tmpdir), 'opsi-Paketbau')
 
 
 class MsuModusTest(unittest.TestCase):
@@ -484,7 +504,7 @@ class MsuModusTest(unittest.TestCase):
 
 class ServerCleanupCommandTest(unittest.TestCase):
     def test_cleanup_keeps_product_source(self):
-        command = PANEL.server_cleanup_command('7zip', '/home/adminuser/opsi-framework')
+        command = ABLAUF.server_cleanup_command('7zip', '/home/adminuser/opsi-framework')
 
         self.assertIn('/home/adminuser/opsi-framework/build/7zip', command)
         self.assertIn('/home/adminuser/opsi-framework/dist/intern_7zip_', command)
@@ -544,20 +564,20 @@ class RunnerAblaufTest(unittest.TestCase):
 
     def setUp(self):
         self._ordner = tempfile.TemporaryDirectory()
-        self._alte_wurzel = PANEL.ROOT
-        PANEL.ROOT = self._ordner.name
+        self._alte_wurzel = STAND.ROOT
+        STAND.ROOT = self._ordner.name
         for pid in ('a', 'b'):
-            os.makedirs(os.path.join(PANEL.ROOT, 'products', pid))
+            os.makedirs(os.path.join(STAND.ROOT, 'products', pid))
             with open(self.pfad(pid), 'w', encoding='utf-8') as handle:
                 handle.write(self.TOML.format(pid))
         self.protokoll = []
 
     def tearDown(self):
-        PANEL.ROOT = self._alte_wurzel
+        STAND.ROOT = self._alte_wurzel
         self._ordner.cleanup()
 
     def pfad(self, pid):
-        return os.path.join(PANEL.ROOT, 'products', pid, 'product.toml')
+        return os.path.join(STAND.ROOT, 'products', pid, 'product.toml')
 
     def paketversion(self, pid):
         import tomllib
@@ -565,7 +585,7 @@ class RunnerAblaufTest(unittest.TestCase):
             return tomllib.load(handle)['package']['version']
 
     def runner(self, bump):
-        runner = PANEL.Runner(log=lambda _zeile: None, bump=bump)
+        runner = ABLAUF.Runner(log=lambda _zeile: None, bump=bump)
         runner._server = self.Server(self.protokoll, lambda: self.paketversion('a'))
         runner.step_fetch = lambda pid: self.protokoll.append(('fetch', pid))
         runner.step_probe = lambda pid: self.protokoll.append(('probe', pid))
@@ -643,7 +663,7 @@ class RunnerAblaufTest(unittest.TestCase):
         return [eintrag[0] for eintrag in self.protokoll]
 
     def test_erst_lokal_dann_hochladen_dann_server(self):
-        self.runner(bump=False).run(['a', 'b'], list(PANEL.DEFAULT_STEPS))
+        self.runner(bump=False).run(['a', 'b'], list(ABLAUF.DEFAULT_STEPS))
         arten = self.arten()
 
         hochladen = arten.index('sync')
@@ -654,7 +674,7 @@ class RunnerAblaufTest(unittest.TestCase):
                             if art in ('ssh', 'retrieve')), arten)
 
     def test_paketversion_steht_beim_hochladen_schon_in_der_datei(self):
-        ok, failed = self.runner(bump=True).run(['a', 'b'], list(PANEL.DEFAULT_STEPS))
+        ok, failed = self.runner(bump=True).run(['a', 'b'], list(ABLAUF.DEFAULT_STEPS))
 
         sync = [e for e in self.protokoll if e[0] == 'sync'][0]
         self.assertEqual(sync[2], 5)
@@ -662,7 +682,7 @@ class RunnerAblaufTest(unittest.TestCase):
         self.assertEqual((sorted(ok), failed), (['a', 'b'], []))
 
     def test_der_server_erhoeht_nicht_noch_einmal(self):
-        self.runner(bump=True).run(['a'], list(PANEL.DEFAULT_STEPS))
+        self.runner(bump=True).run(['a'], list(ABLAUF.DEFAULT_STEPS))
 
         bauen = [e[1] for e in self.protokoll if e[0] == 'ssh']
         self.assertTrue(bauen)
@@ -711,10 +731,10 @@ class RunnerAblaufTest(unittest.TestCase):
 
         def probe(pid):
             if pid == 'a':
-                raise PANEL.Uebersprungen()
+                raise ABLAUF.Uebersprungen()
         runner.step_probe = probe
 
-        ok, failed = runner.run(['a', 'b'], list(PANEL.DEFAULT_STEPS))
+        ok, failed = runner.run(['a', 'b'], list(ABLAUF.DEFAULT_STEPS))
 
         self.assertEqual((self.paketversion('a'), self.paketversion('b')), (4, 5))
         self.assertEqual((ok, failed), (['b'], ['a']))
@@ -764,7 +784,7 @@ class RunnerAblaufTest(unittest.TestCase):
         self.assertEqual(self.protokoll, [('fetch', 'a'), ('probe', 'a')])
 
     def test_kommentar_und_zeile_bleiben_erhalten(self):
-        PANEL.erhoehe_paketversion('a', log=lambda _z: None)
+        STAND.erhoehe_paketversion('a', log=lambda _z: None)
 
         with open(self.pfad('a'), encoding='utf-8') as handle:
             text = handle.read()
@@ -775,7 +795,7 @@ class RunnerAblaufTest(unittest.TestCase):
         with open(self.pfad('a'), 'w', encoding='utf-8') as handle:
             handle.write('[product]\nid = "a"\n')
 
-        self.assertIsNone(PANEL.erhoehe_paketversion('a', log=lambda _z: None))
+        self.assertIsNone(STAND.erhoehe_paketversion('a', log=lambda _z: None))
         with open(self.pfad('a'), encoding='utf-8') as handle:
             self.assertEqual(handle.read(), '[product]\nid = "a"\n')
 
@@ -788,14 +808,14 @@ class PaketversionNeuTest(unittest.TestCase):
 
     def setUp(self):
         self._ordner = tempfile.TemporaryDirectory()
-        self._alte = (PANEL.ROOT, PANEL.review_mod.ROOT)
-        PANEL.ROOT = PANEL.review_mod.ROOT = self._ordner.name
+        self._alte = (STAND.ROOT, STAND.review_mod.ROOT)
+        STAND.ROOT = STAND.review_mod.ROOT = self._ordner.name
         os.makedirs(os.path.join(self._ordner.name, 'products', 'a'))
         self.protokoll = []
-        self.runner = PANEL.Runner(log=self.protokoll.append)
+        self.runner = ABLAUF.Runner(log=self.protokoll.append)
 
     def tearDown(self):
-        PANEL.ROOT, PANEL.review_mod.ROOT = self._alte
+        STAND.ROOT, STAND.review_mod.ROOT = self._alte
         self._ordner.cleanup()
 
     def schreibe(self, version_zeile=''):
@@ -853,16 +873,16 @@ class ServerabgleichTest(unittest.TestCase):
     """
 
     def test_nach_schritten_mit_serverwirkung(self):
-        for steps in (['sync'], ['build'], ['publish'], list(PANEL.DEFAULT_STEPS),
-                      list(PANEL.DEFAULT_STEPS) + ['publish']):
-            self.assertTrue(PANEL.serverabgleich_noetig(steps, ['a']), steps)
+        for steps in (['sync'], ['build'], ['publish'], list(ABLAUF.DEFAULT_STEPS),
+                      list(ABLAUF.DEFAULT_STEPS) + ['publish']):
+            self.assertTrue(ABLAUF.serverabgleich_noetig(steps, ['a']), steps)
 
     def test_nicht_nach_rein_lokalen_schritten(self):
         for steps in (['fetch'], ['probe'], ['fetch', 'probe'], ['retrieve']):
-            self.assertFalse(PANEL.serverabgleich_noetig(steps, ['a']), steps)
+            self.assertFalse(ABLAUF.serverabgleich_noetig(steps, ['a']), steps)
 
     def test_nicht_ohne_erfolgreiches_produkt(self):
-        self.assertFalse(PANEL.serverabgleich_noetig(['sync', 'build'], []))
+        self.assertFalse(ABLAUF.serverabgleich_noetig(['sync', 'build'], []))
 
 
 class ServerBefehlTest(unittest.TestCase):
@@ -876,7 +896,7 @@ class ServerBefehlTest(unittest.TestCase):
     ID = 'x; touch /tmp/unerwuenscht'
 
     def test_bauen_quotiert_pfad_und_produkt_ids(self):
-        befehl = PANEL.server_befehl(self.REMOTE, [self.ID, 'b'], True, False)
+        befehl = ABLAUF.server_befehl(self.REMOTE, [self.ID, 'b'], True, False)
 
         self.assertIn('cd ' + shlex.quote(self.REMOTE) + ' &&', befehl)
         self.assertTrue(befehl.endswith('opsi-build.sh ' + shlex.quote(self.ID) + ' b'),
@@ -885,7 +905,7 @@ class ServerBefehlTest(unittest.TestCase):
 
     def test_bauen_und_einspielen_in_einem_aufruf(self):
         properties = 'keep; touch /tmp/unerwuenscht'
-        befehl = PANEL.server_befehl(self.REMOTE, ['a', 'b'], True, True,
+        befehl = ABLAUF.server_befehl(self.REMOTE, ['a', 'b'], True, True,
                                      properties=properties, depot=self.DEPOT)
 
         self.assertEqual(befehl.count('opsi-build.sh'), 1)
@@ -895,28 +915,28 @@ class ServerBefehlTest(unittest.TestCase):
 
     def test_nur_einspielen(self):
         self.assertIn('--only-publish',
-                      PANEL.server_befehl(self.REMOTE, ['a'], False, True))
+                      ABLAUF.server_befehl(self.REMOTE, ['a'], False, True))
 
     def test_bei_fehler_ganz_abbrechen(self):
         self.assertIn('--stop-on-error',
-                      PANEL.server_befehl(self.REMOTE, ['a'], True, False,
+                      ABLAUF.server_befehl(self.REMOTE, ['a'], True, False,
                                           stop_on_error=True))
 
     def test_ergebniszeile(self):
         ausgabe = ('Produkt: a\nFertig: 2 erfolgreich\n'
                    'OFW-ERGEBNIS erfolgreich=a,c fehlgeschlagen=b\n')
 
-        self.assertEqual(PANEL.lies_ergebnis(ausgabe), (['a', 'c'], ['b']))
+        self.assertEqual(ABLAUF.lies_ergebnis(ausgabe), (['a', 'c'], ['b']))
 
     def test_leere_listen(self):
-        self.assertEqual(PANEL.lies_ergebnis('OFW-ERGEBNIS erfolgreich= fehlgeschlagen=a'),
+        self.assertEqual(ABLAUF.lies_ergebnis('OFW-ERGEBNIS erfolgreich= fehlgeschlagen=a'),
                          ([], ['a']))
 
     def test_ohne_ergebniszeile(self):
-        self.assertIsNone(PANEL.lies_ergebnis('FEHLER: python3 wurde nicht gefunden.'))
+        self.assertIsNone(ABLAUF.lies_ergebnis('FEHLER: python3 wurde nicht gefunden.'))
 
     def test_aufraeumen_in_einem_aufruf(self):
-        befehl = PANEL.aufraeum_befehl(['a', 'b'], '/srv/repo')
+        befehl = ABLAUF.aufraeum_befehl(['a', 'b'], '/srv/repo')
 
         self.assertIn('/srv/repo/build/a', befehl)
         self.assertIn('/srv/repo/build/b', befehl)
