@@ -1,0 +1,17 @@
+{
+  "declared_type": "generic",
+  "detected_type": "",
+  "features": [],
+  "installer": "dell-latitude5501-bios-x64.exe",
+  "internal_name": "DFU.exe",
+  "original_filename": "DFU.exe",
+  "probed_at": "2026-09-18T15:28:01",
+  "product_code": "",
+  "product_name": "Dell Firmware Update",
+  "size": 22931248,
+  "version": "4.2.95",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "ProductVersion",
+  "version_trusted": true
+}

@@ -1,0 +1,67 @@
+# =====================================================================
+# dell-latitude5501-bios - erzeugt von bin/win/newproduct.py
+# ---------------------------------------------------------------------
+# Die mit TODO markierten Stellen muessen Sie noch ausfuellen.
+# Alles andere stammt aus der Analyse der Installerdatei.
+# =====================================================================
+# HINWEIS: Der Installertyp konnte nicht erkannt werden - source.type von Hand setzen.
+
+[product]
+id              = "dell-latitude5501-bios"
+name            = "Dell Firmware Update"
+description     = ""            # TODO: kurze Beschreibung
+icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
+advice          = "Maschineninstallation fuer alle Benutzer."
+priority        = 0
+licenseRequired = false
+min_os_build    = "19045"
+
+[package]
+version = 1
+
+[source]
+installer = "files/dell-latitude5501-bios-x64.exe"
+type      = ""   # TODO: probe.py konnte den Typ nicht
+                 # erkennen. Zulaessig sind:
+                 # advancedmsi, delldup, files, generic, inno,
+                 # installshield, installshield-pftw, msi, msu, nsis,
+                 # selfextract
+version   = ""   # leer = Wert aus probe.json (4.2.95)
+transform = ""
+url       = ""   # optional: Adresse fuer "Von URL laden"
+
+[detect]
+displayName    = ""   # TODO: so, wie das Programm in
+                      # Apps & Features steht, mit * am Ende.
+                      # Aus einer EXE nicht ableitbar - einmal
+                      # von Hand installieren und nachsehen.
+msiProductCode = ""   # leer = Wert aus probe.json
+exePath        = ""   # optional: Rueckfallebene, z.B.
+                      # "%ProgramFiles64Dir%\\Programm\\app.exe"
+
+[install]
+msiProperties     = []
+addLocal          = []
+args              = ""
+exitCodesOk       = [0, 3010, 1641]
+blockingProcesses = []   # TODO: Programme, die vorher nicht
+                         # laufen duerfen, z.B. ["app.exe"]
+minSpaceMB        = 200   # geschaetzt
+
+[uninstall]
+command  = ""   # optional: eigene Deinstallation statt der
+                # automatisch ermittelten
+# possible = false   # setzen, wenn sich das Produkt NUR installieren
+#                    # und aktualisieren laesst. Dann wird
+#                    # ueberinstalliert statt vorher entfernt.
+# note     = "Begruendung, die dann im Log steht."
+
+[post]
+icon_name        = ""   # optional: Desktop-Verknuepfung
+icon_target      = ""
+icon_working_dir = ""
+
+[cleanup]
+paths    = []   # TODO: Reste, die der Deinstaller stehen laesst
+registry = []
+
