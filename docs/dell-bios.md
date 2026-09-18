@@ -1,9 +1,11 @@
 # BIOS-/UEFI-Updates für Dell-Geräte
 
-Stand: September 2026. Der Ablauf ist gebaut und am Latitude 5501 von Hand getestet.
-**Das Ergebnis des Tests ist ein Hindernis: Das gesetzte BIOS-Administratorkennwort wird
-durchgesetzt** (Exitcode 7), siehe Abschnitt 6. Solange das so bleibt, kommt ein
-opsi-Paket auf diesen Geräten nicht zum Flashen.
+Stand: September 2026. **Zurückgestellt.** Der Ablauf ist gebaut und am Latitude 5501 von
+Hand getestet; der Test hat ein Hindernis ergeben, an dem dieses Framework nichts ändern
+kann: Das gesetzte BIOS-Administratorkennwort wird durchgesetzt (Exitcode 7). Es soll gesetzt
+bleiben, und ein Techniker hat nicht zu jedem Gerät Zugriff — damit fällt jeder der
+möglichen Wege aus, siehe Abschnitt 6. Das Paket `dell-latitude5501-bios` bleibt gebaut und
+einsatzbereit liegen; zugewiesen wird es nicht.
 
 Geltungsbereich: Dell-Notebooks und -Workstations (Latitude, Precision) mit Windows 11.
 PowerEdge und iDRAC sind **nicht** Teil davon.
@@ -175,6 +177,35 @@ Damit stehen vier Wege offen, und keiner davon ist „das Paket weiterbauen":
 **Was das Framework tut:** nichts davon. Exitcode 7 wird als Fehlschlag mit Klartext
 gemeldet, und im Log steht, warum bewusst kein Kennwort übergeben wird. Ein BIOS-Produkt
 lässt sich bauen und zuweisen — es wird auf Geräten mit Kennwort nur nichts ausrichten.
+
+### Warum es auch anderswo nicht eleganter geht
+
+Die Frage liegt nahe, wie SCCM, MDT und Konsorten das lösen. Unspektakulär:
+
+* **Task Sequence mit `/p=`** — das Kennwort steht in einer TS-Variablen und geht als
+  Klartext auf die Kommandozeile. Es lebt nur so lange wie der Lauf, kann aber im
+  `smsts.log` landen.
+* **Flashen während der Betriebssysteminstallation**, in WinPE, *bevor* das Kennwort gesetzt
+  wird. Deshalb taucht `Flash64W.exe` fast immer in OSD-Zusammenhängen auf — das Werkzeug
+  ist ein 64-Bit-Wrapper um dieselbe DUP-Mechanik und kennt `/p=` genauso, es umgeht nichts.
+* **Kennwort kurz entfernen und danach wieder setzen**, per Dell Command \| Configure.
+* **Capsule über Windows Update** — der einzige Weg ohne Geheimnis auf dem Gerät.
+
+Ein fünfter Weg ist nicht in Sicht. Jedes System, das ein Dell-BIOS auf laufendem Windows
+mit gesetztem Kennwort flasht, hat das Kennwort in irgendeiner Form auf dem Gerät; der
+Unterschied ist nur, wie lange und wo.
+
+### Die Entscheidung
+
+Das Kennwort bleibt gesetzt, und auf einen Techniker vor Ort ist nicht bei jedem Gerät zu
+zählen. Damit fallen beide praktikablen Wege weg, und BIOS-Updates über opsi sind
+**zurückgestellt**. Wieder aufgenommen wird das Thema, wenn sich eine der Voraussetzungen
+ändert:
+
+* die Clients dürfen Firmware über Windows Update beziehen (Capsule-Weg, ohne Geheimnis), oder
+* es gibt eine bewusste Entscheidung, Kennwortmaterial auf die Clients zu verteilen, oder
+* die Geräte werden ohnehin neu aufgesetzt — dann ist das BIOS-Update Teil der
+  Betriebssysteminstallation, wo noch kein Kennwort gesetzt ist.
 
 ## 7. Ein neues BIOS-Produkt anlegen
 
