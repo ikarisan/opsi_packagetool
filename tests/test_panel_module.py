@@ -9,12 +9,14 @@ sondern dass die Trennung haelt:
   * panel_stand und panel_ablauf kennen tkinter ueberhaupt nicht;
   * kein Dialog importiert opsi_panel - das Fenster kennt seine Dialoge,
     kein Dialog das Fenster. Ein Ring darin faellt sonst erst auf, wenn
-    die Reihenfolge der Importe sich einmal aendert.
+    die Reihenfolge der Importe sich einmal aendert;
+  * keine Funktion vergibt einen Namen, den schon ein Modul traegt.
 """
 
 import ast
 import os
 import subprocess
+import symtable
 import sys
 import unittest
 
@@ -115,6 +117,39 @@ class TrennungTest(unittest.TestCase):
             if name == 'opsi_panel':
                 continue
             self.assertIn(name, geholt, 'opsi_panel holt ' + name + ' nicht')
+
+
+class VerdeckteModulnamenTest(unittest.TestCase):
+    """
+    stand.versionsanzeige() geht schief, sobald in derselben Funktion ein
+    "stand = ..." steht: der Name gehoert dann der Funktion, und schon der
+    erste Zugriff davor scheitert mit UnboundLocalError.
+
+    Genau das ist beim Aufteilen zweimal passiert - die alte oertliche
+    Variable hiess "stand", und aus versionsanzeige() wurde
+    stand.versionsanzeige(). Ein Fenster haette es gezeigt, die Pruefungen
+    nicht. Deshalb steht es hier.
+    """
+
+    def test_keine_funktion_verdeckt_einen_modulnamen(self):
+        for name in PANEL_MODULE:
+            quelle = _quelle(name)
+            wurzel = symtable.symtable(quelle, name + '.py', 'exec')
+            module = {z.get_name() for z in wurzel.get_symbols()
+                      if z.is_imported()}
+            self.assertTrue(module, name + ' importiert nichts?')
+
+            def wandere(tabelle, weg):
+                for zeichen in tabelle.get_symbols():
+                    if zeichen.get_name() in module and zeichen.is_local():
+                        self.fail('%s: %s vergibt den Modulnamen %r'
+                                  % (name, ' > '.join(weg),
+                                     zeichen.get_name()))
+                for kind in tabelle.get_children():
+                    wandere(kind, weg + [kind.get_name()])
+
+            for kind in wurzel.get_children():
+                wandere(kind, [kind.get_name()])
 
 
 if __name__ == '__main__':

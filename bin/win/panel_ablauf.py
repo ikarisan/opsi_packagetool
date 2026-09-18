@@ -335,12 +335,12 @@ class Runner:
         """
         self.check_stop()
         self.log("--- " + STEP_LABELS["edit"] + ": " + product_id)
-        stand = review_mod.lade_probe(product_id)
-        if not stand and review_mod.braucht_installer(product_id):
+        daten = review_mod.lade_probe(product_id)
+        if not daten and review_mod.braucht_installer(product_id):
             self.log("  Noch keine probe.json - die Felder zeigen nur, was in "
                      "product.toml steht. " + STEP_LABELS["probe"]
                      + " fuellt die Vorschlaege aus der Datei.")
-        self.pruefung_vorlegen(product_id, stand, stand, modus="bearbeiten")
+        self.pruefung_vorlegen(product_id, daten, daten, modus="bearbeiten")
 
     def step_check(self, product_id):
         """

@@ -894,9 +894,9 @@ def run_gui():
             for p in produkte:
                 version = p.get("version") or ""
                 paket = p.get("package_version") or ""
-                stand = stand.versionsanzeige(version, paket) or "?"
+                anzeige = stand.versionsanzeige(version, paket) or "?"
                 emit("  {0:<32} {1:<16} {2}".format(
-                    p["id"], stand, stand.format_zeit(p.get("mtime", 0))))
+                    p["id"], anzeige, stand.format_zeit(p.get("mtime", 0))))
                 if p.get("problem"):
                     ohne_version += 1
                     emit("      ^ " + p["problem"])
@@ -960,13 +960,13 @@ def run_gui():
         def zusammenfassung(geprueft):
             veraltet = []
             for product_id in geprueft:
-                stand = stand.product_status(product_id)
-                zeichen, _tag = stand.vergleich_hersteller(stand.get("hersteller", ""),
-                                                     stand.get("version", ""))
+                info = stand.product_status(product_id)
+                zeichen, _tag = stand.vergleich_hersteller(
+                    info.get("hersteller", ""), info.get("version", ""))
                 if zeichen == stand.V_NEUER[0]:
                     veraltet.append("{0} ({1} -> {2})".format(
-                        product_id, stand.get("version", "?"),
-                        stand.get("hersteller", "?")))
+                        product_id, info.get("version", "?"),
+                        info.get("hersteller", "?")))
             emit("")
             if veraltet:
                 emit("{0} Produkt(e) veraltet:".format(len(veraltet)))
