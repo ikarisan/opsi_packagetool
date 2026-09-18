@@ -443,6 +443,13 @@ ein Lauf beim Hochfahren soll nicht warten. Gesammelt wird in einem ersten Durch
 bekäme man bei drei Programmen drei Fristen nacheinander. Nach dem Beenden wird nachgeprüft;
 was dann noch läuft, ist ein Fehlschlag mit Namen statt ein rätselhafter Exitcode.
 
+**Drei Fundstellen für die Prüfadresse, kein eigener Katalog.** Woher weiß man, wo ein
+Hersteller seine aktuelle Version nennt? Evergreen, GitHub und Chocolatey wissen es je für
+einen Teil des Bestands, und keiner für alles — also fragt das Panel alle drei und überlässt
+die Wahl dem Benutzer. Eine eigene Liste zu pflegen wäre dieselbe Arbeit noch einmal, nur
+schlechter gepflegt. Fällt eine der drei aus, wird von Hand eingetragen; keine davon ist
+Voraussetzung für irgendetwas.
+
 **Die Herstellerversion wird gespeichert, nicht abgefragt, wenn man sie braucht.** Das
 Framework arbeitet an zwei Stellen: dort, wo es Internet gibt, und dort, wo der opsi-Server
 steht. Nur am ersten Ort lässt sich beim Hersteller nachfragen, sichtbar sein muss die
@@ -469,12 +476,12 @@ Umlaute enthalten.
 python -m unittest discover -s tests
 ```
 
-559 Tests in elf Dateien:
+583 Tests in elf Dateien:
 
 | Datei | Prüft |
 |---|---|
 | `test_generate.py` | Typtabelle, `$`-Invariante, Blöcke, eigene Properties und `property_args`, Inno-Aufgaben, Abbruchpfade des Baus |
-| `test_versioncheck.py` | Auswertung der Herstellerauskunft (JSON-Pfad, Ausdruck, Grenzfälle), `check.json` über einen Fehlschlag hinweg, Suche im Evergreen-Katalog, Vergleich Hersteller gegen lokal |
+| `test_versioncheck.py` | Auswertung der Herstellerauskunft in JSON, XML und Rohtext (Pfad, Ausdruck, Ersatz, Grenzfälle), `check.json` über einen Fehlschlag hinweg, die drei Fundstellen für die Prüfadresse, Vergleich Hersteller gegen lokal |
 | `test_probe.py` | Typerkennung in beiden Kodierungen, Blockgrenze |
 | `test_inno.py` | Setup-Typen, Komponenten und Aufgaben aus im Test erzeugten Setups, dazu echte Installer, sofern sie vorliegen |
 | `test_review.py` | Befunde, Feldkatalog, Zurückschreiben einzelner Zeilen und ganzer Blöcke, Merkposten, Vorschau des Aufrufs, Bildgröße; dazu Stellen der opsi-Skripte (Installer-Log, Erkennungswege, Dell-BIOS) |

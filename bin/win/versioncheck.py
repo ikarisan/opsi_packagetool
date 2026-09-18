@@ -18,13 +18,29 @@ Konfiguriert wird das je Produkt in product.toml:
   checkJson   Pfad in der JSON-Antwort, in Punktschreibweise. Eine Zahl
               als Abschnitt greift in eine Liste: "assets.0.name".
               Fehlt der Schluessel, gilt die Antwort als Rohtext.
+  checkXml    dasselbe fuer XML, mit Schraegstrichen und ohne
+              Namensraeume: "entry/properties/Version", oder mit
+              abschliessendem "@name" ein Attribut. Schliesst checkJson
+              aus - eine Antwort ist entweder das eine oder das andere.
+              YAML hat keinen eigenen Schluessel: dafuer gibt es in der
+              Standardbibliothek keinen Leser, und ein verankerter
+              checkRegex auf dem Rohtext leistet dasselbe.
   checkRegex  Zieht Gruppe 1 aus dem Ergebnis, etwa "v?([0-9.]+)" fuer
               GitHub-Tags oder "([0-9.]+)" fuer "140.16.0esr".
+  checkReplace  Baut den Treffer um, Schreibweise wie bei re.sub: \\1 und
+              \\2 stehen fuer die Klammergruppen. Fuer Faelle, in denen
+              das Stoerende mitten in der Nummer steht -
+              "2.55.0.windows.5" wird mit
+              checkRegex = "(\\d+(?:\\.\\d+)*)\\.windows\\.(\\d+)" und
+              checkReplace = "\\1.\\2" zu "2.55.0.5".
 
-Woher man die Adresse bekommt, steht in howto.md - kurz: der oeffentliche
-Katalog EUCPilots/evergreen-apps hat je Anwendung ein Manifest, und dessen
-Feld Get.Update.Uri ist genau diese Adresse. Die Suche darin macht
-evergreen_vorschlaege() weiter unten.
+Woher man die Adresse bekommt, steht in howto.md. Drei Fundstellen sind
+eingebaut, weil keine davon alles kennt: der Katalog
+EUCPilots/evergreen-apps (Feld Get.Update.Uri), die GitHub-Releases-API
+(bei einer github.com-Adresse in [source] url ohne jede Anfrage
+ableitbar) und die Chocolatey-Gemeinschaftspakete - deren OData-Antwort
+ist XML, und deren automatic/<paket>/update.ps1 nennt mitunter die
+Auskunft des Herstellers selbst.
 
 Das Ergebnis liegt in products/<id>/check.json, damit es auch auf einem
 Rechner ohne Internet sichtbar bleibt: geprueft wird auf dem Staging-
@@ -43,6 +59,8 @@ import os
 import re
 import sys
 import tomllib
+import urllib.parse
+from xml.etree import ElementTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -60,6 +78,16 @@ EVERGREEN_INDEX = ("https://api.github.com/repos/EUCPilots/evergreen-apps"
                    "/contents/Manifests")
 EVERGREEN_ROH = ("https://raw.githubusercontent.com/EUCPilots/evergreen-apps"
                  "/main/Manifests/{0}.json")
+
+# Zwei weitere Fundstellen, weil Evergreen laengst nicht alles kennt -
+# TortoiseGit, FileZilla und Sizer fehlen dort zum Beispiel.
+GITHUB_RELEASE = "https://api.github.com/repos/{0}/releases/latest"
+GITHUB_SUCHE = ("https://api.github.com/search/repositories"
+                "?per_page=8&sort=stars&order=desc&q={0}")
+CHOCO_API = ("https://community.chocolatey.org/api/v2/Packages()"
+             "?$filter=(tolower(Id)%20eq%20'{0}')%20and%20IsLatestVersion")
+CHOCO_AU = ("https://raw.githubusercontent.com/chocolatey-community"
+            "/chocolatey-packages/master/automatic/{0}/update.ps1")
 
 # Eine Versionsangabe ist kurz. Alles darueber ist etwas anderes - eine
 # Fehlerseite, ein Changelog, eine ganze Antwort ohne passenden Pfad.
@@ -141,14 +169,105 @@ def json_pfad(daten, pfad):
     return aktuell
 
 
-def werte_aus(text, checkJson="", checkRegex=""):
+def xml_pfad(text, pfad):
+    """
+    Folgt einem Pfad in einer XML-Antwort. Rueckgabe: der Textinhalt.
+
+    Geschrieben wird mit Schraegstrichen, "Version" oder
+    "entry/properties/Version"; ein abschliessendes "@name" liest ein
+    Attribut statt des Inhalts.
+
+    **Namensraeume werden ignoriert.** Die Chocolatey-Antwort heisst in
+    voller Schoenheit
+    "{http://schemas.microsoft.com/ado/2007/08/dataservices}Version" -
+    das will niemand in eine product.toml schreiben, und der lokale Name
+    ist eindeutig genug. Gesucht wird je Abschnitt der erste Nachkomme
+    mit diesem Namen, nicht nur das unmittelbare Kind: "Version" allein
+    findet die Stelle also auch dann, wenn drei Ebenen darueber liegen.
+    """
+    try:
+        wurzel = ElementTree.fromstring(text)
+    except ElementTree.ParseError as exc:
+        raise CheckError(
+            "Die Antwort ist kein XML, checkXml laesst sich deshalb nicht "
+            "anwenden ({0}).\n  Anfang der Antwort: {1}".format(exc, kurz(text)))
+
+    attribut = ""
+    rein = pfad.strip()
+    if "@" in rein:
+        rein, _, attribut = rein.partition("@")
+
+    aktuell = wurzel
+    gegangen = []
+    for teil in [t for t in rein.replace("//", "/").split("/") if t and t != "."]:
+        naechster = None
+        for kandidat in aktuell.iter():
+            if kandidat is not aktuell and _ohne_namensraum(kandidat.tag) == teil:
+                naechster = kandidat
+                break
+        if naechster is None and _ohne_namensraum(aktuell.tag) == teil and not gegangen:
+            naechster = aktuell          # der Pfad nennt die Wurzel selbst
+        if naechster is None:
+            wo = "/".join(gegangen) if gegangen else "der Wurzel <{0}>".format(
+                _ohne_namensraum(aktuell.tag))
+            kinder = sorted({_ohne_namensraum(k.tag) for k in aktuell})
+            raise CheckError(
+                "checkXml: unter {0} gibt es kein <{1}>.\n  Dort steht: {2}".format(
+                    wo, teil, ", ".join(kinder[:12]) or "nichts"))
+        aktuell = naechster
+        gegangen.append(teil)
+
+    if attribut:
+        if attribut not in aktuell.attrib:
+            raise CheckError(
+                "checkXml: <{0}> hat kein Attribut '{1}'.\n  Vorhanden: {2}".format(
+                    _ohne_namensraum(aktuell.tag), attribut,
+                    ", ".join(sorted(aktuell.attrib)) or "keines"))
+        return aktuell.attrib[attribut]
+    return aktuell.text or ""
+
+
+def _ohne_namensraum(tag):
+    """"{http://...}Version" -> "Version"."""
+    return str(tag).rpartition("}")[2]
+
+
+def werte_aus(text, checkJson="", checkRegex="", checkReplace="", checkXml=""):
     """
     Macht aus einer Antwort eine Versionszeichenkette.
+
+    Drei Stufen, jede einzeln abschaltbar:
+
+      checkJson     greift in eine JSON-Antwort hinein
+      checkXml      dasselbe fuer XML - beides zugleich geht nicht
+      checkRegex    findet die Stelle
+      checkReplace  baut daraus das Format um, das hier gebraucht wird
+
+    Ohne checkJson und checkXml gilt die Antwort als Rohtext. Das ist
+    kein Notbehelf, sondern der Weg fuer YAML und fuer Seiten, die
+    einfach eine Zeile ausgeben: Fuer YAML gibt es in der
+    Standardbibliothek keinen Leser, ein eigener waere fuer die Aufgabe
+    "eine Zeile finden" aber weit ueber dem Ziel. Ein verankerter
+    Ausdruck wie 'softwareVersion:\\s*"?([0-9.]+)' leistet dasselbe.
+
+    Die dritte Stufe gibt es, weil Finden manchmal nicht genuegt: Git
+    for Windows meldet "2.55.0.windows.5", installiert wird aber
+    "2.55.0.5". Mit checkRegex allein waere das nicht auszudruecken -
+    das Stoerende steht mitten in der Nummer, nicht am Rand.
+    Geschrieben wird der Ersatz wie bei re.sub: \\1 und \\2 stehen fuer
+    die Klammergruppen des Ausdrucks.
 
     Getrennt vom Abruf, damit sich beides einzeln pruefen laesst - der
     Abruf braucht ein Netz, diese Funktion nicht.
     """
-    if checkJson:
+    if checkJson and checkXml:
+        raise CheckError(
+            "checkJson und checkXml zugleich geht nicht - eine Antwort ist "
+            "entweder das eine oder das andere.")
+
+    if checkXml:
+        roh = xml_pfad(text, checkXml)
+    elif checkJson:
         try:
             daten = json.loads(text)
         except ValueError as exc:
@@ -174,7 +293,20 @@ def werte_aus(text, checkJson="", checkRegex=""):
             raise CheckError(
                 "checkRegex '{0}' passt auf nichts.\n  Durchsucht wurde: "
                 "{1}".format(checkRegex, kurz(roh)))
-        roh = treffer.group(1) if treffer.groups() else treffer.group(0)
+        if checkReplace:
+            try:
+                roh = treffer.expand(checkReplace)
+            except (re.error, IndexError) as exc:
+                raise CheckError(
+                    "checkReplace '{0}' laesst sich nicht anwenden ({1}).\n"
+                    "  Der Ausdruck hat {2} Klammergruppe(n); \\1 ist die "
+                    "erste.".format(checkReplace, exc, len(treffer.groups())))
+        else:
+            roh = treffer.group(1) if treffer.groups() else treffer.group(0)
+    elif checkReplace:
+        raise CheckError(
+            "checkReplace braucht ein checkRegex - der Ersatz bezieht sich auf "
+            "dessen Klammergruppen.")
 
     version = roh.strip()
     if not version:
@@ -216,11 +348,23 @@ def hole_version(source, cfg=None):
     try:
         text = ofwhttp.get_text(url, cfg=cfg)
     except ofwhttp.DownloadError as exc:
-        return "", str(exc)
+        meldung = str(exc)
+        # Gemessen an TortoiseGit: Die GitHub-Suche findet das
+        # Repository, aber dort liegen gar keine Releases - das Projekt
+        # veroeffentlicht anderswo. Die 404 sieht sonst aus wie ein
+        # Tippfehler in der Adresse.
+        if "404" in meldung and "/releases/latest" in url:
+            meldung += ("\n  Dieses Repository veroeffentlicht keine Releases "
+                        "auf GitHub. Manche Projekte\n  spiegeln dort nur den "
+                        "Quelltext; dann fuehrt der Weg ueber Chocolatey oder "
+                        "die\n  Seite des Herstellers.")
+        return "", meldung
     try:
         return werte_aus(text,
                          (source.get("checkJson") or "").strip(),
-                         (source.get("checkRegex") or "").strip()), ""
+                         (source.get("checkRegex") or "").strip(),
+                         (source.get("checkReplace") or "").strip(),
+                         (source.get("checkXml") or "").strip()), ""
     except CheckError as exc:
         return "", str(exc)
 
@@ -413,6 +557,138 @@ def manifest_vorschlag(manifest):
                     + json.dumps(wert, indent=2, ensure_ascii=False)[:2000])
 
 
+def github_aus_adresse(url):
+    """
+    "owner/repo" aus einer github.com-Adresse, sonst "".
+
+    Die billigste Fundstelle ueberhaupt: Bei Produkten wie notepadplusplus
+    oder git-scm steht in [source] url ohnehin schon eine
+    Release-Adresse von GitHub. Daraus ergibt sich die Pruefadresse ohne
+    eine einzige Anfrage und ohne Raten.
+    """
+    try:
+        zerlegt = urllib.parse.urlparse(str(url))
+    except ValueError:
+        return ""
+    if not zerlegt.netloc.lower().endswith("github.com"):
+        return ""
+    teile = [t for t in zerlegt.path.split("/") if t]
+    if len(teile) < 2:
+        return ""
+    return teile[0] + "/" + teile[1]
+
+
+def github_suche(text, cfg=None, anzahl=8):
+    """
+    Repositories zu einem Namen: [(voll_name, sterne, beschreibung)].
+
+    Sortiert nach Sternen, weil der gesuchte Hersteller praktisch immer
+    das bekannteste Repository des Namens ist - "TortoiseGit" findet so
+    TortoiseGit/TortoiseGit. Die Suche der GitHub-API ist ohne Anmeldung
+    auf zehn Anfragen je Minute begrenzt; fuer das Einrichten eines
+    Produkts reicht das, fuer einen Sammellauf nicht.
+    """
+    url = GITHUB_SUCHE.format(urllib.parse.quote(str(text).strip()))
+    try:
+        antwort = ofwhttp.get_text(url, cfg=cfg, max_bytes=4 * 1024 * 1024)
+    except ofwhttp.DownloadError as exc:
+        raise CheckError("Die GitHub-Suche ist nicht erreichbar.\n" + str(exc))
+    try:
+        daten = json.loads(antwort)
+    except ValueError:
+        raise CheckError("Die GitHub-Suche antwortet nicht mit JSON.")
+    treffer = []
+    for eintrag in (daten.get("items") or [])[:anzahl]:
+        if not isinstance(eintrag, dict):
+            continue
+        treffer.append((eintrag.get("full_name", ""),
+                        eintrag.get("stargazers_count", 0),
+                        (eintrag.get("description") or "")))
+    return [t for t in treffer if t[0]]
+
+
+def github_einstellungen(voll_name):
+    """Die vier Schluessel fuer ein GitHub-Repository."""
+    return {
+        "url": GITHUB_RELEASE.format(voll_name),
+        "json": "tag_name",
+        "xml": "",
+        "regex": "v?([0-9.]+)",
+        "replace": "",
+        "hinweis": ("Der Tag ist bei jedem Projekt anders geschrieben. Nach "
+                    "„Adresse pruefen“ steht das Ergebnis da - passt es nicht, "
+                    "hilft ein eigener Ausdruck, bei Bedarf mit checkReplace."),
+    }
+
+
+def chocolatey_einstellungen(paket):
+    """
+    Die vier Schluessel fuer ein Chocolatey-Paket.
+
+    Die Antwort ist ein Atom-Feed, deshalb checkXml statt checkJson.
+    """
+    return {
+        "url": CHOCO_API.format(urllib.parse.quote(str(paket).strip().lower())),
+        "json": "",
+        "xml": "entry/properties/Version",
+        "regex": "",
+        "replace": "",
+        "hinweis": ("Das ist die Version des Chocolatey-PAKETS, nicht die des "
+                    "Herstellers. Meist dieselbe, gelegentlich einen Tag "
+                    "hinterher oder mit angehaengter Paketierungsnummer."),
+    }
+
+
+def chocolatey_probe(paket, cfg=None):
+    """
+    Was Chocolatey fuer dieses Paket meldet: (version, fehler).
+
+    Gleich beim Auswaehlen abgefragt, damit der Paketname sofort
+    bestaetigt ist. Das lohnt sich, weil die Schnittstelle einen
+    unbekannten Namen nicht mit einem leeren Ergebnis beantwortet,
+    sondern mit HTTP 406 - ohne diese Uebersetzung stuende da ein
+    Serverfehler statt "den Namen gibt es dort nicht".
+    """
+    werte = chocolatey_einstellungen(paket)
+    version, fehler = hole_version(
+        {"checkUrl": werte["url"], "checkXml": werte["xml"]}, cfg=cfg)
+    if fehler and "406" in fehler:
+        fehler = ("Unter dem Namen '" + str(paket) + "' kennt Chocolatey kein "
+                  "Paket.\nDer richtige Name steht in der Adresse auf "
+                  "community.chocolatey.org/packages/<name>.")
+    return version, fehler
+
+
+def chocolatey_au_adresse(paket, cfg=None):
+    """
+    Die Adresse, an der das AU-Skript eines Chocolatey-Pakets nachsieht.
+
+    Die Gemeinschaftspakete pflegen unter automatic/<paket>/update.ps1
+    genau die Logik, die hier gesucht wird. Brauchbar ist sie aber nur,
+    wenn dort eine maschinenlesbare Adresse steht - bei KeePassXC etwa
+    die GitHub-API. Oft ist es eine Downloadseite in HTML, und dann
+    liefert diese Funktion nichts: raten wird hier nichts.
+    """
+    url = CHOCO_AU.format(urllib.parse.quote(str(paket).strip().lower()))
+    try:
+        text = ofwhttp.get_text(url, cfg=cfg, max_bytes=512 * 1024)
+    except ofwhttp.DownloadError:
+        return "", ("Fuer '" + str(paket) + "' gibt es unter automatic/ kein "
+                    "update.ps1 - nicht jedes Paket wird automatisch gepflegt.")
+    gefunden = []
+    for treffer in re.findall(r"https?://[^\s'\"`]+", text):
+        adresse = treffer.rstrip(".,);")
+        if adresse not in gefunden:
+            gefunden.append(adresse)
+    if not gefunden:
+        return "", "Im update.ps1 steht keine Adresse."
+    api = [a for a in gefunden if "api." in a or a.endswith((".json", ".xml"))]
+    if api:
+        return api[0], ""
+    return "", ("Das update.ps1 nennt nur Seiten, keine maschinenlesbare "
+                "Auskunft:\n  " + "\n  ".join(gefunden[:5]))
+
+
 def json_auswahl(text, grenze=40):
     """
     Kandidaten fuer checkJson: (pfad, wert) aus einer JSON-Antwort.
@@ -452,6 +728,45 @@ def json_auswahl(text, grenze=40):
                 kandidaten.append((pfad, wert))
 
     sammeln(daten, "", 0)
+    return kandidaten[:grenze]
+
+
+def xml_auswahl(text, grenze=40):
+    """
+    Dasselbe fuer XML: Kandidaten fuer checkXml als (pfad, wert).
+
+    Genommen wird, was einen Textinhalt hat, dazu die Attribute. Der Pfad
+    steht in derselben Schreibweise, die xml_pfad() liest - ohne
+    Namensraeume.
+    """
+    try:
+        wurzel = ElementTree.fromstring(text)
+    except ElementTree.ParseError:
+        return []
+
+    kandidaten = []
+
+    def sammeln(knoten, pfad, tiefe):
+        if len(kandidaten) >= grenze or tiefe > 5:
+            return
+        for name, wert in sorted(knoten.attrib.items()):
+            wert = str(wert).strip()
+            if pfad and wert and len(wert) <= MAX_VERSION_LAENGE:
+                kandidaten.append((pfad + "@" + name, wert))
+        inhalt = (knoten.text or "").strip()
+        if pfad and inhalt and len(inhalt) <= MAX_VERSION_LAENGE:
+            kandidaten.append((pfad, inhalt))
+        gesehen = {}
+        for kind in knoten:
+            name = _ohne_namensraum(kind.tag)
+            # Nur der erste gleichnamige Nachbar: ein Feed mit 40 Eintraegen
+            # ergaebe sonst 40-mal denselben Pfad.
+            if gesehen.get(name):
+                continue
+            gesehen[name] = True
+            sammeln(kind, pfad + "/" + name if pfad else name, tiefe + 1)
+
+    sammeln(wurzel, "", 0)
     return kandidaten[:grenze]
 
 

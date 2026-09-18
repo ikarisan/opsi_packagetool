@@ -47,6 +47,36 @@ GITHUB = json.dumps({
     "assets": [{"name": "setup.exe"}, {"name": "setup.msi"}],
 })
 
+# Gekuerzte Chocolatey-Antwort, gemessen am 18.09.2026. Ein Atom-Feed mit
+# drei Namensraeumen - genau deshalb ignoriert xml_pfad() sie.
+CHOCO = """<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<feed xml:base="https://community.chocolatey.org/api/v2/"
+      xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices"
+      xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata"
+      xmlns="http://www.w3.org/2005/Atom">
+  <title type="text">Packages</title>
+  <entry>
+    <title type="text">notepadplusplus</title>
+    <link rel="edit-media" title="V2FeedPackage" href="Packages(Id='npp')/$value" />
+    <m:properties>
+      <d:Id>notepadplusplus</d:Id>
+      <d:Version>8.9.8</d:Version>
+      <d:IsLatestVersion m:type="Edm.Boolean">true</d:IsLatestVersion>
+    </m:properties>
+  </entry>
+</feed>
+"""
+
+# Kein JSON, kein XML - der dritte Fall, fuer den es bewusst keinen
+# eigenen Schluessel gibt. publiccode.yml, wie Evergreen es fuer Zabbix
+# benutzt.
+YAML = """publiccodeYmlVersion: 0.5.0
+name: Zabbix Monitoring and Observability Platform
+url: https://github.com/zabbix/zabbix
+softwareVersion: Zabbix 7.4.14
+releaseDate: 2026-08-25
+"""
+
 
 class WerteAusTest(unittest.TestCase):
     """Aus einer Antwort wird eine Versionszeichenkette - oder ein Satz."""
@@ -96,6 +126,41 @@ class WerteAusTest(unittest.TestCase):
     def test_ausdruck_zieht_gruppe(self):
         self.assertEqual(VC.werte_aus(GITHUB, "tag_name", "v?([0-9.]+)"), "8.9.8")
 
+    def test_ersatz_baut_die_nummer_um(self):
+        # Gemessen: Git for Windows meldet "2.55.0.windows.5", installiert
+        # wird "2.55.0.5". Das Stoerende steht mitten in der Nummer - mit
+        # Finden allein ist das nicht auszudruecken.
+        antwort = json.dumps({"tag_name": "v2.55.0.windows.5"})
+        self.assertEqual(
+            VC.werte_aus(antwort, "tag_name",
+                         r"(\d+(?:\.\d+)*)\.windows\.(\d+)", r"\1.\2"),
+            "2.55.0.5")
+
+    def test_ersatz_bei_adoptium(self):
+        # Zweiter gemessener Fall: semver "21.0.12+101.0.LTS" gegen die
+        # lokale MSI-Version 21.0.12.101.
+        antwort = json.dumps([{"version": {"semver": "21.0.12+101.0.LTS"}}])
+        self.assertEqual(
+            VC.werte_aus(antwort, "0.version.semver", r"([\d.]+)\+(\d+)", r"\1.\2"),
+            "21.0.12.101")
+
+    def test_ersatz_mit_zu_hoher_gruppe(self):
+        antwort = json.dumps({"tag_name": "v2.55.0"})
+        with self.assertRaises(VC.CheckError) as fall:
+            VC.werte_aus(antwort, "tag_name", r"(\d+)", r"\1.\2")
+        self.assertIn("Klammergruppe", str(fall.exception))
+
+    def test_ersatz_ohne_ausdruck(self):
+        antwort = json.dumps({"tag_name": "v2.55.0"})
+        with self.assertRaises(VC.CheckError) as fall:
+            VC.werte_aus(antwort, "tag_name", "", r"\1")
+        self.assertIn("braucht ein checkRegex", str(fall.exception))
+
+    def test_ersatz_ohne_gruppen_ist_ein_fester_text(self):
+        # Ohne Gruppenbezug ist der Ersatz schlicht Text - auch das geht.
+        antwort = json.dumps({"tag_name": "v2.55.0"})
+        self.assertEqual(VC.werte_aus(antwort, "tag_name", "v", "V"), "V")
+
     def test_ganze_seite_ist_keine_version(self):
         # Die wichtigste Bremse: ohne sie stuende eine halbe HTML-Seite
         # in der Spalte und der Vergleich verglich Unsinn.
@@ -112,6 +177,153 @@ class WerteAusTest(unittest.TestCase):
         with self.assertRaises(VC.CheckError) as fall:
             VC.werte_aus(GITHUB, "tag_name", "([0-9")
         self.assertIn("gueltiger Ausdruck", str(fall.exception))
+
+
+class XmlTest(unittest.TestCase):
+    """
+    Der zweite Weg in eine Antwort hinein. Gebraucht fuer Chocolatey,
+    dessen OData-Feed XML ist - und dessen Namensraeume niemand in eine
+    product.toml schreiben will.
+    """
+
+    def test_kurzer_name_genuegt(self):
+        self.assertEqual(VC.werte_aus(CHOCO, checkXml="Version"), "8.9.8")
+
+    def test_ganzer_pfad(self):
+        self.assertEqual(
+            VC.werte_aus(CHOCO, checkXml="entry/properties/Version"), "8.9.8")
+
+    def test_attribut(self):
+        self.assertEqual(
+            VC.werte_aus(CHOCO, checkXml="entry/title@type"), "text")
+
+    def test_unbekannter_abschnitt_nennt_die_auswahl(self):
+        with self.assertRaises(VC.CheckError) as fall:
+            VC.werte_aus(CHOCO, checkXml="entry/gibtsnicht")
+        meldung = str(fall.exception)
+        self.assertIn("gibtsnicht", meldung)
+        self.assertIn("properties", meldung)
+
+    def test_unbekanntes_attribut(self):
+        with self.assertRaises(VC.CheckError) as fall:
+            VC.werte_aus(CHOCO, checkXml="entry/title@gibtsnicht")
+        self.assertIn("Attribut", str(fall.exception))
+
+    def test_kein_xml(self):
+        with self.assertRaises(VC.CheckError) as fall:
+            VC.werte_aus(MOZILLA, checkXml="Version")
+        self.assertIn("kein XML", str(fall.exception))
+
+    def test_beides_zugleich_geht_nicht(self):
+        with self.assertRaises(VC.CheckError) as fall:
+            VC.werte_aus(CHOCO, checkJson="a", checkXml="Version")
+        self.assertIn("entweder das eine", str(fall.exception))
+
+    def test_ausdruck_wirkt_auch_auf_xml(self):
+        self.assertEqual(
+            VC.werte_aus(CHOCO, checkXml="Version", checkRegex=r"(\d+)\."), "8")
+
+    def test_auswahl_fuer_den_dialog(self):
+        paare = dict(VC.xml_auswahl(CHOCO))
+        self.assertEqual(paare.get("entry/properties/Version"), "8.9.8")
+        self.assertEqual(paare.get("entry/title@type"), "text")
+
+    def test_auswahl_ohne_xml(self):
+        self.assertEqual(VC.xml_auswahl("kein XML"), [])
+
+
+class YamlTest(unittest.TestCase):
+    """
+    YAML hat bewusst keinen eigenen Schluessel: In der Standardbibliothek
+    gibt es keinen Leser, und fuer "eine Zeile finden" ist ein eigener
+    Parser weit ueber dem Ziel.
+    """
+
+    def test_ausdruck_auf_rohtext(self):
+        # Die Zeile lautet "softwareVersion: Zabbix 7.4.14" - alles bis
+        # zur ersten Ziffer wird uebersprungen.
+        self.assertEqual(
+            VC.werte_aus(YAML, checkRegex=r"softwareVersion:[^0-9]*([0-9.]+)"),
+            "7.4.14")
+
+    def test_ohne_anker_faengt_man_das_falsche(self):
+        # Nicht der Ausdruck ist schuld, sondern der fehlende Anker: ganz
+        # oben steht die Versionsnummer des Dateiformats. Genau so am
+        # echten publiccode.yml gemessen.
+        self.assertEqual(VC.werte_aus(YAML, checkRegex=r"([0-9.]+)"), "0.5.0")
+
+
+class FundstellenTest(unittest.TestCase):
+    """GitHub und Chocolatey als Quelle fuer die Pruefadresse."""
+
+    def test_repo_aus_der_downloadadresse(self):
+        # Der billigste Fall: In [source] url steht es laengst.
+        self.assertEqual(
+            VC.github_aus_adresse(
+                "https://github.com/notepad-plus-plus/notepad-plus-plus"
+                "/releases/download/v8.9.8/npp.8.9.8.Installer.x64.msi"),
+            "notepad-plus-plus/notepad-plus-plus")
+
+    def test_fremde_adresse_ergibt_nichts(self):
+        self.assertEqual(
+            VC.github_aus_adresse("https://download.mozilla.org/?product=firefox"), "")
+        self.assertEqual(VC.github_aus_adresse(""), "")
+        self.assertEqual(VC.github_aus_adresse("https://github.com/nuroffen"), "")
+
+    def test_einstellungen_fuer_github(self):
+        werte = VC.github_einstellungen("ip7z/7zip")
+        self.assertEqual(werte["url"],
+                         "https://api.github.com/repos/ip7z/7zip/releases/latest")
+        self.assertEqual(werte["json"], "tag_name")
+        self.assertEqual(VC.werte_aus(GITHUB, werte["json"], werte["regex"]), "8.9.8")
+
+    def test_einstellungen_fuer_chocolatey(self):
+        werte = VC.chocolatey_einstellungen("NotepadPlusPlus")
+        self.assertIn("notepadplusplus", werte["url"])
+        self.assertEqual(werte["json"], "")
+        # Der Feed ist XML - und die Einstellungen muessen ihn auch lesen.
+        self.assertEqual(
+            VC.werte_aus(CHOCO, werte["json"], werte["regex"], werte["replace"],
+                         werte["xml"]),
+            "8.9.8")
+
+    def test_au_skript_mit_api_adresse(self):
+        alt = VC.ofwhttp.get_text
+        VC.ofwhttp.get_text = lambda *a, **k: (
+            '$releases = "https://api.github.com/repos/keepassxreboot/keepassxc'
+            '/releases/latest"\n')
+        try:
+            adresse, hinweis = VC.chocolatey_au_adresse("keepassxc")
+            self.assertTrue(adresse.startswith("https://api.github.com/repos/"))
+            self.assertEqual(hinweis, "")
+        finally:
+            VC.ofwhttp.get_text = alt
+
+    def test_au_skript_nur_mit_webseite(self):
+        # Der haeufigere Fall - und dann wird eben nichts vorgeschlagen.
+        alt = VC.ofwhttp.get_text
+        VC.ofwhttp.get_text = lambda *a, **k: (
+            '$releases = "https://www.beispiel.invalid/download.html"\n')
+        try:
+            adresse, hinweis = VC.chocolatey_au_adresse("irgendwas")
+            self.assertEqual(adresse, "")
+            self.assertIn("keine maschinenlesbare", hinweis)
+        finally:
+            VC.ofwhttp.get_text = alt
+
+    def test_au_skript_fehlt(self):
+        alt = VC.ofwhttp.get_text
+
+        def werfen(*_a, **_k):
+            raise VC.ofwhttp.DownloadError("404")
+
+        VC.ofwhttp.get_text = werfen
+        try:
+            adresse, hinweis = VC.chocolatey_au_adresse("gibtsnicht")
+            self.assertEqual(adresse, "")
+            self.assertIn("update.ps1", hinweis)
+        finally:
+            VC.ofwhttp.get_text = alt
 
 
 class JsonAuswahlTest(unittest.TestCase):
@@ -278,10 +490,10 @@ class EvergreenTest(unittest.TestCase):
         # und das ist genau unser checkRegex.
         manifest = {"Get": {
             "Uri": "https://api.github.com/repos/ip7z/7zip/releases/latest",
-            "MatchVersion": "(\d+(\.\d+){1,4}).*"}}
+            "MatchVersion": r"(\d+(\.\d+){1,4}).*"}}
         adresse, ausdruck, hinweis = VC.manifest_vorschlag(manifest)
         self.assertTrue(adresse.endswith("releases/latest"))
-        self.assertEqual(ausdruck, "(\d+(\.\d+){1,4}).*")
+        self.assertEqual(ausdruck, r"(\d+(\.\d+){1,4}).*")
         self.assertEqual(hinweis, "")
 
     def test_mehrere_kanaele_werden_nicht_geraten(self):

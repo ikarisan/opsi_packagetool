@@ -168,6 +168,13 @@ def explain(exc, url, proxy):
                     "  URL: " + url + "\n"
                     "  Vermutlich hat der Hersteller die Adresse geaendert. "
                     "[source] url in product.toml pruefen.")
+        if exc.code == 406:
+            return ("Der Server bietet nichts an, was zu dieser Anfrage passt "
+                    "(406).\n  URL: " + url + "\n"
+                    "  Bei Abfragen nach einem Namen heisst das meist: Den "
+                    "gesuchten Eintrag\n  gibt es dort nicht. Die "
+                    "Chocolatey-Schnittstelle etwa antwortet so, wenn das\n"
+                    "  Paket unter diesem Namen nicht existiert.")
         if exc.code in (401, 403):
             return ("Der Zugriff wurde abgelehnt ({0}).\n  URL: {1}\n"
                     "  Moeglicherweise blockiert der Proxy diese Seite.".format(exc.code, url))
@@ -328,7 +335,15 @@ def probe_download(url, cfg=None):
     return ziel, name
 
 
-def get_text(url, cfg=None, max_bytes=1048576, accept="application/json"):
+# Was eine Versionsauskunft sein kann: JSON, XML, YAML, nackter Text.
+# Deshalb nicht nur application/json anfragen - manche Server antworten
+# sonst mit 406 oder schicken eine JSON-Fassung, in der die gesuchte
+# Angabe gar nicht steht.
+ACCEPT_AUSKUNFT = ("application/json, application/xml;q=0.9, text/xml;q=0.9, "
+                   "text/*;q=0.8, */*;q=0.5")
+
+
+def get_text(url, cfg=None, max_bytes=1048576, accept=ACCEPT_AUSKUNFT):
     """
     Holt eine kleine Textantwort und gibt sie als Zeichenkette zurueck.
 

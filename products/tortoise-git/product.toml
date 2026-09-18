@@ -27,6 +27,12 @@ transform = ""
 # beim naechsten Release des Herstellers tot. Dann entweder
 # hier anpassen oder die Datei von Hand ablegen.
 url       = "https://download.tortoisegit.org/tgit/2.19.0.0/TortoiseGit-2.19.1.0-64bit.msi"
+# Versionspruefung ueber Chocolatey. TortoiseGit fehlt im
+# Evergreen-Katalog, und das GitHub-Repository spiegelt nur den Quelltext -
+# Releases liegen dort keine. Gemeldet wird damit die Version des
+# Chocolatey-Pakets; sie folgt der des Herstellers.
+checkUrl = "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'tortoisegit')%20and%20IsLatestVersion"
+checkXml = "entry/properties/Version"
 
 [detect]
 displayName    = "TortoiseGit*"   # aus der MSI abgeleitet

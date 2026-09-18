@@ -29,6 +29,11 @@ transform = ""
 # hier anpassen oder die Datei von Hand ablegen.
 # https://filezilla-project.org/download.php?show_all=1
 url       = "https://dl3.cdn.filezilla-project.org/client/FileZilla_3.71.1_win64-setup.exe?h=OF24Ncf_ze-qY2z-ceeCRw&x=1788337185"
+# Versionspruefung ueber Chocolatey: FileZilla fehlt im Evergreen-Katalog
+# und liegt nicht auf GitHub. Die Antwort ist ein Atom-Feed, deshalb
+# checkXml statt checkJson.
+checkUrl = "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'filezilla')%20and%20IsLatestVersion"
+checkXml = "entry/properties/Version"
 
 [detect]
 displayName    = "FileZilla *"

@@ -28,9 +28,14 @@ type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (21.0.12.101)
 transform = ""
 url       = "https://api.adoptium.net/v3/installer/latest/21/ga/windows/x64/jre/hotspot/normal/eclipse"
+# Nicht release_name ("jdk-21.0.12.1+1"), sondern semver
+# ("21.0.12+101.0.LTS"): daraus wird 21.0.12.101, und genau so steht die
+# Version auch in der MSI. Beim naechsten Adoptium-Release nachsehen, ob
+# die Zaehlweise geblieben ist.
 checkUrl = "https://api.adoptium.net/v3/assets/latest/21/hotspot?os=windows&jvm_impl=hotspot"
-checkJson = ".0.release_name"
-checkRegex = ""
+checkJson = "0.version.semver"
+checkRegex = "([\\d.]+)\\+(\\d+)"
+checkReplace = "\\1.\\2"
 
 [detect]
 displayName    = "Eclipse Temurin JRE with Hotspot*"   # aus der MSI abgeleitet

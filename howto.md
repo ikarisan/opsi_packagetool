@@ -768,23 +768,89 @@ checkRegex = ""
 
 `checkUrl` ist **nicht** die Download-Adresse: Geladen wird eine Datei, gefragt wird eine
 Auskunft. `checkJson` greift in die Antwort — Punktschreibweise, eine Zahl adressiert eine
-Liste (`assets.0.name`). `checkRegex` holt aus dem Ergebnis heraus, was wirklich die Version
-ist; Gruppe 1 zählt. Firefox ESR zeigt, wofür das gut ist: Mozilla nennt dort
-`140.16.0esr`, und `([0-9.]+)` macht `140.16.0` daraus. Für alles auf GitHub passt
+Liste (`assets.0.name`, `0.version.semver`). `checkRegex` holt aus dem Ergebnis heraus, was
+wirklich die Version ist; Gruppe 1 zählt. Firefox ESR zeigt, wofür das gut ist: Mozilla nennt
+dort `140.16.0esr`, und `([0-9.]+)` macht `140.16.0` daraus. Für alles auf GitHub passt
 `https://api.github.com/repos/<owner>/<repo>/releases/latest` mit `checkJson = "tag_name"`
 und `checkRegex = "v?([0-9.]+)"`.
 
-**Woher man die Adresse bekommt** — die eigentliche Arbeit, und dafür gibt es den Menüpunkt
-*Produkt → Prüfadresse suchen …*. Er durchsucht den öffentlichen Katalog
-[EUCPilots/evergreen-apps](https://github.com/EUCPilots/evergreen-apps), rund 570 Manifeste,
-je eines pro Anwendung; das Feld `Get.Update.Uri` darin ist genau diese Adresse. Nach der
-Auswahl holt *Adresse prüfen* die Antwort und stellt die in Frage kommenden Felder zur Wahl,
-damit `checkJson` nicht geraten werden muss. Findet die Namensähnlichkeit nichts, hilft das
-Suchfeld: „Eclipse Temurin JRE" heißt dort `AdoptiumTemurin21`.
+**Wenn Finden nicht reicht:** Manche Hersteller schreiben etwas *mitten* in die Nummer, und
+dann lässt sich mit einem Ausdruck allein nichts ausrichten. Dafür gibt es `checkReplace` —
+geschrieben wie der Ersatz bei `re.sub`, `\1` und `\2` stehen für die Klammergruppen:
 
-Nicht alles steht in dem Katalog — TortoiseGit, FileZilla und Sizer fehlen zum Beispiel.
-Dann hilft ein Blick in die `update.ps1` des passenden Chocolatey-Pakets, `winget show --id
-<PackageIdentifier>` oder eben die GitHub-Releases-API.
+```toml
+# Git for Windows meldet "v2.55.0.windows.5", installiert wird "2.55.0.5".
+checkJson    = "tag_name"
+checkRegex   = "(\\d+(?:\\.\\d+)*)\\.windows\\.(\\d+)"
+checkReplace = "\\1.\\2"
+
+# Adoptium meldet semver "21.0.12+101.0.LTS", in der MSI steht "21.0.12.101".
+checkJson    = "0.version.semver"
+checkRegex   = "([\\d.]+)\\+(\\d+)"
+checkReplace = "\\1.\\2"
+```
+
+Ohne das stünde bei beiden dauerhaft ein ⯈, obwohl nichts zu tun ist — und ein Zeichen, das
+immer leuchtet, sieht bald niemand mehr an. Beim Adoptium-Beispiel lohnt sich beim nächsten
+Release ein Blick, ob die Zählweise geblieben ist; solche Zuordnungen sind Herstellerlaune,
+keine Norm.
+
+### Woher man die Adresse bekommt
+
+Das ist die eigentliche Arbeit, und dafür gibt es den Menüpunkt *Produkt → Prüfadresse
+suchen …* mit **drei Fundstellen**. Keine davon kennt alles, deshalb alle drei:
+
+| Knopf | Was er tut | Taugt für |
+|---|---|---|
+| **Evergreen** | durchsucht [EUCPilots/evergreen-apps](https://github.com/EUCPilots/evergreen-apps), rund 570 Manifeste, je eines pro Anwendung; `Get.Update.Uri` darin ist die Adresse, `MatchVersion` der Ausdruck | die verbreiteten Unternehmensanwendungen |
+| **GitHub** | sucht das Repository (nach Sternen sortiert) und baut daraus die Releases-API. Steht in `[source] url` schon eine `github.com`-Adresse, ist das Repository ohne jede Anfrage bekannt und steht beim Öffnen des Fensters bereits da | alles, was seine Releases auf GitHub veröffentlicht |
+| **Chocolatey** | fragt die Paketschnittstelle ab und zeigt die gefundene Version sofort; zusätzlich wird das `update.ps1` des Pakets durchgesehen, ob es eine Auskunft des Herstellers selbst nennt | den Rest — Chocolatey deckt praktisch den ganzen Windows-Bestand ab |
+
+Nach der Auswahl holt *Adresse prüfen* die Antwort und stellt die in Frage kommenden Felder
+zur Wahl — für JSON und für XML —, damit der Pfad nicht geraten werden muss.
+
+Drei Dinge aus der Praxis, die Zeit sparen:
+
+* **Chocolatey meldet die Version des Pakets**, nicht die des Herstellers. Meist dieselbe,
+  gelegentlich einen Tag hinterher. Wo es eine Auskunft des Herstellers gibt, ist sie die
+  bessere Wahl.
+* **Ein Repository auf GitHub heißt nicht, dass es dort Releases gibt.** TortoiseGit spiegelt
+  nur den Quelltext; die Releases-API antwortet mit 404. Dann bleibt Chocolatey.
+* **Unbekannte Paketnamen quittiert Chocolatey mit HTTP 406**, nicht mit einem leeren
+  Ergebnis. Das Fenster übersetzt das; der richtige Name steht in der Adresse auf
+  `community.chocolatey.org/packages/<name>`.
+
+Was in keiner der drei Fundstellen steht, wird von Hand eingetragen. Alle drei sind fremde
+Projekte und bleiben Nachschlagewerk — fällt eines aus, kostet das Bequemlichkeit und sonst
+nichts.
+
+### Andere Formate als JSON
+
+Antwortet eine Adresse mit **XML**, tritt `checkXml` an die Stelle von `checkJson`. Namensräume
+werden dabei ignoriert — die Chocolatey-Antwort hieße sonst
+`{http://schemas.microsoft.com/ado/2007/08/dataservices}Version`, und das will niemand in
+einer `product.toml` stehen haben:
+
+```toml
+checkUrl = "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'filezilla')%20and%20IsLatestVersion"
+checkXml = "entry/properties/Version"
+```
+
+Für **YAML** gibt es bewusst keinen eigenen Schlüssel: Die Standardbibliothek hat keinen
+Leser, und ein eigener wäre für die Aufgabe „eine Zeile finden" weit über dem Ziel. Bleiben
+`checkJson` und `checkXml` leer, gilt die Antwort als Rohtext, und ein **verankerter**
+Ausdruck holt die Version heraus:
+
+```toml
+# Die Zeile lautet dort "softwareVersion: Zabbix 7.4.14" - alles bis zur
+# ersten Ziffer wird uebersprungen.
+checkUrl   = "https://raw.githubusercontent.com/zabbix/zabbix/refs/heads/master/publiccode.yml"
+checkRegex = "softwareVersion:[^0-9]*([0-9.]+)"
+```
+
+Auf den Anker kommt es an: `([0-9.]+)` allein liefert in derselben Datei `0.5.0` — die
+Versionsnummer des Dateiformats, die weiter oben steht. Gemessen, nicht ausgedacht. Dasselbe
+gilt für jede andere Antwort, die einfach nur Text ist.
 
 **Wo das Ergebnis liegt:** in `products/<id>/check.json`, neben `probe.json`. Das ist
 Absicht: Geprüft wird auf dem Rechner mit Internet, angesehen auch auf dem am opsi-Server.
@@ -1272,7 +1338,9 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `source.url` | Download-Adresse für *Von URL laden*. Wurde eine Datei geladen, läuft *Analysieren* danach automatisch. Leer = Datei wird von Hand abgelegt |
 | `source.checkUrl` | Adresse, die die aktuelle Version des Herstellers als maschinenlesbare Auskunft liefert — **nicht** die Download-Adresse. Füllt die Spalte *Version Hersteller*. Leer = keine Prüfung. Siehe *Veraltete Pakete finden* in Abschnitt 4 |
 | `source.checkJson` | Feld in der JSON-Antwort, in Punktschreibweise: `LATEST_FIREFOX_VERSION`, `tag_name`, `assets.0.name`. Leer = die ganze Antwort gilt als Text |
+| `source.checkXml` | dasselbe für XML, mit Schrägstrichen und **ohne Namensräume**: `entry/properties/Version`. Ein abschließendes `@name` liest ein Attribut. Schließt `checkJson` aus. Für YAML gibt es keinen eigenen Schlüssel — dort hilft `checkRegex` auf dem Rohtext |
 | `source.checkRegex` | zieht Gruppe 1 aus dem Ergebnis, z. B. `v?([0-9.]+)` für GitHub-Tags oder `([0-9.]+)` für `140.16.0esr`. Leer = Wert unverändert |
+| `source.checkReplace` | baut den Treffer um, Schreibweise wie bei `re.sub`: `\1` und `\2` stehen für die Klammergruppen von `checkRegex`. Für Fälle, in denen das Störende **mitten** in der Nummer steht. Leer = Gruppe 1 gilt unverändert |
 | `detect.displayName` | Suchmuster für die Uninstall-Registry, `*` am Anfang/Ende erlaubt |
 | `detect.msiProductCode` | übersteuert den Code aus `probe.json` |
 | `detect.exePath` | Rückfallebene, wenn kein Registry-Eintrag existiert |

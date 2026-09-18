@@ -27,9 +27,13 @@ transform = ""
 # beim naechsten Release des Herstellers tot. Dann entweder
 # hier anpassen oder die Datei von Hand ablegen.
 url       = "https://github.com/git-for-windows/git/releases/download/v2.55.0.windows.5/Git-2.55.0.5-64-bit.exe"
+# Der Tag heisst "v2.55.0.windows.5", die installierte Fassung "2.55.0.5".
+# Das "windows" steht mitten in der Nummer - deshalb faengt der Ausdruck
+# zwei Gruppen ein und checkReplace setzt sie wieder zusammen.
 checkUrl = "https://api.github.com/repos/git-for-windows/git/releases/latest"
 checkJson = "tag_name"
-checkRegex = "(\\d+.*)"
+checkRegex = "(\\d+(?:\\.\\d+)*)\\.windows\\.(\\d+)"
+checkReplace = "\\1.\\2"
 
 [detect]
 displayName    = ""   # TODO: so, wie das Programm in
