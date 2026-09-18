@@ -5,7 +5,7 @@ product.toml steht, und benennt die Folgen.
 
 Bewusst ohne jede Oberflaeche: die Auswertung wird von der grafischen
 Ansicht UND vom kopflosen Betrieb benutzt. Ein Fenster gibt es nur in
-opsi_panel.py; im --cli-Betrieb landen dieselben Befunde im Protokoll.
+panel_review.py; im --cli-Betrieb landen dieselben Befunde im Protokoll.
 Sonst haette man eine Pruefung, die nur beim Klicken greift.
 
 Beim Aktualisieren aendert sich meist mehr als die Version. Interessant

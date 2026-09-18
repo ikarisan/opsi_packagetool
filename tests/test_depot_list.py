@@ -34,7 +34,7 @@ def _lade(name, datei):
 
 STAND = _lade('panel_stand', 'panel_stand.py')
 ABLAUF = _lade('panel_ablauf', 'panel_ablauf.py')
-PANEL = _lade('opsi_panel', 'opsi_panel.py')
+MSU = _lade('panel_msu', 'panel_msu.py')
 
 
 def _schreibe(opsi_dir, name, inhalt):
@@ -478,7 +478,7 @@ class MsuModusTest(unittest.TestCase):
     VORHANDENE = ['win11-dotnet-framework-4', 'win11-25h2-cumulative']
 
     def test_bearbeiten_laed_ausgewaehltes_produkt_und_sperrt_seine_id(self):
-        zustand = PANEL.msu_modus_zustand(
+        zustand = MSU.msu_modus_zustand(
             'bearbeiten', self.VORHANDENE, 'win11-25h2-cumulative')
 
         self.assertEqual(zustand['vorlage'], 'win11-25h2-cumulative')
@@ -486,7 +486,7 @@ class MsuModusTest(unittest.TestCase):
         self.assertTrue(zustand['laden'])
 
     def test_kopieren_laed_vorlage_aber_beginnt_mit_leerer_id(self):
-        zustand = PANEL.msu_modus_zustand(
+        zustand = MSU.msu_modus_zustand(
             'kopieren', self.VORHANDENE, 'win11-25h2-cumulative')
 
         self.assertEqual(zustand['vorlage'], 'win11-25h2-cumulative')
@@ -494,7 +494,7 @@ class MsuModusTest(unittest.TestCase):
         self.assertTrue(zustand['laden'])
 
     def test_neu_anlegen_leert_vorlage_und_formular(self):
-        zustand = PANEL.msu_modus_zustand(
+        zustand = MSU.msu_modus_zustand(
             'neu', self.VORHANDENE, 'win11-25h2-cumulative')
 
         self.assertEqual(zustand['vorlage'], '')

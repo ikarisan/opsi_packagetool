@@ -972,12 +972,10 @@ class Umgebung:
     selected_products() die ausgewaehlten Produkt-IDs
     review_anfrage(p)   Bestaetigungsfenster zeigen, blockiert bis zum
                         Schliessen
-    loesch_anfrage(b)   dasselbe fuer das Loeschfenster
     """
 
     def __init__(self, root, emit, busy, messages, mit_hinweis,
-                 refresh_tree, selected_products, review_anfrage,
-                 loesch_anfrage):
+                 refresh_tree, selected_products, review_anfrage):
         self.root = root
         self.emit = emit
         self.busy = busy
@@ -986,4 +984,3 @@ class Umgebung:
         self.refresh_tree = refresh_tree
         self.selected_products = selected_products
         self.review_anfrage = review_anfrage
-        self.loesch_anfrage = loesch_anfrage
