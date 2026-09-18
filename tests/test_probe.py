@@ -66,6 +66,29 @@ class KodierungTest(unittest.TestCase):
             self.assertEqual(PROBE.detect_type(pfad), '')
 
 
+class DellFirmwareTest(unittest.TestCase):
+    """
+    Dell liefert BIOS-Updates in zwei Familien aus: das aeltere "Dell
+    Update Package" und die neuere "Dell Firmware Update"-EXE
+    (InternalName DFU.exe). Schalter und Exitcodes sind dieselben, also
+    fuehren beide auf denselben Typ.
+    """
+
+    def test_beide_familien_ergeben_delldup(self):
+        for marker in (b'Dell Update Package', b'Dell Firmware Update'):
+            with tempfile.TemporaryDirectory() as tmpdir:
+                pfad = _datei(tmpdir, b'MZ' + b'\x00' * 2048 + marker)
+
+                self.assertEqual(PROBE.detect_type(pfad), 'delldup', marker.decode())
+
+    def test_utf16_wie_in_der_echten_datei(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pfad = _datei(tmpdir, b'MZ' + b'\x00' * 2048
+                          + _utf16('Dell Firmware Update'))
+
+            self.assertEqual(PROBE.detect_type(pfad), 'delldup')
+
+
 class BlockgrenzeTest(unittest.TestCase):
     """
     Gelesen wird in Bloecken zu 1 MB. Ein Marker, der genau auf der

@@ -359,6 +359,13 @@ MARKERS = (
     # detect_type().
     (b"PackageForTheWeb", "installshield-pftw"),
     (b"Advanced Installer", "advancedmsi"),
+    # Dell-Firmware. Zwei Familien mit denselben Schaltern und Exitcodes:
+    # die aeltere traegt "Dell Update Package" im Binary, die neuere
+    # (InternalName DFU.exe) "Dell Firmware Update". Gemessen am
+    # System-BIOS fuer Latitude 5401/5501, wo beide Zeichenketten in
+    # ASCII und in UTF-16 vorkommen.
+    (b"Dell Update Package", "delldup"),
+    (b"Dell Firmware Update", "delldup"),
     (b".wixburn", "generic"),
 )
 
@@ -478,7 +485,7 @@ def detect_type(path):
     #     es umschliesst ja eine. Der Aufruf unterscheidet sich aber,
     #     also muss die Huelle vor dem Inhalt kommen.
     #   * InstallShield-Pakete enthalten haeufig NSIS-Fragmente.
-    for kind in ("installshield-pftw", "installshield", "advancedmsi",
+    for kind in ("delldup", "installshield-pftw", "installshield", "advancedmsi",
                  "inno", "nsis"):
         if kind in hits:
             return kind
