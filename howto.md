@@ -1224,7 +1224,7 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `install.environment` | Umgebungsvariablen nur für den Installer, z. B. `environment = { FOO = "bar" }`. Der Installer läuft dann über `cmd.exe`. Nicht bei `msi`, `advancedmsi`, `msu` — Näheres beim Reiter *Installeraufruf* |
 | `install.command` | vollständige Kommandozeile bei `type = "generic"` |
 | `install.exitCodesOk` | Exitcodes, die als Erfolg gelten |
-| `install.blockingProcesses` | Programme, die vorher nicht laufen dürfen (`.exe` optional) — sie verhindern die **Installation** |
+| `install.blockingProcesses` | Programme, die vorher nicht laufen dürfen (`.exe` optional) — sie verhindern die **Installation**. Was daraus am Client wird, steht unter *Blockierende Programme* in 11.3 |
 | `install.rebootBlockingProcesses` | Programme, bei denen **nie** automatisch neu gestartet wird. Sticht jede `reboot_policy`. Nicht zu verwechseln mit der Zeile darüber: diese hier verhindert nur den **Neustart**, nicht die Installation |
 | `install.minSpaceMB` | geforderter freier Speicher |
 | `uninstall.command` | eigene Deinstallation statt der automatisch ermittelten |
@@ -1346,10 +1346,47 @@ Diese sind in allen Produkten vorhanden und pro Client oder Gruppe einstellbar.
 | `features` | Vorgabe aus dem Paket | Auswahl der Programmfunktionen; die möglichen Werte stammen aus dem Installer |
 | `desktop_icon` | `false` | Desktop-Verknüpfung für alle Benutzer |
 | `disable_autoupdate` | `true` | Hersteller-Updater abschalten |
-| `kill_running_processes` | `false` | blockierende Programme beenden statt abzubrechen |
+| `kill_running_processes` | `false` | blockierende Programme beenden statt abzubrechen — siehe unten |
+| `kill_wait_seconds` | `120` | Frist, bevor hart beendet wird: `0`, `60`, `120`, `300` oder `600` |
 | `reboot_policy` | `suppress` | `suppress` · `allow` · `strict` |
 | `debug_logging` | `false` | ausführliches Protokoll |
 | `copy_to_local` | `false` | Installerdateien erst lokal kopieren, dann von dort installieren |
+
+**Blockierende Programme.** Läuft beim Start eines der Programme aus
+`install.blockingProcesses`, hängt alles Weitere an `kill_running_processes`:
+
+| | Was am Client passiert |
+|---|---|
+| `false` (Vorgabe) | Das Paket bricht ab und nennt alle Programme, die im Weg sind. Es wird nichts beendet und nichts installiert |
+| `true`, jemand ist angemeldet | Der Benutzer wird gewarnt (siehe unten). Schließt er die Programme, geht es sofort weiter; sonst wird nach `kill_wait_seconds` beendet, was noch läuft |
+| `true`, niemand angemeldet | Es wird sofort beendet — ohne Frist, denn es gibt nichts zu speichern |
+
+Beendet wird mit `Stop-Process -Force`, also **hart**: Der Prozess bekommt kein
+`WM_CLOSE` und fragt deshalb nicht nach dem Speichern. Die Frist ist genau dafür da — in
+dieser Zeit kann der Benutzer selbst speichern und das Programm schließen. Ein sanftes
+Schließen ist technisch nicht möglich: opsi-script läuft als `SYSTEM` in Session 0 und
+kommt an die Fenster der Benutzersitzung nicht heran.
+
+**Die Warnung geht auf zwei Wegen hinaus**, weil keiner allein verlässlich ankommt:
+
+* als **Statuszeile im opsi-script-Fenster** — dort, wo sonst „Installiere … “ steht und wo
+  auch `product.icon` erscheint. Ob der Benutzer dieses Fenster sieht, entscheidet in
+  `opsiclientd.conf` die Event-Option `action_processor_desktop`: bei `current` liegt es auf
+  seinem Desktop, bei `winlogon` auf dem Anmelde-Desktop und damit außer Sicht;
+* als **Popup in seiner Sitzung** über `msg.exe`, unabhängig vom Desktop. Auf Windows Home
+  gibt es `msg.exe` nicht — dann bleibt es stillschweigend bei der Statuszeile.
+
+Beides ist nur ein Hinweis, keine Rückfrage: Es gibt nichts zu bestätigen, und das Paket
+wartet auf keine Eingabe. Ein wartender Dialog hinge auf dem falschen Desktop für immer.
+
+**Die Frist ist eine Obergrenze, keine feste Wartezeit.** Sobald der letzte blockierende
+Prozess weg ist, geht es weiter — wer sein Dokument nach zehn Sekunden speichert und das
+Programm schließt, hält die Installation nicht zwei Minuten auf. Das Popup bleibt
+gegebenenfalls noch stehen, bis es von selbst verschwindet oder weggeklickt wird.
+
+Danach wird nachgesehen, ob wirklich alles beendet ist. Läuft noch etwas, meldet das Paket
+`failed` mit den Namen — statt den Installer in einen nichtssagenden Exitcode laufen zu
+lassen.
 
 Nur bei Inno-Setups kommen, soweit das Setup sie kennt, zwei weitere hinzu:
 

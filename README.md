@@ -422,6 +422,25 @@ sie. `-v` schreibt die Meldungen stattdessen als Log.
 **Prozessnamen ohne `.exe`.** `Get-Process` erwartet den blossen Namen; die Normalisierung
 passiert beim Bauen in Python, nicht im opsi-Skript.
 
+**Blockierende Programme werden hart beendet, aber mit Vorwarnung.** `Stop-Process -Force`
+ist `TerminateProcess`: kein `WM_CLOSE`, also auch keine Rückfrage „speichern?". Das sanfte
+`CloseMainWindow()` scheidet aus — opsi-script läuft als `SYSTEM` in Session 0 und sieht die
+Fenster der Benutzersitzung nicht, `MainWindowHandle` bliebe `0`. Statt dessen nennt
+`Sub_ofw_close_processes` die Programme und wartet bis zu `kill_wait_seconds`, bevor es
+beendet; der Benutzer speichert in dieser Zeit selbst. Gewartet wird mit `Wait-Process`,
+nicht mit `sleepSeconds`: Es geht weiter, sobald der letzte Prozess weg ist, und die Frist
+ist damit eine Obergrenze. Schließt der Benutzer alles, fällt das harte Beenden ganz aus. Die Warnung geht zweifach hinaus: als `Message` ins
+opsi-script-Fenster und als `msg.exe`-Popup in die Sitzung. Der erste Weg allein genügt
+nicht, weil opsiclientd das Fenster je nach `action_processor_desktop` auf dem
+winlogon-Desktop zeichnet, wo der angemeldete Benutzer es nicht sieht; der zweite allein
+auch nicht, weil `msg.exe` auf Windows Home fehlt. Gewartet wird nur auf die Uhr — ein
+Dialog mit Knopf (`Pause`, `stringinput`) hinge auf dem falschen Desktop für immer. Ist
+niemand angemeldet
+(`Win32_ComputerSystem.UserName` leer), entfällt die Frist — es gibt nichts zu retten, und
+ein Lauf beim Hochfahren soll nicht warten. Gesammelt wird in einem ersten Durchgang: sonst
+bekäme man bei drei Programmen drei Fristen nacheinander. Nach dem Beenden wird nachgeprüft;
+was dann noch läuft, ist ein Fehlschlag mit Namen statt ein rätselhafter Exitcode.
+
 **Tests hängen nicht an `products/`.** Was dort liegt, hängt am jeweiligen opsi-Server, ist
 bis auf `product.toml`, `probe.json` und `version.json` nicht versioniert und kann jederzeit
 verschwinden. Die Tests bauen sich ihre Produkte deshalb in einem Wegwerfverzeichnis selbst.
@@ -438,7 +457,7 @@ Umlaute enthalten.
 python -m unittest discover -s tests
 ```
 
-498 Tests in zehn Dateien:
+505 Tests in zehn Dateien:
 
 | Datei | Prüft |
 |---|---|

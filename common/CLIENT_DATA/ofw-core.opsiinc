@@ -43,6 +43,7 @@ Set $PropExistingInstall$   = GetProductProperty("existing_install", "version_ch
 Set $PropDesktopIcon$       = GetProductProperty("desktop_icon", "false")
 Set $PropDisableAutoupdate$ = GetProductProperty("disable_autoupdate", "true")
 Set $PropKillProcesses$     = GetProductProperty("kill_running_processes", "false")
+Set $PropKillWaitSeconds$   = GetProductProperty("kill_wait_seconds", "120")
 Set $PropRebootPolicy$      = GetProductProperty("reboot_policy", "suppress")
 Set $PropDebugLogging$      = GetProductProperty("debug_logging", "false")
 Set $PropCopyToLocal$       = GetProductProperty("copy_to_local", "false")
@@ -408,8 +409,27 @@ endif
 ; ---------------------------------------------------------------------
 ; Sub_ofw_check_processes
 ; $BlockingProcesses$ enthaelt Prozessnamen OHNE .exe, kommasepariert.
+;
+; Erst sammeln, was laeuft, dann EINMAL entscheiden: bei drei
+; blockierenden Programmen bekaeme der Benutzer sonst drei Fristen
+; nacheinander, und die Meldung nennte immer nur das erste.
 ; ---------------------------------------------------------------------
 [Sub_ofw_check_processes]
+Sub_ofw_collect_processes
+if not($OfwRunningProcs$ = "")
+	if $PropKillProcesses$ = "true"
+		Sub_ofw_close_processes
+	else
+		Set $OfwFailMsg$ = "Diese Programme laufen und wuerden den Vorgang stoeren: " + $OfwRunningProcs$ + ". Programme schliessen oder die Property kill_running_processes auf true setzen."
+		Sub_ofw_fail
+	endif
+endif
+
+; Sammelt in $OfwRunningProcs$, welche der blockierenden Programme
+; gerade laufen. Wird dreimal gebraucht: vor der Frist, danach und noch
+; einmal nach dem harten Beenden.
+[Sub_ofw_collect_processes]
+Set $OfwRunningProcs$ = ""
 if not($BlockingProcesses$ = "")
 	Set $OfwList$ = splitString($BlockingProcesses$, ",")
 	for %ofwproc% in $OfwList$ do Sub_ofw_check_one_process
@@ -419,15 +439,81 @@ endif
 Set $OfwTmp$ = takeString(0, powershellCall('@(Get-Process -Name "%ofwproc%" -ErrorAction SilentlyContinue).Count'))
 Set $OfwTmp$ = trim($OfwTmp$)
 if not($OfwTmp$ = "0")
-	if $PropKillProcesses$ = "true"
-		LogWarning "ofw: Prozess %ofwproc% laeuft und wird beendet (Property kill_running_processes=true)."
-		Set $OfwList2$ = powershellCall('Stop-Process -Name "%ofwproc%" -Force -ErrorAction SilentlyContinue')
-		sleepSeconds 3
+	if $OfwRunningProcs$ = ""
+		Set $OfwRunningProcs$ = "%ofwproc%"
 	else
-		Set $OfwFailMsg$ = "Der Prozess %ofwproc% laeuft und wuerde die Installation stoeren. Programm schliessen oder die Property kill_running_processes auf true setzen."
+		Set $OfwRunningProcs$ = $OfwRunningProcs$ + "," + "%ofwproc%"
+	endif
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_close_processes
+; Nur bei kill_running_processes = true.
+;
+; Beendet wird mit Stop-Process, also hart (TerminateProcess): der
+; Prozess bekommt kein WM_CLOSE und kann deshalb nicht nach dem
+; Speichern fragen. Das sanfte Gegenstueck waere CloseMainWindow(), das
+; geht hier aber nicht - opsi-script laeuft als SYSTEM in Session 0 und
+; sieht die Fenster der Benutzersitzung nicht, MainWindowHandle bliebe
+; 0 und der Aufruf taete nichts.
+;
+; Deshalb die Frist aus kill_wait_seconds: der Benutzer liest, was
+; gleich geschlossen wird, und kann selbst speichern. Schliesst er das
+; Programm, geht es sofort weiter - die Frist ist eine Obergrenze, kein
+; fester Aufenthalt. Ist niemand angemeldet, gibt es nichts zu retten:
+; dann wird ohne Wartezeit beendet, damit ein Lauf beim Hochfahren
+; nicht bremst.
+; ---------------------------------------------------------------------
+[Sub_ofw_close_processes]
+Set $OfwLoggedOnUser$ = trim(takeString(0, powershellCall('(Get-CimInstance Win32_ComputerSystem).UserName')))
+if ($PropKillWaitSeconds$ = "0") or ($OfwLoggedOnUser$ = "")
+	LogWarning "ofw: Diese Programme laufen und werden sofort beendet: " + $OfwRunningProcs$
+else
+	Set $OfwMsgText$ = "Bitte jetzt speichern und schliessen: " + $OfwRunningProcs$ + ". Diese Programme werden in " + $PropKillWaitSeconds$ + " Sekunden automatisch beendet (Softwareverteilung)."
+	Message $OfwMsgText$
+	LogWarning "ofw: Diese Programme laufen und werden in " + $PropKillWaitSeconds$ + " Sekunden beendet: " + $OfwRunningProcs$ + " (angemeldet: " + $OfwLoggedOnUser$ + ")"
+	; Die Zeile oben steht im opsi-script-Fenster. Ob der Benutzer das
+	; sieht, entscheidet aber opsiclientd mit action_processor_desktop:
+	; bei "winlogon" zeichnet opsi-script auf dem Anmelde-Desktop, und
+	; die Warnung kaeme nie an. msg.exe geht an die Sitzung selbst und
+	; ist damit vom Desktop unabhaengig. Auf Windows Home gibt es
+	; msg.exe nicht - dann bleibt es stillschweigend bei der Zeile.
+	Set $OfwList2$ = powershellCall('if (Get-Command msg.exe -ErrorAction SilentlyContinue) { msg.exe * /time:' + $PropKillWaitSeconds$ + ' "' + $OfwMsgText$ + '" }')
+	; Kein stures Warten ueber die ganze Frist: Wait-Process kehrt in dem
+	; Augenblick zurueck, in dem der letzte Prozess weg ist. Wer sein
+	; Dokument nach zehn Sekunden speichert und schliesst, haelt die
+	; Installation also nicht zwei Minuten auf. Laeuft die Frist ab,
+	; kommt Wait-Process von sich aus zurueck; der Fehler "noch nicht
+	; beendet" interessiert nicht, was noch laeuft wird gleich gezaehlt.
+	; Ein Name, den es nicht mehr gibt, ist ebenfalls kein Grund
+	; abzubrechen - genau das ist ja der Erfolgsfall.
+	Set $OfwList2$ = powershellCall('Wait-Process -Name ("' + $OfwRunningProcs$ + '".Split(",")) -Timeout ' + $PropKillWaitSeconds$ + ' -ErrorAction SilentlyContinue')
+endif
+
+; Was jetzt noch laeuft, hat der Benutzer nicht geschlossen.
+Sub_ofw_collect_processes
+if $OfwRunningProcs$ = ""
+	comment "Alle blockierenden Programme wurden geschlossen - es muss nichts hart beendet werden."
+else
+	Message "Beende blockierende Programme ..."
+	Set $OfwList$ = splitString($OfwRunningProcs$, ",")
+	for %ofwproc% in $OfwList$ do Sub_ofw_kill_one_process
+	; Windows gibt die Dateihandles nicht im selben Augenblick frei.
+	sleepSeconds 3
+
+	; Nachpruefen: ein Prozess, der sich nicht beenden liess, brachte
+	; sonst den Installer zu Fall - mit einem Exitcode, der ueber den
+	; Grund nichts sagt.
+	Sub_ofw_collect_processes
+	if not($OfwRunningProcs$ = "")
+		Set $OfwFailMsg$ = "Diese Programme liessen sich nicht beenden: " + $OfwRunningProcs$ + ". Client neu starten und den Vorgang erneut ausfuehren."
 		Sub_ofw_fail
 	endif
 endif
+
+[Sub_ofw_kill_one_process]
+LogWarning "ofw: Prozess %ofwproc% wird beendet (Property kill_running_processes=true)."
+Set $OfwList2$ = powershellCall('Stop-Process -Name "%ofwproc%" -Force -ErrorAction SilentlyContinue')
 
 ; ---------------------------------------------------------------------
 ; Sub_ofw_copy_to_local

@@ -373,6 +373,118 @@ class FehlerAbbruchTest(unittest.TestCase):
         self.assertLess(finish.index('isFatalError'), finish.index('ExitWindows'))
 
 
+class BlockierendeProzesseTest(unittest.TestCase):
+    """
+    kill_running_processes beendet hart (Stop-Process, also
+    TerminateProcess) - ein WM_CLOSE waere aus Session 0 wirkungslos.
+    Damit der Benutzer trotzdem speichern kann, steht davor die Frist
+    aus kill_wait_seconds.
+    """
+
+    def setUp(self):
+        wurzel = os.path.join(os.path.dirname(__file__), '..', 'common')
+        with open(os.path.join(wurzel, 'CLIENT_DATA', 'ofw-core.opsiinc'),
+                  encoding='utf-8') as handle:
+            self.kern = handle.read()
+        with open(os.path.join(wurzel, 'CLIENT_DATA', 'declarations.opsiinc'),
+                  encoding='utf-8') as handle:
+            self.dekl = handle.read()
+        self.standard = GEN.load_toml(os.path.join(
+            wurzel, 'OPSI', 'properties.d', 'standard.toml'))
+
+    def _property(self, name):
+        for eintrag in self.standard.get('property', []):
+            if eintrag.get('name') == name:
+                return eintrag
+        self.fail('Property ' + name + ' fehlt in standard.toml')
+
+    def test_frist_ist_eine_property_mit_festen_werten(self):
+        eintrag = self._property('kill_wait_seconds')
+
+        self.assertEqual(eintrag['default'], ['120'])
+        self.assertIn('0', eintrag['values'])
+        # Der Wert geht unveraendert an sleepSeconds - eine freie
+        # Eingabe wie "zwei Minuten" scheiterte erst auf dem Client.
+        self.assertFalse(eintrag['editable'])
+        self.assertFalse(eintrag['multivalue'])
+
+    def test_variablen_sind_deklariert(self):
+        for name in ('PropKillWaitSeconds', 'OfwRunningProcs', 'OfwLoggedOnUser'):
+            self.assertIn('DefVar $' + name + '$', self.dekl)
+        self.assertIn('Set $PropKillWaitSeconds$   = '
+                      'GetProductProperty("kill_wait_seconds", "120")', self.kern)
+
+    def test_erst_sammeln_dann_einmal_entscheiden(self):
+        """
+        Drei blockierende Programme duerfen nicht drei Fristen
+        nacheinander ergeben - und die Meldung soll alle nennen.
+        """
+        sammeln = self.kern.index('[Sub_ofw_check_one_process]')
+        entscheiden = self.kern.index('Sub_ofw_close_processes')
+
+        self.assertLess(entscheiden, sammeln)
+        self.assertNotIn('Stop-Process', self.kern[sammeln:sammeln + 400])
+        self.assertIn('Set $OfwFailMsg$ = "Diese Programme laufen und wuerden '
+                      'den Vorgang stoeren: " + $OfwRunningProcs$', self.kern)
+
+    def test_frist_nur_mit_angemeldetem_benutzer(self):
+        block = self.kern[self.kern.index('[Sub_ofw_close_processes]'):]
+        block = block[:block.index('[Sub_ofw_kill_one_process]')]
+
+        self.assertIn('Win32_ComputerSystem).UserName', block)
+        self.assertIn('if ($PropKillWaitSeconds$ = "0") or '
+                      '($OfwLoggedOnUser$ = "")', block)
+        # Die Meldung erscheint im opsi-Fenster des angemeldeten
+        # Benutzers - ohne sie waere die Frist fuer ihn unsichtbar.
+        self.assertIn('Set $OfwMsgText$ = "Bitte jetzt speichern und '
+                      'schliessen: " + $OfwRunningProcs$', block)
+        self.assertIn('Message $OfwMsgText$', block)
+        # Die Zeile im opsi-Fenster kann auf dem winlogon-Desktop
+        # landen; msg.exe geht an die Sitzung und ist davon unabhaengig.
+        self.assertIn('if (Get-Command msg.exe -ErrorAction SilentlyContinue)', block)
+        # Wait-Process statt sleepSeconds: wer sein Dokument sofort
+        # speichert und schliesst, haelt die Installation nicht die
+        # ganze Frist lang auf.
+        self.assertNotIn('sleepSeconds $PropKillWaitSeconds$', block)
+        self.assertIn('Wait-Process -Name (', block)
+        self.assertIn('-Timeout \' + $PropKillWaitSeconds$ + \'', block)
+        self.assertLess(block.index('Wait-Process'),
+                        block.index('Sub_ofw_kill_one_process'))
+
+    def test_nachpruefung_nach_dem_beenden(self):
+        """
+        Ein Prozess, der sich nicht beenden liess, brachte sonst den
+        Installer mit einem nichtssagenden Exitcode zu Fall.
+        """
+        block = self.kern[self.kern.index('[Sub_ofw_close_processes]'):]
+        block = block[:block.index('[Sub_ofw_kill_one_process]')]
+        nach_dem_toeten = block[block.index('do Sub_ofw_kill_one_process'):]
+
+        self.assertIn('Sub_ofw_collect_processes', nach_dem_toeten)
+        self.assertIn('Set $OfwFailMsg$ = "Diese Programme liessen sich nicht '
+                      'beenden: " + $OfwRunningProcs$', nach_dem_toeten)
+
+    def test_ohne_ueberlebende_wird_nicht_beendet(self):
+        """
+        Hat der Benutzer alles geschlossen, soll weder Stop-Process noch
+        die Wartezeit fuer die Dateihandles anfallen.
+        """
+        block = self.kern[self.kern.index('[Sub_ofw_close_processes]'):]
+        block = block[:block.index('[Sub_ofw_kill_one_process]')]
+        stelle = block.index('Sub_ofw_collect_processes')
+
+        self.assertIn('if $OfwRunningProcs$ = ""', block[stelle:])
+        self.assertIn('comment "Alle blockierenden Programme wurden geschlossen',
+                      block[stelle:])
+        self.assertLess(block.index('comment "Alle blockierenden Programme'),
+                        block.index('do Sub_ofw_kill_one_process'))
+
+    def test_hart_beendet_wird_nur_an_einer_stelle(self):
+        self.assertEqual(self.kern.count("powershellCall('Stop-Process"), 1)
+        block = self.kern[self.kern.index('[Sub_ofw_kill_one_process]'):]
+        self.assertIn('Stop-Process -Name "%ofwproc%" -Force', block)
+
+
 class SkriptKonventionTest(unittest.TestCase):
     """
     opsi-Skripte sind reines ASCII mit LF - siehe README. Ohne encoding=

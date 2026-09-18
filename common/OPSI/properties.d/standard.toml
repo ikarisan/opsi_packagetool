@@ -55,6 +55,21 @@ default = false
 
 [[property]]
 type = "unicode"
+name = "kill_wait_seconds"
+description = """Frist in Sekunden, bevor blockierende Programme hart beendet werden.
+Wirkt nur bei kill_running_processes = true. Waehrend der Frist steht im opsi-Fenster, was
+geschlossen wird - der Benutzer kann also noch speichern und das Programm selbst schliessen.
+0 beendet sofort. Ist niemand angemeldet, wird ebenfalls ohne Frist beendet."""
+default = ["120"]
+values = ["0", "60", "120", "300", "600"]
+multivalue = false
+# Bewusst keine freie Eingabe: der Wert geht unveraendert an
+# sleepSeconds, und eine Fehleingabe wie "zwei Minuten" scheiterte erst
+# auf dem Client.
+editable = false
+
+[[property]]
+type = "unicode"
 name = "reboot_policy"
 description = """Umgang mit einem vom Installer angeforderten Neustart.
 suppress: Neustart wird nur protokolliert, nicht ausgeloest.

@@ -73,6 +73,7 @@ DefVar $PropExistingInstall$
 DefVar $PropDesktopIcon$
 DefVar $PropDisableAutoupdate$
 DefVar $PropKillProcesses$
+DefVar $PropKillWaitSeconds$
 DefVar $PropRebootPolicy$
 DefVar $PropDebugLogging$
 DefVar $PropCopyToLocal$
@@ -94,6 +95,13 @@ DefVar $InstallCommandLine$
 DefVar $LocalFilesDir$
 DefVar $CopiedToLocal$
 DefVar $PayloadMissing$
+; Die blockierenden Prozesse, die tatsaechlich laufen - gesammelt in
+; einem ersten Durchgang, damit die Frist einmal gilt und nicht je
+; Programm erneut. Der angemeldete Benutzer entscheidet, ob es eine
+; Frist ueberhaupt gibt.
+DefVar $OfwRunningProcs$
+DefVar $OfwLoggedOnUser$
+DefVar $OfwMsgText$
 DefVar $UninstallSilentArgs$
 ; Zweistufiger Ablauf bei Updates, die erst nach dem Neustart wirken:
 ; $Stage$ ist das, was im opsi-Marker steht, $StageAttempt$ zaehlt die
