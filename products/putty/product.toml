@@ -27,6 +27,13 @@ transform = ""
 # beim naechsten Release des Herstellers tot. Dann entweder
 # hier anpassen oder die Datei von Hand ablegen.
 url       = "https://the.earth.li/~sgtatham/putty/latest/w64/putty-64bit-0.85-installer.msi"
+# Versionspruefung ueber Chocolatey. Die Seite des Herstellers gibt die
+# Version nur im Verzeichnisnamen her, auf den /latest/ weiterleitet.
+checkUrl = "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'putty.install')%20and%20IsLatestVersion"
+checkJson = ""
+checkXml = "entry/properties/Version"
+checkRegex = ""
+checkReplace = ""
 
 [detect]
 displayName    = "PuTTY release*"   # aus der MSI abgeleitet

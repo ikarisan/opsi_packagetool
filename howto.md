@@ -809,6 +809,47 @@ suchen …* mit **drei Fundstellen**. Keine davon kennt alles, deshalb alle drei
 Nach der Auswahl holt *Adresse prüfen* die Antwort und stellt die in Frage kommenden Felder
 zur Wahl — für JSON und für XML —, damit der Pfad nicht geraten werden muss.
 
+Eine vierte Fundstelle hat keinen Knopf, weil sie sich nicht durchsuchen lässt, aber zweimal
+geholfen hat: **[endoflife.date](https://endoflife.date)** führt je Produkt die aktuellen
+Stände pro Versionszweig, als JSON und mit stabiler Adresse. Für LibreOffice
+(`/api/libreoffice.json`, erster Eintrag ist der neueste Zyklus) und für Python
+(`/api/python/3.13.json`, Feld `latest`) ist das der sauberste Weg — python.org liefert
+zwar eine API, aber 268 Releases in aufsteigender Reihenfolge, aus denen sich „das neueste
+3.13" mit einem Pfad nicht herausgreifen lässt.
+
+### Den richtigen Eintrag aus einer Liste greifen
+
+Antworten enthalten oft mehrere Varianten desselben Dings, und dann ist die Position der
+falsche Griff. Eine eckige Klammer wählt stattdessen nach Inhalt aus — in JSON nach Feldern,
+in XML nach Attributen:
+
+```toml
+# Microsoft führt unter einem Edge-Kanal alle Plattformen in einem Topf,
+# und der erste Eintrag ist dort Linux.
+checkUrl  = "https://edgeupdates.microsoft.com/api/products?view=enterprise"
+checkJson = "[Product=Stable].Releases[Platform=Windows,Architecture=x64].ProductVersion"
+
+# In XML greift dieselbe Klammer auf Attribute zu.
+checkXml  = "bundle[id=Editor.x64]/update@version"
+```
+
+Mehrere Bedingungen werden mit Komma verbunden, verglichen wird als Text ohne Rücksicht auf
+Groß- und Kleinschreibung, und genommen wird der erste Treffer. Passt nichts, nennt die
+Fehlermeldung die Werte, die dort tatsächlich vorkommen.
+
+### Vorsicht bei gestaffelter Auslieferung
+
+Die unangenehmste Falle, und sie sieht harmlos aus: **Eine Version, die es gibt, ist nicht
+automatisch eine Version, die man bekommt.** Google rollt Chrome gestaffelt aus. Die
+Versionsliste nannte am 18.09.2026 bereits `154.0.8037.44` — ausgeliefert an 0,5 % der
+Installationen, während jeder Download `153.0.8010.53` bekam. Die Spalte hätte wochenlang ein
+Update gemeldet, das so nicht zu holen war.
+
+Deshalb fragt der Chrome-Eintrag `/releases` ab statt `/versions`, mit zwei Filtern:
+`endtime=none` für „läuft gerade" und `fraction>=0.5` für „bekommt die Mehrheit". Wo eine
+Schnittstelle so etwas anbietet, lohnt der Blick, ob sie zwischen *bekannt* und
+*ausgeliefert* unterscheidet.
+
 Drei Dinge aus der Praxis, die Zeit sparen:
 
 * **Chocolatey meldet die Version des Pakets**, nicht die des Herstellers. Meist dieselbe,
@@ -819,6 +860,12 @@ Drei Dinge aus der Praxis, die Zeit sparen:
 * **Unbekannte Paketnamen quittiert Chocolatey mit HTTP 406**, nicht mit einem leeren
   Ergebnis. Das Fenster übersetzt das; der richtige Name steht in der Adresse auf
   `community.chocolatey.org/packages/<name>`.
+
+Und drei Programme, für die es in keiner der Fundstellen etwas gibt: der **Brother P-touch
+Editor**, **Sizer** und **USB Network Gate**. Kleine oder herstellergebundene Software ohne
+öffentliche Versionsauskunft — dort bleibt die Spalte leer, und das ist die richtige Antwort.
+Dasselbe gilt für die **Defender-Updates**: Sie erscheinen mehrmals täglich, eine Prüfung
+wäre sinnlos. Bei den **Windows-Updates** übernimmt das die Monatsroutine in Abschnitt 7.
 
 Was in keiner der drei Fundstellen steht, wird von Hand eingetragen. Alle drei sind fremde
 Projekte und bleiben Nachschlagewerk — fällt eines aus, kostet das Bequemlichkeit und sonst
@@ -1337,8 +1384,8 @@ Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausfüh
 | `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
 | `source.url` | Download-Adresse für *Von URL laden*. Wurde eine Datei geladen, läuft *Analysieren* danach automatisch. Leer = Datei wird von Hand abgelegt |
 | `source.checkUrl` | Adresse, die die aktuelle Version des Herstellers als maschinenlesbare Auskunft liefert — **nicht** die Download-Adresse. Füllt die Spalte *Version Hersteller*. Leer = keine Prüfung. Siehe *Veraltete Pakete finden* in Abschnitt 4 |
-| `source.checkJson` | Feld in der JSON-Antwort, in Punktschreibweise: `LATEST_FIREFOX_VERSION`, `tag_name`, `assets.0.name`. Leer = die ganze Antwort gilt als Text |
-| `source.checkXml` | dasselbe für XML, mit Schrägstrichen und **ohne Namensräume**: `entry/properties/Version`. Ein abschließendes `@name` liest ein Attribut. Schließt `checkJson` aus. Für YAML gibt es keinen eigenen Schlüssel — dort hilft `checkRegex` auf dem Rohtext |
+| `source.checkJson` | Feld in der JSON-Antwort, in Punktschreibweise: `LATEST_FIREFOX_VERSION`, `tag_name`, `assets.0.name`. Eine eckige Klammer wählt aus einer Liste nach Inhalt statt nach Position: `[Product=Stable].Releases[Platform=Windows,Architecture=x64].ProductVersion`. Leer = die ganze Antwort gilt als Text |
+| `source.checkXml` | dasselbe für XML, mit Schrägstrichen und **ohne Namensräume**: `entry/properties/Version`. Ein abschließendes `@name` liest ein Attribut, eine eckige Klammer wählt nach Attribut aus: `bundle[id=Editor.x64]/update@version`. Schließt `checkJson` aus. Für YAML gibt es keinen eigenen Schlüssel — dort hilft `checkRegex` auf dem Rohtext |
 | `source.checkRegex` | zieht Gruppe 1 aus dem Ergebnis, z. B. `v?([0-9.]+)` für GitHub-Tags oder `([0-9.]+)` für `140.16.0esr`. Leer = Wert unverändert |
 | `source.checkReplace` | baut den Treffer um, Schreibweise wie bei `re.sub`: `\1` und `\2` stehen für die Klammergruppen von `checkRegex`. Für Fälle, in denen das Störende **mitten** in der Nummer steht. Leer = Gruppe 1 gilt unverändert |
 | `detect.displayName` | Suchmuster für die Uninstall-Registry, `*` am Anfang/Ende erlaubt |

@@ -1,0 +1,6 @@
+{
+  "fehler": "",
+  "geprueft_am": "2026-09-18T19:37:24",
+  "url": "https://versionhistory.googleapis.com/v1/chrome/platforms/win64/channels/stable/versions/all/releases?filter=endtime%3Dnone,fraction%3E%3D0.5&order_by=version%20desc",
+  "version": "153.0.8010.53"
+}

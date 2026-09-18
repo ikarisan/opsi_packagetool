@@ -1,6 +1,6 @@
 {
   "fehler": "",
-  "geprueft_am": "2026-09-18T19:12:44",
+  "geprueft_am": "2026-09-18T19:36:41",
   "url": "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'tortoisegit')%20and%20IsLatestVersion",
   "version": "2.19.1"
 }

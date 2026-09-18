@@ -16,7 +16,7 @@ licenseRequired = false
 min_os_build    = "19045"
 
 [package]
-version = 5
+version = 1
 
 [source]
 installer = "files/google-chrome-enterprise-x64.msi"
@@ -24,6 +24,24 @@ type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (152.0.7977.65)
 transform = ""
 url       = "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi"
+# Versionspruefung ueber Googles Versionsverlauf - und zwar ueber
+# /releases, nicht ueber /versions.
+#
+# Der Unterschied ist der Punkt: /versions listet, was es GIBT, /releases
+# was tatsaechlich AUSGELIEFERT wird. Google rollt gestaffelt aus, und die
+# neueste bekannte Version liegt oft wochenlang bei 0,5 Prozent der
+# Installationen. Gemessen am 18.09.2026: /versions nannte 154.0.8037.44
+# (fraction 0.005), waehrend jeder Download 153.0.8010.53 bekam
+# (fraction 1). Die Spalte haette wochenlang ein Update gemeldet, das es
+# so nicht zu holen gab.
+#
+# endtime=none  -> nur was gerade laeuft, nichts Abgeloestes
+# fraction>=0.5 -> nur was die Mehrheit bekommt, kein Kanarienvogel
+checkUrl = "https://versionhistory.googleapis.com/v1/chrome/platforms/win64/channels/stable/versions/all/releases?filter=endtime%3Dnone,fraction%3E%3D0.5&order_by=version%20desc"
+checkJson = "releases.0.version"
+checkXml = ""
+checkRegex = ""
+checkReplace = ""
 
 [detect]
 displayName    = "Google Chrome*"   # aus der MSI abgeleitet

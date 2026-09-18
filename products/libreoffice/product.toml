@@ -24,6 +24,14 @@ type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (26.8.0.3)
 transform = ""
 url       = ""   # optional: Adresse fuer "Von URL laden"
+# Versionspruefung ueber endoflife.date: Die Liste ist nach Zyklen
+# sortiert, der neueste steht vorn. TDFs eigene check.php lehnt
+# Anfragen ohne ihre Parameter mit 403 ab.
+checkUrl = "https://endoflife.date/api/libreoffice.json"
+checkJson = "0.latest"
+checkXml = ""
+checkRegex = ""
+checkReplace = ""
 
 [detect]
 displayName    = "LibreOffice*"   # aus der MSI abgeleitet

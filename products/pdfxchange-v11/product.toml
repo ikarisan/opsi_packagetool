@@ -23,6 +23,15 @@ type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (11.0.1.0)
 transform = ""
 url       = ""   # optional: Adresse fuer "Von URL laden"
+# Versionspruefung ueber Chocolatey. Tracker Software hat zwar eine
+# eigene UpdaterData.xml, und mit bundle[id=Editor.x64]/update@version
+# laesst sie sich auch auslesen - sie fuehrt dort aber weiterhin die
+# 10er-Linie (10.8.0.405). Fuer Version 11 taugt sie deshalb nicht.
+checkUrl = "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'pdfxchangeeditor')%20and%20IsLatestVersion"
+checkJson = ""
+checkXml = "entry/properties/Version"
+checkRegex = ""
+checkReplace = ""
 
 [detect]
 displayName    = "PDF-XChange Editor*"   # aus der MSI abgeleitet

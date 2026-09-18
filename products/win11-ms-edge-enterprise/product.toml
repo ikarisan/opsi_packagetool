@@ -16,7 +16,7 @@ licenseRequired = false
 min_os_build    = "19045"
 
 [package]
-version = 6
+version = 1
 
 [source]
 installer = "files/win11-ms-edge-enterprise-x64.msi"
@@ -24,6 +24,15 @@ type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (152.0.4191.66)
 transform = ""
 url       = "http://go.microsoft.com/fwlink/?LinkID=2093437"   # optional: Adresse fuer "Von URL laden"
+# Versionspruefung ueber Microsofts Edge-Schnittstelle. Ausgewaehlt wird
+# ausdruecklich nach Kanal und Plattform, nicht ueber die Position: Unter
+# einem Produkt liegen alle Plattformen in einem Topf, und der erste
+# Eintrag ist dort Linux.
+checkUrl = "https://edgeupdates.microsoft.com/api/products?view=enterprise"
+checkJson = "[Product=Stable].Releases[Platform=Windows,Architecture=x64].ProductVersion"
+checkXml = ""
+checkRegex = ""
+checkReplace = ""
 
 [detect]
 displayName    = "Microsoft Edge*"   # aus der MSI abgeleitet

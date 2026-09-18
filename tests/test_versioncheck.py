@@ -232,6 +232,75 @@ class XmlTest(unittest.TestCase):
         self.assertEqual(VC.xml_auswahl("kein XML"), [])
 
 
+class AuswahlTest(unittest.TestCase):
+    """
+    Die eckige Klammer: den richtigen Eintrag aus einer Liste greifen.
+
+    Entstanden an Microsofts Edge-Schnittstelle. Dort liegen unter einem
+    Kanal alle Plattformen in einem Topf, und der erste Eintrag ist
+    Linux - eine Auswahl ueber die Position waere also stillschweigend
+    falsch gewesen.
+    """
+
+    EDGE = json.dumps([
+        {"Product": "Dev", "Releases": [
+            {"Platform": "Windows", "Architecture": "x64",
+             "ProductVersion": "155.0.9000.1"}]},
+        {"Product": "Stable", "Releases": [
+            {"Platform": "Linux", "Architecture": "x64",
+             "ProductVersion": "153.0.4234.46"},
+            {"Platform": "Windows", "Architecture": "x86",
+             "ProductVersion": "153.0.4234.46"},
+            {"Platform": "Windows", "Architecture": "x64",
+             "ProductVersion": "153.0.4234.46"}]},
+    ])
+
+    XML = """<?xml version="1.0"?>
+<UpdaterData xmlns="http://schemas.pdf-xchange.com/updater/tb/v2">
+  <bundle id="Pro.exe"><update version="10.8.0.405" /></bundle>
+  <bundle id="Editor.x64"><update version="11.0.1.0" /></bundle>
+</UpdaterData>
+"""
+
+    def test_json_auswahl_nach_zwei_feldern(self):
+        self.assertEqual(
+            VC.werte_aus(self.EDGE, checkJson=(
+                "[Product=Stable].Releases[Platform=Windows,Architecture=x64]"
+                ".ProductVersion")),
+            "153.0.4234.46")
+
+    def test_json_auswahl_greift_nicht_den_ersten(self):
+        # Ohne Auswahl waere es der Dev-Kanal gewesen.
+        self.assertNotEqual(
+            VC.werte_aus(self.EDGE, checkJson=(
+                "[Product=Stable].Releases[Platform=Linux].ProductVersion")),
+            "155.0.9000.1")
+
+    def test_json_auswahl_ohne_treffer_nennt_die_werte(self):
+        with self.assertRaises(VC.CheckError) as fall:
+            VC.werte_aus(self.EDGE, checkJson="[Product=Gibtsnicht].Releases")
+        meldung = str(fall.exception)
+        self.assertIn("Stable", meldung)
+        self.assertIn("Dev", meldung)
+
+    def test_auswahl_nur_bei_listen(self):
+        with self.assertRaises(VC.CheckError) as fall:
+            VC.werte_aus(MOZILLA, checkJson="[Product=Stable]")
+        self.assertIn("nur bei einer Liste", str(fall.exception))
+
+    def test_xml_auswahl_nach_attribut(self):
+        self.assertEqual(
+            VC.werte_aus(self.XML, checkXml="bundle[id=Editor.x64]/update@version"),
+            "11.0.1.0")
+
+    def test_xml_auswahl_ohne_treffer_nennt_die_werte(self):
+        with self.assertRaises(VC.CheckError) as fall:
+            VC.werte_aus(self.XML, checkXml="bundle[id=Editor.x99]/update@version")
+        meldung = str(fall.exception)
+        self.assertIn("Editor.x64", meldung)
+        self.assertIn("Pro.exe", meldung)
+
+
 class YamlTest(unittest.TestCase):
     """
     YAML hat bewusst keinen eigenen Schluessel: In der Standardbibliothek
@@ -567,6 +636,29 @@ class VergleichHerstellerTest(unittest.TestCase):
                          PANEL.V_NEUER)
         self.assertEqual(PANEL.ohne_nachnullen("26.03.00.0"), "26.03")
         self.assertEqual(PANEL.ohne_nachnullen("0.0.0"), "0")
+
+    def test_nur_so_genau_wie_der_hersteller(self):
+        # Gemessen: Zabbix veroeffentlicht 7.4.14, die MSI fuehrt
+        # 7.4.14.2400; LibreOffice meldet 26.8.0 zu einer MSI 26.8.0.3.
+        # Die zusaetzliche Stelle ist keine neuere Version.
+        self.assertEqual(PANEL.vergleich_hersteller("7.4.14", "7.4.14.2400-1"),
+                         PANEL.V_GLEICH)
+        self.assertEqual(PANEL.vergleich_hersteller("26.8.0", "26.8.0.3-2"),
+                         PANEL.V_GLEICH)
+
+    def test_kuerzen_verdeckt_keine_neuerung(self):
+        # Gekuerzt wird nur, was der Hersteller gar nicht nennt - eine
+        # Erhoehung in seinen eigenen Stellen bleibt sichtbar.
+        self.assertEqual(PANEL.vergleich_hersteller("7.4.15", "7.4.14.2400-1"),
+                         PANEL.V_NEUER)
+        self.assertEqual(PANEL.vergleich_hersteller("26.8.1", "26.8.0.3-2"),
+                         PANEL.V_NEUER)
+
+    def test_genauerer_hersteller_wird_nicht_gekuerzt(self):
+        # Andersherum wird nichts weggeworfen: Nennt der Hersteller mehr
+        # Stellen als die Datei, ist das echte Information.
+        self.assertEqual(PANEL.vergleich_hersteller("2.55.0.5", "2.55.0-1"),
+                         PANEL.V_NEUER)
 
     def test_hersteller_weiter(self):
         self.assertEqual(PANEL.vergleich_hersteller("157.0", "156.0-5"),

@@ -25,6 +25,13 @@ type      = "generic"
 version   = "153.0.4234.32"   # leer = Wert aus probe.json (1.3.265.7)
 transform = ""
 url       = "https://go.microsoft.com/fwlink/?linkid=2124701"
+# Versionspruefung ueber Chocolatey. Dieselbe Nummer wie Edge, aber
+# eigenes Paket - die Runtime folgt dem Browser nicht taggleich.
+checkUrl = "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'webview2-runtime')%20and%20IsLatestVersion"
+checkJson = ""
+checkXml = "entry/properties/Version"
+checkRegex = ""
+checkReplace = ""
 
 [detect]
 displayName    = ""   # TODO: so, wie das Programm in

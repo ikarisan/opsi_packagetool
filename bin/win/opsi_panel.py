@@ -670,9 +670,23 @@ def vergleich_hersteller(hersteller, lokal):
         return ("", "")
     if "?" in hersteller or "?" in lokal:
         return ("?", "")
-    ergebnis = compare_versions(
-        ohne_nachnullen(hersteller),
-        ohne_nachnullen(_version_und_paket(lokal)[0]))
+
+    links = ohne_nachnullen(hersteller)
+    rechts = ohne_nachnullen(_version_und_paket(lokal)[0])
+
+    # Nur so genau vergleichen, wie der Hersteller es sagt. Der Zabbix-Agent
+    # steht lokal als 7.4.14.2400 in der MSI, waehrend Zabbix schlicht
+    # 7.4.14 veroeffentlicht; LibreOffice meldet 26.8.0 zu einer MSI
+    # 26.8.0.3. Ohne diese Kuerzung stuende dort dauerhaft ein rotes ⯇ -
+    # "der Hersteller ist hinter uns" -, nur weil die Datei eine Stelle
+    # mehr fuehrt. Was der Hersteller nicht veroeffentlicht, laesst sich
+    # eben auch nicht vergleichen.
+    stellen = len(links.split("."))
+    teile = rechts.split(".")
+    if len(teile) > stellen:
+        rechts = ".".join(teile[:stellen])
+
+    ergebnis = compare_versions(links, rechts)
     if ergebnis > 0:
         return V_NEUER
     if ergebnis < 0:

@@ -24,6 +24,13 @@ type      = "generic"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (14.51.36247.0)
 transform = ""
 url       = "https://aka.ms/vc14/vc_redist.x86.exe"
+# Wie bei vcredist-14-x64: dasselbe Chocolatey-Paket, beide
+# Architekturen tragen dieselbe Versionsnummer.
+checkUrl = "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'vcredist140')%20and%20IsLatestVersion"
+checkJson = ""
+checkXml = "entry/properties/Version"
+checkRegex = ""
+checkReplace = ""
 
 [detect]
 displayName    = "Microsoft Visual C++ v14 Redistributable (x86) - 14.*"

@@ -146,6 +146,14 @@ def json_pfad(daten, pfad):
     # fuehrenden Punkt sonst mit drin, und die Meldung "der Abschnitt ''
     # passt nicht" sagt niemandem etwas.
     for teil in [t for t in pfad.split(".") if t]:
+        teil, bedingungen = _bedingungen_abtrennen(teil)
+        if bedingungen:
+            if teil:
+                aktuell = json_pfad(aktuell, teil)
+                gegangen.append(teil)
+            aktuell = _liste_auswaehlen(aktuell, bedingungen,
+                                        ".".join(gegangen) or "der Antwort")
+            continue
         if isinstance(aktuell, list):
             if not teil.isdigit() or int(teil) >= len(aktuell):
                 raise CheckError(
@@ -167,6 +175,57 @@ def json_pfad(daten, pfad):
                 "bereits ein einzelner Wert.".format(".".join(gegangen)))
         gegangen.append(teil)
     return aktuell
+
+
+def _bedingungen_abtrennen(teil):
+    """
+    "Releases[Platform=Windows,Architecture=x64]" ->
+    ("Releases", [("Platform", "Windows"), ("Architecture", "x64")]).
+
+    Ohne Klammer bleibt es beim Abschnitt und einer leeren Liste.
+    """
+    if not teil.endswith("]") or "[" not in teil:
+        return teil, []
+    name, _, rest = teil.partition("[")
+    bedingungen = []
+    for paar in rest[:-1].split(","):
+        schluessel, _, wert = paar.partition("=")
+        if schluessel.strip():
+            bedingungen.append((schluessel.strip(), wert.strip()))
+    return name.strip(), bedingungen
+
+
+def _liste_auswaehlen(knoten, bedingungen, wo):
+    """
+    Der erste Eintrag einer Liste, auf den alle Bedingungen passen.
+
+    Gebraucht, wo eine Liste mehrere Varianten desselben Dings enthaelt:
+    Microsoft nennt unter Edge alle Plattformen in einem Topf, und ohne
+    Auswahl bekaeme man den ersten Eintrag - und der ist dort Linux.
+    Verglichen wird als Text, Gross- und Kleinschreibung egal.
+    """
+    if not isinstance(knoten, list):
+        raise CheckError(
+            "Eine Auswahl in eckigen Klammern gibt es nur bei einer Liste; "
+            "in {0} steht keine.".format(wo))
+    for eintrag in knoten:
+        if not isinstance(eintrag, dict):
+            continue
+        if all(str(eintrag.get(schluessel, "")).lower() == wert.lower()
+               for schluessel, wert in bedingungen):
+            return eintrag
+    erster = bedingungen[0][0]
+    vorhanden = []
+    for eintrag in knoten:
+        if isinstance(eintrag, dict) and erster in eintrag:
+            wert = str(eintrag[erster])
+            if wert not in vorhanden:
+                vorhanden.append(wert)
+    raise CheckError(
+        "Kein Eintrag in {0} passt auf {1}.\n  Fuer '{2}' kommt dort vor: "
+        "{3}".format(wo,
+                     ", ".join(k + "=" + v for k, v in bedingungen),
+                     erster, ", ".join(vorhanden[:10]) or "nichts"))
 
 
 def xml_pfad(text, pfad):
@@ -200,11 +259,30 @@ def xml_pfad(text, pfad):
     aktuell = wurzel
     gegangen = []
     for teil in [t for t in rein.replace("//", "/").split("/") if t and t != "."]:
+        teil, bedingungen = _bedingungen_abtrennen(teil)
         naechster = None
         for kandidat in aktuell.iter():
-            if kandidat is not aktuell and _ohne_namensraum(kandidat.tag) == teil:
-                naechster = kandidat
-                break
+            if kandidat is aktuell or _ohne_namensraum(kandidat.tag) != teil:
+                continue
+            # Die Auswahl vergleicht Attribute: bundle[id=Editor.msi]
+            # greift unter vielen gleichnamigen Elementen das richtige.
+            if bedingungen and not all(
+                    kandidat.attrib.get(schluessel, "").lower() == wert.lower()
+                    for schluessel, wert in bedingungen):
+                continue
+            naechster = kandidat
+            break
+        if naechster is None and bedingungen:
+            vorhanden = sorted({k.attrib.get(bedingungen[0][0], "")
+                                for k in aktuell.iter()
+                                if _ohne_namensraum(k.tag) == teil
+                                and bedingungen[0][0] in k.attrib})
+            raise CheckError(
+                "checkXml: kein <{0}> mit {1}.\n  Fuer '{2}' kommt dort vor: "
+                "{3}".format(teil,
+                             ", ".join(s + "=" + w for s, w in bedingungen),
+                             bedingungen[0][0],
+                             ", ".join(vorhanden[:10]) or "nichts"))
         if naechster is None and _ohne_namensraum(aktuell.tag) == teil and not gegangen:
             naechster = aktuell          # der Pfad nennt die Wurzel selbst
         if naechster is None:

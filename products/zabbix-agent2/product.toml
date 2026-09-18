@@ -32,6 +32,14 @@ transform = ""
 # beim naechsten Release des Herstellers tot. Dann entweder
 # hier anpassen oder die Datei von Hand ablegen.
 url       = "https://cdn.zabbix.com/zabbix/binaries/stable/7.4/7.4.14/zabbix_agent2-7.4.14-windows-amd64-openssl.msi"
+# Versionspruefung ueber die publiccode.yml im Quelltext von Zabbix.
+# YAML hat keinen eigenen Schluessel; der Ausdruck laeuft ueber den
+# Rohtext. Der Anker ist noetig: ganz oben steht publiccodeYmlVersion.
+checkUrl = "https://raw.githubusercontent.com/zabbix/zabbix/refs/heads/master/publiccode.yml"
+checkJson = ""
+checkXml = ""
+checkRegex = "softwareVersion:[^0-9]*([0-9.]+)"
+checkReplace = ""
 
 [detect]
 displayName    = "Zabbix Agent 2*"   # aus der MSI abgeleitet
