@@ -278,6 +278,10 @@ def run_gui():
                 if line[0] == "done":
                     busy(False, line[1])
                     refresh_tree()
+                elif line[0] == "transport":
+                    # Nachgereicht von probe_environment(), sobald WSL
+                    # geantwortet hat. Bis dahin steht "wird ermittelt ...".
+                    mode_var.set("Transport: " + line[1])
                 elif line[0] == "loeschen":
                     _tag, findings, event, box = line
                     try:
@@ -844,6 +848,25 @@ def run_gui():
 
     # --- Startzustand ------------------------------------------------
     def probe_environment():
+        """
+        Fuellt die drei Zeilen im Kopfbereich.
+
+        Server und Proxy stehen sofort da - beides liest nur config.toml.
+        Der Transportweg dagegen kostet Zeit: transport.detect_mode()
+        ruft `wsl -e rsync --version`, und der erste wsl-Aufruf eines
+        Prozesses weckt die WSL-VM. Gemessen 3 s bei laufender, mehr bei
+        kalter VM. Im Hauptthread hiesse das: das Fenster steht zwar da,
+        wird aber erst nach dieser Wartezeit gezeichnet - der Benutzer
+        sieht sekundenlang einen leeren Rahmen.
+
+        Deshalb laeuft nur dieser eine Aufruf im Arbeitsfaden. Das
+        Ergebnis geht ueber die Queue zurueck, nicht direkt ins Widget:
+        Tk ist nicht threadsicher.
+
+        Bedienbar bleibt in dieser Sekunde alles. Was den Transportweg
+        wirklich braucht, ermittelt ihn in Server.__init__ ohnehin selbst
+        - dann warm.
+        """
         try:
             cfg = ofwhttp.load_config()
         except Exception:  # noqa: BLE001
@@ -856,12 +879,19 @@ def run_gui():
             server_var.set("Server: {0}@{1}:{2}".format(
                 section.get("user", "?"), section.get("host", "?"),
                 section.get("remote_path", "?")))
-        mode = transport.detect_mode()
-        mode_var.set("Transport: " + transport.mode_description(mode))
         try:
             proxy_var.set("Proxy: " + str(ofwhttp.resolve_proxy(cfg)))
         except Exception as exc:  # noqa: BLE001
             proxy_var.set("Proxy: nicht ermittelbar (" + str(exc) + ")")
+
+        def work():
+            try:
+                text = transport.mode_description(transport.detect_mode())
+            except Exception as exc:  # noqa: BLE001
+                text = "nicht ermittelbar (" + str(exc) + ")"
+            messages.put(("transport", text))
+
+        threading.Thread(target=work, daemon=True).start()
 
     def sync_tools():
         """
