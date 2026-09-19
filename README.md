@@ -1,9 +1,16 @@
-# Warnung
+# Warnung / Warning
 
 Dieses Projekt ist experimentell und dient aktuell eher als "Proof-Of-Concept". 
 Dies bedeutet daher auch, dass es pro Tag sehr viel Commits geben kann und nicht alles wie erwartet funktioniert.
 
 Dies soll aber nicht heißen, dass man es nicht auch produktiv einsetzen kann. ;) 
+
+===
+
+This project is experimental and currently serves more as a ‘proof of concept’. 
+This also means that there may be a large number of commits each day and that not everything may work as expected.
+
+However, that’s not to say it can’t be used in a production environment. ;)
 
 ## Transparenz 
 
