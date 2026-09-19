@@ -1,0 +1,6 @@
+{
+  "fehler": "Das Ergebnis sieht nicht nach einer Version aus:\n  publiccodeYmlVersion: 0.5.0 name: Zabbix Monitoring and Observability Platform url: https://github.com/zabbix/zabbix sof ...\n  Meist fehlt checkJson oder checkRegex.",
+  "geprueft_am": "2026-09-19T12:41:04",
+  "url": "https://raw.githubusercontent.com/zabbix/zabbix/refs/heads/master/publiccode.yml",
+  "version": ""
+}

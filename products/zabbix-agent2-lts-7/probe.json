@@ -1,0 +1,44 @@
+{
+  "arp_display_name": "",
+  "declared_type": "msi",
+  "detected_type": "msi",
+  "features": [
+    {
+      "level": "10",
+      "name": "AgentProgram",
+      "title": "Agent daemon"
+    },
+    {
+      "level": "1",
+      "name": "MSIPackageFeature",
+      "title": "Zabbix Agent 2 (64-bit)"
+    },
+    {
+      "level": "20",
+      "name": "SenderProgram",
+      "title": "Zabbix sender"
+    },
+    {
+      "level": "30",
+      "name": "GetProgram",
+      "title": "Zabbix get"
+    }
+  ],
+  "installer": "zabbix-agent2-lts-7-x64.msi",
+  "manufacturer": "Zabbix SIA",
+  "msi_wrapper": false,
+  "probed_at": "2026-09-19T12:38:46",
+  "product_code": "{1A1412C9-9C16-47AE-8091-E7F53599A48A}",
+  "product_name": "Zabbix Agent 2 (64-bit)",
+  "quellname": "zabbix_agent2-7.0.30-windows-amd64-openssl.msi",
+  "quellname_groesse": 18305024,
+  "size": 18305024,
+  "upgrade_code": "{3B47322E-1899-47A6-BD5D-D06FA0AC0EDD}",
+  "version": "7.0.30.2400",
+  "version_im_namen": "7.0.30",
+  "version_im_namen_quelle": "Dateiname zabbix_agent2-7.0.30-windows-amd64-openssl.msi",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "MSI ProductVersion",
+  "version_trusted": true
+}

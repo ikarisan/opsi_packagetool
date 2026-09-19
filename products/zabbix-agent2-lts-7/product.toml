@@ -1,0 +1,70 @@
+# =====================================================================
+# zabbix-agent2-lts-7 - erzeugt von bin/win/newproduct.py
+# ---------------------------------------------------------------------
+# Die mit TODO markierten Stellen muessen Sie noch ausfuellen.
+# Alles andere stammt aus der Analyse der Installerdatei.
+# =====================================================================
+
+[product]
+id              = "zabbix-agent2-lts-7"
+name            = "Zabbix Agent 2"
+description     = "Agent für die Nutzung mit Zabbix. LTS-7 Version."
+icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
+advice          = """Benötigt bei einer Neuinstallation zwingend Angaben zur IP-Adresse des Zabbix-Servers. Parameter sind:
+SERVER= (IP des Zabbix-Servers) [MANDATORY]
+SERVERACTIVE= (IP für Active-Checks)
+SOURCEIP= (wenn mehrere IP-Adressen vorhanden)
+NONMSICONFNAME= (hier kann man eine Konfigurationsdatei übergeben)
+usw."""
+priority        = 0
+licenseRequired = false
+min_os_build    = "19045"
+
+[package]
+version = 1
+
+[source]
+installer = "files/zabbix-agent2-lts-7-x64.msi"
+type      = "msi"   # von probe.py erkannt
+version   = ""   # leer = Wert aus probe.json (7.0.30.2400)
+transform = ""
+# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist
+# beim naechsten Release des Herstellers tot. Dann entweder
+# hier anpassen oder die Datei von Hand ablegen.
+url       = "https://cdn.zabbix.com/zabbix/binaries/stable/7.0/7.0.30/zabbix_agent2-7.0.30-windows-amd64-openssl.msi"
+checkUrl = ""
+
+[detect]
+displayName    = "Zabbix Agent 2*"   # aus der MSI abgeleitet
+msiProductCode = ""   # leer = Wert aus probe.json
+exePath        = ""   # optional: Rueckfallebene, z.B.
+                      # "%ProgramFiles64Dir%\\Programm\\app.exe"
+
+[install]
+msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]
+# In der MSI vorhandene Features: AgentProgram, MSIPackageFeature, SenderProgram, GetProgram
+# Leere Liste bedeutet: der Standardumfang des Installers.
+addLocal          = []
+args              = ""
+exitCodesOk       = [0, 3010, 1641]
+blockingProcesses = []   # TODO: Programme, die vorher nicht
+                         # laufen duerfen, z.B. ["app.exe"]
+minSpaceMB        = 200   # geschaetzt
+
+[uninstall]
+command  = ""   # optional: eigene Deinstallation statt der
+                # automatisch ermittelten
+# possible = false   # setzen, wenn sich das Produkt NUR installieren
+#                    # und aktualisieren laesst. Dann wird
+#                    # ueberinstalliert statt vorher entfernt.
+# note     = "Begruendung, die dann im Log steht."
+
+[post]
+icon_name        = ""   # optional: Desktop-Verknuepfung
+icon_target      = ""
+icon_working_dir = ""
+
+[cleanup]
+paths    = []   # TODO: Reste, die der Deinstaller stehen laesst
+registry = []
+
