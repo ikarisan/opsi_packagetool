@@ -228,11 +228,44 @@ def _is_retryable(exc):
 # Download
 # ---------------------------------------------------------------------
 
+# Der Dateiname aus einem Content-Disposition-Kopf. Auch die Form mit
+# Sternchen und Zeichensatz (RFC 5987): filename*=UTF-8''setup.exe
+VERFUEGUNG = re.compile(r"""filename\*?=(?:UTF-8'')?"?([^";]+)"?""")
+
+
+def gelieferter_name(response):
+    """
+    Unter welchem Namen der Server die Datei ausliefert.
+
+    Erst der Content-Disposition-Kopf, dann die Zieladresse nach allen
+    Weiterleitungen. Im Repository bekommt die Datei einen stabilen
+    Namen - dieser hier ist der einzige Ort, an dem noch steht, wie der
+    Hersteller sie nennt, und darin steckt meist die Version.
+
+    Kann leer bleiben: eine Adresse wie download.mozilla.org/?product=...
+    ohne Content-Disposition nennt keinen Namen.
+    """
+    treffer = VERFUEGUNG.search(response.headers.get("Content-Disposition", ""))
+    if treffer:
+        name = os.path.basename(treffer.group(1).strip())
+        if name:
+            return name
+    # Aus einem Pfad, also prozentkodiert: Mozilla leitet auf
+    # "Firefox%20Setup%20156.0.msi" weiter. Ohne das Aufloesen steht vor
+    # der 156.0 die 20 aus dem %20, und die Version faellt durch.
+    return os.path.basename(
+        urllib.parse.unquote(urllib.parse.urlparse(response.geturl()).path))
+
+
 def download(url, dest_path, cfg=None, log=print):
     """
     Laedt url nach dest_path. Erst in eine .part-Datei, dann umbenennen -
     so entsteht bei einem Abbruch keine halbe Datei, die spaeter fuer
     einen gueltigen Installer gehalten wird.
+
+    Rueckgabe: (zielpfad, quellname). Der Quellname ist der Name, unter
+    dem der Server die Datei ausgeliefert hat - im Repository heisst sie
+    anders, und ohne ihn waere die Versionsangabe darin verloren.
     """
     opener, proxy = build_opener(cfg)
     log("  Proxy: " + str(proxy))
@@ -244,6 +277,7 @@ def download(url, dest_path, cfg=None, log=print):
     for attempt in range(1, RETRIES + 2):
         try:
             with opener.open(url, timeout=TIMEOUT) as response:
+                quellname = gelieferter_name(response)
                 total = response.headers.get("Content-Length")
                 total = int(total) if total and total.isdigit() else 0
                 done = 0
@@ -279,7 +313,9 @@ def download(url, dest_path, cfg=None, log=print):
                 os.remove(dest_path)
             os.replace(temp_path, dest_path)
             log("  {0:.1f} MB geladen -> {1}".format(done / 1048576, dest_path))
-            return dest_path
+            if quellname and quellname != os.path.basename(dest_path):
+                log("  Beim Hersteller heisst die Datei: " + quellname)
+            return dest_path, quellname
         except ContentError:
             # Bereits eine fertige, verstaendliche Meldung - nicht noch
             # einmal durch explain() schicken.
@@ -321,18 +357,9 @@ def probe_download(url, cfg=None):
     opener, proxy = build_opener(cfg)
     try:
         with opener.open(url, timeout=TIMEOUT) as response:
-            ziel = response.geturl()
-            verfuegung = response.headers.get("Content-Disposition", "")
+            return response.geturl(), gelieferter_name(response)
     except Exception as exc:  # noqa: BLE001
         raise DownloadError(explain(exc, url, proxy))
-
-    name = ""
-    treffer = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', verfuegung)
-    if treffer:
-        name = os.path.basename(treffer.group(1).strip())
-    if not name:
-        name = os.path.basename(urllib.parse.urlparse(ziel).path)
-    return ziel, name
 
 
 # Was eine Versionsauskunft sein kann: JSON, XML, YAML, nackter Text.

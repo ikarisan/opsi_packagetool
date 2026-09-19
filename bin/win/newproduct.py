@@ -385,13 +385,18 @@ def create(product_id, quelle_art, quelle_wert, cfg=None, log=print):
     try:
         if quelle_art == "url":
             log("Lade herunter: " + quelle_wert)
-            ofwhttp.download(quelle_wert, ziel, cfg=cfg, log=log)
+            _pfad, quellname = ofwhttp.download(quelle_wert, ziel, cfg=cfg, log=log)
         else:
             if not os.path.isfile(quelle_wert):
                 raise NewProductError("Die Datei gibt es nicht: " + quelle_wert)
             log("Kopiere " + quelle_wert)
             shutil.copy2(quelle_wert, ziel)
+            quellname = os.path.basename(quelle_wert)
         log("Abgelegt als files/" + installer_name)
+        # Der Name beim Hersteller, bevor er verlorengeht - probe.py
+        # liest daraus einen Versionsvorschlag, falls die Datei selbst
+        # keinen brauchbaren Wert hergibt.
+        probe_mod.merke_quellname(product_id, quellname, os.path.getsize(ziel))
 
         # Vorlaeufige product.toml, damit probe.py sie lesen kann
         vorlaeufig = "\n".join([

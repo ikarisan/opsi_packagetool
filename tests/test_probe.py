@@ -11,6 +11,7 @@ leeres Feld: "Typ konnte nicht erkannt werden".
 
 import importlib.util
 import os
+import shutil
 import tempfile
 import unittest
 
@@ -260,6 +261,12 @@ class VersionImNamenTest(unittest.TestCase):
         # nicht das Update. Ein Windows-Update hat ueberhaupt keine
         # Version - dort wird das Erscheinungsdatum eingetragen.
         'windows11.0-kb5121003-x64.msu',
+        # Prozentkodiert, wie er aus einer Zieladresse kaeme: vor der
+        # 156.0 stuende die 20 aus dem %20. ofwhttp.gelieferter_name()
+        # loest das auf, bevor der Name hier ankommt - haelt sich jemand
+        # nicht daran, faellt die Version lieber durch, als falsch zu
+        # raten.
+        'Firefox%20Setup%20156.0.msi',
     )
 
     def test_echte_namen(self):
@@ -303,6 +310,90 @@ class VersionImNamenTest(unittest.TestCase):
                 'https://download.mozilla.org/?product=firefox-msi-latest-ssl'),
             ('', ''))
         self.assertEqual(PROBE.version_aus_adresse(''), ('', ''))
+
+
+class QuellnameTest(unittest.TestCase):
+    """
+    Bei Adressen wie download.mozilla.org/?product=... steht der
+    Dateiname nirgends in der Adresse - er kommt erst mit der Antwort des
+    Servers. fetch.py haelt ihn deshalb in probe.json fest.
+
+    Der Eintrag ueberlebt jedes weitere probe.py, aber nur solange er zu
+    der Datei gehoert, die gerade daliegt.
+    """
+
+    def test_quellname_bleibt_bei_gleicher_groesse(self):
+        alt = {'quellname': 'Firefox Setup 156.0.msi', 'quellname_groesse': 4096}
+        self.assertEqual(PROBE.uebernommener_quellname(alt, 4096),
+                         'Firefox Setup 156.0.msi')
+
+    def test_andere_groesse_verwirft_ihn(self):
+        """
+        Der gefaehrliche Fall: jemand legt eine neue Fassung von Hand ab.
+        Der gemerkte Name gehoert dann zur vorigen - und wuerde eine alte
+        Versionsnummer vorschlagen, die glaubwuerdig aussieht.
+        """
+        alt = {'quellname': 'Firefox Setup 156.0.msi', 'quellname_groesse': 4096}
+        self.assertEqual(PROBE.uebernommener_quellname(alt, 5000), '')
+
+    def test_ohne_eintrag(self):
+        self.assertEqual(PROBE.uebernommener_quellname({}, 4096), '')
+        self.assertEqual(
+            PROBE.uebernommener_quellname({'quellname_groesse': 4096}, 4096), '')
+
+    def test_quellname_geht_der_adresse_vor(self):
+        """
+        Die Adresse sagt nur, wo die Datei herkommen SOLL. Der Quellname
+        gehoert zu der Datei, die wirklich geladen wurde.
+        """
+        version, quelle = PROBE.versionsvorschlag(
+            'VSCodeSetup-x64-1.138.0.exe',
+            'https://code.visualstudio.com/sha/download?build=stable&os=win32-x64')
+        self.assertEqual(version, '1.138.0')
+        self.assertEqual(quelle, 'Dateiname VSCodeSetup-x64-1.138.0.exe')
+
+    def test_quellname_ohne_version_faellt_auf_die_adresse_zurueck(self):
+        version, quelle = PROBE.versionsvorschlag(
+            '7z2603-x64.msi',
+            'https://github.com/ip7z/7zip/releases/download/26.03/7z2603-x64.msi')
+        self.assertEqual(version, '26.03')
+        self.assertEqual(quelle, 'Pfad /26.03/')
+
+    def test_gar_nichts(self):
+        self.assertEqual(PROBE.versionsvorschlag('', ''), ('', ''))
+
+
+class QuellnameSchreibenTest(unittest.TestCase):
+    """merke_quellname() legt probe.json an oder ergaenzt sie."""
+
+    def setUp(self):
+        self.ordner = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.ordner, True)
+        self.alte_wurzel = PROBE.ROOT
+        PROBE.ROOT = self.ordner
+        self.addCleanup(setattr, PROBE, 'ROOT', self.alte_wurzel)
+        os.makedirs(os.path.join(self.ordner, 'products', 'pruef'))
+
+    def test_legt_die_datei_an(self):
+        PROBE.merke_quellname('pruef', 'Firefox Setup 156.0.msi', 4096)
+
+        self.assertEqual(PROBE.lies_probe('pruef'),
+                         {'quellname': 'Firefox Setup 156.0.msi',
+                          'quellname_groesse': 4096})
+
+    def test_ergaenzt_eine_vorhandene(self):
+        PROBE.schreibe_probe('pruef', {'version': '155.0', 'size': 4000})
+        PROBE.merke_quellname('pruef', 'Firefox Setup 156.0.msi', 4096)
+
+        daten = PROBE.lies_probe('pruef')
+        self.assertEqual(daten['version'], '155.0')
+        self.assertEqual(daten['quellname'], 'Firefox Setup 156.0.msi')
+
+    def test_ohne_namen_passiert_nichts(self):
+        """Nennt der Server keinen Namen, bleibt das Feld weg."""
+        PROBE.merke_quellname('pruef', '', 4096)
+
+        self.assertEqual(PROBE.lies_probe('pruef'), {})
 
 
 

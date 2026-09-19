@@ -12,6 +12,10 @@ auch wenn der Hersteller die Versionsnummer in seinen Dateinamen
 schreibt. Genau darauf beruht die ganze Werkzeugkette: der Dateiname
 im Repository aendert sich nie, die Version kommt aus der Datei selbst.
 
+Wie der Hersteller die Datei nennt, wird trotzdem festgehalten - in
+probe.json unter quellname. Gibt die Datei selbst keine brauchbare
+Version her, ist das der einzige Anhaltspunkt, der noch bleibt.
+
 Aufruf:
     python bin\\win\\fetch.py                 # alle Produkte mit url
     python bin\\win\\fetch.py firefox 7zip    # nur diese
@@ -24,6 +28,7 @@ import tomllib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ofwhttp  # noqa: E402
+import probe  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -68,11 +73,12 @@ def fetch_product(product_id, cfg=None, log=print, erinnern=True):
 
     previous = os.path.getsize(dest) if os.path.isfile(dest) else 0
     try:
-        ofwhttp.download(url, dest, cfg=cfg, log=log)
+        _pfad, quellname = ofwhttp.download(url, dest, cfg=cfg, log=log)
     except ofwhttp.DownloadError as exc:
         raise FetchError(str(exc))
 
     now = os.path.getsize(dest)
+    probe.merke_quellname(product_id, quellname, now)
     if previous and previous == now:
         log("  Die Datei ist unveraendert geblieben (gleiche Groesse).")
     elif previous:

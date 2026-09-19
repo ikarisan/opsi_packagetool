@@ -300,6 +300,78 @@ def version_aus_adresse(url):
     return "", ""
 
 
+def uebernommener_quellname(alt, groesse):
+    """
+    Der gemerkte Quellname, sofern er noch zu der Datei gehoert, die
+    gerade vorliegt.
+
+    Geprueft wird ueber die Groesse. Legt jemand von Hand eine neue
+    Fassung ab, ohne sie zu laden, passt sie nicht mehr - und der Name
+    der VORIGEN Fassung darf dann keine Version mehr vorschlagen. Genau
+    das waere der gefaehrliche Fall: eine alte Versionsnummer, die
+    glaubwuerdig aussieht.
+    """
+    if alt.get("quellname") and alt.get("quellname_groesse") == groesse:
+        return alt["quellname"]
+    return ""
+
+
+def versionsvorschlag(quellname, url):
+    """
+    (version, quelle) - erst der Name, unter dem die Datei geliefert
+    wurde, dann die Adresse aus der product.toml.
+
+    Der Quellname gehoert zu genau dieser Datei; die Adresse sagt nur,
+    wo die Datei herkommen soll, und kann veraltet oder verwechselt sein.
+    """
+    if quellname:
+        version = version_aus_dateiname(quellname)
+        if version:
+            return version, "Dateiname " + quellname
+    return version_aus_adresse(url)
+
+
+def probe_pfad(product_id):
+    return os.path.join(ROOT, "products", product_id, "probe.json")
+
+
+def lies_probe(product_id):
+    """Die bisherige probe.json, oder {} wenn es noch keine gibt."""
+    try:
+        with open(probe_pfad(product_id), encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return {}
+
+
+def schreibe_probe(product_id, daten):
+    with open(probe_pfad(product_id), "w", encoding="utf-8", newline="\n") as handle:
+        json.dump(daten, handle, indent=2, ensure_ascii=False, sort_keys=True)
+        handle.write("\n")
+    return probe_pfad(product_id)
+
+
+def merke_quellname(product_id, name, groesse):
+    """
+    Haelt fest, wie die gerade beschaffte Datei beim Hersteller heisst.
+
+    Aufgerufen von fetch.py und newproduct.py, gleich nachdem die Datei
+    liegt. Danach heisst sie im Repository anders, und ohne diesen
+    Eintrag waere der Name - und damit die Version darin - verloren.
+
+    Die Groesse steht daneben, damit sich der Eintrag spaeter pruefen
+    laesst: legt jemand von Hand eine andere Datei ab, passt sie nicht
+    mehr, und der Name der VORIGEN Fassung darf dann keine Version mehr
+    vorschlagen.
+    """
+    if not name:
+        return
+    daten = lies_probe(product_id)
+    daten["quellname"] = name
+    daten["quellname_groesse"] = groesse
+    schreibe_probe(product_id, daten)
+
+
 def probe_exe_version(path):
     if sys.platform != "win32":
         raise ProbeError("Der Versionsblock kann nur unter Windows gelesen werden.")
@@ -624,19 +696,18 @@ def probe_product(product_id):
     data["size"] = os.path.getsize(path)
     data["declared_type"] = declared
     data["version_override"] = source.get("version", "")
-    # Was der Hersteller in den Namen seiner Datei geschrieben hat. Im
-    # Repository heisst sie anders, die Adresse steht aber weiter in der
-    # product.toml. Nur ein Vorschlag - siehe den Abschnitt weiter oben.
-    data["version_im_namen"], data["version_im_namen_quelle"] = version_aus_adresse(
-        source.get("url", ""))
+    # Was der Hersteller in den Namen seiner Datei geschrieben hat - nur
+    # ein Vorschlag, siehe den Abschnitt weiter oben. Der Quellname
+    # ueberlebt das Neuschreiben hier, solange die Groesse dazu passt.
+    quellname = uebernommener_quellname(lies_probe(product_id), data["size"])
+    if quellname:
+        data["quellname"] = quellname
+        data["quellname_groesse"] = data["size"]
+    data["version_im_namen"], data["version_im_namen_quelle"] = versionsvorschlag(
+        quellname, source.get("url", ""))
     data["probed_at"] = datetime.datetime.now().replace(microsecond=0).isoformat()
 
-    out_path = os.path.join(product_dir, "probe.json")
-    with open(out_path, "w", encoding="utf-8", newline="\n") as handle:
-        json.dump(data, handle, indent=2, ensure_ascii=False, sort_keys=True)
-        handle.write("\n")
-
-    return data, out_path
+    return data, schreibe_probe(product_id, data)
 
 
 def main(argv):
