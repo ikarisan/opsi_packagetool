@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import fetch as fetch_mod        # noqa: E402
 import ofwhttp                   # noqa: E402
-import panel_stand as stand      # noqa: E402
+import panel_status as stand      # noqa: E402
 import probe as probe_mod        # noqa: E402
 import review as review_mod      # noqa: E402
 import transport                 # noqa: E402

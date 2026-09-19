@@ -16,7 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import panel_bausteine as bausteine  # noqa: E402
+import panel_widgets as bausteine  # noqa: E402
 
 
 def menschliche_groesse(byte):

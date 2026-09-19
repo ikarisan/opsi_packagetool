@@ -32,8 +32,8 @@ def _lade(name, datei):
     return modul
 
 
-STAND = _lade('panel_stand', 'panel_stand.py')
-ABLAUF = _lade('panel_ablauf', 'panel_ablauf.py')
+STAND = _lade('panel_status', 'panel_status.py')
+ABLAUF = _lade('panel_runner', 'panel_runner.py')
 MSU = _lade('panel_msu', 'panel_msu.py')
 
 

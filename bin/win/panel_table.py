@@ -20,8 +20,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ofwhttp                       # noqa: E402
-import panel_bausteine as bausteine  # noqa: E402
-import panel_stand as stand          # noqa: E402
+import panel_widgets as bausteine  # noqa: E402
+import panel_status as stand          # noqa: E402
 
 
 # immer am rechten Rand (Layout "side right") - dafuer der eigene Stil in

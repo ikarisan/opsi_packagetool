@@ -19,8 +19,8 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import msuimport as msuimport_mod    # noqa: E402
-import panel_bausteine as bausteine  # noqa: E402
-import panel_stand as stand          # noqa: E402
+import panel_widgets as bausteine  # noqa: E402
+import panel_status as stand          # noqa: E402
 import probe as probe_mod            # noqa: E402
 import review as review_mod          # noqa: E402
 

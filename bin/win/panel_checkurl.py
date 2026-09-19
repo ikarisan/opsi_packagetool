@@ -18,7 +18,7 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ofwhttp                       # noqa: E402
-import panel_stand as stand          # noqa: E402
+import panel_status as stand          # noqa: E402
 import review as review_mod          # noqa: E402
 import versioncheck                  # noqa: E402
 

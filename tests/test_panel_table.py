@@ -31,8 +31,8 @@ def _lade(name, datei):
     return modul
 
 
-STAND = _lade('panel_stand', 'panel_stand.py')
-TABELLE = _lade('panel_tabelle', 'panel_tabelle.py')
+STAND = _lade('panel_status', 'panel_status.py')
+TABELLE = _lade('panel_table', 'panel_table.py')
 
 
 def _tk_da():

@@ -18,8 +18,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import newproduct as newproduct_mod  # noqa: E402
 import ofwhttp                       # noqa: E402
-import panel_ablauf as ablauf        # noqa: E402
-import panel_stand as stand          # noqa: E402
+import panel_runner as ablauf        # noqa: E402
+import panel_status as stand          # noqa: E402
 import review as review_mod          # noqa: E402
 
 

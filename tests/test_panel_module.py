@@ -25,19 +25,19 @@ BIN = os.path.join(os.path.dirname(__file__), '..', 'bin', 'win')
 # Das Fenster und alles, was daran haengt.
 PANEL_MODULE = (
     'opsi_panel',
-    'panel_ablauf',
-    'panel_bausteine',
-    'panel_loeschen',
+    'panel_runner',
+    'panel_widgets',
+    'panel_remove',
     'panel_msu',
-    'panel_paket',
-    'panel_pruefadresse',
+    'panel_package',
+    'panel_checkurl',
     'panel_review',
-    'panel_stand',
-    'panel_tabelle',
+    'panel_status',
+    'panel_table',
 )
 
 # Die beiden, die von der Oberflaeche gar nichts wissen duerfen.
-KOPFLOS = ('panel_stand', 'panel_ablauf')
+KOPFLOS = ('panel_status', 'panel_runner')
 
 
 def _quelle(name):

@@ -36,7 +36,7 @@ def _lade(name, datei):
 
 
 VC = _lade('versioncheck', 'versioncheck.py')
-STAND = _lade('panel_stand', 'panel_stand.py')
+STAND = _lade('panel_status', 'panel_status.py')
 
 # Gemessen am 18.09.2026 an product-details.mozilla.org - gekuerzt auf
 # das, worauf es hier ankommt.

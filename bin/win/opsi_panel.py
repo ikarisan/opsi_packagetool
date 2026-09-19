@@ -44,15 +44,15 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ofwhttp                         # noqa: E402
-import panel_ablauf as ablauf          # noqa: E402
-import panel_bausteine as bausteine    # noqa: E402
-import panel_loeschen                  # noqa: E402
+import panel_runner as ablauf          # noqa: E402
+import panel_widgets as bausteine    # noqa: E402
+import panel_remove                  # noqa: E402
 import panel_msu                       # noqa: E402
-import panel_paket                     # noqa: E402
-import panel_pruefadresse              # noqa: E402
+import panel_package                     # noqa: E402
+import panel_checkurl              # noqa: E402
 import panel_review                    # noqa: E402
-import panel_stand as stand            # noqa: E402
-import panel_tabelle                   # noqa: E402
+import panel_status as stand            # noqa: E402
+import panel_table                   # noqa: E402
 import transport                       # noqa: E402
 import versioncheck                    # noqa: E402
 
@@ -132,7 +132,7 @@ def run_gui():
     # Die Liste haelt ihren Zustand selbst: Serverstand, Sortierung,
     # Pfeilbilder. Der Rueckruf steht weiter unten und kommt deshalb
     # als Lambda herein.
-    tabelle = panel_tabelle.Produkttabelle(
+    tabelle = panel_table.Produkttabelle(
         middle, bei_auswahl=lambda: aktualisiere_schaltflaechen())
     refresh_tree = tabelle.aktualisieren
     selected_products = tabelle.auswahl
@@ -281,7 +281,7 @@ def run_gui():
                 elif line[0] == "loeschen":
                     _kennung, befunde, ereignis, kasten = line
                     try:
-                        kasten["wert"] = panel_loeschen.zeige_loeschen(root, befunde)
+                        kasten["wert"] = panel_remove.zeige_loeschen(root, befunde)
                     finally:
                         ereignis.set()
                 elif line[0] == "review":
@@ -455,7 +455,7 @@ def run_gui():
         threading.Thread(target=work, daemon=True).start()
 
     def do_neues_paket():
-        panel_paket.zeige_neues_paket(umgebung)
+        panel_package.zeige_neues_paket(umgebung)
 
     def do_windows_update():
         panel_msu.zeige_msu(umgebung)
@@ -622,7 +622,7 @@ def run_gui():
         start(["check"], produkte=produkte, nachher=zusammenfassung)
 
     def do_pruefadresse():
-        panel_pruefadresse.zeige_pruefadresse(umgebung)
+        panel_checkurl.zeige_pruefadresse(umgebung)
 
     def do_pubkey():
         try:
