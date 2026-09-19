@@ -139,6 +139,10 @@ Panel starten:
 python bin\win\opsi_panel.py
 ```
 
+Im Alltag genügt ein Doppelklick auf `bin\win\opsi_panel.pyw` — derselbe Code, nur ohne
+das leere Konsolenfenster daneben. Die `.py` bleibt für den kopflosen Betrieb (`--cli`)
+und für alles, wobei man die Ausgabe mitlesen will.
+
 Im Menü *Server* → *Public Key anzeigen* → Schlüssel kopieren → auf dem Server in
 `~/.ssh/authorized_keys` eintragen. Dann *Server* → *Verbindung testen*. Es müssen
 **beide** Zeilen in Ordnung sein:

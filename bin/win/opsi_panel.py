@@ -57,6 +57,16 @@ import transport                       # noqa: E402
 import versioncheck                    # noqa: E402
 
 
+# Ohne Konsole - gestartet ueber opsi_panel.pyw oder mit pythonw.exe -
+# sind sys.stdout und sys.stderr None. Eine der vielen Vorgaben log=print
+# wuerde dann mit AttributeError abbrechen, ausgerechnet im Fehlerfall.
+# Die Oberflaeche schreibt ohnehin ins Protokollfenster, nicht auf die
+# Konsole; hier fehlt also nur ein Ziel, das die Reste aufnimmt.
+if sys.stdout is None or sys.stderr is None:
+    _nirgendwo = open(os.devnull, "w", encoding="utf-8")
+    sys.stdout = sys.stdout or _nirgendwo
+    sys.stderr = sys.stderr or _nirgendwo
+
 # Die Oberflaeche benutzt Umlaute. Damit dieselben Texte im kopflosen
 # Betrieb nicht an der Kodierung der Windows-Konsole scheitern, wird die
 # Ausgabe auf UTF-8 gestellt; errors="replace" verhindert, dass ein

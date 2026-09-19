@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-09-18T19:36:41",
+  "checked_at": "2026-09-19T21:33:21",
   "error": "",
   "url": "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'webview2-runtime')%20and%20IsLatestVersion",
-  "version": "153.0.4234.32"
+  "version": "153.0.4234.46"
 }

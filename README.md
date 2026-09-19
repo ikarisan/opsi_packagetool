@@ -57,7 +57,7 @@ dist/              zurueckgeholte Pakete, nicht versioniert
 | Bauen, Paketieren | Ubuntu 24.04 | `bin/build/opsi-build.sh` → `generate.py` |
 | Serverstand abfragen | Ubuntu | `bin/build/depot-list.py` |
 | Produkt vom Server entfernen | Ubuntu | `bin/build/product-remove.py` |
-| Steuerung | Windows | `bin/win/opsi_panel.py` |
+| Steuerung | Windows | `bin/win/opsi_panel.py`, Doppelklick: `opsi_panel.pyw` |
 | Neues Produkt anlegen | Windows | `bin/win/newproduct.py` |
 
 Die Analyse läuft unter Windows, weil dort die nativen Schnittstellen zur Verfügung stehen:
