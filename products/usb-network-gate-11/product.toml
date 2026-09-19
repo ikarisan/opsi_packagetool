@@ -20,7 +20,7 @@ version = 4
 [source]
 installer = "files/usb-network-gate-11-x64.exe"
 type      = "inno"   # von probe.py erkannt
-version   = ""   # leer = Wert aus probe.json (Usb Network Gate 11.0.2772)
+version   = ""            # leer = Wert aus probe.json (Usb Network Gate 11.0.2772)
 transform = ""
 url       = "https://cdn.electronic.us/products/usb-over-ethernet/windows/download/usb_network_gate.exe"
 
