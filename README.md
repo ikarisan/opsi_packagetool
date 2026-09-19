@@ -5,6 +5,10 @@ Dies bedeutet daher auch, dass es pro Tag sehr viel Commits geben kann und nicht
 
 Dies soll aber nicht heißen, dass man es nicht auch produktiv einsetzen kann. ;) 
 
+## Transparenz 
+
+Große Teile der Dokumentation und auch des Sourcecodes sind im Rahmen von "Pair-Programming" mit der Unterstützung von claude.ai entstanden.
+
 # opsi-Paket-Framework für Windows x64
 
 Ein Baukasten für opsi-4.3-Pakete, bei dem ein neues Programm nur noch aus **einer
