@@ -1,3 +1,10 @@
+# Warnung
+
+Dieses Projekt ist experimentell und dient aktuell eher als "Proof-Of-Concept". 
+Dies bedeutet daher auch, dass es pro Tag sehr viel Commits geben kann und nicht alles wie erwartet funktioniert.
+
+Dies soll aber nicht heißen, dass man es nicht auch produktiv einsetzen kann. ;) 
+
 # opsi-Paket-Framework für Windows x64
 
 Ein Baukasten für opsi-4.3-Pakete, bei dem ein neues Programm nur noch aus **einer
