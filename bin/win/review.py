@@ -1021,6 +1021,36 @@ def toml_wert(art, wert):
     return _toml_string("" if wert is None else wert)
 
 
+def _zwei_stellen(version):
+    """
+    "26.03.00.0" -> "26.03". Nur die ersten beiden Stellen, weil
+    Dateiname und Versionsblock dieselbe Fassung verschieden genau
+    schreiben - die MSI nennt vier Stellen, der Hersteller zwei.
+    """
+    return ".".join(str(version).split(".")[:2])
+
+
+def versionsvorschlag_setzen(felder, version):
+    """
+    Belegt das Feld "Version" ([source] version) vor.
+
+    Das Gegenstueck zu paket["vorschlag"] = "1" weiter unten: ein
+    Vorschlag, den erst das Uebernehmen in die product.toml schreibt.
+    Normalerweise bleibt das Feld leer - leer heisst "Wert aus der
+    Datei", und das ist der Regelfall. Nur wenn die Datei nichts hergibt,
+    tritt hier etwas hinein.
+
+    Rueckgabe: der gesetzte Wert, oder "" wenn es nichts zu setzen gab.
+    """
+    if not version:
+        return ""
+    feld = next((f for f in felder if f["schluessel"] == "source.version"), None)
+    if feld is None:
+        return ""
+    feld["vorschlag"] = version
+    return version
+
+
 def sammle(product_id, neu, alt=None, neu_angelegt=None):
     """
     Stellt die Angaben zusammen, die der Benutzer bestaetigen soll.
@@ -1114,6 +1144,9 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
 
     alte_version = alt.get("version", "")
     neue_version = neu.get("version", "")
+    # Die Version aus dem Namen, unter dem der Hersteller die Datei
+    # ausliefert - probe.py legt sie ab, siehe dort den Abschnitt dazu.
+    im_namen = neu.get("version_im_namen", "")
     if alte_version and neue_version and alte_version != neue_version:
         melde(HINWEIS, "Version: {0}  ->  {1}".format(alte_version, neue_version))
     elif alte_version and alte_version == neue_version:
@@ -1139,11 +1172,39 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
                           "Bitte im Feld Version das Erscheinungsdatum eintragen, "
                           "z. B. 2026.06.09.".format(typ_effektiv))
     elif not neu.get("version_trusted", True) and not source.get("version"):
-        melde(FEHLER, "Die aus der Datei gelesene Version ist nicht verwendbar: "
-                      + (neu.get("version_note") or "")
-                      + " Bitte die echte Version im Feld Version eintragen.")
+        text = ("Die aus der Datei gelesene Version ist nicht verwendbar: "
+                + (neu.get("version_note") or ""))
+        # Die Datei gibt nichts her - dann bleibt nur noch der Name, unter
+        # dem der Hersteller sie ausliefert. Das Feld wird damit
+        # vorbelegt, ausdruecklich hier und nicht ueber "aus_probe": die
+        # Zuordnung dort ist absichtlich stumpf und koennte den
+        # Unterschied zwischen "Datei schweigt" und "Datei hat geantwortet"
+        # nicht treffen. Geschrieben wird erst mit Uebernehmen.
+        vorschlag = versionsvorschlag_setzen(felder, im_namen)
+        if vorschlag:
+            text += (" Vorschlag aus dem Namen beim Hersteller ({0}): {1} - "
+                     "bitte gegen die Herstellerseite pruefen.".format(
+                         neu.get("version_im_namen_quelle", ""), vorschlag))
+        else:
+            text += " Bitte die echte Version im Feld Version eintragen."
+        melde(FEHLER, text)
     elif neu.get("version_note") and not typ_spec(typ_effektiv).get("version_required"):
         melde(HINWEIS, neu["version_note"])
+
+    # Datei und Dateiname widersprechen sich. Das sagt meist nichts ueber
+    # die Datei, sondern ueber die Adresse: sie wurde von einem anderen
+    # Produkt uebernommen und nicht angepasst. Verglichen werden nur die
+    # ersten beiden Stellen - "26.03" gegen "26.03.00.0" und "21.0.12.1"
+    # gegen "21.0.12.101" sind dieselbe Fassung, nur verschieden genau
+    # geschrieben, und eine Meldung darueber waere reines Rauschen.
+    if (im_namen and neue_version and neu.get("version_trusted", True)
+            and not typ_spec(typ_effektiv).get("version_required")
+            and _zwei_stellen(im_namen) != _zwei_stellen(neue_version)):
+        melde(WARNUNG,
+              "Die Datei meldet Version {0}, der Name beim Hersteller sagt {1} "
+              "({2}). Meist stimmt dann die Download-Adresse nicht - sie zeigt "
+              "auf ein anderes Produkt oder eine andere Fassung.".format(
+                  neue_version, im_namen, neu.get("version_im_namen_quelle", "")))
 
     # --- Installertyp -------------------------------------------------
     erkannt = neu.get("detected_type", "")

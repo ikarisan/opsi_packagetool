@@ -317,6 +317,9 @@ class Runner:
         data, out_path = probe_mod.probe_product(product_id)
         self.log("  Version : {0}   [{1}]".format(
             data.get("version") or "NICHT ERMITTELBAR", data.get("version_source", "")))
+        if data.get("version_im_namen"):
+            self.log("  Im Namen: {0}   [{1}]".format(
+                data["version_im_namen"], data["version_im_namen_quelle"]))
         if data.get("product_code"):
             self.log("  Code    : " + data["product_code"])
         if data.get("features"):

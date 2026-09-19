@@ -1606,16 +1606,25 @@ def build(root, product_id):
     # wieder aktualisiert, weil die auf dem Client gefundene Version
     # dauerhaft neuer waere als die Paketversion. Deshalb Abbruch.
     if not source.get("version") and probe.get("version_trusted") is False:
+        # Der Name, unter dem der Hersteller die Datei ausliefert, traegt
+        # die Version meist mit. probe.py legt sie daneben - dann steht
+        # hier der tatsaechliche Wert statt einer erfundenen Beispielzahl.
+        woher = probe.get("version_im_namen_quelle") or ""
+        herkunft = ""
+        if woher:
+            herkunft = ("  Dieser Wert stammt aus dem Namen beim Hersteller\n"
+                        "  (" + woher + ") und ist zu pruefen.\n")
         raise BuildError(
             "Die aus der Datei gelesene Version ist nicht verwendbar.\n"
             "  " + (probe.get("version_note") or "") + "\n\n"
             "Die echte Programmversion in products/{0}/product.toml eintragen:\n"
             "    [source]\n"
-            '    version = "140.3.0"\n\n'
+            '    version = "{1}"\n'
+            "{2}\n"
             "Warum das wichtig ist: mit einer falschen Paketversion wuerde das\n"
             "Produkt einmal installiert und danach als 'bereits neuer installiert'\n"
             "uebersprungen - spaetere Updates kaemen nie auf den Clients an."
-            .format(product_id)
+            .format(product_id, probe.get("version_im_namen") or "140.3.0", herkunft)
         )
     version = sanitize_version(version)
     package_version = str(cfg.get("package", {}).get("version", 1))

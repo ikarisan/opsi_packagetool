@@ -2074,6 +2074,164 @@ class DellBiosSkriptTest(unittest.TestCase):
             self.assertIn('DefVar ' + name, text)
 
 
+class VersionAusDemDateinamenTest(ProduktKulisse):
+    """
+    Der Name, unter dem der Hersteller die Datei ausliefert, als letzter
+    Anhaltspunkt fuer die Version.
+
+    Im Repository heisst die Datei ueber alle Versionen gleich. Gibt sie
+    selbst nichts Brauchbares her - ein selbstentpackender Rahmen nennt
+    die Version des Rahmens -, war die Version bisher von Hand
+    nachzutragen. probe.py legt jetzt einen Vorschlag daneben; hier
+    entscheidet sich, wann er auftritt und wann nicht.
+    """
+
+    EXE = '''[product]
+id   = "beispiel"
+name = "Beispiel"
+
+[source]
+installer = "files/beispiel-x64.exe"
+type      = "generic"
+version   = ""
+
+[install]
+command = "setup.exe /S"
+
+[detect]
+displayName = "Beispiel*"
+'''
+
+    RAHMEN = {
+        'version': '18.05',
+        'version_trusted': False,
+        'version_note': 'Die Datei ist ein selbstentpackender Rahmen.',
+        'detected_type': 'generic',
+    }
+
+    def pruefe(self, probe, toml=None):
+        self.lege_an('beispiel', toml or self.EXE)
+        pruefung = REVIEW.sammle('beispiel', probe, neu_angelegt=False)
+        felder = {f['schluessel']: f for f in pruefung['felder']}
+        return felder['source.version'], pruefung['befunde']
+
+    def texte(self, befunde, stufe):
+        return [b['text'] for b in befunde if b['stufe'] == stufe]
+
+    def test_feld_wird_vorbelegt_wenn_die_datei_nichts_hergibt(self):
+        probe = dict(self.RAHMEN,
+                     version_im_namen='140.14.0',
+                     version_im_namen_quelle='Dateiname Firefox Setup 140.14.0.msi')
+
+        feld, befunde = self.pruefe(probe)
+
+        self.assertEqual(feld['bisher'], '')
+        self.assertEqual(feld['vorschlag'], '140.14.0')
+        fehler = ' '.join(self.texte(befunde, REVIEW.FEHLER))
+        self.assertIn('140.14.0', fehler)
+        self.assertIn('Firefox Setup 140.14.0.msi', fehler)
+        self.assertIn('pruefen', fehler)
+
+    def test_ohne_vorschlag_bleibt_der_bisherige_text(self):
+        """
+        Nicht jeder Name traegt eine Version - "vc_redist.x64.exe" etwa.
+        Dann bleibt es beim Hinweis, den Wert einzutragen.
+        """
+        probe = dict(self.RAHMEN, version_im_namen='', version_im_namen_quelle='')
+
+        feld, befunde = self.pruefe(probe)
+
+        self.assertEqual(feld['vorschlag'], '')
+        fehler = ' '.join(self.texte(befunde, REVIEW.FEHLER))
+        self.assertIn('nicht verwendbar', fehler)
+        self.assertIn('im Feld Version eintragen', fehler)
+
+    def test_steht_schon_eine_version_da_wird_nichts_ueberschrieben(self):
+        """
+        Wer die Version einmal von Hand nachgetragen hat, soll sie beim
+        naechsten Analysieren nicht gegen einen Vorschlag tauschen.
+        """
+        toml = self.EXE.replace('version   = ""', 'version   = "140.3.0"')
+        probe = dict(self.RAHMEN,
+                     version_im_namen='140.14.0',
+                     version_im_namen_quelle='Dateiname Firefox Setup 140.14.0.msi')
+
+        feld, _befunde = self.pruefe(probe, toml)
+
+        self.assertEqual(feld['bisher'], '140.3.0')
+        self.assertEqual(feld['vorschlag'], '140.3.0')
+
+    def test_die_lesbare_version_bleibt_unangetastet(self):
+        """
+        Der Regelfall: die Datei antwortet. Dann bleibt das Feld leer -
+        leer heisst "Wert aus der Datei", und das soll es auch bleiben.
+        """
+        probe = {'version': '8.9.8', 'version_trusted': True, 'version_note': '',
+                 'detected_type': 'generic', 'version_im_namen': '8.9.8',
+                 'version_im_namen_quelle': 'Dateiname npp.8.9.8.Installer.x64.msi'}
+
+        feld, befunde = self.pruefe(probe)
+
+        self.assertEqual(feld['vorschlag'], '')
+        self.assertEqual(self.texte(befunde, REVIEW.WARNUNG), [])
+
+    def test_widerspruch_zwischen_datei_und_name(self):
+        """
+        Der Anlass: in products/python3-13 zeigte die Download-Adresse
+        auf die 3.14.7. Die Datei war die richtige, die Adresse nicht -
+        beim naechsten Laden waere das falsche Programm gekommen.
+        """
+        probe = {'version': '3.13.15150.0', 'version_trusted': True,
+                 'version_note': '', 'detected_type': 'generic',
+                 'version_im_namen': '3.14.7',
+                 'version_im_namen_quelle': 'Dateiname python-3.14.7-amd64.exe'}
+
+        _feld, befunde = self.pruefe(probe)
+
+        warnung = ' '.join(self.texte(befunde, REVIEW.WARNUNG))
+        self.assertIn('3.13.15150.0', warnung)
+        self.assertIn('3.14.7', warnung)
+        self.assertIn('Adresse', warnung)
+
+    def test_verschieden_genau_geschrieben_ist_kein_widerspruch(self):
+        """
+        Die MSI nennt vier Stellen, der Hersteller zwei: "26.03" und
+        "26.03.00.0" sind dieselbe Fassung. Eine Meldung darueber stuende
+        bei fast jedem Produkt und waere reines Rauschen.
+        """
+        for datei, name in (('26.03.00.0', '26.03'),
+                            ('21.0.12.101', '21.0.12.1'),
+                            ('0.85.0.0', '0.85')):
+            with self.subTest(datei=datei):
+                probe = {'version': datei, 'version_trusted': True,
+                         'version_note': '', 'detected_type': 'generic',
+                         'version_im_namen': name,
+                         'version_im_namen_quelle': 'Pfad /' + name + '/'}
+
+                _feld, befunde = self.pruefe(probe)
+
+                self.assertEqual(self.texte(befunde, REVIEW.WARNUNG), [])
+
+    def test_windows_update_bekommt_keinen_vorschlag(self):
+        """
+        Ein Windows-Update hat keine Version - eingetragen wird das
+        Erscheinungsdatum. Ein Wert aus dem Dateinamen waere dort immer
+        falsch: "windows11.0-kb..." ist das Betriebssystem.
+        """
+        toml = self.EXE.replace('type      = "generic"', 'type      = "msu"')
+        probe = {'version': '', 'version_trusted': False,
+                 'version_note': 'Ein Windows-Update traegt keine Version.',
+                 'detected_type': 'msu', 'version_im_namen': '11.0',
+                 'version_im_namen_quelle': 'Dateiname windows11.0-kb5121003-x64.msu'}
+
+        feld, befunde = self.pruefe(probe, toml)
+
+        self.assertEqual(feld['vorschlag'], '')
+        fehler = ' '.join(self.texte(befunde, REVIEW.FEHLER))
+        self.assertIn('Erscheinungsdatum', fehler)
+        self.assertNotIn('11.0', fehler)
+
+
 class DellBiosVorlageTest(unittest.TestCase):
     """Was newproduct.py fuer ein Dell Update Package vorschreibt."""
 

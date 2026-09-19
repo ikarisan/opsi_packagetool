@@ -215,10 +215,19 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
         zeilen.append('version   = ""   # leer = Wert aus probe.json ('
                       + str(daten.get("version", "?")) + ")")
     else:
+        # Die Datei gibt nichts Brauchbares her. Dann bleibt der Name,
+        # unter dem der Hersteller sie ausliefert - probe.py legt die
+        # Version daraus daneben. Sie steht als Vorschlag im Kommentar,
+        # nicht im Wert: eingetragen wird sie erst nach dem Nachsehen
+        # beim Hersteller.
         zeilen.append('version   = ""   # TODO: die aus der Datei gelesene Version')
         zeilen.append("                 # " + str(daten.get("version_note", "")))
         zeilen.append("                 # ist unbrauchbar. Echte Version eintragen,")
         zeilen.append("                 # sonst bricht der Build ab.")
+        if daten.get("version_im_namen"):
+            zeilen.append("                 # Vorschlag aus dem Namen beim Hersteller")
+            zeilen.append("                 # ({0}): {1}".format(
+                daten.get("version_im_namen_quelle", ""), daten["version_im_namen"]))
 
     zeilen.append('transform = ""')
     if url:

@@ -70,6 +70,13 @@ genügt.
 bricht ab, wenn sie nicht zur vorliegenden Installerdatei passt (Abgleich von Name und
 Größe). Das fängt den Fall „neue Version abgelegt, `probe.py` vergessen" ab.
 
+Daneben hält sie fest, wie die Datei beim Hersteller heißt. Im Repository trägt sie über
+alle Versionen denselben Namen — beim Hersteller steckt die Version fast immer darin. Gibt
+die Datei selbst keine brauchbare Versionsangabe her (ein selbstentpackender Rahmen nennt
+die Version des Rahmens), ist das der letzte Anhaltspunkt; das Fenster nach *Analysieren*
+belegt das Feld *Version* damit vor. Ein Vorschlag bleibt es: geschrieben wird er erst mit
+*Übernehmen*, denn eine falsche Paketversion wäre schlimmer als gar keine.
+
 ---
 
 ## Wie ein Paket zur Laufzeit arbeitet
@@ -481,16 +488,17 @@ Umlaute enthalten.
 python -m unittest discover -s tests
 ```
 
-609 Tests in dreizehn Dateien:
+639 Tests in vierzehn Dateien:
 
 | Datei | Prüft |
 |---|---|
 | `test_generate.py` | Typtabelle, `$`-Invariante, Blöcke, eigene Properties und `property_args`, Inno-Aufgaben, Abbruchpfade des Baus |
 | `test_versioncheck.py` | Auswertung der Herstellerauskunft in JSON, XML und Rohtext (Pfad, Ausdruck, Ersatz, Grenzfälle), `check.json` über einen Fehlschlag hinweg, die drei Fundstellen für die Prüfadresse, Vergleich Hersteller gegen lokal |
-| `test_probe.py` | Typerkennung in beiden Kodierungen, Blockgrenze |
+| `test_probe.py` | Typerkennung in beiden Kodierungen, Blockgrenze, Version aus dem Namen beim Hersteller (an echten Installernamen, in beide Richtungen) und der gemerkte Quellname |
 | `test_inno.py` | Setup-Typen, Komponenten und Aufgaben aus im Test erzeugten Setups, dazu echte Installer, sofern sie vorliegen |
 | `test_review.py` | Befunde, Feldkatalog, Zurückschreiben einzelner Zeilen und ganzer Blöcke, Merkposten, Vorschau des Aufrufs, Bildgröße; dazu Stellen der opsi-Skripte (Installer-Log, Erkennungswege, Dell-BIOS) |
 | `test_msuimport.py` | Begleitdateien, Quellenreihenfolge, Prüfsummen |
+| `test_ofwhttp.py` | Der Dateiname, den ein Server beim Ausliefern nennt: Content-Disposition, Zieladresse, Prozentkodierung |
 | `test_transport.py`, `test_transport_buendel.py` | Aufruf zum Entfernen, Merkzettel als letzter Archiveintrag, rsync-Befehl, Auspacken der zurückgeholten Pakete |
 | `test_depot_list.py` | Serverstand, gebaute Pakete, Versionsvergleich und Sortierung der Vergleichszeichen; aus dem Panel Ablauf eines Laufs, Paketversion, Serverabgleich und Werkzeugabgleich |
 | `test_product_remove.py` | Sperren beim Löschen, Aufruf von `opsi-package-manager` |

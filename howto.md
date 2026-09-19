@@ -235,6 +235,12 @@ Datei herunterladen und nach `products/notepadplusplus/files/` legen.
 wird `npp-x64.exe`. Der Name im Repository bleibt dann über alle Versionen gleich — die
 Version kommt aus der Datei selbst, nicht aus ihrem Namen.
 
+Der ursprüngliche Name geht dabei nicht ganz verloren: was über `[source] url` oder über
+`newproduct.py` hereinkommt, wird in `probe.json` festgehalten. Gibt die Datei selbst
+einmal keine brauchbare Version her, ist er der letzte Anhaltspunkt — siehe den Abschnitt
+über selbstentpackende Installer weiter unten. Legst du die Datei von Hand ab und
+benennst sie selbst um, gibt es ihn nicht.
+
 ### 3.3 product.toml schreiben
 
 Am einfachsten eine vorhandene kopieren: `products/7zip/product.toml` für MSI,
@@ -647,8 +653,18 @@ Abhilfe: die echte Version in `product.toml` eintragen.
 version = "140.14.0"
 ```
 
-Woher du sie bekommst: aus dem Dateinamen beim Hersteller, oder — bei Download-Links mit
-Weiterleitung — aus der Zieladresse. Maßgeblich ist am Ende, was auf dem Client als
+Woher du sie bekommst: **das Werkzeug schlägt sie dir vor.** Im Repository heißt die Datei
+über alle Versionen gleich, beim Hersteller trägt ihr Name aber fast immer die Version —
+und die Download-Adresse steht weiter in der `product.toml`. Bei Weiterleitungsadressen
+wie `download.mozilla.org/?product=…` merkt sich `fetch.py` den Namen, unter dem der
+Server die Datei ausgeliefert hat (`quellname` in `probe.json`).
+
+Im Fenster nach *Analysieren* ist das Feld **Version** dann schon vorbelegt, und der
+Befund sagt, woher der Wert stammt. Nachsehen musst du trotzdem: geraten wird nur aus
+einem Namen. Liefert der Name nichts her — `7z2603-x64.msi` schreibt die 26.03 ohne Punkt,
+`vc_redist.x64.exe` gar nichts —, bleibt das Feld leer und du trägst von Hand ein.
+
+Maßgeblich ist am Ende, was auf dem Client als
 `DisplayVersion` in der Registry steht. Weicht dein Wert davon ab, schreibt das Paket nach
 der ersten Testinstallation den richtigen Wert ins Log:
 
