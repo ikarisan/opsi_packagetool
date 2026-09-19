@@ -26,7 +26,7 @@ transform = ""
 # ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist
 # beim naechsten Release des Herstellers tot. Dann entweder
 # hier anpassen oder die Datei von Hand ablegen.
-url       = "https://www.python.org/ftp/python/3.14.7/python-3.14.7-amd64.exe"
+url       = "https://www.python.org/ftp/python/3.13.15/python-3.13.15-amd64.exe"
 # Versionspruefung ueber endoflife.date, je Zyklus eine eigene Adresse.
 # Die Umrechnung: Der Installer fuehrt als dritte Stelle
 # micro*1000 + 150 - aus 3.13.15 wird 3.13.15150. Weil 150 genau die
