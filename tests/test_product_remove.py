@@ -27,26 +27,26 @@ PR = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PR)
 
 
-def _repo(tmpdir, produkt='beispiel', prefix='intern_', im_depot=True):
+def _repo(tmpdir, product='beispiel', prefix='intern_', in_depot=True):
     """Ein Serververzeichnis, wie es nach einem Bau aussieht."""
     repo = os.path.join(tmpdir, 'repo')
     depot = os.path.join(tmpdir, 'depot')
-    for teil in ('products', 'build', 'dist'):
-        os.makedirs(os.path.join(repo, teil, produkt)
-                    if teil != 'dist' else os.path.join(repo, teil))
-    for pfad, inhalt in (
-        (os.path.join(repo, 'products', produkt, 'product.toml'), 'id = "x"\n'),
-        (os.path.join(repo, 'build', produkt, 'gebaut.txt'), 'xxxxx'),
-        (os.path.join(repo, 'dist', prefix + produkt + '_1.0-1.opsi'), 'paket'),
-        (os.path.join(repo, 'dist', prefix + produkt + '_1.0-1.opsi.md5'), 'md5'),
+    for part in ('products', 'build', 'dist'):
+        os.makedirs(os.path.join(repo, part, product)
+                    if part != 'dist' else os.path.join(repo, part))
+    for path, content in (
+        (os.path.join(repo, 'products', product, 'product.toml'), 'id = "x"\n'),
+        (os.path.join(repo, 'build', product, 'gebaut.txt'), 'xxxxx'),
+        (os.path.join(repo, 'dist', prefix + product + '_1.0-1.opsi'), 'paket'),
+        (os.path.join(repo, 'dist', prefix + product + '_1.0-1.opsi.md5'), 'md5'),
         # Ein fremdes Paket, das nicht angefasst werden darf:
         (os.path.join(repo, 'dist', prefix + 'anderes_1.0-1.opsi'), 'fremd'),
     ):
-        with io.open(pfad, 'w', encoding='utf-8') as handle:
-            handle.write(inhalt)
-    if im_depot:
-        os.makedirs(os.path.join(depot, prefix + produkt, 'OPSI'))
-        with io.open(os.path.join(depot, prefix + produkt, 'OPSI', 'control.toml'),
+        with io.open(path, 'w', encoding='utf-8') as handle:
+            handle.write(content)
+    if in_depot:
+        os.makedirs(os.path.join(depot, prefix + product, 'OPSI'))
+        with io.open(os.path.join(depot, prefix + product, 'OPSI', 'control.toml'),
                      'w', encoding='utf-8') as handle:
             handle.write('[Product]\n')
     else:
@@ -54,16 +54,16 @@ def _repo(tmpdir, produkt='beispiel', prefix='intern_', im_depot=True):
     return repo, depot
 
 
-class BestandTest(unittest.TestCase):
+class InventoryTest(unittest.TestCase):
     def test_findet_quelle_build_pakete_und_depot(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             repo, depot = _repo(tmpdir)
-            ergebnis = PR.bestand(repo, depot, 'intern_', 'beispiel')
+            result = PR.inventory(repo, depot, 'intern_', 'beispiel')
 
-        arten = sorted(e['art'] for e in ergebnis['eintraege'])
-        self.assertEqual(arten, ['build', 'depot', 'paket', 'paket', 'quelle'])
-        self.assertTrue(ergebnis['im_depot'])
-        self.assertEqual(ergebnis['opsi_id'], 'intern_beispiel')
+        kinds = sorted(e['kind'] for e in result['entries'])
+        self.assertEqual(kinds, ['build', 'depot', 'paket', 'paket', 'quelle'])
+        self.assertTrue(result['in_depot'])
+        self.assertEqual(result['opsi_id'], 'intern_beispiel')
 
     def test_fremde_pakete_bleiben_unbeachtet(self):
         """
@@ -72,96 +72,96 @@ class BestandTest(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as tmpdir:
             repo, depot = _repo(tmpdir)
-            ergebnis = PR.bestand(repo, depot, 'intern_', 'beispiel')
+            result = PR.inventory(repo, depot, 'intern_', 'beispiel')
 
-        pfade = " ".join(e['pfad'] for e in ergebnis['eintraege'])
-        self.assertNotIn('anderes', pfade)
+        paths = " ".join(e['path'] for e in result['entries'])
+        self.assertNotIn('anderes', paths)
 
     def test_nicht_vorhandenes_produkt_liefert_leere_liste(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             repo, depot = _repo(tmpdir)
-            ergebnis = PR.bestand(repo, depot, 'intern_', 'gibtsnicht')
+            result = PR.inventory(repo, depot, 'intern_', 'gibtsnicht')
 
-        self.assertEqual(ergebnis['eintraege'], [])
-        self.assertFalse(ergebnis['im_depot'])
+        self.assertEqual(result['entries'], [])
+        self.assertFalse(result['in_depot'])
 
 
-class PaketmanagerAufrufTest(unittest.TestCase):
+class PackageManagerCallTest(unittest.TestCase):
     """
     opsi-package-manager ohne -q/-v startet curses und scheiterte ohne
     Terminal mit "cbreak() returned ERR".
     """
 
     def test_ohne_curses_oberflaeche(self):
-        aufrufe = []
+        calls = []
 
-        class Ergebnis:
+        class Result:
             returncode = 0
             stdout = "removed"
             stderr = ""
 
-        alt_which, alt_run = PR.shutil.which, PR.subprocess.run
+        old_which, old_run = PR.shutil.which, PR.subprocess.run
         PR.shutil.which = lambda _name: "/usr/bin/opsi-package-manager"
-        PR.subprocess.run = lambda befehl, **_kw: aufrufe.append(befehl) or Ergebnis()
+        PR.subprocess.run = lambda command, **_kw: calls.append(command) or Result()
         try:
-            protokoll = []
-            self.assertTrue(PR.entferne_vom_depot("intern_git-scm", protokoll))
+            log = []
+            self.assertTrue(PR.remove_from_depot("intern_git-scm", log))
         finally:
-            PR.shutil.which, PR.subprocess.run = alt_which, alt_run
-        self.assertEqual(aufrufe, [["/usr/bin/opsi-package-manager", "-v", "-r",
+            PR.shutil.which, PR.subprocess.run = old_which, old_run
+        self.assertEqual(calls, [["/usr/bin/opsi-package-manager", "-v", "-r",
                                     "intern_git-scm"]])
 
 
-class ProduktIdTest(unittest.TestCase):
+class ProductIdTest(unittest.TestCase):
     def test_pfadtraversierung_wird_vor_jedem_dateizugriff_abgelehnt(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             repo, depot = _repo(tmpdir)
-            puffer = io.StringIO()
+            buffer = io.StringIO()
             import contextlib
-            with contextlib.redirect_stderr(puffer):
+            with contextlib.redirect_stderr(buffer):
                 code = PR.main([
                     'product-remove.py', '--remove', repo, depot, 'intern_', '..',
                     '--files'])
 
             self.assertEqual(code, 2)
-            self.assertIn('Ungueltige Produkt-ID', puffer.getvalue())
+            self.assertIn('Ungueltige Produkt-ID', buffer.getvalue())
             self.assertTrue(os.path.isdir(os.path.join(repo, 'products')))
             self.assertTrue(os.path.isdir(os.path.join(repo, 'build')))
 
 
-class SperreTest(unittest.TestCase):
+class LockTest(unittest.TestCase):
     """
     Der eigentliche Zweck der Uebung: nicht loeschen, wenn es weh tut.
     """
 
-    def _lauf(self, argv, clients=(0, [], ""), monkeypatch_depot=True):
+    def _run(self, argv, clients=(0, [], ""), monkeypatch_depot=True):
         """Ruft main() mit vorgegebener Client-Antwort und faengt das JSON."""
-        alt_clients = PR.clients_mit_produkt
-        alt_depot = PR.entferne_vom_depot
-        entfernt = []
-        PR.clients_mit_produkt = lambda _id: clients
+        old_clients = PR.clients_with_product
+        old_depot = PR.remove_from_depot
+        removed = []
+        PR.clients_with_product = lambda _id: clients
         if monkeypatch_depot:
-            PR.entferne_vom_depot = (
-                lambda opsi_id, protokoll: entfernt.append(opsi_id) or True)
+            PR.remove_from_depot = (
+                lambda opsi_id, log: removed.append(opsi_id) or True)
         import contextlib
-        puffer = io.StringIO()
+        buffer = io.StringIO()
         try:
-            with contextlib.redirect_stdout(puffer):
+            with contextlib.redirect_stdout(buffer):
                 code = PR.main(['product-remove.py'] + argv)
         finally:
-            PR.clients_mit_produkt = alt_clients
-            PR.entferne_vom_depot = alt_depot
-        return code, json.loads(puffer.getvalue().strip()), entfernt
+            PR.clients_with_product = old_clients
+            PR.remove_from_depot = old_depot
+        return code, json.loads(buffer.getvalue().strip()), removed
 
     def test_mit_clients_wird_nicht_geloescht(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             repo, depot = _repo(tmpdir)
-            code, daten, _ = self._lauf(
+            code, data, _ = self._run(
                 ['--remove', repo, depot, 'intern_', 'beispiel'],
                 clients=(3, ['a.lan', 'b.lan', 'c.lan'], ''))
 
             self.assertEqual(code, 1)
-            self.assertIn('Sackgasse', daten['error'])
+            self.assertIn('Sackgasse', data['error'])
             # Und wirklich nichts angefasst:
             self.assertTrue(os.path.isdir(os.path.join(repo, 'products', 'beispiel')))
             self.assertTrue(os.path.isdir(os.path.join(repo, 'build', 'beispiel')))
@@ -174,39 +174,39 @@ class SperreTest(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as tmpdir:
             repo, depot = _repo(tmpdir)
-            code, daten, _ = self._lauf(
+            code, data, _ = self._run(
                 ['--remove', repo, depot, 'intern_', 'beispiel'],
                 clients=(0, [], 'opsi-cli nicht gefunden'))
 
         self.assertEqual(code, 1)
-        self.assertIn('nicht nachsehen', daten['error'])
+        self.assertIn('nicht nachsehen', data['error'])
 
     def test_force_ueberstimmt_die_sperre(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             repo, depot = _repo(tmpdir)
-            code, _daten, entfernt = self._lauf(
+            code, _data, removed = self._run(
                 ['--remove', repo, depot, 'intern_', 'beispiel', '--force'],
                 clients=(3, ['a.lan'], ''))
 
             self.assertEqual(code, 0)
-            self.assertEqual(entfernt, ['intern_beispiel'])
+            self.assertEqual(removed, ['intern_beispiel'])
             self.assertFalse(os.path.exists(os.path.join(repo, 'products', 'beispiel')))
 
     def test_depot_fehler_behaelt_die_bauartefakte(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             repo, depot = _repo(tmpdir)
-            alt_depot = PR.entferne_vom_depot
+            old_depot = PR.remove_from_depot
             try:
-                PR.entferne_vom_depot = lambda _id, protokoll: (
-                    protokoll.append('FEHLER beim Entfernen vom Depot') or False)
-                code, daten, _ = self._lauf(
+                PR.remove_from_depot = lambda _id, log: (
+                    log.append('FEHLER beim Entfernen vom Depot') or False)
+                code, data, _ = self._run(
                     ['--remove', repo, depot, 'intern_', 'beispiel'],
                     monkeypatch_depot=False)
             finally:
-                PR.entferne_vom_depot = alt_depot
+                PR.remove_from_depot = old_depot
 
             self.assertEqual(code, 1)
-            self.assertIn('nicht vom Depot entfernt', daten['error'])
+            self.assertIn('nicht vom Depot entfernt', data['error'])
             self.assertTrue(os.path.isdir(os.path.join(repo, 'products', 'beispiel')))
             self.assertTrue(os.path.isdir(os.path.join(repo, 'build', 'beispiel')))
             self.assertTrue(os.path.exists(
@@ -221,37 +221,37 @@ class SperreTest(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as tmpdir:
             repo, depot = _repo(tmpdir)
-            code, _daten, entfernt = self._lauf(
+            code, _data, removed = self._run(
                 ['--remove', repo, depot, 'intern_', 'beispiel', '--files'],
                 clients=(5, ['a.lan'], ''))
 
             self.assertEqual(code, 0)
-            self.assertEqual(entfernt, [])
+            self.assertEqual(removed, [])
             self.assertFalse(os.path.exists(os.path.join(repo, 'products', 'beispiel')))
             # Das Depotverzeichnis wird nie von Hand angefasst.
             self.assertTrue(os.path.isdir(os.path.join(depot, 'intern_beispiel')))
 
 
-class LoeschenTest(unittest.TestCase):
-    def _lauf_ohne_clients(self, argv):
-        alt = PR.clients_mit_produkt
-        alt_depot = PR.entferne_vom_depot
-        PR.clients_mit_produkt = lambda _id: (0, [], "")
-        PR.entferne_vom_depot = lambda opsi_id, protokoll: True
+class DeleteTest(unittest.TestCase):
+    def _run_without_clients(self, argv):
+        old = PR.clients_with_product
+        old_depot = PR.remove_from_depot
+        PR.clients_with_product = lambda _id: (0, [], "")
+        PR.remove_from_depot = lambda opsi_id, log: True
         import contextlib
-        puffer = io.StringIO()
+        buffer = io.StringIO()
         try:
-            with contextlib.redirect_stdout(puffer):
+            with contextlib.redirect_stdout(buffer):
                 code = PR.main(['product-remove.py'] + argv)
         finally:
-            PR.clients_mit_produkt = alt
-            PR.entferne_vom_depot = alt_depot
-        return code, json.loads(puffer.getvalue().strip())
+            PR.clients_with_product = old
+            PR.remove_from_depot = old_depot
+        return code, json.loads(buffer.getvalue().strip())
 
     def test_entfernt_quelle_build_und_pakete(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             repo, depot = _repo(tmpdir)
-            code, _ = self._lauf_ohne_clients(
+            code, _ = self._run_without_clients(
                 ['--remove', repo, depot, 'intern_', 'beispiel'])
 
             self.assertEqual(code, 0)
@@ -266,11 +266,11 @@ class LoeschenTest(unittest.TestCase):
     def test_inventory_aendert_nichts(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             repo, depot = _repo(tmpdir)
-            code, daten = self._lauf_ohne_clients(
+            code, data = self._run_without_clients(
                 ['--inventory', repo, depot, 'intern_', 'beispiel'])
 
             self.assertEqual(code, 0)
-            self.assertEqual(len(daten['produkte']), 1)
+            self.assertEqual(len(data['products']), 1)
             self.assertTrue(os.path.isdir(os.path.join(repo, 'products', 'beispiel')))
             self.assertTrue(os.path.isdir(os.path.join(depot, 'intern_beispiel')))
 
@@ -278,11 +278,11 @@ class LoeschenTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             repo, depot = _repo(tmpdir, 'eins')
             os.makedirs(os.path.join(repo, 'products', 'zwei'))
-            code, daten = self._lauf_ohne_clients(
+            code, data = self._run_without_clients(
                 ['--inventory', repo, depot, 'intern_', 'eins', 'zwei'])
 
         self.assertEqual(code, 0)
-        self.assertEqual([p['produkt'] for p in daten['produkte']],
+        self.assertEqual([p['product'] for p in data['products']],
                          ['eins', 'zwei'])
 
 

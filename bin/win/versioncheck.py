@@ -68,7 +68,7 @@ import ofwhttp  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-CHECK_DATEI = "check.json"
+CHECK_FILE = "check.json"
 
 # Der Katalog, aus dem "Pruefadresse suchen" seine Vorschlaege zieht.
 # Fremdes Projekt, bewusst nur als Nachschlagewerk: faellt es aus, kostet
@@ -76,13 +76,13 @@ CHECK_DATEI = "check.json"
 # von Hand.
 EVERGREEN_INDEX = ("https://api.github.com/repos/EUCPilots/evergreen-apps"
                    "/contents/Manifests")
-EVERGREEN_ROH = ("https://raw.githubusercontent.com/EUCPilots/evergreen-apps"
+EVERGREEN_RAW = ("https://raw.githubusercontent.com/EUCPilots/evergreen-apps"
                  "/main/Manifests/{0}.json")
 
 # Zwei weitere Fundstellen, weil Evergreen laengst nicht alles kennt -
 # TortoiseGit, FileZilla und Sizer fehlen dort zum Beispiel.
 GITHUB_RELEASE = "https://api.github.com/repos/{0}/releases/latest"
-GITHUB_SUCHE = ("https://api.github.com/search/repositories"
+GITHUB_SEARCH = ("https://api.github.com/search/repositories"
                 "?per_page=8&sort=stars&order=desc&q={0}")
 CHOCO_API = ("https://community.chocolatey.org/api/v2/Packages()"
              "?$filter=(tolower(Id)%20eq%20'{0}')%20and%20IsLatestVersion")
@@ -91,7 +91,7 @@ CHOCO_AU = ("https://raw.githubusercontent.com/chocolatey-community"
 
 # Eine Versionsangabe ist kurz. Alles darueber ist etwas anderes - eine
 # Fehlerseite, ein Changelog, eine ganze Antwort ohne passenden Pfad.
-MAX_VERSION_LAENGE = 60
+MAX_VERSION_LENGTH = 60
 
 
 class CheckError(Exception):
@@ -102,27 +102,27 @@ class CheckError(Exception):
 # Produktdaten
 # ---------------------------------------------------------------------
 
-def produkt_verzeichnis(product_id):
+def product_directory(product_id):
     return os.path.join(ROOT, "products", product_id)
 
 
-def lies_source(product_id):
+def read_source(product_id):
     """Der [source]-Abschnitt aus product.toml, leer wenn es ihn nicht gibt."""
-    pfad = os.path.join(produkt_verzeichnis(product_id), "product.toml")
-    if not os.path.isfile(pfad):
+    path = os.path.join(product_directory(product_id), "product.toml")
+    if not os.path.isfile(path):
         raise CheckError("Keine product.toml fuer " + product_id)
     try:
-        with open(pfad, "rb") as handle:
-            daten = tomllib.load(handle)
+        with open(path, "rb") as handle:
+            data = tomllib.load(handle)
     except tomllib.TOMLDecodeError as exc:
         raise CheckError("product.toml ist fehlerhaft: " + str(exc))
-    return daten.get("source", {}) or {}
+    return data.get("source", {}) or {}
 
 
-def hat_pruefadresse(product_id):
+def has_check_url(product_id):
     """True, wenn fuer dieses Produkt eine Pruefung eingerichtet ist."""
     try:
-        return bool((lies_source(product_id).get("checkUrl") or "").strip())
+        return bool((read_source(product_id).get("checkUrl") or "").strip())
     except CheckError:
         return False
 
@@ -131,7 +131,7 @@ def hat_pruefadresse(product_id):
 # Auswertung der Antwort
 # ---------------------------------------------------------------------
 
-def json_pfad(daten, pfad):
+def json_path(data, path):
     """
     Folgt einem Pfad in Punktschreibweise. Eine Zahl greift in eine Liste.
 
@@ -139,63 +139,63 @@ def json_pfad(daten, pfad):
     mit der Aufzaehlung dessen, was an dieser Stelle zur Auswahl stand -
     das ist beim Einrichten die halbe Miete.
     """
-    aktuell = daten
-    gegangen = []
+    current = data
+    gone = []
     # Leere Abschnitte ueberspringen: ".0" und "0" sollen dasselbe
     # bedeuten. Wer einen Pfad aus der Feldauswahl uebernimmt, hat den
     # fuehrenden Punkt sonst mit drin, und die Meldung "der Abschnitt ''
     # passt nicht" sagt niemandem etwas.
-    for teil in [t for t in pfad.split(".") if t]:
-        teil, bedingungen = _bedingungen_abtrennen(teil)
-        if bedingungen:
-            if teil:
-                aktuell = json_pfad(aktuell, teil)
-                gegangen.append(teil)
-            aktuell = _liste_auswaehlen(aktuell, bedingungen,
-                                        ".".join(gegangen) or "der Antwort")
+    for part in [t for t in path.split(".") if t]:
+        part, conditions = _conditions_split_off(part)
+        if conditions:
+            if part:
+                current = json_path(current, part)
+                gone.append(part)
+            current = _choose_from_list(current, conditions,
+                                        ".".join(gone) or "der Antwort")
             continue
-        if isinstance(aktuell, list):
-            if not teil.isdigit() or int(teil) >= len(aktuell):
+        if isinstance(current, list):
+            if not part.isdigit() or int(part) >= len(current):
                 raise CheckError(
                     "Der Abschnitt '{0}' von checkJson passt nicht: an dieser "
                     "Stelle steht eine Liste mit {1} Eintraegen.".format(
-                        teil, len(aktuell)))
-            aktuell = aktuell[int(teil)]
-        elif isinstance(aktuell, dict):
-            if teil not in aktuell:
-                vorhanden = ", ".join(sorted(aktuell)[:12]) or "nichts"
-                wo = ".".join(gegangen) if gegangen else "der Antwort"
+                        part, len(current)))
+            current = current[int(part)]
+        elif isinstance(current, dict):
+            if part not in current:
+                existing = ", ".join(sorted(current)[:12]) or "nichts"
+                where = ".".join(gone) if gone else "der Antwort"
                 raise CheckError(
                     "checkJson: '{0}' gibt es in {1} nicht.\n"
-                    "  Zur Auswahl steht: {2}".format(teil, wo, vorhanden))
-            aktuell = aktuell[teil]
+                    "  Zur Auswahl steht: {2}".format(part, where, existing))
+            current = current[part]
         else:
             raise CheckError(
                 "checkJson: hinter '{0}' geht es nicht weiter, dort steht "
-                "bereits ein einzelner Wert.".format(".".join(gegangen)))
-        gegangen.append(teil)
-    return aktuell
+                "bereits ein einzelner Wert.".format(".".join(gone)))
+        gone.append(part)
+    return current
 
 
-def _bedingungen_abtrennen(teil):
+def _conditions_split_off(part):
     """
     "Releases[Platform=Windows,Architecture=x64]" ->
     ("Releases", [("Platform", "Windows"), ("Architecture", "x64")]).
 
     Ohne Klammer bleibt es beim Abschnitt und einer leeren Liste.
     """
-    if not teil.endswith("]") or "[" not in teil:
-        return teil, []
-    name, _, rest = teil.partition("[")
-    bedingungen = []
-    for paar in rest[:-1].split(","):
-        schluessel, _, wert = paar.partition("=")
-        if schluessel.strip():
-            bedingungen.append((schluessel.strip(), wert.strip()))
-    return name.strip(), bedingungen
+    if not part.endswith("]") or "[" not in part:
+        return part, []
+    name, _, rest = part.partition("[")
+    conditions = []
+    for pair in rest[:-1].split(","):
+        key, _, value = pair.partition("=")
+        if key.strip():
+            conditions.append((key.strip(), value.strip()))
+    return name.strip(), conditions
 
 
-def _liste_auswaehlen(knoten, bedingungen, wo):
+def _choose_from_list(node, conditions, where):
     """
     Der erste Eintrag einer Liste, auf den alle Bedingungen passen.
 
@@ -204,31 +204,31 @@ def _liste_auswaehlen(knoten, bedingungen, wo):
     Auswahl bekaeme man den ersten Eintrag - und der ist dort Linux.
     Verglichen wird als Text, Gross- und Kleinschreibung egal.
     """
-    if not isinstance(knoten, list):
+    if not isinstance(node, list):
         raise CheckError(
             "Eine Auswahl in eckigen Klammern gibt es nur bei einer Liste; "
-            "in {0} steht keine.".format(wo))
-    for eintrag in knoten:
-        if not isinstance(eintrag, dict):
+            "in {0} steht keine.".format(where))
+    for entry in node:
+        if not isinstance(entry, dict):
             continue
-        if all(str(eintrag.get(schluessel, "")).lower() == wert.lower()
-               for schluessel, wert in bedingungen):
-            return eintrag
-    erster = bedingungen[0][0]
-    vorhanden = []
-    for eintrag in knoten:
-        if isinstance(eintrag, dict) and erster in eintrag:
-            wert = str(eintrag[erster])
-            if wert not in vorhanden:
-                vorhanden.append(wert)
+        if all(str(entry.get(key, "")).lower() == value.lower()
+               for key, value in conditions):
+            return entry
+    first = conditions[0][0]
+    existing = []
+    for entry in node:
+        if isinstance(entry, dict) and first in entry:
+            value = str(entry[first])
+            if value not in existing:
+                existing.append(value)
     raise CheckError(
         "Kein Eintrag in {0} passt auf {1}.\n  Fuer '{2}' kommt dort vor: "
-        "{3}".format(wo,
-                     ", ".join(k + "=" + v for k, v in bedingungen),
-                     erster, ", ".join(vorhanden[:10]) or "nichts"))
+        "{3}".format(where,
+                     ", ".join(k + "=" + v for k, v in conditions),
+                     first, ", ".join(existing[:10]) or "nichts"))
 
 
-def xml_pfad(text, pfad):
+def xml_path(text, path):
     """
     Folgt einem Pfad in einer XML-Antwort. Rueckgabe: der Textinhalt.
 
@@ -245,72 +245,72 @@ def xml_pfad(text, pfad):
     findet die Stelle also auch dann, wenn drei Ebenen darueber liegen.
     """
     try:
-        wurzel = ElementTree.fromstring(text)
+        root = ElementTree.fromstring(text)
     except ElementTree.ParseError as exc:
         raise CheckError(
             "Die Antwort ist kein XML, checkXml laesst sich deshalb nicht "
-            "anwenden ({0}).\n  Anfang der Antwort: {1}".format(exc, kurz(text)))
+            "anwenden ({0}).\n  Anfang der Antwort: {1}".format(exc, short(text)))
 
-    attribut = ""
-    rein = pfad.strip()
-    if "@" in rein:
-        rein, _, attribut = rein.partition("@")
+    attribute = ""
+    pure = path.strip()
+    if "@" in pure:
+        pure, _, attribute = pure.partition("@")
 
-    aktuell = wurzel
-    gegangen = []
-    for teil in [t for t in rein.replace("//", "/").split("/") if t and t != "."]:
-        teil, bedingungen = _bedingungen_abtrennen(teil)
-        naechster = None
-        for kandidat in aktuell.iter():
-            if kandidat is aktuell or _ohne_namensraum(kandidat.tag) != teil:
+    current = root
+    gone = []
+    for part in [t for t in pure.replace("//", "/").split("/") if t and t != "."]:
+        part, conditions = _conditions_split_off(part)
+        next_one = None
+        for candidate in current.iter():
+            if candidate is current or _without_namespace(candidate.tag) != part:
                 continue
             # Die Auswahl vergleicht Attribute: bundle[id=Editor.msi]
             # greift unter vielen gleichnamigen Elementen das richtige.
-            if bedingungen and not all(
-                    kandidat.attrib.get(schluessel, "").lower() == wert.lower()
-                    for schluessel, wert in bedingungen):
+            if conditions and not all(
+                    candidate.attrib.get(key, "").lower() == value.lower()
+                    for key, value in conditions):
                 continue
-            naechster = kandidat
+            next_one = candidate
             break
-        if naechster is None and bedingungen:
-            vorhanden = sorted({k.attrib.get(bedingungen[0][0], "")
-                                for k in aktuell.iter()
-                                if _ohne_namensraum(k.tag) == teil
-                                and bedingungen[0][0] in k.attrib})
+        if next_one is None and conditions:
+            existing = sorted({k.attrib.get(conditions[0][0], "")
+                                for k in current.iter()
+                                if _without_namespace(k.tag) == part
+                                and conditions[0][0] in k.attrib})
             raise CheckError(
                 "checkXml: kein <{0}> mit {1}.\n  Fuer '{2}' kommt dort vor: "
-                "{3}".format(teil,
-                             ", ".join(s + "=" + w for s, w in bedingungen),
-                             bedingungen[0][0],
-                             ", ".join(vorhanden[:10]) or "nichts"))
-        if naechster is None and _ohne_namensraum(aktuell.tag) == teil and not gegangen:
-            naechster = aktuell          # der Pfad nennt die Wurzel selbst
-        if naechster is None:
-            wo = "/".join(gegangen) if gegangen else "der Wurzel <{0}>".format(
-                _ohne_namensraum(aktuell.tag))
-            kinder = sorted({_ohne_namensraum(k.tag) for k in aktuell})
+                "{3}".format(part,
+                             ", ".join(s + "=" + w for s, w in conditions),
+                             conditions[0][0],
+                             ", ".join(existing[:10]) or "nichts"))
+        if next_one is None and _without_namespace(current.tag) == part and not gone:
+            next_one = current          # der Pfad nennt die Wurzel selbst
+        if next_one is None:
+            where = "/".join(gone) if gone else "der Wurzel <{0}>".format(
+                _without_namespace(current.tag))
+            children = sorted({_without_namespace(k.tag) for k in current})
             raise CheckError(
                 "checkXml: unter {0} gibt es kein <{1}>.\n  Dort steht: {2}".format(
-                    wo, teil, ", ".join(kinder[:12]) or "nichts"))
-        aktuell = naechster
-        gegangen.append(teil)
+                    where, part, ", ".join(children[:12]) or "nichts"))
+        current = next_one
+        gone.append(part)
 
-    if attribut:
-        if attribut not in aktuell.attrib:
+    if attribute:
+        if attribute not in current.attrib:
             raise CheckError(
                 "checkXml: <{0}> hat kein Attribut '{1}'.\n  Vorhanden: {2}".format(
-                    _ohne_namensraum(aktuell.tag), attribut,
-                    ", ".join(sorted(aktuell.attrib)) or "keines"))
-        return aktuell.attrib[attribut]
-    return aktuell.text or ""
+                    _without_namespace(current.tag), attribute,
+                    ", ".join(sorted(current.attrib)) or "keines"))
+        return current.attrib[attribute]
+    return current.text or ""
 
 
-def _ohne_namensraum(tag):
+def _without_namespace(tag):
     """"{http://...}Version" -> "Version"."""
     return str(tag).rpartition("}")[2]
 
 
-def werte_aus(text, checkJson="", checkRegex="", checkReplace="", checkXml=""):
+def values_from(text, checkJson="", checkRegex="", checkReplace="", checkXml=""):
     """
     Macht aus einer Antwort eine Versionszeichenkette.
 
@@ -344,71 +344,71 @@ def werte_aus(text, checkJson="", checkRegex="", checkReplace="", checkXml=""):
             "entweder das eine oder das andere.")
 
     if checkXml:
-        roh = xml_pfad(text, checkXml)
+        raw = xml_path(text, checkXml)
     elif checkJson:
         try:
-            daten = json.loads(text)
+            data = json.loads(text)
         except ValueError as exc:
             raise CheckError(
                 "Die Antwort ist kein JSON, checkJson laesst sich deshalb "
                 "nicht anwenden ({0}).\n  Anfang der Antwort: {1}".format(
-                    exc, kurz(text)))
-        wert = json_pfad(daten, checkJson)
-        if isinstance(wert, (dict, list)):
+                    exc, short(text)))
+        value = json_path(data, checkJson)
+        if isinstance(value, (dict, list)):
             raise CheckError(
                 "checkJson '{0}' fuehrt nicht auf einen einzelnen Wert, "
                 "sondern auf eine Struktur.".format(checkJson))
-        roh = str(wert)
+        raw = str(value)
     else:
-        roh = text
+        raw = text
 
     if checkRegex:
         try:
-            treffer = re.search(checkRegex, roh)
+            match = re.search(checkRegex, raw)
         except re.error as exc:
             raise CheckError("checkRegex ist kein gueltiger Ausdruck: " + str(exc))
-        if not treffer:
+        if not match:
             raise CheckError(
                 "checkRegex '{0}' passt auf nichts.\n  Durchsucht wurde: "
-                "{1}".format(checkRegex, kurz(roh)))
+                "{1}".format(checkRegex, short(raw)))
         if checkReplace:
             try:
-                roh = treffer.expand(checkReplace)
+                raw = match.expand(checkReplace)
             except (re.error, IndexError) as exc:
                 raise CheckError(
                     "checkReplace '{0}' laesst sich nicht anwenden ({1}).\n"
                     "  Der Ausdruck hat {2} Klammergruppe(n); \\1 ist die "
-                    "erste.".format(checkReplace, exc, len(treffer.groups())))
+                    "erste.".format(checkReplace, exc, len(match.groups())))
         else:
-            roh = treffer.group(1) if treffer.groups() else treffer.group(0)
+            raw = match.group(1) if match.groups() else match.group(0)
     elif checkReplace:
         raise CheckError(
             "checkReplace braucht ein checkRegex - der Ersatz bezieht sich auf "
             "dessen Klammergruppen.")
 
-    version = roh.strip()
+    version = raw.strip()
     if not version:
         raise CheckError("Die Antwort enthaelt an dieser Stelle nichts.")
-    if "\n" in version or len(version) > MAX_VERSION_LAENGE:
+    if "\n" in version or len(version) > MAX_VERSION_LENGTH:
         raise CheckError(
-            "Das Ergebnis sieht nicht nach einer Version aus:\n  " + kurz(version) +
+            "Das Ergebnis sieht nicht nach einer Version aus:\n  " + short(version) +
             "\n  Meist fehlt checkJson oder checkRegex.")
     return version
 
 
-def kurz(text, laenge=120):
+def short(text, length=120):
     """Ein Ausschnitt fuer Fehlermeldungen - einzeilig und begrenzt."""
-    gesaeubert = " ".join(str(text).split())
-    if len(gesaeubert) <= laenge:
-        return gesaeubert
-    return gesaeubert[:laenge] + " ..."
+    cleaned = " ".join(str(text).split())
+    if len(cleaned) <= length:
+        return cleaned
+    return cleaned[:length] + " ..."
 
 
 # ---------------------------------------------------------------------
 # Abruf
 # ---------------------------------------------------------------------
 
-def hole_version(source, cfg=None):
+def fetch_version(source, cfg=None):
     """
     Die Herstellerversion zu einem [source]-Abschnitt: (version, fehler).
 
@@ -426,19 +426,19 @@ def hole_version(source, cfg=None):
     try:
         text = ofwhttp.get_text(url, cfg=cfg)
     except ofwhttp.DownloadError as exc:
-        meldung = str(exc)
+        message = str(exc)
         # Gemessen an TortoiseGit: Die GitHub-Suche findet das
         # Repository, aber dort liegen gar keine Releases - das Projekt
         # veroeffentlicht anderswo. Die 404 sieht sonst aus wie ein
         # Tippfehler in der Adresse.
-        if "404" in meldung and "/releases/latest" in url:
-            meldung += ("\n  Dieses Repository veroeffentlicht keine Releases "
+        if "404" in message and "/releases/latest" in url:
+            message += ("\n  Dieses Repository veroeffentlicht keine Releases "
                         "auf GitHub. Manche Projekte\n  spiegeln dort nur den "
                         "Quelltext; dann fuehrt der Weg ueber Chocolatey oder "
                         "die\n  Seite des Herstellers.")
-        return "", meldung
+        return "", message
     try:
-        return werte_aus(text,
+        return values_from(text,
                          (source.get("checkJson") or "").strip(),
                          (source.get("checkRegex") or "").strip(),
                          (source.get("checkReplace") or "").strip(),
@@ -447,7 +447,7 @@ def hole_version(source, cfg=None):
         return "", str(exc)
 
 
-def pruefe(product_id, cfg=None):
+def check(product_id, cfg=None):
     """
     Prueft ein Produkt und schreibt products/<id>/check.json.
 
@@ -456,41 +456,41 @@ def pruefe(product_id, cfg=None):
     Version stehen und der Grund landet in "fehler" - eine Stoerung im
     Netz soll den letzten gueltigen Stand nicht loeschen.
     """
-    source = lies_source(product_id)
+    source = read_source(product_id)
     url = (source.get("checkUrl") or "").strip()
     if not url:
         return None
 
-    version, fehler = hole_version(source, cfg=cfg)
-    vorher = lies(product_id)
-    daten = {
-        "version": version or vorher.get("version", ""),
-        "geprueft_am": datetime.datetime.now().replace(microsecond=0).isoformat(),
+    version, error = fetch_version(source, cfg=cfg)
+    before = read(product_id)
+    data = {
+        "version": version or before.get("version", ""),
+        "checked_at": datetime.datetime.now().replace(microsecond=0).isoformat(),
         "url": url,
-        "fehler": fehler,
+        "error": error,
     }
-    schreibe(product_id, daten)
-    return daten
+    write(product_id, data)
+    return data
 
 
-def lies(product_id):
+def read(product_id):
     """Das gespeicherte Ergebnis, oder {} wenn es keines gibt."""
-    pfad = os.path.join(produkt_verzeichnis(product_id), CHECK_DATEI)
+    path = os.path.join(product_directory(product_id), CHECK_FILE)
     try:
-        with open(pfad, "r", encoding="utf-8") as handle:
-            daten = json.load(handle)
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
     except (OSError, ValueError):
         return {}
-    return daten if isinstance(daten, dict) else {}
+    return data if isinstance(data, dict) else {}
 
 
-def schreibe(product_id, daten):
-    pfad = os.path.join(produkt_verzeichnis(product_id), CHECK_DATEI)
-    os.makedirs(os.path.dirname(pfad), exist_ok=True)
-    with open(pfad, "w", encoding="utf-8", newline="\n") as handle:
-        json.dump(daten, handle, indent=2, ensure_ascii=False, sort_keys=True)
+def write(product_id, data):
+    path = os.path.join(product_directory(product_id), CHECK_FILE)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        json.dump(data, handle, indent=2, ensure_ascii=False, sort_keys=True)
         handle.write("\n")
-    return pfad
+    return path
 
 
 # ---------------------------------------------------------------------
@@ -502,7 +502,7 @@ def _normal(text):
     return re.sub(r"[^a-z0-9]", "", str(text).lower())
 
 
-def evergreen_liste(cfg=None):
+def evergreen_items(cfg=None):
     """
     Die Namen aller Manifeste im Katalog, ohne Endung.
 
@@ -516,22 +516,22 @@ def evergreen_liste(cfg=None):
         raise CheckError(
             "Der Katalog EUCPilots/evergreen-apps ist nicht erreichbar.\n" + str(exc))
     try:
-        eintraege = json.loads(text)
+        entries = json.loads(text)
     except ValueError:
         raise CheckError("Der Katalog antwortet nicht mit JSON.")
-    if not isinstance(eintraege, list):
+    if not isinstance(entries, list):
         raise CheckError("Der Katalog hat seine Struktur geaendert.")
-    namen = []
-    for eintrag in eintraege:
-        name = (eintrag or {}).get("name", "") if isinstance(eintrag, dict) else ""
+    names = []
+    for entry in entries:
+        name = (entry or {}).get("name", "") if isinstance(entry, dict) else ""
         if name.lower().endswith(".json"):
-            namen.append(name[:-5])
-    if not namen:
+            names.append(name[:-5])
+    if not names:
         raise CheckError("Im Katalog stehen keine Manifeste - Struktur geaendert?")
-    return sorted(namen)
+    return sorted(names)
 
 
-def evergreen_vorschlaege(namen, product_id, product_name="", anzahl=5):
+def evergreen_suggestions(names, product_id, product_name="", count=5):
     """
     Die wahrscheinlichsten Manifeste zu einem Produkt.
 
@@ -547,58 +547,58 @@ def evergreen_vorschlaege(namen, product_id, product_name="", anzahl=5):
     schaedlicher als gar keiner - er wird angeklickt. Was dabei
     durchfaellt, findet das Suchfeld im Dialog.
     """
-    gesucht = [_normal(product_id)]
+    wanted = [_normal(product_id)]
     if product_name:
-        gesucht.append(_normal(product_name))
-    gesucht = [wert for wert in gesucht if wert]
+        wanted.append(_normal(product_name))
+    wanted = [value for value in wanted if value]
 
-    tabelle = {}
-    for name in namen:
-        tabelle.setdefault(_normal(name), name)
+    table = {}
+    for name in names:
+        table.setdefault(_normal(name), name)
 
-    treffer = []
+    match = []
 
-    def merken(name):
-        if name and name not in treffer:
-            treffer.append(name)
+    def remember(name):
+        if name and name not in match:
+            match.append(name)
 
-    for wert in gesucht:
-        merken(tabelle.get(wert))
-    for wert in gesucht:
-        for schluessel, name in sorted(tabelle.items()):
-            if len(wert) >= 3 and (wert in schluessel or schluessel in wert):
-                merken(name)
-    for wert in gesucht:
-        for schluessel in difflib.get_close_matches(wert, sorted(tabelle), anzahl, 0.75):
-            merken(tabelle[schluessel])
-    return treffer[:anzahl]
+    for value in wanted:
+        remember(table.get(value))
+    for value in wanted:
+        for key, name in sorted(table.items()):
+            if len(value) >= 3 and (value in key or key in value):
+                remember(name)
+    for value in wanted:
+        for key in difflib.get_close_matches(value, sorted(table), count, 0.75):
+            remember(table[key])
+    return match[:count]
 
 
-def evergreen_suche(namen, text):
+def evergreen_search(names, text):
     """Alle Manifeste, deren Name den Text enthaelt - fuer das Suchfeld."""
     text = _normal(text)
     if not text:
-        return list(namen)
-    return [name for name in namen if text in _normal(name)]
+        return list(names)
+    return [name for name in names if text in _normal(name)]
 
 
 def evergreen_manifest(name, cfg=None):
     """Ein Manifest als dict."""
-    url = EVERGREEN_ROH.format(name)
+    url = EVERGREEN_RAW.format(name)
     try:
         text = ofwhttp.get_text(url, cfg=cfg, max_bytes=4 * 1024 * 1024)
     except ofwhttp.DownloadError as exc:
         raise CheckError("Das Manifest " + name + " ist nicht lesbar.\n" + str(exc))
     try:
-        daten = json.loads(text)
+        data = json.loads(text)
     except ValueError as exc:
         raise CheckError("Das Manifest " + name + " ist kein JSON: " + str(exc))
-    if not isinstance(daten, dict):
+    if not isinstance(data, dict):
         raise CheckError("Das Manifest " + name + " hat eine unerwartete Struktur.")
-    return daten
+    return data
 
 
-def manifest_vorschlag(manifest):
+def manifest_suggestion(manifest):
     """
     Was ein Manifest zur Pruefung hergibt: (adresse, ausdruck, hinweis).
 
@@ -615,27 +615,27 @@ def manifest_vorschlag(manifest):
     etwa Firefox und Firefox ESR), bleibt die Adresse leer und der
     Hinweis zeigt die Rohform. Geraten wird nicht.
     """
-    hole = manifest.get("Get", {})
-    if not isinstance(hole, dict):
+    fetch = manifest.get("Get", {})
+    if not isinstance(fetch, dict):
         return "", "", "Das Manifest hat keinen Abschnitt Get."
 
-    unten = hole.get("Update") if isinstance(hole.get("Update"), dict) else {}
-    wert = unten.get("Uri", hole.get("Uri"))
-    ausdruck = unten.get("MatchVersion", hole.get("MatchVersion", ""))
-    if not isinstance(ausdruck, str):
-        ausdruck = ""
+    bottom = fetch.get("Update") if isinstance(fetch.get("Update"), dict) else {}
+    value = bottom.get("Uri", fetch.get("Uri"))
+    expression = bottom.get("MatchVersion", fetch.get("MatchVersion", ""))
+    if not isinstance(expression, str):
+        expression = ""
 
-    if isinstance(wert, str) and wert.strip():
-        return wert.strip(), ausdruck.strip(), ""
-    if wert is None:
-        vorhanden = ", ".join(sorted(unten or hole)) or "nichts"
+    if isinstance(value, str) and value.strip():
+        return value.strip(), expression.strip(), ""
+    if value is None:
+        existing = ", ".join(sorted(bottom or fetch)) or "nichts"
         return "", "", ("Das Manifest nennt keine Adresse unter Get.Update.Uri oder "
-                        "Get.Uri. Vorhanden ist: " + vorhanden)
+                        "Get.Uri. Vorhanden ist: " + existing)
     return "", "", ("Die Adresse steht dort mehrfach - hier die Rohform:\n"
-                    + json.dumps(wert, indent=2, ensure_ascii=False)[:2000])
+                    + json.dumps(value, indent=2, ensure_ascii=False)[:2000])
 
 
-def github_aus_adresse(url):
+def github_from_url(url):
     """
     "owner/repo" aus einer github.com-Adresse, sonst "".
 
@@ -645,20 +645,20 @@ def github_aus_adresse(url):
     eine einzige Anfrage und ohne Raten.
     """
     try:
-        zerlegt = urllib.parse.urlparse(str(url))
+        split = urllib.parse.urlparse(str(url))
     except ValueError:
         return ""
-    if not zerlegt.netloc.lower().endswith("github.com"):
+    if not split.netloc.lower().endswith("github.com"):
         return ""
-    teile = [t for t in zerlegt.path.split("/") if t]
-    if len(teile) < 2:
+    parts = [t for t in split.path.split("/") if t]
+    if len(parts) < 2:
         return ""
-    return teile[0] + "/" + teile[1]
+    return parts[0] + "/" + parts[1]
 
 
-def github_suche(text, cfg=None, anzahl=8):
+def github_search(text, cfg=None, count=8):
     """
-    Repositories zu einem Namen: [(voll_name, sterne, beschreibung)].
+    Repositories zu einem Namen: [(full_name, sterne, beschreibung)].
 
     Sortiert nach Sternen, weil der gesuchte Hersteller praktisch immer
     das bekannteste Repository des Namens ist - "TortoiseGit" findet so
@@ -666,58 +666,58 @@ def github_suche(text, cfg=None, anzahl=8):
     auf zehn Anfragen je Minute begrenzt; fuer das Einrichten eines
     Produkts reicht das, fuer einen Sammellauf nicht.
     """
-    url = GITHUB_SUCHE.format(urllib.parse.quote(str(text).strip()))
+    url = GITHUB_SEARCH.format(urllib.parse.quote(str(text).strip()))
     try:
-        antwort = ofwhttp.get_text(url, cfg=cfg, max_bytes=4 * 1024 * 1024)
+        response = ofwhttp.get_text(url, cfg=cfg, max_bytes=4 * 1024 * 1024)
     except ofwhttp.DownloadError as exc:
         raise CheckError("Die GitHub-Suche ist nicht erreichbar.\n" + str(exc))
     try:
-        daten = json.loads(antwort)
+        data = json.loads(response)
     except ValueError:
         raise CheckError("Die GitHub-Suche antwortet nicht mit JSON.")
-    treffer = []
-    for eintrag in (daten.get("items") or [])[:anzahl]:
-        if not isinstance(eintrag, dict):
+    match = []
+    for entry in (data.get("items") or [])[:count]:
+        if not isinstance(entry, dict):
             continue
-        treffer.append((eintrag.get("full_name", ""),
-                        eintrag.get("stargazers_count", 0),
-                        (eintrag.get("description") or "")))
-    return [t for t in treffer if t[0]]
+        match.append((entry.get("full_name", ""),
+                        entry.get("stargazers_count", 0),
+                        (entry.get("description") or "")))
+    return [t for t in match if t[0]]
 
 
-def github_einstellungen(voll_name):
+def github_settings(full_name):
     """Die vier Schluessel fuer ein GitHub-Repository."""
     return {
-        "url": GITHUB_RELEASE.format(voll_name),
+        "url": GITHUB_RELEASE.format(full_name),
         "json": "tag_name",
         "xml": "",
         "regex": "v?([0-9.]+)",
         "replace": "",
-        "hinweis": ("Der Tag ist bei jedem Projekt anders geschrieben. Nach "
+        "note": ("Der Tag ist bei jedem Projekt anders geschrieben. Nach "
                     "„Adresse pruefen“ steht das Ergebnis da - passt es nicht, "
                     "hilft ein eigener Ausdruck, bei Bedarf mit checkReplace."),
     }
 
 
-def chocolatey_einstellungen(paket):
+def chocolatey_settings(package):
     """
     Die vier Schluessel fuer ein Chocolatey-Paket.
 
     Die Antwort ist ein Atom-Feed, deshalb checkXml statt checkJson.
     """
     return {
-        "url": CHOCO_API.format(urllib.parse.quote(str(paket).strip().lower())),
+        "url": CHOCO_API.format(urllib.parse.quote(str(package).strip().lower())),
         "json": "",
         "xml": "entry/properties/Version",
         "regex": "",
         "replace": "",
-        "hinweis": ("Das ist die Version des Chocolatey-PAKETS, nicht die des "
+        "note": ("Das ist die Version des Chocolatey-PAKETS, nicht die des "
                     "Herstellers. Meist dieselbe, gelegentlich einen Tag "
                     "hinterher oder mit angehaengter Paketierungsnummer."),
     }
 
 
-def chocolatey_probe(paket, cfg=None):
+def chocolatey_probe(package, cfg=None):
     """
     Was Chocolatey fuer dieses Paket meldet: (version, fehler).
 
@@ -727,17 +727,17 @@ def chocolatey_probe(paket, cfg=None):
     sondern mit HTTP 406 - ohne diese Uebersetzung stuende da ein
     Serverfehler statt "den Namen gibt es dort nicht".
     """
-    werte = chocolatey_einstellungen(paket)
-    version, fehler = hole_version(
-        {"checkUrl": werte["url"], "checkXml": werte["xml"]}, cfg=cfg)
-    if fehler and "406" in fehler:
-        fehler = ("Unter dem Namen '" + str(paket) + "' kennt Chocolatey kein "
+    values = chocolatey_settings(package)
+    version, error = fetch_version(
+        {"checkUrl": values["url"], "checkXml": values["xml"]}, cfg=cfg)
+    if error and "406" in error:
+        error = ("Unter dem Namen '" + str(package) + "' kennt Chocolatey kein "
                   "Paket.\nDer richtige Name steht in der Adresse auf "
                   "community.chocolatey.org/packages/<name>.")
-    return version, fehler
+    return version, error
 
 
-def chocolatey_au_adresse(paket, cfg=None):
+def chocolatey_au_url(package, cfg=None):
     """
     Die Adresse, an der das AU-Skript eines Chocolatey-Pakets nachsieht.
 
@@ -747,27 +747,27 @@ def chocolatey_au_adresse(paket, cfg=None):
     die GitHub-API. Oft ist es eine Downloadseite in HTML, und dann
     liefert diese Funktion nichts: raten wird hier nichts.
     """
-    url = CHOCO_AU.format(urllib.parse.quote(str(paket).strip().lower()))
+    url = CHOCO_AU.format(urllib.parse.quote(str(package).strip().lower()))
     try:
         text = ofwhttp.get_text(url, cfg=cfg, max_bytes=512 * 1024)
     except ofwhttp.DownloadError:
-        return "", ("Fuer '" + str(paket) + "' gibt es unter automatic/ kein "
+        return "", ("Fuer '" + str(package) + "' gibt es unter automatic/ kein "
                     "update.ps1 - nicht jedes Paket wird automatisch gepflegt.")
-    gefunden = []
-    for treffer in re.findall(r"https?://[^\s'\"`]+", text):
-        adresse = treffer.rstrip(".,);")
-        if adresse not in gefunden:
-            gefunden.append(adresse)
-    if not gefunden:
+    found = []
+    for match in re.findall(r"https?://[^\s'\"`]+", text):
+        match_url = match.rstrip(".,);")
+        if match_url not in found:
+            found.append(match_url)
+    if not found:
         return "", "Im update.ps1 steht keine Adresse."
-    api = [a for a in gefunden if "api." in a or a.endswith((".json", ".xml"))]
+    api = [a for a in found if "api." in a or a.endswith((".json", ".xml"))]
     if api:
         return api[0], ""
     return "", ("Das update.ps1 nennt nur Seiten, keine maschinenlesbare "
-                "Auskunft:\n  " + "\n  ".join(gefunden[:5]))
+                "Auskunft:\n  " + "\n  ".join(found[:5]))
 
 
-def json_auswahl(text, grenze=40):
+def json_selection(text, boundary=40):
     """
     Kandidaten fuer checkJson: (pfad, wert) aus einer JSON-Antwort.
 
@@ -776,136 +776,136 @@ def json_auswahl(text, grenze=40):
     statt es zu erraten.
     """
     try:
-        daten = json.loads(text)
+        data = json.loads(text)
     except ValueError:
         return []
 
-    kandidaten = []
+    candidates = []
 
-    def sammeln(knoten, pfad, tiefe):
+    def collect(node, path, depth):
         # Drei Ebenen reichen: "tag_name" liegt auf der ersten,
         # "assets.0.name" auf der dritten. Tiefer wird es unuebersichtlich,
         # und eine Versionsangabe steckt dort ohnehin nicht.
-        if len(kandidaten) >= grenze or tiefe > 3:
+        if len(candidates) >= boundary or depth > 3:
             return
-        if isinstance(knoten, dict):
-            for schluessel in knoten:
-                sammeln(knoten[schluessel],
-                        pfad + "." + schluessel if pfad else schluessel, tiefe + 1)
-        elif isinstance(knoten, list):
-            for nummer, eintrag in enumerate(knoten[:3]):
+        if isinstance(node, dict):
+            for key in node:
+                collect(node[key],
+                        path + "." + key if path else key, depth + 1)
+        elif isinstance(node, list):
+            for number, entry in enumerate(node[:3]):
                 # Ohne das "if pfad" entstuende bei einer Liste ganz oben
                 # der Pfad ".0" - mit fuehrendem Punkt, und der ist kein
                 # Abschnitt.
-                sammeln(eintrag,
-                        "{0}.{1}".format(pfad, nummer) if pfad else str(nummer),
-                        tiefe + 1)
-        elif pfad and not isinstance(knoten, bool):
-            wert = str(knoten).strip()
-            if wert and len(wert) <= MAX_VERSION_LAENGE:
-                kandidaten.append((pfad, wert))
+                collect(entry,
+                        "{0}.{1}".format(path, number) if path else str(number),
+                        depth + 1)
+        elif path and not isinstance(node, bool):
+            value = str(node).strip()
+            if value and len(value) <= MAX_VERSION_LENGTH:
+                candidates.append((path, value))
 
-    sammeln(daten, "", 0)
-    return kandidaten[:grenze]
+    collect(data, "", 0)
+    return candidates[:boundary]
 
 
-def xml_auswahl(text, grenze=40):
+def xml_selection(text, boundary=40):
     """
     Dasselbe fuer XML: Kandidaten fuer checkXml als (pfad, wert).
 
     Genommen wird, was einen Textinhalt hat, dazu die Attribute. Der Pfad
-    steht in derselben Schreibweise, die xml_pfad() liest - ohne
+    steht in derselben Schreibweise, die xml_path() liest - ohne
     Namensraeume.
     """
     try:
-        wurzel = ElementTree.fromstring(text)
+        root = ElementTree.fromstring(text)
     except ElementTree.ParseError:
         return []
 
-    kandidaten = []
+    candidates = []
 
-    def sammeln(knoten, pfad, tiefe):
-        if len(kandidaten) >= grenze or tiefe > 5:
+    def collect(node, path, depth):
+        if len(candidates) >= boundary or depth > 5:
             return
-        for name, wert in sorted(knoten.attrib.items()):
-            wert = str(wert).strip()
-            if pfad and wert and len(wert) <= MAX_VERSION_LAENGE:
-                kandidaten.append((pfad + "@" + name, wert))
-        inhalt = (knoten.text or "").strip()
-        if pfad and inhalt and len(inhalt) <= MAX_VERSION_LAENGE:
-            kandidaten.append((pfad, inhalt))
-        gesehen = {}
-        for kind in knoten:
-            name = _ohne_namensraum(kind.tag)
+        for name, value in sorted(node.attrib.items()):
+            value = str(value).strip()
+            if path and value and len(value) <= MAX_VERSION_LENGTH:
+                candidates.append((path + "@" + name, value))
+        content = (node.text or "").strip()
+        if path and content and len(content) <= MAX_VERSION_LENGTH:
+            candidates.append((path, content))
+        seen = {}
+        for kind in node:
+            name = _without_namespace(kind.tag)
             # Nur der erste gleichnamige Nachbar: ein Feed mit 40 Eintraegen
             # ergaebe sonst 40-mal denselben Pfad.
-            if gesehen.get(name):
+            if seen.get(name):
                 continue
-            gesehen[name] = True
-            sammeln(kind, pfad + "/" + name if pfad else name, tiefe + 1)
+            seen[name] = True
+            collect(kind, path + "/" + name if path else name, depth + 1)
 
-    sammeln(wurzel, "", 0)
-    return kandidaten[:grenze]
+    collect(root, "", 0)
+    return candidates[:boundary]
 
 
 # ---------------------------------------------------------------------
 # Kommandozeile
 # ---------------------------------------------------------------------
 
-def alle_produkte():
-    basis = os.path.join(ROOT, "products")
-    if not os.path.isdir(basis):
+def all_products():
+    base = os.path.join(ROOT, "products")
+    if not os.path.isdir(base):
         return []
-    return sorted(name for name in os.listdir(basis)
-                  if os.path.isfile(os.path.join(basis, name, "product.toml")))
+    return sorted(name for name in os.listdir(base)
+                  if os.path.isfile(os.path.join(base, name, "product.toml")))
 
 
 def main(argv):
-    argumente = argv[1:]
+    arguments = argv[1:]
 
-    if argumente and argumente[0] == "--suche":
-        if len(argumente) < 2:
+    if arguments and arguments[0] == "--suche":
+        if len(arguments) < 2:
             print("Aufruf: versioncheck.py --suche <produkt-id>")
             return 2
-        product_id = argumente[1]
+        product_id = arguments[1]
         cfg = ofwhttp.load_config()
         try:
-            namen = evergreen_liste(cfg)
-            for name in evergreen_vorschlaege(namen, product_id):
-                adresse, ausdruck, hinweis = manifest_vorschlag(
+            names = evergreen_items(cfg)
+            for name in evergreen_suggestions(names, product_id):
+                url, expression, note = manifest_suggestion(
                     evergreen_manifest(name, cfg))
-                print("{0:30s} {1}".format(name, adresse or hinweis.splitlines()[0]))
-                if ausdruck:
-                    print("{0:30s}   checkRegex: {1}".format("", ausdruck))
+                print("{0:30s} {1}".format(name, url or note.splitlines()[0]))
+                if expression:
+                    print("{0:30s}   checkRegex: {1}".format("", expression))
         except CheckError as exc:
             print("FEHLER: " + str(exc))
             return 1
         return 0
 
-    ids = argumente or alle_produkte()
+    ids = arguments or all_products()
     cfg = ofwhttp.load_config()
-    fehlerhaft = 0
-    geprueft = 0
+    faulty = 0
+    checked = 0
     for product_id in ids:
         try:
-            ergebnis = pruefe(product_id, cfg=cfg)
+            result = check(product_id, cfg=cfg)
         except CheckError as exc:
             print("{0:30s} FEHLER: {1}".format(product_id, exc))
-            fehlerhaft += 1
+            faulty += 1
             continue
-        if ergebnis is None:
-            if argumente:
+        if result is None:
+            if arguments:
                 print("{0:30s} keine checkUrl hinterlegt".format(product_id))
             continue
-        geprueft += 1
-        if ergebnis["fehler"]:
+        checked += 1
+        if result["error"]:
             print("{0:30s} FEHLER: {1}".format(product_id,
-                                               kurz(ergebnis["fehler"])))
-            fehlerhaft += 1
+                                               short(result["error"])))
+            faulty += 1
         else:
-            print("{0:30s} {1}".format(product_id, ergebnis["version"]))
-    print("{0} geprueft, {1} mit Fehler.".format(geprueft, fehlerhaft))
-    return 1 if fehlerhaft else 0
+            print("{0:30s} {1}".format(product_id, result["version"]))
+    print("{0} geprueft, {1} mit Fehler.".format(checked, faulty))
+    return 1 if faulty else 0
 
 
 if __name__ == "__main__":

@@ -355,15 +355,15 @@ def resolve_detect_mode(spec, detect):
     gesucht, obwohl ein .NET-Rollup die gar nicht anfasst. Die Erkennung
     fand nie etwas.
     """
-    explizit = str(detect.get("mode", "")).strip()
-    if explizit:
-        if explizit not in DETECT_MODES:
+    explicit = str(detect.get("mode", "")).strip()
+    if explicit:
+        if explicit not in DETECT_MODES:
             raise BuildError(
-                "[detect] mode = \"" + explizit + "\" ist unbekannt. "
+                "[detect] mode = \"" + explicit + "\" ist unbekannt. "
                 "Moeglich sind: " + ", ".join(
                     m or '""  (Registry-Kaskade)' for m in DETECT_MODES) + "."
             )
-        return explizit
+        return explicit
 
     mode = spec["detect_mode"]
     if mode == "osbuild" and not str(detect.get("targetBuild", "")).strip():
@@ -399,29 +399,29 @@ def resolve_overinstall(spec, install, uninstall_possible):
 
     Vorgabe: was sich nicht entfernen laesst, wird ueberinstalliert.
     """
-    gesetzt = install.get("overinstall")
-    if gesetzt is None:
+    is_set = install.get("overinstall")
+    if is_set is None:
         return not uninstall_possible
-    if not isinstance(gesetzt, bool):
+    if not isinstance(is_set, bool):
         raise BuildError(
             "[install] overinstall muss true oder false sein, nicht "
-            + repr(gesetzt) + "."
+            + repr(is_set) + "."
         )
-    if not uninstall_possible and not gesetzt:
+    if not uninstall_possible and not is_set:
         raise BuildError(
             "[install] overinstall = false und [uninstall] possible = false "
             "widersprechen sich: das Framework soll die Vorversion vor dem "
             "Aktualisieren entfernen,\nhat dafuer aber keinen Weg. Genau daran "
             "scheitert sonst jedes Update dieses Produkts."
         )
-    return gesetzt
+    return is_set
 
 
 # Wert der Properties "tasks" und "setup_type" fuer "so, wie der
 # Installer es vorsieht".
 # Ein eigener Wert statt einer leeren Auswahl, weil beides vorkommt und
 # Verschiedenes bedeutet: leer heisst "ausdruecklich keine Aufgabe".
-TASKS_VORGABE = "installer_default"
+TASKS_DEFAULT = "installer_default"
 
 
 def resolve_setup_type(spec, install, probe, product_id):
@@ -439,28 +439,28 @@ def resolve_setup_type(spec, install, probe, product_id):
     Werden zusaetzlich Komponenten gewaehlt, gewinnen diese: Inno stellt
     bei /COMPONENTS von selbst auf den benutzerdefinierten Typ um.
     """
-    gesetzt = str(install.get("setupType", "") or "").strip()
+    is_set = str(install.get("setupType", "") or "").strip()
     if "setuptype" not in spec["runtime_args"]:
-        if gesetzt:
+        if is_set:
             raise BuildError(
                 "[install] setupType ist gesetzt, der Installertyp kennt aber keine "
                 "Setup-Typen. Das gibt es nur bei Inno Setup.")
         return None, []
-    vorhanden = [t["name"] for t in probe.get("setup_types", []) if t.get("name")]
-    if not vorhanden:
-        if gesetzt:
+    existing = [t["name"] for t in probe.get("setup_types", []) if t.get("name")]
+    if not existing:
+        if is_set:
             raise BuildError(
                 "[install] setupType ist gesetzt, aber probe.json kennt keine "
                 "Setup-Typen dieses Installers.\nErst analysieren (probe.py {0}), "
                 "dann bauen.".format(product_id))
         return None, []
-    if not gesetzt:
-        return TASKS_VORGABE, vorhanden
-    if gesetzt.lower() not in {v.lower() for v in vorhanden}:
+    if not is_set:
+        return TASKS_DEFAULT, existing
+    if is_set.lower() not in {v.lower() for v in existing}:
         raise BuildError(
             "[install] setupType = \"{0}\" gibt es in dieser Datei nicht.\n"
-            "  vorhanden : {1}".format(gesetzt, ", ".join(vorhanden)))
-    return gesetzt, vorhanden
+            "  vorhanden : {1}".format(is_set, ", ".join(existing)))
+    return is_set, existing
 
 
 def resolve_tasks(spec, install, probe, product_id):
@@ -476,32 +476,32 @@ def resolve_tasks(spec, install, probe, product_id):
     Warum nicht /TASKS="" fuer "keine": auf der Kommandozeile saehe das
     genauso aus wie gar keine Angabe, und Inno behielte die Vorgabe bei.
     """
-    gesetzt = install.get("tasks")
+    is_set = install.get("tasks")
     if "tasks" not in spec["runtime_args"]:
-        if gesetzt:
+        if is_set:
             raise BuildError(
                 "[install] tasks ist gesetzt, der Installertyp kennt aber keine "
                 "Aufgaben. Das gibt es nur bei Inno Setup.")
         return None, []
-    vorhanden = [t["name"] for t in probe.get("tasks", []) if t.get("name")]
-    if gesetzt is None:
-        return ([TASKS_VORGABE], vorhanden) if vorhanden else (None, [])
-    if not isinstance(gesetzt, list) or not all(isinstance(t, str) for t in gesetzt):
+    existing = [t["name"] for t in probe.get("tasks", []) if t.get("name")]
+    if is_set is None:
+        return ([TASKS_DEFAULT], existing) if existing else (None, [])
+    if not isinstance(is_set, list) or not all(isinstance(t, str) for t in is_set):
         raise BuildError("[install] tasks muss eine Liste von Aufgabennamen aus "
                          'probe.json sein, z. B. tasks = ["name1", "name2"].')
-    if not vorhanden:
+    if not existing:
         raise BuildError(
             "[install] tasks ist gesetzt, aber probe.json kennt keine Aufgaben dieses "
             "Installers.\nErst analysieren (probe.py {0}), dann bauen.".format(product_id))
-    unbekannt = [t for t in gesetzt if t.lower() not in {v.lower() for v in vorhanden}]
-    if unbekannt:
+    unknown = [t for t in is_set if t.lower() not in {v.lower() for v in existing}]
+    if unknown:
         raise BuildError(
             "[install] tasks nennt Aufgaben, die es in dieser Datei nicht gibt:\n"
-            "  unbekannt : " + ", ".join(unbekannt) + "\n"
-            "  vorhanden : " + ", ".join(vorhanden) + "\n\n"
+            "  unbekannt : " + ", ".join(unknown) + "\n"
+            "  vorhanden : " + ", ".join(existing) + "\n\n"
             "Vermutlich hat der Hersteller sie umbenannt, oder es liegt ein "
             "Tippfehler vor.")
-    return list(gesetzt), vorhanden
+    return list(is_set), existing
 
 
 def resolve_uninstall(spec, uninstall, product_id="<produkt>"):
@@ -517,13 +517,13 @@ def resolve_uninstall(spec, uninstall, product_id="<produkt>"):
 
     Rueckgabe: (moeglich, begruendung)
     """
-    moeglich = uninstall.get("possible", spec["removable"])
-    if not isinstance(moeglich, bool):
+    possible = uninstall.get("possible", spec["removable"])
+    if not isinstance(possible, bool):
         raise BuildError(
             "[uninstall] possible muss true oder false sein, nicht "
-            + repr(moeglich) + "."
+            + repr(possible) + "."
         )
-    if uninstall.get("command") and not moeglich:
+    if uninstall.get("command") and not possible:
         raise BuildError(
             "In products/{0}/product.toml stehen [uninstall] possible = false "
             "und\n[uninstall] command zugleich. Das widerspricht sich: "
@@ -534,7 +534,7 @@ def resolve_uninstall(spec, uninstall, product_id="<produkt>"):
             "von sich aus, und zwar ohne dabei\neine Deinstallation "
             "vorzutaeuschen.".format(product_id)
         )
-    return moeglich, (str(uninstall.get("note", "")).strip()
+    return possible, (str(uninstall.get("note", "")).strip()
                       or spec["removal_note"])
 
 FRAMEWORK_FILES = (
@@ -668,11 +668,11 @@ def sanitize_version(raw):
 # skaliert nicht hinein. Die opsi-4.3-Dokumentation schreibt dazu "The
 # images must be as BMP, JPG or PNG files in the format 160 x 160
 # pixels".
-ICON_ENDUNGEN = (".png", ".bmp", ".jpg", ".jpeg")
-ICON_KANTE = 160
+ICON_EXTENSIONS = (".png", ".bmp", ".jpg", ".jpeg")
+ICON_EDGE = 160
 
 
-def bildmasse(pfad):
+def image_dimensions(path):
     """
     (breite, hoehe) aus dem Dateikopf, (0, 0) wenn nicht lesbar.
 
@@ -681,21 +681,21 @@ def bildmasse(pfad):
     fuer eine Groessenangabe nicht einhandelt.
     """
     try:
-        with open(pfad, "rb") as handle:
-            kopf = handle.read(32)
+        with open(path, "rb") as handle:
+            header = handle.read(32)
     except OSError:
         return (0, 0)
 
-    if kopf[:8] == b"\x89PNG\r\n\x1a\n" and kopf[12:16] == b"IHDR":
-        return (int.from_bytes(kopf[16:20], "big"),
-                int.from_bytes(kopf[20:24], "big"))
-    if kopf[:2] == b"BM" and len(kopf) >= 26:
-        return (int.from_bytes(kopf[18:22], "little", signed=True),
-                abs(int.from_bytes(kopf[22:26], "little", signed=True)))
+    if header[:8] == b"\x89PNG\r\n\x1a\n" and header[12:16] == b"IHDR":
+        return (int.from_bytes(header[16:20], "big"),
+                int.from_bytes(header[20:24], "big"))
+    if header[:2] == b"BM" and len(header) >= 26:
+        return (int.from_bytes(header[18:22], "little", signed=True),
+                abs(int.from_bytes(header[22:26], "little", signed=True)))
     return (0, 0)
 
 
-def pruefe_bildgroesse(pfad):
+def check_image_size(path):
     """
     Warnt, wenn das Bild nicht 160x160 gross ist.
 
@@ -704,11 +704,11 @@ def pruefe_bildgroesse(pfad):
     Panel verkleinert groessere Vorlagen beim Uebernehmen von selbst;
     wer die product.toml von Hand pflegt, bekommt hier den Hinweis.
     """
-    breite, hoehe = bildmasse(pfad)
-    if breite and (breite, hoehe) != (ICON_KANTE, ICON_KANTE):
+    width, height = image_dimensions(path)
+    if width and (width, height) != (ICON_EDGE, ICON_EDGE):
         return ["Das Bild {0} ist {1}x{2} gross. opsi verlangt {3}x{3} fuer "
                 "das Installationsfenster.".format(
-                    os.path.basename(pfad), breite, hoehe, ICON_KANTE)]
+                    os.path.basename(path), width, height, ICON_EDGE)]
     return []
 
 
@@ -717,19 +717,19 @@ DEP_STATUS = ("installed", "not_installed", "unknown")
 DEP_TYPES = ("before", "after")
 
 
-def lies_abhaengigkeiten(root, pid):
+def read_dependencies(root, pid):
     """Die [[dependency]]-Eintraege eines Produkts, roh aus product.toml."""
-    pfad = os.path.join(root, "products", pid, "product.toml")
-    if not os.path.isfile(pfad):
+    path = os.path.join(root, "products", pid, "product.toml")
+    if not os.path.isfile(path):
         return []
     try:
-        with open(pfad, "rb") as handle:
+        with open(path, "rb") as handle:
             return tomllib.load(handle).get("dependency", [])
     except (OSError, tomllib.TOMLDecodeError):
         return []
 
 
-def pruefe_dependency_zyklus(root, pid):
+def check_dependency_cycle(root, pid):
     """
     Sucht einen Ring in den Abhaengigkeiten, ausgehend von pid.
 
@@ -738,25 +738,25 @@ def pruefe_dependency_zyklus(root, pid):
     ist er billig zu finden, weil alle Produkte im selben Repository
     liegen.
     """
-    pfad_bisher = []
+    path_previous = []
 
-    def gehe(aktuell):
-        if aktuell in pfad_bisher:
-            ring = pfad_bisher[pfad_bisher.index(aktuell):] + [aktuell]
+    def go(current):
+        if current in path_previous:
+            ring = path_previous[path_previous.index(current):] + [current]
             raise BuildError(
                 "Die Abhaengigkeiten bilden einen Ring:\n  "
                 + " -> ".join(ring) + "\n\n"
                 "opsi kann das nicht aufloesen. Eine der Abhaengigkeiten muss "
                 "entfallen oder auf requirementType = \"after\" wechseln."
             )
-        pfad_bisher.append(aktuell)
-        for dep in lies_abhaengigkeiten(root, aktuell):
-            ziel = (dep.get("requiredProduct") or "").strip()
-            if ziel and os.path.isdir(os.path.join(root, "products", ziel)):
-                gehe(ziel)
-        pfad_bisher.pop()
+        path_previous.append(current)
+        for dep in read_dependencies(root, current):
+            target = (dep.get("requiredProduct") or "").strip()
+            if target and os.path.isdir(os.path.join(root, "products", target)):
+                go(target)
+        path_previous.pop()
 
-    gehe(pid)
+    go(pid)
 
 
 def render_dependencies(cfg, root, prefix, pid, warnings):
@@ -773,12 +773,12 @@ def render_dependencies(cfg, root, prefix, pid, warnings):
     ein opsi-Standardprodukt wie javavm traegt kein Praefix und muss
     unveraendert durchgereicht werden.
     """
-    zeilen = []
-    for nummer, dep in enumerate(cfg.get("dependency", []), start=1):
-        ziel = (dep.get("requiredProduct") or "").strip()
-        if not ziel:
+    lines = []
+    for number, dep in enumerate(cfg.get("dependency", []), start=1):
+        target = (dep.get("requiredProduct") or "").strip()
+        if not target:
             raise BuildError(
-                "In [[dependency]] Nr. {0} fehlt requiredProduct.".format(nummer))
+                "In [[dependency]] Nr. {0} fehlt requiredProduct.".format(number))
 
         action = dep.get("action", "setup")
         req_type = dep.get("requirementType", "before")
@@ -788,19 +788,19 @@ def render_dependencies(cfg, root, prefix, pid, warnings):
         if action not in DEP_ACTIONS:
             raise BuildError(
                 "Unbekannte action '{0}' in [[dependency]] fuer '{1}'. "
-                "Zulaessig: {2}".format(action, ziel, ", ".join(DEP_ACTIONS)))
+                "Zulaessig: {2}".format(action, target, ", ".join(DEP_ACTIONS)))
         if req_type not in DEP_TYPES:
             raise BuildError(
                 "Unbekannter requirementType '{0}' in [[dependency]] fuer '{1}'. "
-                "Zulaessig: {2}".format(req_type, ziel, ", ".join(DEP_TYPES)))
+                "Zulaessig: {2}".format(req_type, target, ", ".join(DEP_TYPES)))
         if req_status is not None and req_status not in DEP_STATUS:
             raise BuildError(
                 "Unbekannter requiredStatus '{0}' in [[dependency]] fuer '{1}'. "
-                "Zulaessig: {2}".format(req_status, ziel, ", ".join(DEP_STATUS)))
+                "Zulaessig: {2}".format(req_status, target, ", ".join(DEP_STATUS)))
         if req_action is not None and req_action not in DEP_ACTIONS:
             raise BuildError(
                 "Unbekannte requiredAction '{0}' in [[dependency]] fuer '{1}'. "
-                "Zulaessig: {2}".format(req_action, ziel, ", ".join(DEP_ACTIONS)))
+                "Zulaessig: {2}".format(req_action, target, ", ".join(DEP_ACTIONS)))
 
         # Beides zugleich ist mehrdeutig: requiredStatus verlangt einen
         # Zustand, requiredAction erzwingt eine Aktion. Wer beides setzt,
@@ -813,7 +813,7 @@ def render_dependencies(cfg, root, prefix, pid, warnings):
                 "opsi installiert es, falls es fehlt (der Normalfall)\n"
                 "  requiredAction  = \"setup\"       -> muss in diesem Lauf "
                 "MITLAUFEN, auch wenn es schon installiert ist\n"
-                "Bitte nur eines von beiden angeben.".format(ziel))
+                "Bitte nur eines von beiden angeben.".format(target))
         if not req_status and not req_action:
             req_status = "installed"
 
@@ -822,9 +822,9 @@ def render_dependencies(cfg, root, prefix, pid, warnings):
         # hinschreiben. Das Paket funktioniert dann sogar - bis jemand
         # das Praefix in framework.toml aendert; danach zeigt die
         # Abhaengigkeit still ins Leere. Deshalb Abbruch, nicht Warnung.
-        if prefix and ziel.startswith(prefix) \
+        if prefix and target.startswith(prefix) \
                 and os.path.isdir(os.path.join(root, "products",
-                                               ziel[len(prefix):])):
+                                               target[len(prefix):])):
             raise BuildError(
                 "Die Abhaengigkeit nennt '{0}', also die opsi-ID mit Praefix.\n"
                 "In product.toml steht der Verzeichnisname ohne Praefix, genau "
@@ -832,32 +832,32 @@ def render_dependencies(cfg, root, prefix, pid, warnings):
                 "    requiredProduct = \"{1}\"\n\n"
                 "Das Praefix '{2}' kommt beim Bauen aus framework.toml dazu. "
                 "Fest hineingeschrieben ueberlebt es keine Aenderung dort."
-                .format(ziel, ziel[len(prefix):], prefix))
+                .format(target, target[len(prefix):], prefix))
 
-        lokal = os.path.isdir(os.path.join(root, "products", ziel))
-        if lokal:
-            ziel_id = prefix + ziel
+        local = os.path.isdir(os.path.join(root, "products", target))
+        if local:
+            target_id = prefix + target
         else:
-            ziel_id = ziel
+            target_id = target
             warnings.append(
                 "Die Abhaengigkeit auf '{0}' zeigt auf kein Produkt in diesem "
                 "Repository. Sie wird unveraendert als opsi-ID uebernommen, ohne "
                 "Praefix - richtig fuer ein Fremdprodukt wie javavm, ein Fehler "
-                "bei einem Tippfehler.".format(ziel))
-        if ziel_id == prefix + pid:
+                "bei einem Tippfehler.".format(target))
+        if target_id == prefix + pid:
             raise BuildError(
                 "Das Produkt '{0}' haengt von sich selbst ab.".format(pid))
 
-        zeilen.append("[[ProductDependency]]")
-        zeilen.append("action = " + t_str(action))
-        zeilen.append("requiredProduct = " + t_str(ziel_id))
+        lines.append("[[ProductDependency]]")
+        lines.append("action = " + t_str(action))
+        lines.append("requiredProduct = " + t_str(target_id))
         if req_status:
-            zeilen.append("requiredStatus = " + t_str(req_status))
+            lines.append("requiredStatus = " + t_str(req_status))
         else:
-            zeilen.append("requiredAction = " + t_str(req_action))
-        zeilen.append("requirementType = " + t_str(req_type))
-        zeilen.append("")
-    return zeilen
+            lines.append("requiredAction = " + t_str(req_action))
+        lines.append("requirementType = " + t_str(req_type))
+        lines.append("")
+    return lines
 
 
 def split_display_name(pattern):
@@ -961,9 +961,9 @@ def render_install_command(installer_type, installer_name, product_id, install_c
 #     Skript die fertige Zeile noch einmal - erst dort ist %ScriptPath%
 #     aufgeloest.
 # ---------------------------------------------------------------------
-UMGEBUNG_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-CMD_MAX_ZEICHEN = 8191
-CMD_AUFRUF = '"%System%\\cmd.exe" /D /S /C "'
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+CMD_MAX_CHAR = 8191
+CMD_CALL = '"%System%\\cmd.exe" /D /S /C "'
 
 
 def environment_entries(install, installer_type):
@@ -972,15 +972,15 @@ def environment_entries(install, installer_type):
     (name, wert) in der Reihenfolge der Datei. Wirft BuildError mit
     Klartext.
     """
-    umgebung = (install or {}).get("environment")
-    if umgebung is None:
+    env = (install or {}).get("environment")
+    if env is None:
         return []
-    if not isinstance(umgebung, dict):
+    if not isinstance(env, dict):
         raise BuildError(
             "[install] environment muss eine Tabelle sein, zum Beispiel:\n"
             '    environment = { FOO = "bar" }'
         )
-    if not umgebung:
+    if not env:
         return []
     spec = INSTALLER_TYPES[installer_type]
     if not spec["needs_installer"]:
@@ -993,65 +993,65 @@ def environment_entries(install, installer_type):
             '[install] environment wirkt bei source.type = "' + installer_type
             + '" nicht. ' + spec["environment_note"]
         )
-    ergebnis = []
-    gesehen = {}
-    for name, wert in umgebung.items():
-        if not UMGEBUNG_NAME.fullmatch(name):
+    result = []
+    seen = {}
+    for name, value in env.items():
+        if not ENV_NAME.fullmatch(name):
             raise BuildError(
                 "[install] environment: '" + name + "' ist kein brauchbarer "
                 "Variablenname. Erlaubt sind Buchstaben, Ziffern und _, das "
                 "erste Zeichen keine Ziffer."
             )
-        if name.upper() in gesehen:
+        if name.upper() in seen:
             raise BuildError(
-                "[install] environment: '" + gesehen[name.upper()] + "' und '"
+                "[install] environment: '" + seen[name.upper()] + "' und '"
                 + name + "' sind unter Windows dieselbe Variable."
             )
-        gesehen[name.upper()] = name
-        if not isinstance(wert, str):
+        seen[name.upper()] = name
+        if not isinstance(value, str):
             raise BuildError(
                 "[install] environment: der Wert von " + name + " muss in "
                 "Anfuehrungszeichen stehen, zum Beispiel " + name + ' = "1".'
             )
-        if not wert:
+        if not value:
             raise BuildError(
                 "[install] environment: " + name + " hat keinen Wert. Soll die "
                 "Variable nicht gesetzt werden, gehoert der Eintrag entfernt."
             )
-        if '"' in wert:
+        if '"' in value:
             raise BuildError(
                 "[install] environment: der Wert von " + name + " enthaelt ein "
                 'doppeltes Anfuehrungszeichen. Es beendete set "' + name
                 + '=..." vorzeitig und ist deshalb nicht moeglich.'
             )
-        if any(ord(z) < 32 for z in wert):
+        if any(ord(z) < 32 for z in value):
             raise BuildError(
                 "[install] environment: der Wert von " + name + " enthaelt "
                 "einen Zeilenumbruch oder ein anderes Steuerzeichen."
             )
-        if re.search(r"\$\w+\$", wert):
+        if re.search(r"\$\w+\$", value):
             raise BuildError(
                 "[install] environment: der Wert von " + name + " enthaelt "
                 "etwas der Form $Name$. opsi-script wuerde das als eigene "
-                "Variable lesen: " + wert
+                "Variable lesen: " + value
             )
-        ergebnis.append((name, wert))
-    return ergebnis
+        result.append((name, value))
+    return result
 
 
-def environment_set(eintraege):
+def environment_set(entries):
     """Der Vorspann fuer cmd.exe: 'set "A=1" && set "B=2" && ' oder ""."""
-    return "".join('set "' + name + "=" + wert + '" && ' for name, wert in eintraege)
+    return "".join('set "' + name + "=" + value + '" && ' for name, value in entries)
 
 
-def environment_wrap(zeile, vorspann):
+def environment_wrap(line, preamble):
     """Dasselbe wie Sub_ofw_run_installer am Client."""
-    if not vorspann:
-        return zeile
-    return CMD_AUFRUF + vorspann + zeile + '"'
+    if not preamble:
+        return line
+    return CMD_CALL + preamble + line + '"'
 
 
-def o_ausdruck(value):
+def o_expression(value):
     """
     Wie o_str(), aber auch fuer Werte mit beiden Sorten Anfuehrungszeichen:
     dann als Verkettung, die doppelten einzeln in einfachen
@@ -1060,13 +1060,13 @@ def o_ausdruck(value):
     text = str(value)
     if '"' not in text or "'" not in text:
         return o_str(text)
-    teile = []
-    for nummer, stueck in enumerate(text.split('"')):
-        if nummer:
-            teile.append("'\"'")
-        if stueck:
-            teile.append(o_str(stueck))
-    return " + ".join(teile)
+    parts = []
+    for number, chunk in enumerate(text.split('"')):
+        if number:
+            parts.append("'\"'")
+        if chunk:
+            parts.append(o_str(chunk))
+    return " + ".join(parts)
 
 
 # ---------------------------------------------------------------------
@@ -1097,11 +1097,11 @@ def o_ausdruck(value):
 # Verkettung von Variablen hinein, dasselbe Muster wie bei $AddLocalArg$.
 # Die Sektion dafuer erzeugt render_property_args().
 # ---------------------------------------------------------------------
-PROPERTY_ANGABEN = {"type", "name", "description", "default", "values",
+PROPERTY_SPECS = {"type", "name", "description", "default", "values",
                     "multivalue", "editable", "required"}
-PROPERTY_TYPEN = ("unicode", "bool")
+PROPERTY_KINDS = ("unicode", "bool")
 PROPERTY_NAME = re.compile(r"[a-z0-9_]+")
-PROPERTY_PLATZHALTER = re.compile(r"\{property:([^{}]*)\}")
+PROPERTY_PLACEHOLDER = re.compile(r"\{property:([^{}]*)\}")
 
 
 def own_property_entries(cfg):
@@ -1109,38 +1109,38 @@ def own_property_entries(cfg):
     Die geprueften [[property]]-Bloecke aus product.toml, unveraendert als
     Liste von Dictionaries. Wirft BuildError mit Klartext.
     """
-    eintraege = (cfg or {}).get("property", []) or []
-    if not isinstance(eintraege, list):
+    entries = (cfg or {}).get("property", []) or []
+    if not isinstance(entries, list):
         raise BuildError("Eigene Properties werden als [[property]]-Bloecke angegeben, "
                          "nicht als [property].")
-    for nummer, prop in enumerate(eintraege, start=1):
-        ort = "[[property]] Nr. {0}".format(nummer)
+    for number, prop in enumerate(entries, start=1):
+        place = "[[property]] Nr. {0}".format(number)
         if not isinstance(prop, dict):
-            raise BuildError(ort + ": ist kein Block mit type, name und description.")
+            raise BuildError(place + ": ist kein Block mit type, name und description.")
         name = prop.get("name")
         if not isinstance(name, str) or not PROPERTY_NAME.fullmatch(name):
-            raise BuildError(ort + ": name fehlt oder ist unbrauchbar ('{0}'). Erlaubt sind "
+            raise BuildError(place + ": name fehlt oder ist unbrauchbar ('{0}'). Erlaubt sind "
                              "Kleinbuchstaben, Ziffern und _.".format(name or ""))
-        ort += " (" + name + ")"
-        unbekannt = sorted(set(prop) - PROPERTY_ANGABEN)
-        if unbekannt:
-            raise BuildError(ort + ": unbekannte Angabe(n) " + ", ".join(unbekannt)
-                             + ". Moeglich sind: " + ", ".join(sorted(PROPERTY_ANGABEN)) + ".")
+        place += " (" + name + ")"
+        unknown = sorted(set(prop) - PROPERTY_SPECS)
+        if unknown:
+            raise BuildError(place + ": unbekannte Angabe(n) " + ", ".join(unknown)
+                             + ". Moeglich sind: " + ", ".join(sorted(PROPERTY_SPECS)) + ".")
         ptype = prop.get("type", "unicode")
-        if ptype not in PROPERTY_TYPEN:
-            raise BuildError(ort + ': type muss "unicode" oder "bool" sein.')
-        for schalter in ("multivalue", "editable", "required"):
-            if schalter in prop and not isinstance(prop[schalter], bool):
-                raise BuildError(ort + ": " + schalter + " muss true oder false sein "
+        if ptype not in PROPERTY_KINDS:
+            raise BuildError(place + ': type muss "unicode" oder "bool" sein.')
+        for flag in ("multivalue", "editable", "required"):
+            if flag in prop and not isinstance(prop[flag], bool):
+                raise BuildError(place + ": " + flag + " muss true oder false sein "
                                  "(ohne Anfuehrungszeichen).")
         if prop.get("required") and (ptype != "unicode" or prop.get("multivalue")):
-            raise BuildError(ort + ': required gibt es nur bei type = "unicode" ohne '
+            raise BuildError(place + ': required gibt es nur bei type = "unicode" ohne '
                              "multivalue.")
         if (ptype == "unicode" and prop.get("editable") is False
                 and not prop.get("values")):
-            raise BuildError(ort + ": editable = false ohne values - in configed liesse "
+            raise BuildError(place + ": editable = false ohne values - in configed liesse "
                              "sich dann kein Wert eintragen.")
-    return list(eintraege)
+    return list(entries)
 
 
 def property_arg_entries(install, installer_type=None, properties=None):
@@ -1153,10 +1153,10 @@ def property_arg_entries(install, installer_type=None, properties=None):
     Fenster im Panel die Form, ohne das ganze Produkt zu kennen.
     Wirft BuildError mit Klartext.
     """
-    roh = (install or {}).get("property_args")
-    if roh is None or roh == []:
+    raw = (install or {}).get("property_args")
+    if raw is None or raw == []:
         return []
-    if not isinstance(roh, list) or not all(isinstance(e, str) for e in roh):
+    if not isinstance(raw, list) or not all(isinstance(e, str) for e in raw):
         raise BuildError(
             "[install] property_args muss eine Liste von Zeichenketten sein, zum Beispiel:\n"
             "    property_args = ['SERVER=\"{property:zabbix_server}\"']")
@@ -1166,57 +1166,57 @@ def property_arg_entries(install, installer_type=None, properties=None):
             raise BuildError(
                 '[install] property_args: bei source.type = "' + installer_type + '" '
                 "haengt das Framework nichts an den Installeraufruf an.")
-    bekannt = None
+    known = None
     if properties is not None:
-        bekannt = {p["name"]: p for p in properties}
-    ergebnis = []
-    for eintrag in roh:
-        text = eintrag.strip()
-        ort = "[install] property_args '" + text + "'"
+        known = {p["name"]: p for p in properties}
+    result = []
+    for entry in raw:
+        text = entry.strip()
+        place = "[install] property_args '" + text + "'"
         if not text:
             raise BuildError("[install] property_args enthaelt einen leeren Eintrag.")
         if any(ord(z) < 32 for z in text):
-            raise BuildError(ort + ": enthaelt einen Zeilenumbruch oder ein anderes "
+            raise BuildError(place + ": enthaelt einen Zeilenumbruch oder ein anderes "
                                    "Steuerzeichen.")
         if re.search(r"\$\w+\$", text):
-            raise BuildError(ort + ": enthaelt etwas der Form $Name$. opsi-script wuerde "
+            raise BuildError(place + ": enthaelt etwas der Form $Name$. opsi-script wuerde "
                                    "das nicht ersetzen - Properties werden als "
                                    "{property:name} angesprochen.")
-        stuecke = []
+        chunks = []
         position = 0
-        for treffer in PROPERTY_PLATZHALTER.finditer(text):
-            if treffer.start() > position:
-                stuecke.append(("text", text[position:treffer.start()]))
-            name = treffer.group(1)
+        for match in PROPERTY_PLACEHOLDER.finditer(text):
+            if match.start() > position:
+                chunks.append(("text", text[position:match.start()]))
+            name = match.group(1)
             required = False
-            if bekannt is not None:
-                prop = bekannt.get(name)
+            if known is not None:
+                prop = known.get(name)
                 if prop is None:
                     raise BuildError(
-                        ort + ": es gibt keine eigene Property '" + name + "'. Sie muss "
+                        place + ": es gibt keine eigene Property '" + name + "'. Sie muss "
                         "als [[property]]-Block in product.toml stehen.")
                 if prop.get("type", "unicode") != "unicode" or prop.get("multivalue"):
                     raise BuildError(
-                        ort + ": die Property '" + name + '\' muss type = "unicode" '
+                        place + ": die Property '" + name + '\' muss type = "unicode" '
                         "ohne multivalue sein - sonst gibt es keinen einzelnen Wert.")
                 required = bool(prop.get("required"))
             elif not PROPERTY_NAME.fullmatch(name):
-                raise BuildError(ort + ": '" + name + "' ist kein Property-Name.")
-            stuecke.append(("property", name, required))
-            position = treffer.end()
+                raise BuildError(place + ": '" + name + "' ist kein Property-Name.")
+            chunks.append(("property", name, required))
+            position = match.end()
         if position < len(text):
-            stuecke.append(("text", text[position:]))
-        if not any(s[0] == "property" for s in stuecke):
-            raise BuildError(ort + ": enthaelt keinen Platzhalter {property:name}. Feste "
+            chunks.append(("text", text[position:]))
+        if not any(s[0] == "property" for s in chunks):
+            raise BuildError(place + ": enthaelt keinen Platzhalter {property:name}. Feste "
                                    "Argumente gehoeren nach [install] args.")
-        if any(s[0] == "text" and "{property:" in s[1] for s in stuecke):
-            raise BuildError(ort + ": ein Platzhalter ist unvollstaendig. Die Form ist "
+        if any(s[0] == "text" and "{property:" in s[1] for s in chunks):
+            raise BuildError(place + ": ein Platzhalter ist unvollstaendig. Die Form ist "
                                    "{property:name}.")
-        for stueck in stuecke:
-            if stueck[0] == "text":
-                o_ausdruck(stueck[1])
-        ergebnis.append({"text": text, "stuecke": stuecke})
-    return ergebnis
+        for chunk in chunks:
+            if chunk[0] == "text":
+                o_expression(chunk[1])
+        result.append({"text": text, "chunks": chunks})
+    return result
 
 
 def check_property_placeholders(install, uninstall):
@@ -1225,17 +1225,17 @@ def check_property_placeholders(install, uninstall):
     [install] args bliebe am Client unersetzt. Beides bricht hier ab.
     """
     install = install or {}
-    orte = [("[install] args", install.get("args", "")),
+    places = [("[install] args", install.get("args", "")),
             ("[install] command", install.get("command", "")),
             ("[uninstall] command", (uninstall or {}).get("command", ""))]
-    orte += [("[install] msiProperties", e) for e in install.get("msiProperties", []) or []]
-    umgebung = install.get("environment")
-    if isinstance(umgebung, dict):
-        orte += [("[install] environment", w) for w in umgebung.values()]
-    for ort, wert in orte:
-        if isinstance(wert, str) and "{property:" in wert:
+    places += [("[install] msiProperties", e) for e in install.get("msiProperties", []) or []]
+    env = install.get("environment")
+    if isinstance(env, dict):
+        places += [("[install] environment", w) for w in env.values()]
+    for place, value in places:
+        if isinstance(value, str) and "{property:" in value:
             raise BuildError(
-                ort + " enthaelt {property:...}. Properties wirken nur in "
+                place + " enthaelt {property:...}. Properties wirken nur in "
                 "[install] property_args - dort ist jeder Eintrag eine Einheit, "
                 "die bei leerem Wert entfaellt.")
     args = install.get("args", "")
@@ -1247,7 +1247,7 @@ def check_property_placeholders(install, uninstall):
             "[install] property_args.")
 
 
-def render_property_args(eintraege):
+def render_property_args(entries):
     """
     [Sub_ofw_product_property_args] - haengt die Eintraege aus
     [install] property_args an $InstallerArgs$ an. Aufgerufen aus
@@ -1255,20 +1255,20 @@ def render_property_args(eintraege):
     am System etwas geaendert wird.
     """
     out = ["", "[Sub_ofw_product_property_args]"]
-    if not eintraege:
+    if not entries:
         out.append('comment "Keine Argumente aus Properties konfiguriert."')
         return out
-    for eintrag in eintraege:
+    for entry in entries:
         out += [
-            "; " + eintrag["text"],
+            "; " + entry["text"],
             'Set $OfwPropArg$  = ""',
             'Set $OfwPropSkip$ = ""',
         ]
-        for stueck in eintrag["stuecke"]:
-            if stueck[0] == "text":
-                out.append("Set $OfwPropArg$  = $OfwPropArg$ + " + o_ausdruck(stueck[1]))
+        for chunk in entry["chunks"]:
+            if chunk[0] == "text":
+                out.append("Set $OfwPropArg$  = $OfwPropArg$ + " + o_expression(chunk[1]))
                 continue
-            _art, name, required = stueck
+            _kind, name, required = chunk
             out += [
                 "Set $OfwPropValue$ = trim(GetProductProperty(" + o_str(name) + ', ""))',
                 'if $OfwPropValue$ = ""',
@@ -1300,7 +1300,7 @@ def render_property_args(eintraege):
             "\tendif",
             "else",
             '\tcomment "Property " + $OfwPropSkip$ + " ist leer - Argument entfaellt: " + '
-            + o_ausdruck(eintrag["text"]),
+            + o_expression(entry["text"]),
             "endif",
         ]
     return out
@@ -1330,52 +1330,52 @@ def collect_payload(product_dir, cfg):
     abgelegt hat - und nicht das ganze Zielverzeichnis, in dem auch
     fremde Dateien liegen koennen.
     """
-    paare = []
-    for eintrag in cfg.get("payload", []):
-        ziel = (eintrag.get("to") or "").strip()
-        if not ziel:
+    pairs = []
+    for entry in cfg.get("payload", []):
+        target = (entry.get("to") or "").strip()
+        if not target:
             raise BuildError("Ein Eintrag unter [[payload]] hat kein Ziel (to).")
-        paare.append(((eintrag.get("from") or "").strip(), ziel))
+        pairs.append(((entry.get("from") or "").strip(), target))
 
-    einzelziel = (cfg.get("post", {}).get("payload_target") or "").strip()
-    if einzelziel:
-        if paare:
+    single_target = (cfg.get("post", {}).get("payload_target") or "").strip()
+    if single_target:
+        if pairs:
             raise BuildError(
                 "In product.toml stehen sowohl [[payload]]-Eintraege als auch "
                 "[post] payload_target. Bitte nur eine der beiden Schreibweisen "
                 "verwenden - [[payload]] ist die allgemeinere."
             )
-        paare.append(("", einzelziel))
+        pairs.append(("", single_target))
 
-    dateien = []
-    for quelle, ziel in paare:
-        basis = os.path.join(product_dir, "payload")
-        if quelle:
-            basis = os.path.join(basis, quelle.replace("/", os.sep))
-        if not os.path.isdir(basis):
+    files = []
+    for source, target in pairs:
+        base = os.path.join(product_dir, "payload")
+        if source:
+            base = os.path.join(base, source.replace("/", os.sep))
+        if not os.path.isdir(base):
             raise BuildError(
                 "Das Quellverzeichnis fuer die Payload gibt es nicht:\n    "
-                + basis + "\nEs muss unterhalb von products/<id>/payload/ liegen."
+                + base + "\nEs muss unterhalb von products/<id>/payload/ liegen."
             )
-        gefunden = False
-        for wurzel, _unterverzeichnisse, namen in os.walk(basis):
-            for name in sorted(namen):
-                voll = os.path.join(wurzel, name)
-                relativ = os.path.relpath(voll, basis).replace(os.sep, "\\")
-                dateien.append(ziel.rstrip("\\") + "\\" + relativ)
-                gefunden = True
-        if not gefunden:
+        found = False
+        for root, _subdirectories, names in os.walk(base):
+            for name in sorted(names):
+                full = os.path.join(root, name)
+                relative = os.path.relpath(full, base).replace(os.sep, "\\")
+                files.append(target.rstrip("\\") + "\\" + relative)
+                found = True
+        if not found:
             raise BuildError(
-                "Im Quellverzeichnis liegt keine einzige Datei:\n    " + basis
+                "Im Quellverzeichnis liegt keine einzige Datei:\n    " + base
             )
 
-    for wert in [z for _q, z in paare] + dateien:
-        if "|" in wert or ">>" in wert:
+    for value in [z for _q, z in pairs] + files:
+        if "|" in value or ">>" in value:
             raise BuildError(
                 "Pfade duerfen weder '|' noch '>>' enthalten - diese Zeichen "
-                "trennen die Listen im erzeugten Skript: " + wert
+                "trennen die Listen im erzeugten Skript: " + value
             )
-    return paare, dateien
+    return pairs, files
 
 
 def normalize_processes(names):
@@ -1436,7 +1436,7 @@ def build(root, product_id):
 
     # Frueh pruefen: ein Ring in den Abhaengigkeiten laesst sich hier
     # billig finden, waehrend opsi ihn erst auf dem Client bemerkt.
-    pruefe_dependency_zyklus(root, pid)
+    check_dependency_cycle(root, pid)
 
     installer_type = require(cfg, "source", "type", toml_path)
     if installer_type not in VALID_TYPES:
@@ -1446,11 +1446,11 @@ def build(root, product_id):
             )
         )
     spec = INSTALLER_TYPES[installer_type]
-    braucht_installer = spec["needs_installer"]
+    needs_installer = spec["needs_installer"]
 
     # Payload: welche Dateien werden wohin kopiert
-    payload_paare, payload_dateien = collect_payload(product_dir, cfg)
-    if not braucht_installer and not payload_paare:
+    payload_pairs, payload_files = collect_payload(product_dir, cfg)
+    if not needs_installer and not payload_pairs:
         raise BuildError(
             'Bei source.type = "' + installer_type + '" muss mindestens ein '
             "[[payload]]-Eintrag angegeben sein - sonst wuerde das Paket nichts tun."
@@ -1459,7 +1459,7 @@ def build(root, product_id):
     installer_rel = (source.get("installer") or "").strip()
     installer_name = ""
     installer_path = ""
-    if braucht_installer:
+    if needs_installer:
         if not installer_rel:
             raise BuildError(
                 "In {0} fehlt der Pflichteintrag [source] installer.".format(toml_path)
@@ -1484,7 +1484,7 @@ def build(root, product_id):
     probe = {}
     warnings = []
     probe_path = os.path.join(product_dir, "probe.json")
-    if braucht_installer:
+    if needs_installer:
         if not os.path.isfile(probe_path):
             raise BuildError(
                 "Es fehlt {0}.\n"
@@ -1522,24 +1522,24 @@ def build(root, product_id):
         # einer Meldung, die den falschen Namen nicht nennt. Nach einem
         # Versionswechsel benennen Hersteller Features durchaus um.
         # Deshalb hier abbrechen, solange der Fehler noch billig ist.
-        gewuenschte_features = install.get("addLocal", [])
-        vorhandene_features = [f["name"] for f in probe.get("features", [])]
-        if gewuenschte_features and vorhandene_features:
-            fehlend = [f for f in gewuenschte_features
-                       if f not in vorhandene_features]
-            if fehlend:
+        wanted_features = install.get("addLocal", [])
+        existing_features = [f["name"] for f in probe.get("features", [])]
+        if wanted_features and existing_features:
+            missing = [f for f in wanted_features
+                       if f not in existing_features]
+            if missing:
                 raise BuildError(
                     "install.addLocal nennt Features, die es in dieser Datei nicht "
                     "gibt:\n"
-                    "  unbekannt : " + ", ".join(fehlend) + "\n"
-                    "  vorhanden : " + ", ".join(vorhandene_features) + "\n\n"
+                    "  unbekannt : " + ", ".join(missing) + "\n"
+                    "  vorhanden : " + ", ".join(existing_features) + "\n\n"
                     "Entweder wurden die Features vom Hersteller umbenannt, dann "
                     "products/{0}/product.toml anpassen, oder es liegt ein Tippfehler "
                     "vor. Ein ADDLOCAL mit unbekanntem Feature bricht die Installation "
                     "auf dem Client mit einer Meldung ab, die den Namen nicht nennt."
                     .format(product_id)
                 )
-        elif gewuenschte_features and not vorhandene_features:
+        elif wanted_features and not existing_features:
             warnings.append(
                 "install.addLocal ist gesetzt, aber probe.json kennt keine Features. "
                 "Die Auswahl kann nicht geprueft werden und wird ungeprueft "
@@ -1584,7 +1584,7 @@ def build(root, product_id):
     else:
         version = source.get("version") or probe.get("version") or ""
     if not version:
-        if not braucht_installer:
+        if not needs_installer:
             raise BuildError(
                 'Bei source.type = "' + installer_type + '" gibt es keine Datei, aus '
                 "der sich eine Version lesen liesse.\n"
@@ -1609,11 +1609,11 @@ def build(root, product_id):
         # Der Name, unter dem der Hersteller die Datei ausliefert, traegt
         # die Version meist mit. probe.py legt sie daneben - dann steht
         # hier der tatsaechliche Wert statt einer erfundenen Beispielzahl.
-        woher = probe.get("version_im_namen_quelle") or ""
-        herkunft = ""
-        if woher:
-            herkunft = ("  Dieser Wert stammt aus dem Namen beim Hersteller\n"
-                        "  (" + woher + ") und ist zu pruefen.\n")
+        name_origin = probe.get("version_from_name_source") or ""
+        origin = ""
+        if name_origin:
+            origin = ("  Dieser Wert stammt aus dem Namen beim Hersteller\n"
+                        "  (" + name_origin + ") und ist zu pruefen.\n")
         raise BuildError(
             "Die aus der Datei gelesene Version ist nicht verwendbar.\n"
             "  " + (probe.get("version_note") or "") + "\n\n"
@@ -1624,7 +1624,7 @@ def build(root, product_id):
             "Warum das wichtig ist: mit einer falschen Paketversion wuerde das\n"
             "Produkt einmal installiert und danach als 'bereits neuer installiert'\n"
             "uebersprungen - spaetere Updates kaemen nie auf den Clients an."
-            .format(product_id, probe.get("version_im_namen") or "140.3.0", herkunft)
+            .format(product_id, probe.get("version_from_name") or "140.3.0", origin)
         )
     version = sanitize_version(version)
     package_version = str(cfg.get("package", {}).get("version", 1))
@@ -1650,26 +1650,26 @@ def build(root, product_id):
         shutil.copy2(os.path.join(common, "OPSI", name), target)
         os.chmod(target, 0o755)
 
-    if braucht_installer and spec["copy_source_dir"]:
+    if needs_installer and spec["copy_source_dir"]:
         # Nicht nur die eine Datei: DISM sucht die noetigen
         # Checkpoint-Updates im Verzeichnis der Zieldatei. Sie muessen
         # also mit ins Paket, sonst scheitert ein Client, der die
         # Zwischenstufe noch nicht hat.
-        quelle = os.path.dirname(installer_path)
-        mitgenommen = []
-        for name in sorted(os.listdir(quelle)):
-            voll = os.path.join(quelle, name)
-            if os.path.isfile(voll):
-                shutil.copy2(voll, os.path.join(client_data, "files", name))
-                mitgenommen.append(name)
-        if len(mitgenommen) > 1:
+        source_dir = os.path.dirname(installer_path)
+        carried_over = []
+        for name in sorted(os.listdir(source_dir)):
+            full = os.path.join(source_dir, name)
+            if os.path.isfile(full):
+                shutil.copy2(full, os.path.join(client_data, "files", name))
+                carried_over.append(name)
+        if len(carried_over) > 1:
             sys.stderr.write(
                 "Hinweis: {0} Dateien aus {1} kommen ins Paket ({2}).\n"
                 "Bei einem Windows-Update ist das gewollt - DISM waehlt daraus die "
                 "noetigen\nCheckpoint-Updates aus. Alles andere gehoert dort nicht "
-                "hin.\n".format(len(mitgenommen), quelle, ", ".join(mitgenommen))
+                "hin.\n".format(len(carried_over), source_dir, ", ".join(carried_over))
             )
-    elif braucht_installer:
+    elif needs_installer:
         shutil.copy2(installer_path, os.path.join(client_data, "files", installer_name))
 
     transform_name = ""
@@ -1698,17 +1698,17 @@ def build(root, product_id):
                 "[product] icon verweist auf eine Datei relativ zum "
                 "Produktverzeichnis, zum Beispiel icon = \"icon.png\"."
             )
-        endung = os.path.splitext(icon_src)[1].lower()
-        if endung not in ICON_ENDUNGEN:
+        extension = os.path.splitext(icon_src)[1].lower()
+        if extension not in ICON_EXTENSIONS:
             raise BuildError(
                 "Als Bild im Installationsfenster kann opsi-script nur PNG, BMP "
-                "oder JPG anzeigen, nicht '" + endung + "'."
+                "oder JPG anzeigen, nicht '" + extension + "'."
             )
-        icon_name = "product-icon" + endung
+        icon_name = "product-icon" + extension
         shutil.copy2(icon_src, os.path.join(client_data, icon_name))
         icon_ref = "%ScriptPath%" + chr(92) + icon_name
-        for hinweis in pruefe_bildgroesse(icon_src):
-            warnings.append(hinweis)
+        for note in check_image_size(icon_src):
+            warnings.append(note)
 
     # --- product.opsiinc ---------------------------------------------
     needle, match_mode = split_display_name(detect.get("displayName", ""))
@@ -1726,13 +1726,13 @@ def build(root, product_id):
     # Einspielen Windows selbst noch Platz braucht. Deshalb 50 MB oder
     # 10 Prozent, je nachdem was mehr ist.
     copy_space_mb = ""
-    if braucht_installer:
-        groesse = 0
+    if needs_installer:
+        size = 0
         for name in sorted(os.listdir(os.path.join(client_data, "files"))):
-            voll = os.path.join(client_data, "files", name)
-            if os.path.isfile(voll):
-                groesse += os.path.getsize(voll)
-        copy_space_mb = str(groesse // 1048576 + max(50, groesse // 10485760))
+            full = os.path.join(client_data, "files", name)
+            if os.path.isfile(full):
+                size += os.path.getsize(full)
+        copy_space_mb = str(size // 1048576 + max(50, size // 10485760))
 
     # detect.versionCommand: eine PowerShell-Zeile, die die installierte
     # Version ausgibt.
@@ -1807,28 +1807,28 @@ def build(root, product_id):
         )
 
     install_cmd = ""
-    if braucht_installer:
+    if needs_installer:
         install_cmd = render_install_command(
             installer_type, installer_name, opsi_id, install)
 
     # Eigene Properties im Installeraufruf - siehe property_arg_entries().
     check_property_placeholders(install, uninstall)
-    eigene_properties = own_property_entries(cfg)
-    eigene_argumente = property_arg_entries(install, installer_type, eigene_properties)
+    own_properties = own_property_entries(cfg)
+    own_arguments = property_arg_entries(install, installer_type, own_properties)
 
     # Umgebungsvariablen fuer den Installer - siehe environment_entries().
     # Die Laenge hier ist nur eine Untergrenze: %ScriptPath% und die
     # Properties kommen erst am Client dazu, dort wird noch einmal geprueft.
-    umgebung_vorspann = environment_set(environment_entries(install, installer_type))
-    if umgebung_vorspann:
-        laenge = len(environment_wrap(
+    env_preamble = environment_set(environment_entries(install, installer_type))
+    if env_preamble:
+        length = len(environment_wrap(
             " ".join([install_cmd, str(install.get("args", ""))]
-                     + [e["text"] for e in eigene_argumente]), umgebung_vorspann))
-        if laenge > CMD_MAX_ZEICHEN:
+                     + [e["text"] for e in own_arguments]), env_preamble))
+        if length > CMD_MAX_CHAR:
             raise BuildError(
                 "Mit [install] environment laeuft der Installer ueber cmd.exe, und "
                 "der Aufruf waere schon hier {0} Zeichen lang. cmd.exe verarbeitet "
-                "hoechstens {1}.".format(laenge, CMD_MAX_ZEICHEN)
+                "hoechstens {1}.".format(length, CMD_MAX_CHAR)
             )
 
     lines = [
@@ -1874,7 +1874,7 @@ def build(root, product_id):
         set_line("InstallCmdPrefix", install_cmd),
         # [install] environment als Vorspann fuer cmd.exe. Leer = der
         # Installer wird wie bisher direkt gestartet.
-        "Set $InstallEnvSet$".ljust(28) + " = " + o_ausdruck(umgebung_vorspann),
+        "Set $InstallEnvSet$".ljust(28) + " = " + o_expression(env_preamble),
         set_line("RuntimeArgSlots", ",".join(spec["runtime_args"])),
         set_line("UninstallSilentArgs", spec["uninstall_args"]),
         "",
@@ -1924,8 +1924,8 @@ def build(root, product_id):
         set_line("AutoupdateServices", ",".join(post.get("services", []))),
         set_line("AutoupdateTasks", ",".join(post.get("tasks", []))),
         set_line("PayloadPairs", "|".join(
-            (q + ">>" + z) for q, z in payload_paare)),
-        set_line("PayloadFiles", "|".join(payload_dateien)),
+            (q + ">>" + z) for q, z in payload_pairs)),
+        set_line("PayloadFiles", "|".join(payload_files)),
         set_line("IconName", post.get("icon_name", "")),
         set_line("IconTarget", post.get("icon_target", "")),
         set_line("IconWorkingDir", post.get("icon_working_dir", "")),
@@ -1945,7 +1945,7 @@ def build(root, product_id):
             post_registry=registry_entries(cfg, "post"),
             pre_commands=command_entries(cfg, "pre"),
             post_commands=command_entries(cfg, "post"),
-            property_args=eigene_argumente,
+            property_args=own_arguments,
         ),
     )
 
@@ -1957,7 +1957,7 @@ def build(root, product_id):
         version=version,
         package_version=package_version,
         std_properties=std_props.get("property", []),
-        own_properties=eigene_properties,
+        own_properties=own_properties,
         defaults=cfg.get("property_defaults", {}),
         feature_values=[f["name"] for f in probe.get("features", [])],
         feature_default=install.get("addLocal", []),
@@ -1999,7 +1999,7 @@ def write_text(path, text):
 #   * DeleteVar loescht einen Wert im geoeffneten Schluessel.
 #   * Der leere Name ist der "(Standard)"-Wert eines Schluessels.
 
-REGISTRY_TYPEN = {
+REGISTRY_VALUE_TYPES = {
     "string": "REG_SZ",
     "expandstring": "REG_EXPAND_SZ",
     "dword": "REG_DWORD",
@@ -2007,21 +2007,21 @@ REGISTRY_TYPEN = {
     "multistring": "REG_MULTI_SZ",
     "binary": "REG_BINARY",
 }
-REGISTRY_ANSICHTEN = {"64": "/64Bit", "32": "/32Bit"}
-REGISTRY_RUECKBAU = ("remove", "keep")
-REGISTRY_ANGABEN = {"key", "name", "type", "value", "view", "uninstall"}
+REGISTRY_VIEWS = {"64": "/64Bit", "32": "/32Bit"}
+REGISTRY_ROLLBACK = ("remove", "keep")
+REGISTRY_SPECS = {"key", "name", "type", "value", "view", "uninstall"}
 # Stammschluessel, die unter SYSTEM das meinen, was man erwartet.
 # HKEY_CURRENT_USER waere die Registry des Kontos SYSTEM - kein Benutzer
 # saehe davon etwas.
-REGISTRY_WURZELN = ("HKEY_LOCAL_MACHINE\\", "HKLM\\", "HKEY_CLASSES_ROOT\\", "HKCR\\",
+REGISTRY_HIVES = ("HKEY_LOCAL_MACHINE\\", "HKLM\\", "HKEY_CLASSES_ROOT\\", "HKCR\\",
                     "HKEY_USERS\\", "HKU\\")
 
 
-class _RegistryFehler(Exception):
+class _RegistryError(Exception):
     pass
 
 
-def registry_entries(cfg, abschnitt):
+def registry_entries(cfg, section):
     """
     Die geprueften Eintraege aus [[<abschnitt>.registry]] - jeder als
     Dictionary mit key, name, typ, wert (fertig fuer die Sektion), ansicht,
@@ -2032,137 +2032,137 @@ def registry_entries(cfg, abschnitt):
     zerbrach die Sektion - bemerkt haette man beides erst im Log eines
     Clients.
     """
-    eintraege = (cfg.get(abschnitt, {}) or {}).get("registry", []) or []
-    if not isinstance(eintraege, list):
+    entries = (cfg.get(section, {}) or {}).get("registry", []) or []
+    if not isinstance(entries, list):
         raise BuildError("[{0}] registry muss als [[{0}.registry]]-Bloecke "
-                         "angegeben werden.".format(abschnitt))
-    ergebnis = []
-    for nummer, eintrag in enumerate(eintraege, start=1):
+                         "angegeben werden.".format(section))
+    result = []
+    for number, entry in enumerate(entries, start=1):
         try:
-            ergebnis.append(_registry_eintrag(eintrag))
-        except _RegistryFehler as fehler:
+            result.append(_registry_entry(entry))
+        except _RegistryError as error:
             raise BuildError("[[{0}.registry]] Nr. {1}: {2}".format(
-                abschnitt, nummer, fehler))
-    return ergebnis
+                section, number, error))
+    return result
 
 
-def _registry_eintrag(eintrag):
-    if not isinstance(eintrag, dict):
-        raise _RegistryFehler("ist kein Block mit key, name, type, value.")
-    unbekannt = sorted(set(eintrag) - REGISTRY_ANGABEN)
-    if unbekannt:
-        raise _RegistryFehler(
-            "unbekannte Angabe(n) " + ", ".join(unbekannt) + ". Moeglich sind: "
-            + ", ".join(sorted(REGISTRY_ANGABEN)) + ".")
+def _registry_entry(entry):
+    if not isinstance(entry, dict):
+        raise _RegistryError("ist kein Block mit key, name, type, value.")
+    unknown = sorted(set(entry) - REGISTRY_SPECS)
+    if unknown:
+        raise _RegistryError(
+            "unbekannte Angabe(n) " + ", ".join(unknown) + ". Moeglich sind: "
+            + ", ".join(sorted(REGISTRY_SPECS)) + ".")
 
-    key = str(eintrag.get("key", "")).strip().strip("\\")
+    key = str(entry.get("key", "")).strip().strip("\\")
     if not key:
-        raise _RegistryFehler("key fehlt.")
-    if not (key + "\\").upper().startswith(tuple(w.upper() for w in REGISTRY_WURZELN)):
+        raise _RegistryError("key fehlt.")
+    if not (key + "\\").upper().startswith(tuple(w.upper() for w in REGISTRY_HIVES)):
         if key.upper().startswith(("HKEY_CURRENT_USER", "HKCU")):
-            raise _RegistryFehler(
+            raise _RegistryError(
                 "HKEY_CURRENT_USER ist hier die Registry des Kontos SYSTEM, unter dem "
                 "opsi-script laeuft - kein angemeldeter Benutzer saehe den Wert. "
                 "Benutzereinstellungen gehoeren als Richtlinie nach "
                 "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\...")
-        raise _RegistryFehler("key muss mit HKEY_LOCAL_MACHINE, HKEY_CLASSES_ROOT oder "
+        raise _RegistryError("key muss mit HKEY_LOCAL_MACHINE, HKEY_CLASSES_ROOT oder "
                               "HKEY_USERS beginnen, nicht: " + key)
-    if any(zeichen in key for zeichen in '[]"'):
-        raise _RegistryFehler("key darf weder eckige Klammern noch Anfuehrungszeichen "
+    if any(char in key for char in '[]"'):
+        raise _RegistryError("key darf weder eckige Klammern noch Anfuehrungszeichen "
                               "enthalten.")
 
-    if "name" not in eintrag:
-        raise _RegistryFehler('name fehlt. Fuer den "(Standard)"-Wert des Schluessels: '
+    if "name" not in entry:
+        raise _RegistryError('name fehlt. Fuer den "(Standard)"-Wert des Schluessels: '
                               'name = "".')
-    name = str(eintrag["name"])
+    name = str(entry["name"])
     if '"' in name:
-        raise _RegistryFehler("name darf kein doppeltes Anfuehrungszeichen enthalten.")
+        raise _RegistryError("name darf kein doppeltes Anfuehrungszeichen enthalten.")
 
-    typ = str(eintrag.get("type", "string")).strip().lower()
-    if typ not in REGISTRY_TYPEN:
-        raise _RegistryFehler('type = "{0}" gibt es nicht. Moeglich sind: {1}.'.format(
-            typ, ", ".join(REGISTRY_TYPEN)))
-    if "value" not in eintrag:
-        raise _RegistryFehler("value fehlt.")
-    wert = _registry_wert(typ, eintrag["value"])
+    value_type = str(entry.get("type", "string")).strip().lower()
+    if value_type not in REGISTRY_VALUE_TYPES:
+        raise _RegistryError('type = "{0}" gibt es nicht. Moeglich sind: {1}.'.format(
+            value_type, ", ".join(REGISTRY_VALUE_TYPES)))
+    if "value" not in entry:
+        raise _RegistryError("value fehlt.")
+    value = _registry_value(value_type, entry["value"])
 
-    ansicht = str(eintrag.get("view", "64")).strip()
-    if ansicht not in REGISTRY_ANSICHTEN:
-        raise _RegistryFehler('view muss "64" oder "32" sein, nicht "{0}".'.format(ansicht))
-    rueckbau = str(eintrag.get("uninstall", "remove")).strip().lower()
-    if rueckbau not in REGISTRY_RUECKBAU:
-        raise _RegistryFehler('uninstall muss "remove" oder "keep" sein, nicht "{0}".'
-                              .format(rueckbau))
+    view = str(entry.get("view", "64")).strip()
+    if view not in REGISTRY_VIEWS:
+        raise _RegistryError('view muss "64" oder "32" sein, nicht "{0}".'.format(view))
+    rollback = str(entry.get("uninstall", "remove")).strip().lower()
+    if rollback not in REGISTRY_ROLLBACK:
+        raise _RegistryError('uninstall muss "remove" oder "keep" sein, nicht "{0}".'
+                              .format(rollback))
 
-    for text in (key, name, wert):
+    for text in (key, name, value):
         if re.search(r"\$\w+\$", text):
-            raise _RegistryFehler("enthaelt etwas der Form $Name$ - opsi-script laese das "
+            raise _RegistryError("enthaelt etwas der Form $Name$ - opsi-script laese das "
                                   "als eigene Variable: " + text)
 
-    return {"key": key, "name": name, "typ": typ, "wert": wert,
-            "ansicht": ansicht, "rueckbau": rueckbau}
+    return {"key": key, "name": name, "value_type": value_type, "value": value,
+            "view": view, "rollback": rollback}
 
 
-def _registry_wert(typ, wert):
+def _registry_value(value_type, value):
     """Der Wert so, wie er hinter 'set "name" =' steht."""
-    if typ in ("dword", "qword"):
-        grenze = 0xFFFFFFFF if typ == "dword" else 0xFFFFFFFFFFFFFFFF
-        text = str(wert).strip()
+    if value_type in ("dword", "qword"):
+        boundary = 0xFFFFFFFF if value_type == "dword" else 0xFFFFFFFFFFFFFFFF
+        text = str(value).strip()
         try:
-            zahl = int(text, 16) if text.lower().startswith("0x") else int(text)
+            number = int(text, 16) if text.lower().startswith("0x") else int(text)
         except ValueError:
-            raise _RegistryFehler('value = "{0}" ist bei type = "{1}" keine Zahl '
-                                  "(dezimal oder 0x...).".format(text, typ))
-        if isinstance(wert, bool) or not 0 <= zahl <= grenze:
-            raise _RegistryFehler("value = {0} liegt ausserhalb des Bereichs fuer {1}."
-                                  .format(text, typ))
-        return "{0}:{1}".format(REGISTRY_TYPEN[typ], zahl)
-    if typ == "binary":
-        text = " ".join(str(wert).split()).upper()
+            raise _RegistryError('value = "{0}" ist bei type = "{1}" keine Zahl '
+                                  "(dezimal oder 0x...).".format(text, value_type))
+        if isinstance(value, bool) or not 0 <= number <= boundary:
+            raise _RegistryError("value = {0} liegt ausserhalb des Bereichs fuer {1}."
+                                  .format(text, value_type))
+        return "{0}:{1}".format(REGISTRY_VALUE_TYPES[value_type], number)
+    if value_type == "binary":
+        text = " ".join(str(value).split()).upper()
         if not re.fullmatch(r"[0-9A-F]{2}( [0-9A-F]{2})*", text):
-            raise _RegistryFehler('value bei type = "binary" sind zweistellige Hexzahlen '
+            raise _RegistryError('value bei type = "binary" sind zweistellige Hexzahlen '
                                   'mit Leerzeichen, z. B. "00 01 0F".')
         return "REG_BINARY:" + text
-    if typ == "multistring":
-        if not isinstance(wert, list):
-            raise _RegistryFehler('value bei type = "multistring" ist eine Liste, '
+    if value_type == "multistring":
+        if not isinstance(value, list):
+            raise _RegistryError('value bei type = "multistring" ist eine Liste, '
                                   'z. B. ["A", "B"].')
-        teile = [str(t) for t in wert]
-        if any("|" in t or '"' in t for t in teile):
-            raise _RegistryFehler('Die Eintraege einer multistring-Liste duerfen weder "|" '
+        parts = [str(t) for t in value]
+        if any("|" in t or '"' in t for t in parts):
+            raise _RegistryError('Die Eintraege einer multistring-Liste duerfen weder "|" '
                                   "noch doppelte Anfuehrungszeichen enthalten - opsi-script "
                                   "trennt an |.")
-        return 'REG_MULTI_SZ:"' + "|".join(teile) + '"'
-    if isinstance(wert, (list, dict, bool)):
-        raise _RegistryFehler('value bei type = "{0}" ist ein einzelner Text.'.format(typ))
-    text = str(wert)
+        return 'REG_MULTI_SZ:"' + "|".join(parts) + '"'
+    if isinstance(value, (list, dict, bool)):
+        raise _RegistryError('value bei type = "{0}" ist ein einzelner Text.'.format(value_type))
+    text = str(value)
     if '"' in text:
-        raise _RegistryFehler("value darf kein doppeltes Anfuehrungszeichen enthalten - "
+        raise _RegistryError("value darf kein doppeltes Anfuehrungszeichen enthalten - "
                               "opsi-script kennt dafuer keine Schreibweise.")
-    return '{0}:"{1}"'.format(REGISTRY_TYPEN[typ], text)
+    return '{0}:"{1}"'.format(REGISTRY_VALUE_TYPES[value_type], text)
 
 
-def _registry_sektionen(stamm, eintraege, befehl):
+def _registry_sections(hive, entries, command):
     """
     Aufrufe und Registry-Sektionen fuer eine Liste von Eintraegen - eine
     Sektion je Ansicht, weil /64Bit bzw. /32Bit fuer die ganze Sektion
-    gilt. befehl(eintrag) liefert die Zeile unter openKey.
+    gilt. command(eintrag) liefert die Zeile unter openKey.
     """
-    aufrufe, sektionen = [], []
-    for ansicht in ("64", "32"):
-        teil = [e for e in eintraege if e["ansicht"] == ansicht]
-        if not teil:
+    calls, sections = [], []
+    for view in ("64", "32"):
+        part = [e for e in entries if e["view"] == view]
+        if not part:
             continue
-        name = "Registry_{0}_{1}".format(stamm, ansicht)
-        aufrufe.append("{0} {1}".format(name, REGISTRY_ANSICHTEN[ansicht]))
-        sektionen += ["", "[" + name + "]"]
-        offen = None
-        for eintrag in teil:
-            if eintrag["key"] != offen:
-                sektionen.append("openKey [{0}]".format(eintrag["key"]))
-                offen = eintrag["key"]
-            sektionen.append(befehl(eintrag))
-    return aufrufe, sektionen
+        name = "Registry_{0}_{1}".format(hive, view)
+        calls.append("{0} {1}".format(name, REGISTRY_VIEWS[view]))
+        sections += ["", "[" + name + "]"]
+        open_items = None
+        for entry in part:
+            if entry["key"] != open_items:
+                sections.append("openKey [{0}]".format(entry["key"]))
+                open_items = entry["key"]
+            sections.append(command(entry))
+    return calls, sections
 
 
 def render_product_sections(product_id, pre_registry=(), post_registry=(),
@@ -2190,37 +2190,37 @@ def render_product_sections(product_id, pre_registry=(), post_registry=(),
         "; =====================================================================",
     ]
 
-    def setzen(eintrag):
-        return 'set "{0}" = {1}'.format(eintrag["name"], eintrag["wert"])
+    def set_value(entry):
+        return 'set "{0}" = {1}'.format(entry["name"], entry["value"])
 
-    def loeschen(eintrag):
-        return 'deleteVar "{0}"'.format(eintrag["name"])
+    def delete(entry):
+        return 'deleteVar "{0}"'.format(entry["name"])
 
-    rueckbau = [e for e in list(pre_registry) + list(post_registry)
-                if e["rueckbau"] == "remove"]
-    teile = (
-        ("pre", pre_registry, setzen,
+    rollback = [e for e in list(pre_registry) + list(post_registry)
+                if e["rollback"] == "remove"]
+    parts = (
+        ("pre", pre_registry, set_value,
          "Registry-Eintraege vor der Installation werden gesetzt.",
          "Keine Registry-Eintraege vor der Installation konfiguriert."),
-        ("post", post_registry, setzen,
+        ("post", post_registry, set_value,
          "Registry-Eintraege nach der Installation werden gesetzt.",
          "Keine Registry-Eintraege nach der Installation konfiguriert."),
-        ("uninstall", rueckbau, loeschen,
+        ("uninstall", rollback, delete,
          "Die vom Paket gesetzten Registry-Werte werden entfernt.",
          "Keine Registry-Werte zurueckzunehmen."),
     )
-    for teil, eintraege, befehl, mit, ohne in teile:
-        aufrufe, sektionen = _registry_sektionen("ofw_product_" + teil, eintraege, befehl)
-        out += ["", "[Sub_ofw_product_" + teil + "]"]
-        out.append('comment "{0}"'.format(mit if aufrufe else ohne))
-        out += aufrufe
-        out += sektionen
+    for part, entries, command, with_it, without in parts:
+        calls, sections = _registry_sections("ofw_product_" + part, entries, command)
+        out += ["", "[Sub_ofw_product_" + part + "]"]
+        out.append('comment "{0}"'.format(with_it if calls else without))
+        out += calls
+        out += sections
     # Vor der Installation: nach dem ersten gescheiterten Befehl mit
     # on_error = "fail" laeuft keiner mehr. Danach: when = "always" auch nach
     # einem Fehlschlag, when = "success" nur ohne.
-    out += _befehl_sektion("pre", pre_commands, lambda befehl: True)
-    out += _befehl_sektion("post", post_commands,
-                           lambda befehl: befehl["when"] == "success")
+    out += _command_section("pre", pre_commands, lambda command: True)
+    out += _command_section("post", post_commands,
+                           lambda command: command["when"] == "success")
     out += render_property_args(property_args)
     out.append("")
     return "\n".join(out)
@@ -2252,93 +2252,93 @@ def render_product_sections(product_id, pre_registry=(), post_registry=(),
 #   * Die Windows-Kommandozeile ist auf 32767 Zeichen begrenzt; Base64 von
 #     UTF-16 braucht gut das 2,7-fache des Textes. Daher die Obergrenze.
 
-BEFEHL_ANGABEN = {"name", "run", "on_error", "when"}
-BEFEHL_ON_ERROR = ("fail", "warn")
-BEFEHL_WHEN = ("success", "always")
-BEFEHL_MAX_ZEICHEN = 10000
-BEFEHL_KENNUNG = "OFW-BEFEHL-EXITCODE:"
-BEFEHL_VORSPANN = '$ErrorActionPreference = "Stop"\n'
+COMMAND_SPECS = {"name", "run", "on_error", "when"}
+COMMAND_ON_ERROR = ("fail", "warn")
+COMMAND_WHEN = ("success", "always")
+COMMAND_MAX_CHAR = 10000
+COMMAND_TAG = "OFW-BEFEHL-EXITCODE:"
+COMMAND_PREAMBLE = '$ErrorActionPreference = "Stop"\n'
 
 
-def command_entries(cfg, abschnitt):
+def command_entries(cfg, section):
     """
     Die geprueften Befehle aus [[<abschnitt>.command]] - jeder als
     Dictionary mit name, on_error, when und aufruf (die fertige Zeile fuer
     $OfwCmdCall$). Wirft BuildError mit Klartext.
     """
-    eintraege = (cfg.get(abschnitt, {}) or {}).get("command", []) or []
-    if not isinstance(eintraege, list):
+    entries = (cfg.get(section, {}) or {}).get("command", []) or []
+    if not isinstance(entries, list):
         raise BuildError("[{0}] command muss als [[{0}.command]]-Bloecke angegeben "
-                         "werden.".format(abschnitt))
-    ergebnis = []
-    for nummer, eintrag in enumerate(eintraege, start=1):
-        ort = "[[{0}.command]] Nr. {1}".format(abschnitt, nummer)
-        if not isinstance(eintrag, dict):
-            raise BuildError(ort + ": ist kein Block mit name und run.")
-        erlaubt = BEFEHL_ANGABEN if abschnitt == "post" else BEFEHL_ANGABEN - {"when"}
-        unbekannt = sorted(set(eintrag) - erlaubt)
-        if unbekannt:
-            zusatz = (" when gibt es nur bei [[post.command]] - vor der Installation "
-                      "laeuft ein Befehl immer." if "when" in unbekannt else "")
-            raise BuildError(ort + ": unbekannte Angabe(n) " + ", ".join(unbekannt)
-                             + ". Moeglich sind: " + ", ".join(sorted(erlaubt)) + "."
-                             + zusatz)
-        name = str(eintrag.get("name", "")).strip()
+                         "werden.".format(section))
+    result = []
+    for number, entry in enumerate(entries, start=1):
+        place = "[[{0}.command]] Nr. {1}".format(section, number)
+        if not isinstance(entry, dict):
+            raise BuildError(place + ": ist kein Block mit name und run.")
+        allowed = COMMAND_SPECS if section == "post" else COMMAND_SPECS - {"when"}
+        unknown = sorted(set(entry) - allowed)
+        if unknown:
+            extra = (" when gibt es nur bei [[post.command]] - vor der Installation "
+                      "laeuft ein Befehl immer." if "when" in unknown else "")
+            raise BuildError(place + ": unbekannte Angabe(n) " + ", ".join(unknown)
+                             + ". Moeglich sind: " + ", ".join(sorted(allowed)) + "."
+                             + extra)
+        name = str(entry.get("name", "")).strip()
         if not name:
-            raise BuildError(ort + ": name fehlt - eine kurze Beschreibung fuer das Log.")
+            raise BuildError(place + ": name fehlt - eine kurze Beschreibung fuer das Log.")
         if '"' in name or "'" in name or re.search(r"\$\w+\$", name):
-            raise BuildError(ort + ": name darf keine Anfuehrungszeichen und nichts der "
+            raise BuildError(place + ": name darf keine Anfuehrungszeichen und nichts der "
                              "Form $Name$ enthalten: " + name)
-        run = eintrag.get("run", "")
+        run = entry.get("run", "")
         if not isinstance(run, str) or not run.strip():
-            raise BuildError(ort + " (" + name + "): run fehlt - der PowerShell-Befehl.")
-        if len(run) > BEFEHL_MAX_ZEICHEN:
-            raise BuildError(ort + " (" + name + "): run ist {0} Zeichen lang, erlaubt sind "
+            raise BuildError(place + " (" + name + "): run fehlt - der PowerShell-Befehl.")
+        if len(run) > COMMAND_MAX_CHAR:
+            raise BuildError(place + " (" + name + "): run ist {0} Zeichen lang, erlaubt sind "
                              "{1}. Laengeres gehoert in eine .ps1-Datei im Paket."
-                             .format(len(run), BEFEHL_MAX_ZEICHEN))
-        on_error = str(eintrag.get("on_error", "fail")).strip().lower()
-        if on_error not in BEFEHL_ON_ERROR:
-            raise BuildError(ort + ' (' + name + '): on_error muss "fail" oder "warn" sein.')
-        when = str(eintrag.get("when", "success")).strip().lower()
-        if when not in BEFEHL_WHEN:
-            raise BuildError(ort + ' (' + name + '): when muss "success" oder "always" sein.')
-        ergebnis.append({"name": name, "on_error": on_error, "when": when,
-                         "aufruf": befehl_aufruf(run)})
-    return ergebnis
+                             .format(len(run), COMMAND_MAX_CHAR))
+        on_error = str(entry.get("on_error", "fail")).strip().lower()
+        if on_error not in COMMAND_ON_ERROR:
+            raise BuildError(place + ' (' + name + '): on_error muss "fail" oder "warn" sein.')
+        when = str(entry.get("when", "success")).strip().lower()
+        if when not in COMMAND_WHEN:
+            raise BuildError(place + ' (' + name + '): when muss "success" oder "always" sein.')
+        result.append({"name": name, "on_error": on_error, "when": when,
+                         "call": command_call(run)})
+    return result
 
 
-def befehl_aufruf(run):
+def command_call(run):
     """Die PowerShell-Zeile fuer $OfwCmdCall$ - siehe oben."""
-    kodiert = base64.b64encode((BEFEHL_VORSPANN + run).encode("utf-16-le")).decode("ascii")
+    encoded = base64.b64encode((COMMAND_PREAMBLE + run).encode("utf-16-le")).decode("ascii")
     return ('& "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" '
             "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
-            + kodiert + ' 2>&1 | ForEach-Object { "$_" }; "'
-            + BEFEHL_KENNUNG + '" + $LASTEXITCODE')
+            + encoded + ' 2>&1 | ForEach-Object { "$_" }; "'
+            + COMMAND_TAG + '" + $LASTEXITCODE')
 
 
-def _befehl_sektion(teil, befehle, bedingt_auf_erfolg):
+def _command_section(part, commands, conditional_on_success):
     """
-    Sub_ofw_product_<teil>_commands. bedingt_auf_erfolg(befehl) sagt, ob der
+    Sub_ofw_product_<teil>_commands. conditional_on_success(befehl) sagt, ob der
     Befehl nur ohne vorherigen Fehler laufen darf.
     """
-    out = ["", "[Sub_ofw_product_{0}_commands]".format(teil)]
-    if not befehle:
+    out = ["", "[Sub_ofw_product_{0}_commands]".format(part)]
+    if not commands:
         out.append('comment "Keine Befehle {0} der Installation konfiguriert."'.format(
-            "vor" if teil == "pre" else "nach"))
+            "vor" if part == "pre" else "nach"))
         return out
-    for befehl in befehle:
-        zeilen = [
-            "Set $OfwCmdName$    = " + o_str(befehl["name"]),
-            "Set $OfwCmdOnError$ = " + o_str(befehl["on_error"]),
-            "Set $OfwCmdCall$    = " + o_str(befehl["aufruf"]),
+    for command in commands:
+        lines = [
+            "Set $OfwCmdName$    = " + o_str(command["name"]),
+            "Set $OfwCmdOnError$ = " + o_str(command["on_error"]),
+            "Set $OfwCmdCall$    = " + o_str(command["call"]),
             "Sub_ofw_run_command",
         ]
-        if bedingt_auf_erfolg(befehl):
+        if conditional_on_success(command):
             out.append('if $OfwFailed$ = "false"')
-            out += ["\t" + z for z in zeilen]
+            out += ["\t" + z for z in lines]
             out.append("endif")
         else:
-            out += zeilen
+            out += lines
     return out
 
 
@@ -2459,10 +2459,10 @@ def render_control(cfg, pid, version, package_version, std_properties,
              "description": ("Setup-Typ des Inno-Setups, wie ihn die Installer-"
                              "Oberflaeche anbietet. Die Werte stammen aus dem "
                              "Installer.\n"
-                             + TASKS_VORGABE + ": der Standardtyp des Installers.\n"
+                             + TASKS_DEFAULT + ": der Standardtyp des Installers.\n"
                              "Ist die Property features gesetzt, gilt deren Auswahl - "
                              "Inno wechselt dann selbst auf den benutzerdefinierten Typ."),
-             "values": [TASKS_VORGABE] + list(types_all),
+             "values": [TASKS_DEFAULT] + list(types_all),
              "default": [type_default]},
             defaults, feature_values, feature_default))
         out.append("")
@@ -2477,10 +2477,10 @@ def render_control(cfg, pid, version, package_version, std_properties,
             {"name": "tasks", "type": "unicode", "multivalue": True, "editable": False,
              "description": ("Aufgaben des Inno-Setups. Die Werte stammen aus dem "
                              "Installer.\n"
-                             + TASKS_VORGABE + ": so, wie der Installer es vorsieht.\n"
+                             + TASKS_DEFAULT + ": so, wie der Installer es vorsieht.\n"
                              "Sonst genau die gewaehlten Aufgaben; nichts gewaehlt heisst: "
                              "keine."),
-             "values": [TASKS_VORGABE] + list(tasks_all),
+             "values": [TASKS_DEFAULT] + list(tasks_all),
              "default": list(tasks_default)},
             defaults, feature_values, feature_default))
         out.append("")
@@ -2501,18 +2501,18 @@ def selftest():
     dass keine opsi-script-Variable in der Kommandozeile landet.
     Aufruf: python3 bin/build/generate.py --selftest
     """
-    beispiel = {
+    example = {
         "msiProperties": ["ALLUSERS=1", "REBOOT=ReallySuppress"],
         "command": "setup.exe --mode unattended",
     }
     print("Selbsttest INSTALLER_TYPES ({0} Typen)".format(len(INSTALLER_TYPES)))
-    fehler = 0
+    error = 0
     for name in INSTALLER_TYPES:
         try:
-            command = render_install_command(name, "setup-x64.exe", "demo", beispiel)
+            command = render_install_command(name, "setup-x64.exe", "demo", example)
         except BuildError as exc:
             print("  FEHLER  {0}: {1}".format(name, exc))
-            fehler += 1
+            error += 1
             continue
         spec = INSTALLER_TYPES[name]
         print("  ok      {0}".format(name))
@@ -2522,9 +2522,9 @@ def selftest():
         print("            Deinstall   : "
               + (spec["uninstall_args"] or "(ueber ProductCode bzw. Registry)"))
     print("")
-    print("Ergebnis: " + ("alle Typen in Ordnung" if not fehler
-                          else "{0} fehlerhaft".format(fehler)))
-    return 1 if fehler else 0
+    print("Ergebnis: " + ("alle Typen in Ordnung" if not error
+                          else "{0} fehlerhaft".format(error)))
+    return 1 if error else 0
 
 
 def main(argv):

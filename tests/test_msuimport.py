@@ -58,75 +58,75 @@ June 9, 2026-KB5094126 (OS Builds 26200.8655 and 26100.8655)
 MSU_NAME = 'windows11.0-kb5094126-x64.msu'
 
 
-def _ordner(tmpdir, readme=README, version_json=None):
+def _folder(tmpdir, readme=README, version_json=None):
     """Legt einen Update-Ordner an, wie der Fetcher ihn hinterlaesst."""
-    pfad = os.path.join(tmpdir, 'KB5094126_2026-06-09_Cumulative-25H2-x64')
-    os.makedirs(pfad)
-    with io.open(os.path.join(pfad, MSU_NAME), 'w') as handle:
+    path = os.path.join(tmpdir, 'KB5094126_2026-06-09_Cumulative-25H2-x64')
+    os.makedirs(path)
+    with io.open(os.path.join(path, MSU_NAME), 'w') as handle:
         handle.write('nicht wirklich ein Update')
     if readme is not None:
-        with io.open(os.path.join(pfad, 'readme.md'), 'w',
+        with io.open(os.path.join(path, 'readme.md'), 'w',
                      encoding='utf-8') as handle:
             handle.write(readme)
     if version_json is not None:
-        with io.open(os.path.join(pfad, 'version.json'), 'w',
+        with io.open(os.path.join(path, 'version.json'), 'w',
                      encoding='utf-8') as handle:
             handle.write(json.dumps(version_json))
-    return os.path.join(pfad, MSU_NAME)
+    return os.path.join(path, MSU_NAME)
 
 
 class ReadmeTest(unittest.TestCase):
     def test_liest_alles_aus_der_readme(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            msu = _ordner(tmpdir)
-            info = MSU.wissen_ueber(msu, {})
+            msu = _folder(tmpdir)
+            info = MSU.knowledge_about(msu, {})
 
-        self.assertEqual(info['herkunft'], 'readme.md')
+        self.assertEqual(info['origin'], 'readme.md')
         self.assertEqual(info['build'], '26200.8655')
         self.assertEqual(info['version'], '2026.06.09')
         self.assertEqual(info['kb'], 'KB5094126')
         self.assertEqual(info['sha256'], '93078133CA46')
-        self.assertEqual(info['groesse'], 3032505601)
-        self.assertIn('UnknownError', info['signatur'])
-        self.assertIn('OS Builds 26200.8655', info['beschreibung'])
+        self.assertEqual(info['size'], 3032505601)
+        self.assertIn('UnknownError', info['signature'])
+        self.assertIn('OS Builds 26200.8655', info['description'])
 
     def test_ohne_readme_bleibt_nur_die_kb_nummer(self):
         """Aus dem Dateinamen laesst sich die KB lesen, sonst nichts."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            msu = _ordner(tmpdir, readme=None)
-            info = MSU.wissen_ueber(msu, {})
+            msu = _folder(tmpdir, readme=None)
+            info = MSU.knowledge_about(msu, {})
 
         self.assertEqual(info.get('kb'), 'KB5094126')
         self.assertFalse(info.get('build'))
         self.assertFalse(info.get('version'))
 
 
-class QuellenreihenfolgeTest(unittest.TestCase):
+class SourceOrderTest(unittest.TestCase):
     """
     Der Fall, der das Verfahren ueberhaupt erst noetig gemacht hat: zwei
     Downloads derselben KB-Nummer mit verschiedener Groesse und
     Pruefsumme.
     """
 
-    ZENTRAL = {
+    CENTRAL = {
         MSU_NAME: {
             'sha256': '7A1E9EC5F215',          # anderer Lauf, andere Datei
-            'groesse': 5111500010,
+            'size': 5111500010,
             'build': '26200.8655',
             'version': '2026.06.09',
             'name': 'Windows 11 25H2 - Kumulatives Update',
-            'produkt_id': 'win11-25h2-cumulative',
-            'herkunft': 'manifest.json',
+            'product_id': 'win11-25h2-cumulative',
+            'origin': 'manifest.json',
         }
     }
 
     def test_readme_schlaegt_manifest_bei_der_pruefsumme(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            msu = _ordner(tmpdir)
-            info = MSU.wissen_ueber(msu, self.ZENTRAL)
+            msu = _folder(tmpdir)
+            info = MSU.knowledge_about(msu, self.CENTRAL)
 
         self.assertEqual(info['sha256'], '93078133CA46')
-        self.assertEqual(info['groesse'], 3032505601)
+        self.assertEqual(info['size'], 3032505601)
 
     def test_manifest_liefert_name_und_produkt_id(self):
         """
@@ -134,22 +134,22 @@ class QuellenreihenfolgeTest(unittest.TestCase):
         die readme.md kennt statt eines Namens nur ihre Kategorie.
         """
         with tempfile.TemporaryDirectory() as tmpdir:
-            msu = _ordner(tmpdir)
-            info = MSU.wissen_ueber(msu, self.ZENTRAL)
+            msu = _folder(tmpdir)
+            info = MSU.knowledge_about(msu, self.CENTRAL)
 
         self.assertEqual(info['name'], 'Windows 11 25H2 - Kumulatives Update')
-        self.assertEqual(info['produkt_id'], 'win11-25h2-cumulative')
+        self.assertEqual(info['product_id'], 'win11-25h2-cumulative')
 
     def test_version_json_schlaegt_readme(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            msu = _ordner(tmpdir, version_json={
+            msu = _folder(tmpdir, version_json={
                 'targetBuild': '26200.9001',
                 'releaseDate': '2026-08-11',
                 'files': [{'name': MSU_NAME, 'sha256': 'AAAA', 'size': 42}],
             })
-            info = MSU.wissen_ueber(msu, {})
+            info = MSU.knowledge_about(msu, {})
 
-        self.assertEqual(info['herkunft'], 'version.json')
+        self.assertEqual(info['origin'], 'version.json')
         self.assertEqual(info['build'], '26200.9001')
         self.assertEqual(info['version'], '2026.08.11')
         self.assertEqual(info['sha256'], 'AAAA')
@@ -157,10 +157,10 @@ class QuellenreihenfolgeTest(unittest.TestCase):
         self.assertEqual(info['kb'], 'KB5094126')
 
 
-class BuildnummerTest(unittest.TestCase):
+class BuildNumberTest(unittest.TestCase):
     def test_eindeutige_buildnummer_aus_dem_titel(self):
         self.assertEqual(
-            MSU.build_aus_titel('... x64-based Systems (KB5094126) (26200.8655)'),
+            MSU.build_from_title('... x64-based Systems (KB5094126) (26200.8655)'),
             '26200.8655')
 
     def test_mehrere_buildnummern_liefern_nichts(self):
@@ -170,44 +170,44 @@ class BuildnummerTest(unittest.TestCase):
         fragen, als den falschen zu nehmen.
         """
         self.assertEqual(
-            MSU.build_aus_titel('Update (26200.8655) und (26100.8655)'), '')
+            MSU.build_from_title('Update (26200.8655) und (26100.8655)'), '')
 
     def test_kein_treffer_bleibt_leer(self):
-        self.assertEqual(MSU.build_aus_titel('Irgendein Update ohne Nummer'), '')
+        self.assertEqual(MSU.build_from_title('Irgendein Update ohne Nummer'), '')
 
 
-class PruefungTest(unittest.TestCase):
-    BASIS = {'produkt_id': 'win11-25h2-cumulative', 'version': '2026.06.09',
+class CheckResultTest(unittest.TestCase):
+    BASE = {'product_id': 'win11-25h2-cumulative', 'version': '2026.06.09',
              'build': '26200.8655'}
 
     def test_vollstaendige_angaben_werden_akzeptiert(self):
         self.assertEqual(
-            MSU.pruefe(self.BASIS, ['/pfad/' + MSU_NAME], MSU_NAME), [])
+            MSU.check(self.BASE, ['/pfad/' + MSU_NAME], MSU_NAME), [])
 
     def test_registryform_der_buildnummer_wird_abgelehnt(self):
-        werte = dict(self.BASIS, build='10.0.26200.8655')
-        fehler = MSU.pruefe(werte, ['/pfad/' + MSU_NAME], MSU_NAME)
+        values = dict(self.BASE, build='10.0.26200.8655')
+        error = MSU.check(values, ['/pfad/' + MSU_NAME], MSU_NAME)
 
-        self.assertEqual(len(fehler), 1)
-        self.assertIn("ohne das fuehrende '10.0.'", fehler[0])
+        self.assertEqual(len(error), 1)
+        self.assertIn("ohne das fuehrende '10.0.'", error[0])
 
     def test_version_muss_ein_datum_sein(self):
-        werte = dict(self.BASIS, version='1.2.3')
-        fehler = MSU.pruefe(werte, ['/pfad/' + MSU_NAME], MSU_NAME)
+        values = dict(self.BASE, version='1.2.3')
+        error = MSU.check(values, ['/pfad/' + MSU_NAME], MSU_NAME)
 
-        self.assertEqual(len(fehler), 1)
-        self.assertIn('JJJJ.MM.TT', fehler[0])
+        self.assertEqual(len(error), 1)
+        self.assertIn('JJJJ.MM.TT', error[0])
 
     def test_ohne_zielmarkierung_kein_uebernehmen(self):
-        fehler = MSU.pruefe(self.BASIS, ['/pfad/' + MSU_NAME], '')
+        error = MSU.check(self.BASE, ['/pfad/' + MSU_NAME], '')
 
-        self.assertTrue(any('Ziel' in f for f in fehler))
+        self.assertTrue(any('Ziel' in f for f in error))
 
     def test_unzulaessige_produkt_id_wird_abgelehnt(self):
-        werte = dict(self.BASIS, produkt_id='Win11 Update')
-        fehler = MSU.pruefe(werte, ['/pfad/' + MSU_NAME], MSU_NAME)
+        values = dict(self.BASE, product_id='Win11 Update')
+        error = MSU.check(values, ['/pfad/' + MSU_NAME], MSU_NAME)
 
-        self.assertTrue(any('opsi-Produkt-ID' in f for f in fehler))
+        self.assertTrue(any('opsi-Produkt-ID' in f for f in error))
 
     def test_kb_nummer_ersetzt_die_buildnummer(self):
         """
@@ -216,36 +216,36 @@ class PruefungTest(unittest.TestCase):
         eine Buildnummer zu verlangen hiess, nach etwas zu suchen, das
         dieses Update gar nicht anfasst.
         """
-        werte = dict(self.BASIS, build='', kb='KB5120708')
+        values = dict(self.BASE, build='', kb='KB5120708')
 
         self.assertEqual(
-            MSU.pruefe(werte, ['/pfad/' + MSU_NAME], MSU_NAME), [])
+            MSU.check(values, ['/pfad/' + MSU_NAME], MSU_NAME), [])
 
     def test_ohne_build_und_ohne_kb_bleibt_es_ein_fehler(self):
-        werte = dict(self.BASIS, build='', kb='')
-        fehler = MSU.pruefe(werte, ['/pfad/' + MSU_NAME], MSU_NAME)
+        values = dict(self.BASE, build='', kb='')
+        error = MSU.check(values, ['/pfad/' + MSU_NAME], MSU_NAME)
 
-        self.assertEqual(len(fehler), 1)
-        self.assertIn('Ziel-Buildnummer', fehler[0])
-        self.assertIn('KB-Nummer', fehler[0])
+        self.assertEqual(len(error), 1)
+        self.assertIn('Ziel-Buildnummer', error[0])
+        self.assertIn('KB-Nummer', error[0])
 
 
-class VorschlagTest(unittest.TestCase):
+class SuggestionTest(unittest.TestCase):
     def test_vorschlag_nennt_die_herkunft_je_feld(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            msu = _ordner(tmpdir)
-            werte = MSU.vorschlag([msu], {})
+            msu = _folder(tmpdir)
+            values = MSU.suggestion([msu], {})
 
-        self.assertEqual(werte['build'], '26200.8655')
-        self.assertEqual(werte['version'], '2026.06.09')
-        self.assertEqual(werte['quellen']['build'], 'readme.md')
+        self.assertEqual(values['build'], '26200.8655')
+        self.assertEqual(values['version'], '2026.06.09')
+        self.assertEqual(values['sources']['build'], 'readme.md')
 
 
 if __name__ == '__main__':
     unittest.main()
 
 
-class GroessenpruefungTest(unittest.TestCase):
+class SizeCheckResultTest(unittest.TestCase):
     """
     Die Groesse wird VOR dem Kopieren geprueft. Der Sinn ist die
     Reihenfolge: ein abgebrochener Download faellt so in einer Sekunde
@@ -254,44 +254,44 @@ class GroessenpruefungTest(unittest.TestCase):
 
     def test_passende_groesse_geht_durch(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            datei = os.path.join(tmpdir, 'x.msu')
-            with io.open(datei, 'w') as handle:
+            file = os.path.join(tmpdir, 'x.msu')
+            with io.open(file, 'w') as handle:
                 handle.write('12345')
-            MSU.pruefe_groesse(datei, 5)
+            MSU.check_size(file, 5)
 
     def test_abweichende_groesse_bricht_ab(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            datei = os.path.join(tmpdir, 'x.msu')
-            with io.open(datei, 'w') as handle:
+            file = os.path.join(tmpdir, 'x.msu')
+            with io.open(file, 'w') as handle:
                 handle.write('12345')
-            with self.assertRaises(MSU.MsuError) as fall:
-                MSU.pruefe_groesse(datei, 3032505601)
+            with self.assertRaises(MSU.MsuError) as case:
+                MSU.check_size(file, 3032505601)
 
-        self.assertIn('unvollstaendig', str(fall.exception))
+        self.assertIn('unvollstaendig', str(case.exception))
 
     def test_ohne_angekuendigte_groesse_wird_nicht_geprueft(self):
         """Ohne Begleitdatei gibt es keinen Sollwert - das ist kein Fehler."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            datei = os.path.join(tmpdir, 'x.msu')
-            with io.open(datei, 'w') as handle:
+            file = os.path.join(tmpdir, 'x.msu')
+            with io.open(file, 'w') as handle:
                 handle.write('12345')
-            MSU.pruefe_groesse(datei, None)
+            MSU.check_size(file, None)
 
 
-class VersionJsonSignaturTest(unittest.TestCase):
+class VersionJsonSignatureTest(unittest.TestCase):
     def test_signaturstatus_aus_version_json(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            msu = _ordner(tmpdir, readme=None, version_json={
+            msu = _folder(tmpdir, readme=None, version_json={
                 'targetBuild': '26200.8655',
                 'releaseDate': '2026-06-09',
                 'files': [{'name': MSU_NAME, 'signature': 'Valid / Microsoft'}],
             })
-            info = MSU.wissen_ueber(msu, {})
+            info = MSU.knowledge_about(msu, {})
 
-        self.assertEqual(info['signatur'], 'Valid / Microsoft')
+        self.assertEqual(info['signature'], 'Valid / Microsoft')
 
 
-class ZielUndBuildTest(unittest.TestCase):
+class TargetAndBuildTest(unittest.TestCase):
     """
     Formular und Zieldatei muessen dasselbe Update beschreiben. Sonst
     wuerde die eine Datei gebaut und die Buildnummer der anderen
@@ -299,123 +299,123 @@ class ZielUndBuildTest(unittest.TestCase):
     Fehlschlag, und im Paket sieht alles richtig aus.
     """
 
-    BASIS = {'produkt_id': 'win11-25h2-cumulative', 'version': '2026.06.09',
+    BASE = {'product_id': 'win11-25h2-cumulative', 'version': '2026.06.09',
              'build': '26200.8655'}
 
     def test_passender_build_geht_durch(self):
         self.assertEqual(
-            MSU.pruefe(self.BASIS, ['/pfad/' + MSU_NAME], MSU_NAME,
-                       ziel_build='26200.8655'), [])
+            MSU.check(self.BASE, ['/pfad/' + MSU_NAME], MSU_NAME,
+                       target_build='26200.8655'), [])
 
     def test_abweichender_build_wird_gemeldet(self):
-        fehler = MSU.pruefe(self.BASIS, ['/pfad/' + MSU_NAME], MSU_NAME,
-                            ziel_build='26200.9168')
+        error = MSU.check(self.BASE, ['/pfad/' + MSU_NAME], MSU_NAME,
+                            target_build='26200.9168')
 
-        self.assertEqual(len(fehler), 1)
-        self.assertIn('26200.9168', fehler[0])
-        self.assertIn('26200.8655', fehler[0])
+        self.assertEqual(len(error), 1)
+        self.assertIn('26200.9168', error[0])
+        self.assertIn('26200.8655', error[0])
 
     def test_ohne_bekannten_build_wird_nicht_gemeckert(self):
         """Ohne Begleitdatei gibt es nichts zu vergleichen."""
         self.assertEqual(
-            MSU.pruefe(self.BASIS, ['/pfad/' + MSU_NAME], MSU_NAME,
-                       ziel_build=''), [])
+            MSU.check(self.BASE, ['/pfad/' + MSU_NAME], MSU_NAME,
+                       target_build=''), [])
 
 
-class VersionJsonSchreibenTest(unittest.TestCase):
+class VersionJsonWriteTest(unittest.TestCase):
     """
     Nach dem Uebernehmen muss das Produkt selbst wissen, was es ist -
     sonst steht beim naechsten Oeffnen wieder "Es fehlt die Version".
     """
 
-    def _uebernehmen(self, wurzel, quelle):
+    def _apply(self, root, source):
         # Echte Pruefsumme: der Kopiervorgang verifiziert sie, und ein
         # erfundener Wert wuerde hier - zu Recht - abbrechen.
-        eintraege = [{'quelle': quelle, 'name': MSU_NAME, 'ziel': True,
-                      'sha256': MSU.sha256(quelle),
-                      'groesse': os.path.getsize(quelle),
-                      'signatur': 'Valid / Microsoft'}]
-        werte = {'produkt_id': 'testprodukt', 'version': '2026.06.09',
+        entries = [{'source': source, 'name': MSU_NAME, 'target': True,
+                      'sha256': MSU.sha256(source),
+                      'size': os.path.getsize(source),
+                      'signature': 'Valid / Microsoft'}]
+        values = {'product_id': 'testprodukt', 'version': '2026.06.09',
                  'build': '26200.8655', 'name': 'Testprodukt',
-                 'beschreibung': 'Beschreibung', 'kb': 'KB5094126'}
-        alte_wurzel = MSU.ROOT
-        MSU.ROOT = wurzel
+                 'description': 'Beschreibung', 'kb': 'KB5094126'}
+        old_root = MSU.ROOT
+        MSU.ROOT = root
         try:
-            MSU.uebernehmen('testprodukt', eintraege, werte, log=lambda _t: None)
+            MSU.apply('testprodukt', entries, values, log=lambda _t: None)
         finally:
-            MSU.ROOT = alte_wurzel
+            MSU.ROOT = old_root
 
     def test_version_json_wird_neben_die_product_toml_gelegt(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            quelle = _ordner(tmpdir)
-            wurzel = os.path.join(tmpdir, 'repo')
-            os.makedirs(os.path.join(wurzel, 'products'))
-            self._uebernehmen(wurzel, quelle)
-            produkt_dir = os.path.join(wurzel, 'products', 'testprodukt')
+            source = _folder(tmpdir)
+            root = os.path.join(tmpdir, 'repo')
+            os.makedirs(os.path.join(root, 'products'))
+            self._apply(root, source)
+            product_dir = os.path.join(root, 'products', 'testprodukt')
 
             self.assertTrue(os.path.isfile(
-                os.path.join(produkt_dir, 'version.json')))
+                os.path.join(product_dir, 'version.json')))
             # NICHT in files/ - das Verzeichnis wandert vollstaendig ins
             # Paket und damit auf jeden Client.
             self.assertFalse(os.path.isfile(
-                os.path.join(produkt_dir, 'files', 'version.json')))
+                os.path.join(product_dir, 'files', 'version.json')))
 
-            with io.open(os.path.join(produkt_dir, 'version.json'),
+            with io.open(os.path.join(product_dir, 'version.json'),
                          encoding='utf-8') as handle:
-                daten = json.load(handle)
+                data = json.load(handle)
 
-        self.assertEqual(daten['targetBuild'], '26200.8655')
-        self.assertEqual(daten['releaseDate'], '2026-06-09')
-        self.assertEqual(len(daten['files'][0]['sha256']), 64)
-        self.assertEqual(daten['files'][0]['signature'], 'Valid / Microsoft')
-        self.assertTrue(daten['files'][0]['target'])
+        self.assertEqual(data['targetBuild'], '26200.8655')
+        self.assertEqual(data['releaseDate'], '2026-06-09')
+        self.assertEqual(len(data['files'][0]['sha256']), 64)
+        self.assertEqual(data['files'][0]['signature'], 'Valid / Microsoft')
+        self.assertTrue(data['files'][0]['target'])
 
     def test_produkt_kennt_sich_danach_wieder(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            quelle = _ordner(tmpdir)
-            wurzel = os.path.join(tmpdir, 'repo')
-            os.makedirs(os.path.join(wurzel, 'products'))
-            self._uebernehmen(wurzel, quelle)
-            bekannt = MSU.bekanntes_produkt('testprodukt', wurzel=wurzel)
+            source = _folder(tmpdir)
+            root = os.path.join(tmpdir, 'repo')
+            os.makedirs(os.path.join(root, 'products'))
+            self._apply(root, source)
+            known = MSU.known_product('testprodukt', root=root)
 
-        self.assertEqual(bekannt['version'], '2026.06.09')
-        self.assertEqual(bekannt['build'], '26200.8655')
-        self.assertEqual(bekannt['name'], 'Testprodukt')
+        self.assertEqual(known['version'], '2026.06.09')
+        self.assertEqual(known['build'], '26200.8655')
+        self.assertEqual(known['name'], 'Testprodukt')
         self.assertEqual(
-            len(bekannt['dateien'][MSU_NAME.lower()]['sha256']), 64)
+            len(known['files'][MSU_NAME.lower()]['sha256']), 64)
 
 
-class UebernahmeReihenfolgeTest(unittest.TestCase):
+class HandoverOrderTest(unittest.TestCase):
     def test_falscher_quellhash_behaelt_vorhandene_msu(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             files_dir = os.path.join(tmpdir, 'products', 'testprodukt', 'files')
             os.makedirs(files_dir)
-            alt = os.path.join(files_dir, 'alt.msu')
-            with io.open(alt, 'w') as handle:
+            old = os.path.join(files_dir, 'alt.msu')
+            with io.open(old, 'w') as handle:
                 handle.write('funktionierendes altes Update')
-            quelle = os.path.join(tmpdir, 'neu.msu')
-            with io.open(quelle, 'w') as handle:
+            source = os.path.join(tmpdir, 'neu.msu')
+            with io.open(source, 'w') as handle:
                 handle.write('beschaedigte neue Datei')
-            eintraege = [{'quelle': quelle, 'name': 'neu.msu', 'ziel': True,
+            entries = [{'source': source, 'name': 'neu.msu', 'target': True,
                           'sha256': '0' * 64,
-                          'groesse': os.path.getsize(quelle)}]
-            werte = {'produkt_id': 'testprodukt', 'version': '2026.06.09',
+                          'size': os.path.getsize(source)}]
+            values = {'product_id': 'testprodukt', 'version': '2026.06.09',
                      'build': '26200.8655', 'name': 'Testprodukt',
-                     'beschreibung': '', 'kb': ''}
-            alte_wurzel = MSU.ROOT
+                     'description': '', 'kb': ''}
+            old_root = MSU.ROOT
             MSU.ROOT = tmpdir
             try:
                 with self.assertRaises(MSU.MsuError):
-                    MSU.uebernehmen('testprodukt', eintraege, werte,
+                    MSU.apply('testprodukt', entries, values,
                                     log=lambda _t: None)
             finally:
-                MSU.ROOT = alte_wurzel
+                MSU.ROOT = old_root
 
-            self.assertTrue(os.path.isfile(alt))
+            self.assertTrue(os.path.isfile(old))
             self.assertFalse(os.path.exists(os.path.join(files_dir, 'neu.msu')))
 
 
-class NachtragenTest(unittest.TestCase):
+class BackfillTest(unittest.TestCase):
     """
     Liegt die .msu schon im Produkt, steht keine Begleitdatei mehr
     daneben. Ohne Nachrechnen bliebe in der version.json nur der
@@ -424,49 +424,49 @@ class NachtragenTest(unittest.TestCase):
     .msu selbst ist zu gross fuer git.
     """
 
-    def _produkt_mit_datei(self, wurzel):
-        files_dir = os.path.join(wurzel, 'products', 'testprodukt', 'files')
+    def _product_with_file(self, root):
+        files_dir = os.path.join(root, 'products', 'testprodukt', 'files')
         os.makedirs(files_dir)
         with io.open(os.path.join(files_dir, MSU_NAME), 'w') as handle:
             handle.write('schon im Produkt')
         return files_dir
 
-    def _uebernehmen_ohne_quelle(self, wurzel):
-        eintraege = [{'quelle': '', 'name': MSU_NAME, 'ziel': True,
-                      'sha256': '', 'groesse': None, 'signatur': ''}]
-        werte = {'produkt_id': 'testprodukt', 'version': '2026.06.09',
+    def _apply_without_source(self, root):
+        entries = [{'source': '', 'name': MSU_NAME, 'target': True,
+                      'sha256': '', 'size': None, 'signature': ''}]
+        values = {'product_id': 'testprodukt', 'version': '2026.06.09',
                  'build': '26200.8655', 'name': 'Testprodukt',
-                 'beschreibung': 'Beschreibung', 'kb': 'KB5094126'}
-        alte_wurzel = MSU.ROOT
-        MSU.ROOT = wurzel
+                 'description': 'Beschreibung', 'kb': 'KB5094126'}
+        old_root = MSU.ROOT
+        MSU.ROOT = root
         try:
-            MSU.uebernehmen('testprodukt', eintraege, werte, log=lambda _t: None)
+            MSU.apply('testprodukt', entries, values, log=lambda _t: None)
         finally:
-            MSU.ROOT = alte_wurzel
+            MSU.ROOT = old_root
 
     def test_pruefsumme_und_groesse_werden_nachgerechnet(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            files_dir = self._produkt_mit_datei(tmpdir)
-            erwartet = MSU.sha256(os.path.join(files_dir, MSU_NAME))
-            self._uebernehmen_ohne_quelle(tmpdir)
+            files_dir = self._product_with_file(tmpdir)
+            expected = MSU.sha256(os.path.join(files_dir, MSU_NAME))
+            self._apply_without_source(tmpdir)
             with io.open(os.path.join(tmpdir, 'products', 'testprodukt',
                                       'version.json'), encoding='utf-8') as h:
-                daten = json.load(h)
+                data = json.load(h)
 
-        datei = daten['files'][0]
-        self.assertEqual(datei['sha256'], erwartet)
-        self.assertEqual(datei['size'], len('schon im Produkt'))
+        file = data['files'][0]
+        self.assertEqual(file['sha256'], expected)
+        self.assertEqual(file['size'], len('schon im Produkt'))
 
     def test_kb_und_beschreibung_landen_in_der_version_json(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            self._produkt_mit_datei(tmpdir)
-            self._uebernehmen_ohne_quelle(tmpdir)
+            self._product_with_file(tmpdir)
+            self._apply_without_source(tmpdir)
             with io.open(os.path.join(tmpdir, 'products', 'testprodukt',
                                       'version.json'), encoding='utf-8') as h:
-                daten = json.load(h)
+                data = json.load(h)
 
-        self.assertEqual(daten['kb'], 'KB5094126')
-        self.assertEqual(daten['description'], 'Beschreibung')
+        self.assertEqual(data['kb'], 'KB5094126')
+        self.assertEqual(data['description'], 'Beschreibung')
 
     def test_zweiter_lauf_behaelt_die_werte(self):
         """
@@ -474,11 +474,11 @@ class NachtragenTest(unittest.TestCase):
         nicht, wenn die Datei nur noch "liegt bereits im Produkt" ist.
         """
         with tempfile.TemporaryDirectory() as tmpdir:
-            files_dir = self._produkt_mit_datei(tmpdir)
-            erwartet = MSU.sha256(os.path.join(files_dir, MSU_NAME))
-            self._uebernehmen_ohne_quelle(tmpdir)
-            self._uebernehmen_ohne_quelle(tmpdir)
-            bekannt = MSU.bekanntes_produkt('testprodukt', wurzel=tmpdir)
+            files_dir = self._product_with_file(tmpdir)
+            expected = MSU.sha256(os.path.join(files_dir, MSU_NAME))
+            self._apply_without_source(tmpdir)
+            self._apply_without_source(tmpdir)
+            known = MSU.known_product('testprodukt', root=tmpdir)
 
-        self.assertEqual(bekannt['dateien'][MSU_NAME.lower()]['sha256'], erwartet)
-        self.assertEqual(bekannt['kb'], 'KB5094126')
+        self.assertEqual(known['files'][MSU_NAME.lower()]['sha256'], expected)
+        self.assertEqual(known['kb'], 'KB5094126')

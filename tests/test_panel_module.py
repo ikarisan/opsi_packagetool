@@ -6,7 +6,7 @@ sondern dass die Trennung haelt:
 
   * kein Modul holt tkinter beim Import, sonst laesst sich der kopflose
     Betrieb nicht mehr auf einem Rechner ohne Bildschirm fahren;
-  * panel_stand und panel_ablauf kennen tkinter ueberhaupt nicht;
+  * panel_status und panel_runner kennen tkinter ueberhaupt nicht;
   * kein Dialog importiert opsi_panel - das Fenster kennt seine Dialoge,
     kein Dialog das Fenster. Ein Ring darin faellt sonst erst auf, wenn
     die Reihenfolge der Importe sich einmal aendert;
@@ -37,35 +37,35 @@ PANEL_MODULE = (
 )
 
 # Die beiden, die von der Oberflaeche gar nichts wissen duerfen.
-KOPFLOS = ('panel_status', 'panel_runner')
+HEADLESS = ('panel_status', 'panel_runner')
 
 
-def _quelle(name):
-    with open(os.path.join(BIN, name + '.py'), encoding='utf-8') as datei:
-        return datei.read()
+def _source(name):
+    with open(os.path.join(BIN, name + '.py'), encoding='utf-8') as file:
+        return file.read()
 
 
-def _importe_oberste_ebene(name):
+def _imports_top_level(name):
     """Namen, die das Modul beim Import holt - ohne die in den Rumpfen."""
-    geholt = []
-    for knoten in ast.parse(_quelle(name)).body:
-        if isinstance(knoten, ast.Import):
-            geholt.extend(teil.name.split('.')[0] for teil in knoten.names)
-        elif isinstance(knoten, ast.ImportFrom) and knoten.module:
-            geholt.append(knoten.module.split('.')[0])
-        elif isinstance(knoten, ast.Try):
+    fetched = []
+    for node in ast.parse(_source(name)).body:
+        if isinstance(node, ast.Import):
+            fetched.extend(part.name.split('.')[0] for part in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            fetched.append(node.module.split('.')[0])
+        elif isinstance(node, ast.Try):
             # try: import tomllib / except ModuleNotFoundError
-            for zweig in knoten.body:
-                if isinstance(zweig, ast.Import):
-                    geholt.extend(t.name.split('.')[0] for t in zweig.names)
-    return geholt
+            for branch in node.body:
+                if isinstance(branch, ast.Import):
+                    fetched.extend(t.name.split('.')[0] for t in branch.names)
+    return fetched
 
 
-class ImportOhneBildschirmTest(unittest.TestCase):
+class ImportWithoutScreenTest(unittest.TestCase):
 
     def test_kein_modul_holt_tkinter_beim_import(self):
         for name in PANEL_MODULE:
-            self.assertNotIn('tkinter', _importe_oberste_ebene(name),
+            self.assertNotIn('tkinter', _imports_top_level(name),
                              name + ' holt tkinter beim Import')
 
     def test_alle_module_laden_ohne_tkinter(self):
@@ -74,37 +74,37 @@ class ImportOhneBildschirmTest(unittest.TestCase):
         darf tkinter nicht in sys.modules stehen. Der Test oben sieht nur
         die eigene Datei, dieser auch alles, was sie nachzieht.
         """
-        skript = (
+        script = (
             'import sys; sys.path.insert(0, %r)\n' % os.path.abspath(BIN)
             + ''.join('import %s\n' % n for n in PANEL_MODULE)
             + 'print("tkinter" in sys.modules)\n'
         )
-        ergebnis = subprocess.run([sys.executable, '-c', skript],
+        result = subprocess.run([sys.executable, '-c', script],
                                   capture_output=True, text=True)
-        self.assertEqual(ergebnis.returncode, 0, ergebnis.stderr)
-        self.assertEqual(ergebnis.stdout.strip(), 'False',
-                         'irgendwer zieht tkinter nach: ' + ergebnis.stdout)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'False',
+                         'irgendwer zieht tkinter nach: ' + result.stdout)
 
 
-class TrennungTest(unittest.TestCase):
+class SeparationTest(unittest.TestCase):
 
     def test_kopfloser_kern_kennt_tkinter_nicht(self):
-        for name in KOPFLOS:
-            self.assertNotIn('tkinter', _quelle(name),
+        for name in HEADLESS:
+            self.assertNotIn('tkinter', _source(name),
                              name + ' erwaehnt tkinter')
 
     def test_kein_dialog_importiert_das_fenster(self):
         for name in PANEL_MODULE:
             if name == 'opsi_panel':
                 continue
-            for knoten in ast.walk(ast.parse(_quelle(name))):
-                if isinstance(knoten, ast.Import):
-                    namen = [t.name for t in knoten.names]
-                elif isinstance(knoten, ast.ImportFrom):
-                    namen = [knoten.module or '']
+            for node in ast.walk(ast.parse(_source(name))):
+                if isinstance(node, ast.Import):
+                    names = [t.name for t in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    names = [node.module or '']
                 else:
                     continue
-                self.assertNotIn('opsi_panel', namen,
+                self.assertNotIn('opsi_panel', names,
                                  name + ' importiert opsi_panel')
 
     def test_das_fenster_kennt_seine_teile(self):
@@ -113,44 +113,44 @@ class TrennungTest(unittest.TestCase):
         der Liste, ist entweder ein Dialog unerreichbar geworden oder
         diese Pruefung veraltet - beides will man sehen.
         """
-        geholt = _importe_oberste_ebene('opsi_panel')
+        fetched = _imports_top_level('opsi_panel')
         for name in PANEL_MODULE:
             if name == 'opsi_panel':
                 continue
-            self.assertIn(name, geholt, 'opsi_panel holt ' + name + ' nicht')
+            self.assertIn(name, fetched, 'opsi_panel holt ' + name + ' nicht')
 
 
-class VerdeckteModulnamenTest(unittest.TestCase):
+class HiddenModuleNamesTest(unittest.TestCase):
     """
     stand.versionsanzeige() geht schief, sobald in derselben Funktion ein
     "stand = ..." steht: der Name gehoert dann der Funktion, und schon der
     erste Zugriff davor scheitert mit UnboundLocalError.
 
     Genau das ist beim Aufteilen zweimal passiert - die alte oertliche
-    Variable hiess "stand", und aus versionsanzeige() wurde
+    Variable hiess "stand", und aus version_display() wurde
     stand.versionsanzeige(). Ein Fenster haette es gezeigt, die Pruefungen
     nicht. Deshalb steht es hier.
     """
 
     def test_keine_funktion_verdeckt_einen_modulnamen(self):
         for name in PANEL_MODULE:
-            quelle = _quelle(name)
-            wurzel = symtable.symtable(quelle, name + '.py', 'exec')
-            module = {z.get_name() for z in wurzel.get_symbols()
+            source = _source(name)
+            root = symtable.symtable(source, name + '.py', 'exec')
+            module = {z.get_name() for z in root.get_symbols()
                       if z.is_imported()}
             self.assertTrue(module, name + ' importiert nichts?')
 
-            def wandere(tabelle, weg):
-                for zeichen in tabelle.get_symbols():
-                    if zeichen.get_name() in module and zeichen.is_local():
+            def walk(table, route):
+                for char in table.get_symbols():
+                    if char.get_name() in module and char.is_local():
                         self.fail('%s: %s vergibt den Modulnamen %r'
-                                  % (name, ' > '.join(weg),
-                                     zeichen.get_name()))
-                for kind in tabelle.get_children():
-                    wandere(kind, weg + [kind.get_name()])
+                                  % (name, ' > '.join(route),
+                                     char.get_name()))
+                for kind in table.get_children():
+                    walk(kind, route + [kind.get_name()])
 
-            for kind in wurzel.get_children():
-                wandere(kind, [kind.get_name()])
+            for kind in root.get_children():
+                walk(kind, [kind.get_name()])
 
 
 if __name__ == '__main__':

@@ -37,24 +37,24 @@ import subprocess
 import sys
 
 
-def verzeichnisgroesse(pfad):
+def directory_size(path):
     """Groesse in Byte, Fehler unterwegs werden uebergangen."""
-    if os.path.isfile(pfad):
+    if os.path.isfile(path):
         try:
-            return os.path.getsize(pfad)
+            return os.path.getsize(path)
         except OSError:
             return 0
-    gesamt = 0
-    for wurzel, _verzeichnisse, namen in os.walk(pfad):
-        for name in namen:
+    total = 0
+    for root, _directories, names in os.walk(path):
+        for name in names:
             try:
-                gesamt += os.path.getsize(os.path.join(wurzel, name))
+                total += os.path.getsize(os.path.join(root, name))
             except OSError:
                 continue
-    return gesamt
+    return total
 
 
-def bestand(repo, depot, prefix, product_id):
+def inventory(repo, depot, prefix, product_id):
     """
     Was zu diesem Produkt auf dem Server liegt.
 
@@ -63,41 +63,41 @@ def bestand(repo, depot, prefix, product_id):
     andere nicht.
     """
     opsi_id = prefix + product_id
-    eintraege = []
+    entries = []
 
-    for art, pfad in (
+    for kind, path in (
         ("quelle", os.path.join(repo, "products", product_id)),
         ("build", os.path.join(repo, "build", product_id)),
     ):
-        if os.path.exists(pfad):
-            eintraege.append({"art": art, "pfad": pfad,
-                              "groesse": verzeichnisgroesse(pfad)})
+        if os.path.exists(path):
+            entries.append({"kind": kind, "path": path,
+                              "size": directory_size(path)})
 
-    muster = os.path.join(repo, "dist", opsi_id + "_*")
-    for pfad in sorted(glob.glob(muster)):
-        eintraege.append({"art": "paket", "pfad": pfad,
-                          "groesse": verzeichnisgroesse(pfad)})
+    pattern = os.path.join(repo, "dist", opsi_id + "_*")
+    for path in sorted(glob.glob(pattern)):
+        entries.append({"kind": "paket", "path": path,
+                          "size": directory_size(path)})
 
-    depot_pfad = os.path.join(depot, opsi_id)
-    im_depot = os.path.isdir(depot_pfad)
-    if im_depot:
-        eintraege.append({"art": "depot", "pfad": depot_pfad,
-                          "groesse": verzeichnisgroesse(depot_pfad)})
+    depot_path = os.path.join(depot, opsi_id)
+    in_depot = os.path.isdir(depot_path)
+    if in_depot:
+        entries.append({"kind": "depot", "path": depot_path,
+                          "size": directory_size(depot_path)})
 
     return {
-        "produkt": product_id,
+        "product": product_id,
         "opsi_id": opsi_id,
-        "eintraege": eintraege,
-        "im_depot": im_depot,
+        "entries": entries,
+        "in_depot": in_depot,
     }
 
 
-def ist_gueltige_produkt_id(product_id):
+def is_valid_product_id(product_id):
     """Produkt-IDs duerfen weder Pfade noch Shell-Sonderzeichen enthalten."""
     return bool(re.fullmatch(r"[a-z0-9][a-z0-9-]*", product_id))
 
 
-def clients_mit_produkt(opsi_id):
+def clients_with_product(opsi_id):
     """
     Wie viele Clients das Produkt installiert haben.
 
@@ -119,50 +119,50 @@ def clients_mit_produkt(opsi_id):
     except OSError as exc:
         return 0, [], "opsi-cli konnte nicht gestartet werden: " + str(exc)
 
-    ausgabe = (proc.stdout or "") + (proc.stderr or "")
+    output = (proc.stdout or "") + (proc.stderr or "")
     if proc.returncode != 0:
-        return 0, [], (ausgabe.strip() or "opsi-cli war nicht erfolgreich")
+        return 0, [], (output.strip() or "opsi-cli war nicht erfolgreich")
 
-    daten = None
-    for kandidat in (ausgabe, ):
+    data = None
+    for candidate in (output, ):
         try:
-            daten = json.loads(kandidat)
+            data = json.loads(candidate)
             break
         except ValueError:
             continue
-    if daten is None:
-        for zeile in reversed(ausgabe.splitlines()):
-            zeile = zeile.strip()
-            if zeile.startswith("[") or zeile.startswith("{"):
+    if data is None:
+        for line in reversed(output.splitlines()):
+            line = line.strip()
+            if line.startswith("[") or line.startswith("{"):
                 try:
-                    daten = json.loads(zeile)
+                    data = json.loads(line)
                     break
                 except ValueError:
                     continue
-    if daten is None:
+    if data is None:
         return 0, [], "Die Antwort von opsi-cli war nicht lesbar"
 
-    if isinstance(daten, dict):
-        daten = daten.get("result") or daten.get("data") or []
-    if not isinstance(daten, list):
+    if isinstance(data, dict):
+        data = data.get("result") or data.get("data") or []
+    if not isinstance(data, list):
         return 0, [], "Unerwartete Antwort von opsi-cli"
 
-    namen = sorted({str(e.get("clientId", "")) for e in daten
+    names = sorted({str(e.get("clientId", "")) for e in data
                     if isinstance(e, dict) and e.get("clientId")})
-    return len(namen), namen, ""
+    return len(names), names, ""
 
 
-def entferne_pfad(pfad, ergebnis):
+def remove_path(path, result):
     try:
-        if os.path.isdir(pfad) and not os.path.islink(pfad):
-            shutil.rmtree(pfad)
-        elif os.path.exists(pfad) or os.path.islink(pfad):
-            os.remove(pfad)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        elif os.path.exists(path) or os.path.islink(path):
+            os.remove(path)
         else:
             return
-        ergebnis.append("entfernt: " + pfad)
+        result.append("entfernt: " + path)
     except OSError as exc:
-        ergebnis.append("FEHLER bei " + pfad + ": " + str(exc))
+        result.append("FEHLER bei " + path + ": " + str(exc))
 
 
 # opsi-package-manager ohne -q oder -v startet immer seine curses-
@@ -171,10 +171,10 @@ def entferne_pfad(pfad, ergebnis):
 # Terminal; hier wird die Ausgabe aber mitgelesen, und es endete mit
 # "cbreak() returned ERR". -v setzt quiet und schreibt die Meldungen
 # stattdessen als Log - die Fehlermeldung bleibt also lesbar.
-PAKETMANAGER_ENTFERNEN = ("-v", "-r")
+PACKAGE_MANAGER_REMOVE = ("-v", "-r")
 
 
-def entferne_vom_depot(opsi_id, ergebnis):
+def remove_from_depot(opsi_id, result):
     """
     opsi-package-manager -v -r. Bewusst ohne --purge: die
     ProductOnClient-Datensaetze bleiben stehen, damit nachvollziehbar
@@ -182,114 +182,114 @@ def entferne_vom_depot(opsi_id, ergebnis):
     """
     manager = shutil.which("opsi-package-manager")
     if not manager:
-        ergebnis.append("FEHLER: opsi-package-manager nicht gefunden")
+        result.append("FEHLER: opsi-package-manager nicht gefunden")
         return False
     try:
-        proc = subprocess.run([manager, *PAKETMANAGER_ENTFERNEN, opsi_id],
+        proc = subprocess.run([manager, *PACKAGE_MANAGER_REMOVE, opsi_id],
                               capture_output=True, text=True, check=False)
     except OSError as exc:
-        ergebnis.append("FEHLER: opsi-package-manager: " + str(exc))
+        result.append("FEHLER: opsi-package-manager: " + str(exc))
         return False
-    ausgabe = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    output = ((proc.stdout or "") + (proc.stderr or "")).strip()
     if proc.returncode != 0:
-        ergebnis.append("FEHLER beim Entfernen vom Depot: " + (ausgabe or "?"))
+        result.append("FEHLER beim Entfernen vom Depot: " + (output or "?"))
         return False
-    ergebnis.append("vom Depot entfernt: " + opsi_id)
-    for zeile in ausgabe.splitlines():
-        if zeile.strip():
-            ergebnis.append("  | " + zeile.strip())
+    result.append("vom Depot entfernt: " + opsi_id)
+    for line in output.splitlines():
+        if line.strip():
+            result.append("  | " + line.strip())
     return True
 
 
 def main(argv):
-    argumente = list(argv[1:])
-    modus = ""
-    for kandidat in ("--inventory", "--remove"):
-        if kandidat in argumente:
-            modus = kandidat
-            argumente.remove(kandidat)
-    nur_depot = "--depot" in argumente
-    nur_dateien = "--files" in argumente
-    force = "--force" in argumente
-    for schalter in ("--depot", "--files", "--force"):
-        while schalter in argumente:
-            argumente.remove(schalter)
+    arguments = list(argv[1:])
+    mode = ""
+    for candidate in ("--inventory", "--remove"):
+        if candidate in arguments:
+            mode = candidate
+            arguments.remove(candidate)
+    only_depot = "--depot" in arguments
+    only_files = "--files" in arguments
+    force = "--force" in arguments
+    for flag in ("--depot", "--files", "--force"):
+        while flag in arguments:
+            arguments.remove(flag)
 
-    if not modus or len(argumente) < 4:
+    if not mode or len(arguments) < 4:
         sys.stderr.write(
             "Aufruf: product-remove.py --inventory|--remove <repo> <depot> "
             "<praefix> <id> ... [--depot] [--files] [--force]\n")
         return 2
 
-    repo, depot, prefix = argumente[0], argumente[1], argumente[2]
-    produkte = argumente[3:]
-    ungueltig = [product_id for product_id in produkte
-                 if not ist_gueltige_produkt_id(product_id)]
-    if ungueltig:
+    repo, depot, prefix = arguments[0], arguments[1], arguments[2]
+    products = arguments[3:]
+    invalid = [product_id for product_id in products
+                 if not is_valid_product_id(product_id)]
+    if invalid:
         sys.stderr.write(
             "Ungueltige Produkt-ID(s): {0}. Zulaessig sind Kleinbuchstaben, "
-            "Ziffern und Bindestriche.\n".format(", ".join(ungueltig)))
+            "Ziffern und Bindestriche.\n".format(", ".join(invalid)))
         return 2
     # Keine Auswahl bedeutet: beides. Sonst waere ein vergessener
     # Schalter ein stilles Nichtstun.
-    if not nur_depot and not nur_dateien:
-        nur_depot = nur_dateien = True
+    if not only_depot and not only_files:
+        only_depot = only_files = True
 
-    befunde = []
-    for product_id in produkte:
-        eintrag = bestand(repo, depot, prefix, product_id)
-        anzahl, namen, problem = clients_mit_produkt(eintrag["opsi_id"])
-        eintrag["clients"] = anzahl
+    findings = []
+    for product_id in products:
+        entry = inventory(repo, depot, prefix, product_id)
+        count, names, problem = clients_with_product(entry["opsi_id"])
+        entry["clients"] = count
         # Nicht alle aufzaehlen: bei 400 Rechnern hilft die Liste nicht,
         # die Zahl schon.
-        eintrag["client_namen"] = namen[:10]
-        eintrag["client_problem"] = problem
-        befunde.append(eintrag)
+        entry["client_names"] = names[:10]
+        entry["client_problem"] = problem
+        findings.append(entry)
 
-    if modus == "--inventory":
-        print(json.dumps({"produkte": befunde}))
+    if mode == "--inventory":
+        print(json.dumps({"products": findings}))
         return 0
 
     # --- Loeschen ------------------------------------------------------
-    blockiert = [e for e in befunde
-                 if (e["clients"] > 0 or e["client_problem"]) and nur_depot]
-    if blockiert and not force:
-        namen = ", ".join(e["produkt"] for e in blockiert)
+    blocked = [e for e in findings
+                 if (e["clients"] > 0 or e["client_problem"]) and only_depot]
+    if blocked and not force:
+        names = ", ".join(e["product"] for e in blocked)
         print(json.dumps({
             "error":
-                "Nicht geloescht: " + namen + ". Es sind noch Clients "
+                "Nicht geloescht: " + names + ". Es sind noch Clients "
                 "betroffen, oder es liess sich nicht nachsehen. Ein Produkt "
                 "vom Depot zu nehmen, waehrend Clients es installiert haben, "
                 "fuehrt in eine Sackgasse - danach laesst sich dort kein "
                 "'uninstall' mehr setzen. Erst auf allen Clients "
                 "deinstallieren, dann loeschen.",
-            "produkte": befunde,
+            "products": findings,
         }))
         return 1
 
-    protokoll = []
-    for eintrag in befunde:
-        protokoll.append("--- " + eintrag["produkt"])
-        if nur_depot and eintrag["im_depot"]:
-            if not entferne_vom_depot(eintrag["opsi_id"], protokoll):
+    log = []
+    for entry in findings:
+        log.append("--- " + entry["product"])
+        if only_depot and entry["in_depot"]:
+            if not remove_from_depot(entry["opsi_id"], log):
                 print(json.dumps({
                     "error": "Das Produkt konnte nicht vom Depot entfernt "
                              "werden. Die restlichen Dateien bleiben erhalten.",
-                    "protokoll": protokoll,
-                    "produkte": befunde,
+                    "log": log,
+                    "products": findings,
                 }))
                 return 1
-        for teil in eintrag["eintraege"]:
-            if teil["art"] == "depot":
+        for part in entry["entries"]:
+            if part["kind"] == "depot":
                 # Das Depot raeumt opsi-package-manager selbst aus.
                 continue
-            if teil["art"] == "quelle" and not nur_dateien:
+            if part["kind"] == "quelle" and not only_files:
                 continue
-            if teil["art"] in ("build", "paket") and not nur_dateien:
+            if part["kind"] in ("build", "paket") and not only_files:
                 continue
-            entferne_pfad(teil["pfad"], protokoll)
+            remove_path(part["path"], log)
 
-    print(json.dumps({"protokoll": protokoll, "produkte": befunde}))
+    print(json.dumps({"log": log, "products": findings}))
     return 0
 
 

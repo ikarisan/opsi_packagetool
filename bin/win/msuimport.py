@@ -53,17 +53,17 @@ class MsuError(Exception):
 # Der Titel eines Kumulativupdates endet auf "(KB<nummer>) (<build>.<rev>)".
 # Die Buildnummer ist fuenfstellig (26100, 26200, ...), die Revision
 # beliebig lang - dieselbe Skala, die LCUVer auf dem Client liefert.
-BUILD_MUSTER = re.compile(r"\((\d{5}\.\d+)\)")
+BUILD_PATTERN = re.compile(r"\((\d{5}\.\d+)\)")
 BUILD_FORM = re.compile(r"^\d{5}\.\d+$")
-DATUM_FORM = re.compile(r"^\d{4}\.\d{2}\.\d{2}$")
-KB_IM_NAMEN = re.compile(r"kb(\d{6,8})", re.IGNORECASE)
+DATE_FORM = re.compile(r"^\d{4}\.\d{2}\.\d{2}$")
+KB_IN_NAMES = re.compile(r"kb(\d{6,8})", re.IGNORECASE)
 
 
 # ---------------------------------------------------------------------
 # manifest.json - ausschliesslich lesend
 # ---------------------------------------------------------------------
 
-def manifest_pfad(argument=""):
+def manifest_path(argument=""):
     """Pfad zur manifest.json: Argument schlaegt Konfiguration."""
     if argument:
         return argument
@@ -74,24 +74,24 @@ def manifest_pfad(argument=""):
     return (cfg.get("updates", {}) or {}).get("manifest", "")
 
 
-def lies_manifest(pfad):
-    if not pfad or not os.path.isfile(pfad):
+def read_manifest(path):
+    if not path or not os.path.isfile(path):
         return []
     try:
         # utf-8-sig: PowerShell schreibt je nach Version eine BOM.
-        with io.open(pfad, encoding="utf-8-sig") as handle:
-            daten = json.load(handle)
+        with io.open(path, encoding="utf-8-sig") as handle:
+            data = json.load(handle)
     except (ValueError, OSError) as exc:
         raise MsuError("Die manifest.json ist nicht lesbar: " + str(exc))
-    if not isinstance(daten, list):
+    if not isinstance(data, list):
         raise MsuError(
             "Die manifest.json enthaelt keine Liste von Updates, sondern "
-            + type(daten).__name__ + ". Passt die Version des Ladewerkzeugs?"
+            + type(data).__name__ + ". Passt die Version des Ladewerkzeugs?"
         )
-    return daten
+    return data
 
 
-def build_aus_titel(titel):
+def build_from_title(title):
     """
     Ziel-Buildnummer aus dem Titel, oder "" wenn sie nicht eindeutig ist.
 
@@ -99,54 +99,54 @@ def build_aus_titel(titel):
     Updates fuer mehrere Windows-Ausgaben vor), wird nichts geliefert
     und der Mensch entscheidet.
     """
-    einmalig = sorted(set(BUILD_MUSTER.findall(str(titel or ""))))
-    return einmalig[0] if len(einmalig) == 1 else ""
+    once = sorted(set(BUILD_PATTERN.findall(str(title or ""))))
+    return once[0] if len(once) == 1 else ""
 
 
-def datum_als_version(roh):
+def date_as_version(raw):
     """Erscheinungsdatum JJJJ-MM-TT als Produktversion JJJJ.MM.TT."""
-    treffer = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(roh or "").strip())
-    return ".".join(treffer.groups()) if treffer else ""
+    match = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(raw or "").strip())
+    return ".".join(match.groups()) if match else ""
 
 
-def manifest_index(pfad):
+def manifest_index(path):
     """
     Dateiname (klein geschrieben) -> was das Manifest darueber weiss.
     Damit laesst sich eine ausgewaehlte Datei wiedererkennen, egal wie
     sie in den Auswahldialog gekommen ist.
     """
     index = {}
-    for eintrag in lies_manifest(pfad):
-        if not isinstance(eintrag, dict):
+    for entry in read_manifest(path):
+        if not isinstance(entry, dict):
             continue
-        opsi = eintrag.get("opsi") or {}
-        gemeinsam = {
-            "titel": str(eintrag.get("title", "")),
+        opsi = entry.get("opsi") or {}
+        shared = {
+            "title": str(entry.get("title", "")),
             # Das Manifest schreibt fuer Eintraege ohne KB-Nummer JSON-null;
             # ohne das "or" stuende hier die Zeichenkette "None".
-            "kb": str(eintrag.get("kb") or ""),
-            "version": datum_als_version(eintrag.get("releaseDate")),
-            "build": build_aus_titel(eintrag.get("title")),
-            "name": str(opsi.get("name", "")) or str(eintrag.get("category", "")),
-            "beschreibung": str(opsi.get("description", "")),
-            "produkt_id": str(opsi.get("productId", "")),
-            "ordner": os.path.join(os.path.dirname(pfad),
-                                   str(eintrag.get("folder", ""))),
+            "kb": str(entry.get("kb") or ""),
+            "version": date_as_version(entry.get("releaseDate")),
+            "build": build_from_title(entry.get("title")),
+            "name": str(opsi.get("name", "")) or str(entry.get("category", "")),
+            "description": str(opsi.get("description", "")),
+            "product_id": str(opsi.get("productId", "")),
+            "folder": os.path.join(os.path.dirname(path),
+                                   str(entry.get("folder", ""))),
         }
-        for datei in eintrag.get("files") or []:
-            name = str(datei.get("Name", ""))
+        for file in entry.get("files") or []:
+            name = str(file.get("Name", ""))
             if not name:
                 continue
-            eintragskopie = dict(gemeinsam)
-            eintragskopie["sha256"] = str(datei.get("Sha256", "")).upper()
-            eintragskopie["groesse"] = datei.get("SizeBytes")
-            index[name.lower()] = eintragskopie
+            entry_copy = dict(shared)
+            entry_copy["sha256"] = str(file.get("Sha256", "")).upper()
+            entry_copy["size"] = file.get("SizeBytes")
+            index[name.lower()] = entry_copy
     return index
 
 
-def kb_aus_dateiname(name):
-    treffer = KB_IM_NAMEN.search(os.path.basename(name))
-    return ("KB" + treffer.group(1)) if treffer else ""
+def kb_from_file_name(name):
+    match = KB_IN_NAMES.search(os.path.basename(name))
+    return ("KB" + match.group(1)) if match else ""
 
 
 # ---------------------------------------------------------------------
@@ -160,7 +160,7 @@ def kb_aus_dateiname(name):
 # dieselbe KB-Nummer sagen, aber verschiedene Pruefsummen nennen, gehoert
 # der Datei geglaubt, die danebenliegt.
 
-def lies_version_json(ordner, dateiname):
+def read_version_json(folder, file_name):
     """
     Optionale version.json neben der .msu. Vorgesehenes Format - wer den
     Fetcher erweitert, kann sich daran halten:
@@ -178,113 +178,113 @@ def lies_version_json(ordner, dateiname):
     Alle Felder sind optional; was fehlt, wird aus readme.md oder der
     manifest.json ergaenzt.
     """
-    pfad = os.path.join(ordner, "version.json")
-    if not os.path.isfile(pfad):
+    path = os.path.join(folder, "version.json")
+    if not os.path.isfile(path):
         return {}
     try:
-        with io.open(pfad, encoding="utf-8-sig") as handle:
-            daten = json.load(handle)
+        with io.open(path, encoding="utf-8-sig") as handle:
+            data = json.load(handle)
     except (ValueError, OSError):
         return {}
-    if not isinstance(daten, dict):
+    if not isinstance(data, dict):
         return {}
 
     info = {
-        "kb": str(daten.get("kb") or ""),
-        "version": datum_als_version(daten.get("releaseDate")),
-        "build": str(daten.get("targetBuild") or ""),
-        "name": str(daten.get("name") or ""),
-        "beschreibung": str(daten.get("description") or ""),
-        "produkt_id": str(daten.get("productId") or ""),
+        "kb": str(data.get("kb") or ""),
+        "version": date_as_version(data.get("releaseDate")),
+        "build": str(data.get("targetBuild") or ""),
+        "name": str(data.get("name") or ""),
+        "description": str(data.get("description") or ""),
+        "product_id": str(data.get("productId") or ""),
         "sha256": "",
-        "groesse": None,
-        "signatur": "",
-        "herkunft": "version.json",
+        "size": None,
+        "signature": "",
+        "origin": "version.json",
     }
-    for datei in daten.get("files") or []:
-        if not isinstance(datei, dict):
+    for file in data.get("files") or []:
+        if not isinstance(file, dict):
             continue
-        if str(datei.get("name", "")).lower() == dateiname.lower():
-            info["sha256"] = str(datei.get("sha256") or "").upper()
-            info["groesse"] = datei.get("size")
-            info["signatur"] = str(datei.get("signature") or "")
+        if str(file.get("name", "")).lower() == file_name.lower():
+            info["sha256"] = str(file.get("sha256") or "").upper()
+            info["size"] = file.get("size")
+            info["signature"] = str(file.get("signature") or "")
             break
     return info
 
 
-def lies_readme(ordner, dateiname):
+def read_readme(folder, file_name):
     """
     readme.md neben der .msu auswerten. Bewusst nachsichtig: was sich
     nicht finden laesst, bleibt leer und wird spaeter von Hand ergaenzt.
     Keine Zeile darin ist ein Abbruchgrund.
     """
-    pfad = os.path.join(ordner, "readme.md")
-    if not os.path.isfile(pfad):
+    path = os.path.join(folder, "readme.md")
+    if not os.path.isfile(path):
         return {}
     try:
-        with io.open(pfad, encoding="utf-8-sig") as handle:
+        with io.open(path, encoding="utf-8-sig") as handle:
             text = handle.read()
     except OSError:
         return {}
 
-    zeilen = text.split("\n")
+    lines = text.split("\n")
     info = {"kb": "", "version": "", "build": "", "name": "",
-            "beschreibung": "", "produkt_id": "", "sha256": "",
-            "groesse": None, "signatur": "", "herkunft": "readme.md"}
+            "description": "", "product_id": "", "sha256": "",
+            "size": None, "signature": "", "origin": "readme.md"}
 
     # Ueberschrift: "# 2026-06 Cumulative Update ... (KB5094126) (26200.8655)"
-    for zeile in zeilen:
-        if zeile.startswith("# "):
-            info["build"] = build_aus_titel(zeile)
-            treffer = re.search(r"\((KB\d{6,8})\)", zeile, re.IGNORECASE)
-            if treffer:
-                info["kb"] = treffer.group(1).upper()
+    for line in lines:
+        if line.startswith("# "):
+            info["build"] = build_from_title(line)
+            match = re.search(r"\((KB\d{6,8})\)", line, re.IGNORECASE)
+            if match:
+                info["kb"] = match.group(1).upper()
             break
 
     # Feldtabelle "| Feld | Wert |"
-    felder = {}
-    for zeile in zeilen:
-        spalten = [s.strip() for s in zeile.strip().strip("|").split("|")]
-        if len(spalten) == 2 and spalten[0] and not spalten[0].startswith("-"):
-            felder.setdefault(spalten[0], spalten[1])
-    info["version"] = datum_als_version(felder.get("Erscheinungsdatum", ""))
-    info["name"] = felder.get("Kategorie", "")
+    fields = {}
+    for line in lines:
+        columns = [s.strip() for s in line.strip().strip("|").split("|")]
+        if len(columns) == 2 and columns[0] and not columns[0].startswith("-"):
+            fields.setdefault(columns[0], columns[1])
+    info["version"] = date_as_version(fields.get("Erscheinungsdatum", ""))
+    info["name"] = fields.get("Kategorie", "")
     if not info["kb"]:
-        info["kb"] = felder.get("KB", "")
+        info["kb"] = fields.get("KB", "")
 
     # Dateitabelle "| Datei | Groesse | SHA256 | Signatur |"
-    for zeile in zeilen:
-        spalten = [s.strip() for s in zeile.strip().strip("|").split("|")]
-        if len(spalten) < 4:
+    for line in lines:
+        columns = [s.strip() for s in line.strip().strip("|").split("|")]
+        if len(columns) < 4:
             continue
-        if spalten[0].lower() != dateiname.lower():
+        if columns[0].lower() != file_name.lower():
             continue
         try:
-            info["groesse"] = int(spalten[1].replace(".", "").replace(" ", ""))
+            info["size"] = int(columns[1].replace(".", "").replace(" ", ""))
         except ValueError:
             pass
-        info["sha256"] = spalten[2].strip("` ").upper()
-        info["signatur"] = spalten[3]
+        info["sha256"] = columns[2].strip("` ").upper()
+        info["signature"] = columns[3]
         break
 
     # Changelog: der Absatz unter der letzten Ueberschrift.
-    absatz = []
-    sammeln = False
-    for zeile in zeilen:
-        if zeile.startswith("## "):
-            sammeln = "Beschreibung" in zeile or "Changelog" in zeile
+    paragraph = []
+    collect = False
+    for line in lines:
+        if line.startswith("## "):
+            collect = "Beschreibung" in line or "Changelog" in line
             continue
-        if not sammeln:
+        if not collect:
             continue
-        if zeile.startswith("---") or zeile.startswith(">"):
+        if line.startswith("---") or line.startswith(">"):
             break
-        if zeile.strip():
-            absatz.append(zeile.strip())
-    info["beschreibung"] = " ".join(absatz)
+        if line.strip():
+            paragraph.append(line.strip())
+    info["description"] = " ".join(paragraph)
     return info
 
 
-def schreibe_version_json(produkt_dir, werte, eintraege):
+def write_version_json(product_dir, values, entries):
     """
     Legt im Produktverzeichnis eine version.json ab - normalisiert, egal
     aus welcher Quelle die Angaben kamen.
@@ -299,55 +299,55 @@ def schreibe_version_json(produkt_dir, werte, eintraege):
     Produkt ein zweites Mal geoeffnet wird - dort ist die Datei ja
     "liegt bereits im Produkt" und bringt nichts Neues mit.
     """
-    pfad = os.path.join(produkt_dir, "version.json")
-    vorher = {}
-    if os.path.isfile(pfad):
+    path = os.path.join(product_dir, "version.json")
+    before = {}
+    if os.path.isfile(path):
         try:
-            with io.open(pfad, encoding="utf-8-sig") as handle:
-                alt = json.load(handle)
-            for datei in (alt.get("files") or []):
-                if isinstance(datei, dict) and datei.get("name"):
-                    vorher[str(datei["name"]).lower()] = datei
+            with io.open(path, encoding="utf-8-sig") as handle:
+                old = json.load(handle)
+            for file in (old.get("files") or []):
+                if isinstance(file, dict) and file.get("name"):
+                    before[str(file["name"]).lower()] = file
         except (ValueError, OSError):
             pass
 
-    dateien = []
-    for eintrag in eintraege:
-        alt = vorher.get(eintrag["name"].lower(), {})
-        satz = {"name": eintrag["name"], "target": bool(eintrag.get("ziel"))}
-        for feld, quelle in (("sha256", "sha256"), ("size", "groesse"),
-                             ("signature", "signatur")):
-            wert = eintrag.get(quelle) or alt.get(feld)
-            if wert not in ("", None):
-                satz[feld] = wert
-        dateien.append(satz)
+    files = []
+    for entry in entries:
+        old = before.get(entry["name"].lower(), {})
+        record = {"name": entry["name"], "target": bool(entry.get("target"))}
+        for field, source in (("sha256", "sha256"), ("size", "size"),
+                             ("signature", "signature")):
+            value = entry.get(source) or old.get(field)
+            if value not in ("", None):
+                record[field] = value
+        files.append(record)
 
     # Die KB-Nummer steht im Dateinamen der Zieldatei. Sie von dort zu
     # nehmen ist kein Raten - sie IST die Kennung des Updates. Damit
     # bleibt das Feld auch dann gefuellt, wenn die Datei laengst im
     # Produkt liegt und keine Begleitdatei mehr daneben steht.
-    kb = werte.get("kb", "")
+    kb = values.get("kb", "")
     if not kb:
-        for eintrag in eintraege:
-            if eintrag.get("ziel"):
-                kb = kb_aus_dateiname(eintrag["name"])
+        for entry in entries:
+            if entry.get("target"):
+                kb = kb_from_file_name(entry["name"])
                 break
 
-    inhalt = {
+    content = {
         "kb": kb,
-        "releaseDate": str(werte.get("version", "")).replace(".", "-"),
-        "targetBuild": werte.get("build", ""),
-        "name": werte.get("name", ""),
-        "description": werte.get("beschreibung", ""),
-        "productId": werte.get("produkt_id", ""),
-        "files": dateien,
+        "releaseDate": str(values.get("version", "")).replace(".", "-"),
+        "targetBuild": values.get("build", ""),
+        "name": values.get("name", ""),
+        "description": values.get("description", ""),
+        "productId": values.get("product_id", ""),
+        "files": files,
     }
-    with io.open(pfad, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(json.dumps(inhalt, indent=2, ensure_ascii=False) + "\n")
-    return pfad
+    with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(content, indent=2, ensure_ascii=False) + "\n")
+    return path
 
 
-def bekanntes_produkt(produkt_id, wurzel=None):
+def known_product(product_id, root=None):
     """
     Was ein bereits angelegtes Produkt ueber sich weiss.
 
@@ -356,73 +356,73 @@ def bekanntes_produkt(produkt_id, wurzel=None):
     ergaenzt nur, was dort keinen Platz hat: Pruefsummen, Groessen,
     Signaturstatus.
     """
-    wurzel = wurzel or ROOT
-    produkt_dir = os.path.join(wurzel, "products", produkt_id)
-    info = {"version": "", "build": "", "name": "", "beschreibung": "",
-            "kb": "", "dateien": {}}
+    root = root or ROOT
+    product_dir = os.path.join(root, "products", product_id)
+    info = {"version": "", "build": "", "name": "", "description": "",
+            "kb": "", "files": {}}
 
-    toml_pfad = os.path.join(produkt_dir, "product.toml")
-    if os.path.isfile(toml_pfad):
+    toml_path = os.path.join(product_dir, "product.toml")
+    if os.path.isfile(toml_path):
         try:
             import tomllib
-            with open(toml_pfad, "rb") as handle:
+            with open(toml_path, "rb") as handle:
                 cfg = tomllib.load(handle)
             info["version"] = str(cfg.get("source", {}).get("version", ""))
             info["build"] = str(cfg.get("detect", {}).get("targetBuild", ""))
             info["kb"] = str(cfg.get("detect", {}).get("kb", ""))
             info["name"] = str(cfg.get("product", {}).get("name", ""))
-            info["beschreibung"] = str(cfg.get("product", {}).get("description", ""))
+            info["description"] = str(cfg.get("product", {}).get("description", ""))
         except Exception:  # noqa: BLE001 - eine kaputte Datei blockiert hier nichts
             pass
 
-    json_pfad = os.path.join(produkt_dir, "version.json")
-    if os.path.isfile(json_pfad):
+    json_path = os.path.join(product_dir, "version.json")
+    if os.path.isfile(json_path):
         try:
-            with io.open(json_pfad, encoding="utf-8-sig") as handle:
-                daten = json.load(handle)
+            with io.open(json_path, encoding="utf-8-sig") as handle:
+                data = json.load(handle)
             if not info["kb"]:
-                info["kb"] = str(daten.get("kb") or "")
+                info["kb"] = str(data.get("kb") or "")
             if not info["version"]:
-                info["version"] = datum_als_version(daten.get("releaseDate"))
+                info["version"] = date_as_version(data.get("releaseDate"))
             if not info["build"]:
-                info["build"] = str(daten.get("targetBuild") or "")
-            if not info["beschreibung"]:
-                info["beschreibung"] = str(daten.get("description") or "")
-            for datei in daten.get("files") or []:
-                if isinstance(datei, dict) and datei.get("name"):
-                    info["dateien"][str(datei["name"]).lower()] = datei
+                info["build"] = str(data.get("targetBuild") or "")
+            if not info["description"]:
+                info["description"] = str(data.get("description") or "")
+            for file in data.get("files") or []:
+                if isinstance(file, dict) and file.get("name"):
+                    info["files"][str(file["name"]).lower()] = file
         except (ValueError, OSError):
             pass
     return info
 
 
-def begleitinfo(pfad):
+def companion_info(path):
     """
     Was neben einer .msu ueber sie bekannt ist, in der Reihenfolge des
     Vertrauens: version.json vor readme.md. Leere Felder der ersten
     Quelle werden aus der zweiten gefuellt.
     """
-    ordner = os.path.dirname(os.path.abspath(pfad))
-    name = os.path.basename(pfad)
-    oben = lies_version_json(ordner, name)
-    unten = lies_readme(ordner, name)
-    if not oben:
-        return unten
-    if not unten:
-        return oben
-    zusammen = dict(unten)
-    for feld, wert in oben.items():
-        if wert not in ("", None):
-            zusammen[feld] = wert
-    zusammen["herkunft"] = "version.json"
-    return zusammen
+    folder = os.path.dirname(os.path.abspath(path))
+    name = os.path.basename(path)
+    top = read_version_json(folder, name)
+    bottom = read_readme(folder, name)
+    if not top:
+        return bottom
+    if not bottom:
+        return top
+    merged = dict(bottom)
+    for field, value in top.items():
+        if value not in ("", None):
+            merged[field] = value
+    merged["origin"] = "version.json"
+    return merged
 
 
 # ---------------------------------------------------------------------
 # Vorschlag und Pruefung
 # ---------------------------------------------------------------------
 
-def wissen_ueber(pfad, index):
+def knowledge_about(path, index):
     """
     Alles, was ueber eine Datei bekannt ist - Begleitdatei schlaegt
     zentrales Manifest.
@@ -434,12 +434,12 @@ def wissen_ueber(pfad, index):
     Datei steht. Sonst wuerde ein SHA256 aus einem anderen Lauf die
     Uebernahme abbrechen lassen, obwohl die Datei in Ordnung ist.
     """
-    info = dict(begleitinfo(pfad))
-    zentral = index.get(os.path.basename(pfad).lower(), {})
-    if zentral:
-        for feld, wert in zentral.items():
-            if not info.get(feld) and wert not in ("", None):
-                info[feld] = wert
+    info = dict(companion_info(path))
+    central = index.get(os.path.basename(path).lower(), {})
+    if central:
+        for field, value in central.items():
+            if not info.get(field) and value not in ("", None):
+                info[field] = value
         # Zwei Ausnahmen von "Begleitdatei gewinnt". Sie betreffen
         # ausdruecklich NICHT die Identitaet der Datei (Pruefsumme,
         # Groesse, Signatur) - dort bleibt es dabei -, sondern nur die
@@ -447,17 +447,17 @@ def wissen_ueber(pfad, index):
         # Produktnamens nur ihre Kategorie ("Kumulatives Update 25H2
         # (LCU+SSU)"); das Manifest hat den Namen, den jemand vergeben
         # hat, und eine Produkt-ID.
-        for feld in ("name", "produkt_id"):
-            if zentral.get(feld):
-                info[feld] = zentral[feld]
-        if not info.get("herkunft"):
-            info["herkunft"] = "manifest.json"
+        for field in ("name", "product_id"):
+            if central.get(field):
+                info[field] = central[field]
+        if not info.get("origin"):
+            info["origin"] = "manifest.json"
     if not info.get("kb"):
-        info["kb"] = kb_aus_dateiname(pfad)
+        info["kb"] = kb_from_file_name(path)
     return info
 
 
-def vorschlag(dateien, index):
+def suggestion(files, index):
     """
     Fuellt aus, was sich ohne Raten ausfuellen laesst.
 
@@ -465,56 +465,56 @@ def vorschlag(dateien, index):
     "quellen": je Feld, woher der Wert stammt - damit die Oberflaeche
     anzeigen kann, was gesichert ist und was jemand eingetippt hat.
     """
-    werte = {"version": "", "build": "", "name": "", "produkt_id": ""}
-    quellen = {}
-    for pfad in dateien:
-        info = wissen_ueber(pfad, index)
+    values = {"version": "", "build": "", "name": "", "product_id": ""}
+    sources = {}
+    for path in files:
+        info = knowledge_about(path, index)
         if not info:
             continue
-        for feld in ("version", "build", "name", "produkt_id"):
-            if not werte[feld] and info.get(feld):
-                werte[feld] = info[feld]
-                quellen[feld] = info.get("herkunft", "")
-    werte["quellen"] = quellen
-    return werte
+        for field in ("version", "build", "name", "product_id"):
+            if not values[field] and info.get(field):
+                values[field] = info[field]
+                sources[field] = info.get("origin", "")
+    values["sources"] = sources
+    return values
 
 
-def pruefe(werte, dateien, ziel, ziel_build=""):
+def check(values, files, target, target_build=""):
     """
     Liste von Klartextfehlern; leer bedeutet: kann uebernommen werden.
 
-    ziel_build ist die Buildnummer, welche die Begleitdatei der als Ziel
+    target_build ist die Buildnummer, welche die Begleitdatei der als Ziel
     markierten Datei nennt - falls es eine gibt. Weicht sie von der
     eingetragenen ab, beschreiben Formular und Datei verschiedene
     Updates. Das faellt sonst nirgends auf: gebaut wuerde die eine
     Datei, nachgewiesen die Buildnummer der anderen, und jeder Client
     meldete nach dem Neustart einen Fehlschlag.
     """
-    fehler = []
-    if not dateien:
-        fehler.append("Es ist keine Datei ausgewaehlt.")
-    if ziel and ziel not in [os.path.basename(d) for d in dateien]:
-        fehler.append("Die als Ziel markierte Datei ist nicht in der Liste.")
-    if not ziel and dateien:
-        fehler.append("Es ist keine Datei als Ziel markiert.")
+    error = []
+    if not files:
+        error.append("Es ist keine Datei ausgewaehlt.")
+    if target and target not in [os.path.basename(d) for d in files]:
+        error.append("Die als Ziel markierte Datei ist nicht in der Liste.")
+    if not target and files:
+        error.append("Es ist keine Datei als Ziel markiert.")
 
-    version = str(werte.get("version", "")).strip()
+    version = str(values.get("version", "")).strip()
     if not version:
-        fehler.append("Es fehlt die Version (Erscheinungsdatum des Updates).")
-    elif not DATUM_FORM.match(version):
-        fehler.append(
+        error.append("Es fehlt die Version (Erscheinungsdatum des Updates).")
+    elif not DATE_FORM.match(version):
+        error.append(
             "Die Version '" + version + "' hat nicht die Form JJJJ.MM.TT, "
             "z. B. 2026.06.09. Das Erscheinungsdatum ist das, was opsi "
             "zwischen zwei Ausgaben vergleicht."
         )
 
-    build = str(werte.get("build", "")).strip()
-    kb = str(werte.get("kb", "")).strip().upper()
+    build = str(values.get("build", "")).strip()
+    kb = str(values.get("kb", "")).strip().upper()
     if not build and not kb:
         # Ohne eines von beiden kann der Client weder entscheiden noch
         # nachweisen. Welches von beiden, haengt an der Art des Updates:
         # nur ein Kumulativupdate aendert die Windows-Buildnummer.
-        fehler.append(
+        error.append(
             "Es fehlt die Angabe, woran der Client erkennt, ob das Update "
             "schon drauf ist. Bei einem Kumulativupdate ist das die "
             "Ziel-Buildnummer aus dem Titel, z. B. '(26200.9168)'. Ein "
@@ -522,55 +522,55 @@ def pruefe(werte, dateien, ziel, ziel_build=""):
             "Buildnummer nicht - dafuer die KB-Nummer eintragen."
         )
     elif build and not BUILD_FORM.match(build):
-        hinweis = ""
+        note = ""
         if build.startswith("10.0."):
-            hinweis = (" Die Angabe aus der Registry ('10.0.26200.8655') muss "
+            note = (" Die Angabe aus der Registry ('10.0.26200.8655') muss "
                        "ohne das fuehrende '10.0.' eingetragen werden.")
-        fehler.append(
+        error.append(
             "Die Ziel-Buildnummer '" + build + "' hat nicht die Form "
-            "<Build>.<Revision>, z. B. 26200.8655." + hinweis
+            "<Build>.<Revision>, z. B. 26200.8655." + note
         )
 
-    if ziel_build and build and ziel_build != build:
-        fehler.append(
-            "Die als Ziel markierte Datei (" + str(ziel) + ") gehoert laut "
-            "ihrer Begleitdatei zu Build " + ziel_build + ", eingetragen ist "
+    if target_build and build and target_build != build:
+        error.append(
+            "Die als Ziel markierte Datei (" + str(target) + ") gehoert laut "
+            "ihrer Begleitdatei zu Build " + target_build + ", eingetragen ist "
             "aber " + build + ". Entweder ist die falsche Datei als Ziel "
             "markiert oder die Buildnummer stimmt nicht."
         )
 
-    pid = str(werte.get("produkt_id", "")).strip()
+    pid = str(values.get("product_id", "")).strip()
     if not pid:
-        fehler.append("Es fehlt der Produktname (Verzeichnis unter products/).")
+        error.append("Es fehlt der Produktname (Verzeichnis unter products/).")
     elif not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", pid):
-        fehler.append(
+        error.append(
             "Der Produktname '" + pid + "' ist als opsi-Produkt-ID nicht "
             "zulaessig: erlaubt sind Kleinbuchstaben, Ziffern, Punkt, "
             "Bindestrich und Unterstrich."
         )
-    return fehler
+    return error
 
 
 # ---------------------------------------------------------------------
 # Uebernehmen
 # ---------------------------------------------------------------------
 
-def sha256(pfad, fortschritt=None):
+def sha256(path, progress=None):
     h = hashlib.sha256()
-    gelesen = 0
-    with open(pfad, "rb") as handle:
+    read = 0
+    with open(path, "rb") as handle:
         while True:
             block = handle.read(8 << 20)
             if not block:
                 break
             h.update(block)
-            gelesen += len(block)
-            if fortschritt:
-                fortschritt(gelesen)
+            read += len(block)
+            if progress:
+                progress(read)
     return h.hexdigest().upper()
 
 
-def pruefe_groesse(quelle, soll_groesse):
+def check_size(source, should_size):
     """
     Die angekuendigte Groesse gegen die tatsaechliche.
 
@@ -579,62 +579,62 @@ def pruefe_groesse(quelle, soll_groesse):
     mehreren Gigabyte anschlaegt. Ein abgebrochener Download faellt so
     in einer Sekunde auf statt in fuenf Minuten.
     """
-    if not soll_groesse:
+    if not should_size:
         return
-    ist = os.path.getsize(quelle)
-    if int(soll_groesse) == ist:
+    is_it = os.path.getsize(source)
+    if int(should_size) == is_it:
         return
     raise MsuError(
-        os.path.basename(quelle) + " ist " + str(ist) + " Byte gross, "
-        "angekuendigt waren " + str(soll_groesse) + ".\n"
+        os.path.basename(source) + " ist " + str(is_it) + " Byte gross, "
+        "angekuendigt waren " + str(should_size) + ".\n"
         "Die Datei ist unvollstaendig oder es ist eine andere als die, "
         "welche die Begleitdatei beschreibt.\nSie wird nicht uebernommen."
     )
 
 
-def pruefe_pruefsumme(quelle, soll_hash):
+def check_checksum(source, should_hash):
     """Vergleicht eine Quelldatei mit ihrer bekannten SHA256-Pruefsumme."""
-    if not soll_hash:
+    if not should_hash:
         return
-    ist = sha256(quelle)
-    if ist == str(soll_hash).upper():
+    is_it = sha256(source)
+    if is_it == str(should_hash).upper():
         return
     raise MsuError(
-        "Die Pruefsumme von " + os.path.basename(quelle) + " stimmt nicht "
+        "Die Pruefsumme von " + os.path.basename(source) + " stimmt nicht "
         "mit dem Manifest ueberein.\n"
-        "  erwartet: " + str(soll_hash).upper() + "\n"
-        "  erhalten: " + ist + "\n"
+        "  erwartet: " + str(should_hash).upper() + "\n"
+        "  erhalten: " + is_it + "\n"
         "Die Quelldatei ist beschaedigt oder passt nicht zu ihrer "
         "Begleitdatei. Sie wird nicht uebernommen."
     )
 
 
-def kopiere(quelle, ziel, soll_hash, log):
-    groesse = os.path.getsize(quelle)
+def copy(source, target, should_hash, log):
+    size = os.path.getsize(source)
     log("  Kopiere {0} ({1:.2f} GB) ...".format(
-        os.path.basename(ziel), groesse / 1073741824.0))
-    shutil.copyfile(quelle, ziel)
+        os.path.basename(target), size / 1073741824.0))
+    shutil.copyfile(source, target)
 
-    kopiert = os.path.getsize(ziel)
-    if kopiert != groesse:
-        os.remove(ziel)
+    copied = os.path.getsize(target)
+    if copied != size:
+        os.remove(target)
         raise MsuError(
-            "Die Kopie von " + os.path.basename(quelle) + " ist unvollstaendig: "
-            "{0} statt {1} Byte.".format(kopiert, groesse)
+            "Die Kopie von " + os.path.basename(source) + " ist unvollstaendig: "
+            "{0} statt {1} Byte.".format(copied, size)
         )
-    if not soll_hash:
+    if not should_hash:
         log("    Kein SHA256 bekannt - die Kopie bleibt ungeprueft.")
         return
     log("    Pruefe SHA256 ...")
     try:
-        pruefe_pruefsumme(ziel, soll_hash)
+        check_checksum(target, should_hash)
     except MsuError:
-        os.remove(ziel)
+        os.remove(target)
         raise
     log("    SHA256 stimmt.")
 
 
-VORLAGE = '''\
+TEMPLATE = '''\
 # =====================================================================
 # {name}
 # ---------------------------------------------------------------------
@@ -649,7 +649,7 @@ VORLAGE = '''\
 [product]
 id              = "{pid}"
 name            = "{name}"
-description     = "{beschreibung}"
+description     = "{description}"
 advice          = """Spielt das Update offline per DISM ein.
 Es wirkt erst nach einem Neustart - bis dahin ist der Client NICHT gepatcht.
 Nach dem Neustart laeuft dieses Paket noch einmal und prueft die Buildnummer nach."""
@@ -662,13 +662,13 @@ version = 1
 
 [source]
 type      = "msu"
-installer = "files/{datei}"
+installer = "files/{file}"
 # Erscheinungsdatum des Updates. Das ist es, was opsi zwischen zwei
 # Ausgaben vergleicht - die Datei selbst traegt keine Version.
 version   = "{version}"
 
 [detect]
-{erkennung}
+{detection}
 
 [install]
 exitCodesOk       = [0]
@@ -678,7 +678,7 @@ blockingProcesses = []
 # automatischen Neustart danach.
 rebootBlockingProcesses = ["OUTLOOK", "WINWORD", "EXCEL"]
 # Datei plus Arbeitsraum fuer den Komponentenspeicher von Windows.
-minSpaceMB        = {platz}
+minSpaceMB        = {space}
 
 [property_defaults]
 # Von einer Netzwerkfreigabe schlaegt das Einspielen auf Clients ohne
@@ -694,17 +694,17 @@ registry = []
 '''
 
 
-def aktualisiere_toml(pfad, werte, log):
+def refresh_toml(path, values, log):
     """
     Setzt in einer vorhandenen product.toml genau die Werte, die sich von
     Update zu Update aendern. Prozessliste, Platzbedarf und Properties
     hat jemand bewusst eingestellt und bleiben unberuehrt.
     """
-    with io.open(pfad, encoding="utf-8") as handle:
-        zeilen = handle.read().split("\n")
-    zu_setzen = {
-        ("source", "installer"): "files/" + werte["datei"],
-        ("source", "version"): werte["version"],
+    with io.open(path, encoding="utf-8") as handle:
+        lines = handle.read().split("\n")
+    to_set = {
+        ("source", "installer"): "files/" + values["file"],
+        ("source", "version"): values["version"],
     }
     # Ziel-Buildnummer und KB-Nummer sind die beiden moeglichen
     # Erkennungswege, und ein Produkt hat immer nur einen davon: ein
@@ -712,59 +712,59 @@ def aktualisiere_toml(pfad, werte, log):
     # nicht. Ergaenzt wird deshalb nur, was in der Datei schon steht -
     # was dort fehlt, fehlt mit Absicht.
     optional = {
-        ("detect", "targetBuild"): werte.get("build", ""),
-        ("detect", "kb"): werte.get("kb", ""),
+        ("detect", "targetBuild"): values.get("build", ""),
+        ("detect", "kb"): values.get("kb", ""),
     }
-    sektion = ""
-    geaendert = []
-    for index, zeile in enumerate(zeilen):
-        kopf = re.match(r"^\s*\[([A-Za-z_.]+)\]\s*$", zeile)
-        if kopf:
-            sektion = kopf.group(1)
+    section = ""
+    changed = []
+    for index, line in enumerate(lines):
+        header = re.match(r"^\s*\[([A-Za-z_.]+)\]\s*$", line)
+        if header:
+            section = header.group(1)
             continue
-        treffer = re.match(r"^(\s*([A-Za-z_]+)\s*=\s*)", zeile)
-        if not treffer:
+        match = re.match(r"^(\s*([A-Za-z_]+)\s*=\s*)", line)
+        if not match:
             continue
-        schluessel = (sektion, treffer.group(2))
-        if schluessel in optional:
-            neu = optional.pop(schluessel)
-            if not neu:
+        key = (section, match.group(2))
+        if key in optional:
+            new = optional.pop(key)
+            if not new:
                 # Der Eintrag steht in der Datei, wir haben aber nichts
                 # dafuer. Stehen lassen statt leeren.
                 continue
-        elif schluessel in zu_setzen:
-            neu = zu_setzen.pop(schluessel)
+        elif key in to_set:
+            new = to_set.pop(key)
         else:
             continue
-        rumpf = treffer.group(1) + '"' + neu + '"'
+        body = match.group(1) + '"' + new + '"'
         # Kommentar hinter dem Wert erhalten, samt Ausrichtung.
-        kommentar = ""
-        if "#" in zeile:
-            vor, _, nach = zeile.partition("#")
-            if vor.count('"') % 2 == 0:
-                kommentar = " " * max(len(vor) - len(rumpf), 3) + "#" + nach
-        if zeilen[index] != rumpf + kommentar:
-            geaendert.append(treffer.group(2) + " = " + neu)
-        zeilen[index] = rumpf + kommentar
+        comment = ""
+        if "#" in line:
+            before, _, to = line.partition("#")
+            if before.count('"') % 2 == 0:
+                comment = " " * max(len(before) - len(body), 3) + "#" + to
+        if lines[index] != body + comment:
+            changed.append(match.group(2) + " = " + new)
+        lines[index] = body + comment
 
-    if zu_setzen:
-        fehlend = ", ".join(s + "." + k for s, k in sorted(zu_setzen))
+    if to_set:
+        missing = ", ".join(s + "." + k for s, k in sorted(to_set))
         raise MsuError(
-            "In der vorhandenen product.toml fehlen die Eintraege: " + fehlend
+            "In der vorhandenen product.toml fehlen die Eintraege: " + missing
             + "\nSie muessen dort stehen, damit sie ersetzt werden koennen. "
             "Entweder ergaenzen oder\ndie Datei loeschen und erneut "
             "uebernehmen - dann wird sie neu angelegt."
         )
 
-    with io.open(pfad, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write("\n".join(zeilen))
-    for text in geaendert:
+    with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(lines))
+    for text in changed:
         log("  geaendert: " + text)
-    if not geaendert:
+    if not changed:
         log("  product.toml war bereits auf diesem Stand.")
 
 
-def uebernehmen(produkt_id, eintraege, werte, log=print):
+def apply(product_id, entries, values, log=print):
     """
     Bringt products/<id>/files/ auf genau den Stand, den "eintraege"
     beschreibt, und schreibt product.toml.
@@ -777,41 +777,41 @@ def uebernehmen(produkt_id, eintraege, werte, log=print):
     ist wichtig: eine uebriggebliebene .msu vom Vormonat wuerde DISM als
     Checkpoint-Kandidaten heranziehen.
     """
-    produkt_dir = os.path.join(ROOT, "products", produkt_id)
-    files_dir = os.path.join(produkt_dir, "files")
-    toml_pfad = os.path.join(produkt_dir, "product.toml")
-    neu = not os.path.isfile(toml_pfad)
+    product_dir = os.path.join(ROOT, "products", product_id)
+    files_dir = os.path.join(product_dir, "files")
+    toml_path = os.path.join(product_dir, "product.toml")
+    new = not os.path.isfile(toml_path)
     os.makedirs(files_dir, exist_ok=True)
 
     # Erst alle Quellen pruefen, dann alte Dateien anfassen. Sonst waere
     # bereits ein funktionierendes Update geloescht, wenn sich die neue
     # Datei als unbrauchbar herausstellt.
-    for eintrag in eintraege:
-        if eintrag.get("quelle"):
-            pruefe_groesse(eintrag["quelle"], eintrag.get("groesse"))
-            pruefe_pruefsumme(eintrag["quelle"], eintrag.get("sha256"))
+    for entry in entries:
+        if entry.get("source"):
+            check_size(entry["source"], entry.get("size"))
+            check_checksum(entry["source"], entry.get("sha256"))
 
-    gewuenscht = {e["name"] for e in eintraege}
+    wanted = {e["name"] for e in entries}
     for name in sorted(os.listdir(files_dir)):
-        voll = os.path.join(files_dir, name)
-        if os.path.isfile(voll) and name not in gewuenscht:
-            os.remove(voll)
+        full = os.path.join(files_dir, name)
+        if os.path.isfile(full) and name not in wanted:
+            os.remove(full)
             log("  entfernt: " + name + " (nicht mehr Teil des Pakets)")
 
-    for eintrag in eintraege:
-        ziel_pfad = os.path.join(files_dir, eintrag["name"])
-        quelle = eintrag.get("quelle") or ""
-        if not quelle:
+    for entry in entries:
+        target_path = os.path.join(files_dir, entry["name"])
+        source = entry.get("source") or ""
+        if not source:
             continue
-        if (os.path.isfile(ziel_pfad)
-                and os.path.getsize(ziel_pfad) == os.path.getsize(quelle)
-                and os.path.abspath(quelle) != os.path.abspath(ziel_pfad)):
-            log("  " + eintrag["name"] + " liegt bereits in gleicher Groesse "
+        if (os.path.isfile(target_path)
+                and os.path.getsize(target_path) == os.path.getsize(source)
+                and os.path.abspath(source) != os.path.abspath(target_path)):
+            log("  " + entry["name"] + " liegt bereits in gleicher Groesse "
                 "vor - wird nicht erneut kopiert.")
             continue
-        if os.path.abspath(quelle) == os.path.abspath(ziel_pfad):
+        if os.path.abspath(source) == os.path.abspath(target_path):
             continue
-        kopiere(quelle, ziel_pfad, eintrag.get("sha256"), log)
+        copy(source, target_path, entry.get("sha256"), log)
 
     # Groesse und Pruefsumme nachtragen, wo sie niemand kennt.
     #
@@ -824,34 +824,34 @@ def uebernehmen(produkt_id, eintraege, werte, log=print):
     #
     # Es kostet einmalig etwa eine halbe Minute je 5 GB. Beim naechsten
     # Mal steht der Wert in der version.json und wird von dort gereicht.
-    for eintrag in eintraege:
-        ziel_pfad = os.path.join(files_dir, eintrag["name"])
-        if not os.path.isfile(ziel_pfad):
+    for entry in entries:
+        target_path = os.path.join(files_dir, entry["name"])
+        if not os.path.isfile(target_path):
             continue
-        if not eintrag.get("groesse"):
-            eintrag["groesse"] = os.path.getsize(ziel_pfad)
-        if not eintrag.get("sha256"):
-            log("  Berechne SHA256 von " + eintrag["name"] + " ({0:.2f} GB) - "
+        if not entry.get("size"):
+            entry["size"] = os.path.getsize(target_path)
+        if not entry.get("sha256"):
+            log("  Berechne SHA256 von " + entry["name"] + " ({0:.2f} GB) - "
                 "das dauert einen Moment ...".format(
-                    eintrag["groesse"] / 1073741824.0))
-            eintrag["sha256"] = sha256(ziel_pfad)
-            log("    " + eintrag["sha256"])
+                    entry["size"] / 1073741824.0))
+            entry["sha256"] = sha256(target_path)
+            log("    " + entry["sha256"])
 
-    ziel_datei = ""
-    for eintrag in eintraege:
-        if eintrag.get("ziel"):
-            ziel_datei = eintrag["name"]
-    if not ziel_datei:
+    target_file = ""
+    for entry in entries:
+        if entry.get("target"):
+            target_file = entry["name"]
+    if not target_file:
         raise MsuError("Keine der Dateien ist als Ziel markiert.")
 
-    groesse = 0
+    size = 0
     for name in os.listdir(files_dir):
-        voll = os.path.join(files_dir, name)
-        if os.path.isfile(voll):
-            groesse += os.path.getsize(voll)
+        full = os.path.join(files_dir, name)
+        if os.path.isfile(full):
+            size += os.path.getsize(full)
 
-    build = str(werte.get("build", "")).strip()
-    kb = str(werte.get("kb", "")).strip().upper()
+    build = str(values.get("build", "")).strip()
+    kb = str(values.get("kb", "")).strip().upper()
 
     # Der Erkennungsweg. Ein Kumulativupdate hinterlaesst eine neue
     # Windows-Buildnummer und wird daran erkannt. Jede andere .msu -
@@ -860,7 +860,7 @@ def uebernehmen(produkt_id, eintraege, werte, log=print):
     # fuehrt. Beides zugleich waere widerspruechlich, deshalb steht
     # immer genau eines in der Datei.
     if build:
-        erkennung = (
+        detection = (
             "# Buildnummer, die das Update hinterlaesst. Der Client "
             "vergleicht sie\n"
             "# vorher (ist das Update noetig?) und nachher (ist es "
@@ -868,7 +868,7 @@ def uebernehmen(produkt_id, eintraege, werte, log=print):
             'targetBuild = "' + build + '"'
         )
     else:
-        erkennung = (
+        detection = (
             "# Dieses Update aendert die Windows-Buildnummer nicht. Erkannt "
             "wird es\n"
             "# daran, ob DISM das Paket mit dieser KB-Nummer als installiert "
@@ -876,45 +876,45 @@ def uebernehmen(produkt_id, eintraege, werte, log=print):
             'kb = "' + kb + '"'
         )
 
-    vorlage_werte = {
-        "pid": produkt_id,
-        "name": werte.get("name") or produkt_id,
-        "beschreibung": str(werte.get("beschreibung", "")).replace('"', "'"),
-        "datei": ziel_datei,
-        "version": werte["version"],
+    template_values = {
+        "pid": product_id,
+        "name": values.get("name") or product_id,
+        "description": str(values.get("description", "")).replace('"', "'"),
+        "file": target_file,
+        "version": values["version"],
         "build": build,
         "kb": kb,
-        "erkennung": erkennung,
+        "detection": detection,
         # Die Zahl vor dem Punkt ist die Kennung der Windows-Ausgabe
         # (26200 = 25H2). Aelteres darf das Update nicht bekommen. Ohne
         # Zielbuild gibt es diese Schranke nicht - ein .NET-Rollup
         # bringt seine Anforderungen selbst mit.
         "min_build": build.split(".")[0] if build else "",
-        "platz": max(20000, int(groesse // 1048576) * 3),
+        "space": max(20000, int(size // 1048576) * 3),
     }
 
-    if neu:
-        with io.open(toml_pfad, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(VORLAGE.format(**vorlage_werte))
+    if new:
+        with io.open(toml_path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(TEMPLATE.format(**template_values))
         log("  product.toml angelegt.")
     else:
-        aktualisiere_toml(toml_pfad, vorlage_werte, log)
+        refresh_toml(toml_path, template_values, log)
 
     # Die Angaben beim Produkt behalten, statt sie am Quellort zu lassen.
     # Beim naechsten Oeffnen sind sie damit wieder da - und aenderbar.
-    schreibe_version_json(produkt_dir, dict(werte, kb=werte.get("kb", "")),
-                          eintraege)
+    write_version_json(product_dir, dict(values, kb=values.get("kb", "")),
+                          entries)
     log("  version.json geschrieben (Pruefsummen, Groessen, Signaturstatus).")
 
     log("")
     if build:
-        log("Uebernommen: " + produkt_id + "  Version " + werte["version"]
+        log("Uebernommen: " + product_id + "  Version " + values["version"]
             + ", Ziel-Build " + build)
     else:
-        log("Uebernommen: " + produkt_id + "  Version " + werte["version"]
+        log("Uebernommen: " + product_id + "  Version " + values["version"]
             + ", erkannt ueber " + kb)
     log("Naechste Schritte: Analysieren, Hochladen, Paket bauen.")
-    return produkt_id
+    return product_id
 
 
 # ---------------------------------------------------------------------
@@ -926,10 +926,10 @@ def main(argv):
         description="Verwaltet MSU-Update-Dateien (.msu) in einem "
                     "opsi-Produkt. Bequemer geht es im Panel unter "
                 "'Produkt -> MSU-Update verwalten'.")
-    parser.add_argument("dateien", nargs="*",
+    parser.add_argument("files", metavar="dateien", nargs="*",
                         help=".msu-Dateien; die erste gilt als Ziel, weitere "
                              "als Checkpoint-Updates")
-    parser.add_argument("--produkt", default="",
+    parser.add_argument("--produkt", dest="product", metavar="PRODUKT", default="",
                         help="Verzeichnisname unter products/")
     parser.add_argument("--version", default="",
                         help="Erscheinungsdatum als JJJJ.MM.TT")
@@ -942,9 +942,9 @@ def main(argv):
     args = parser.parse_args(argv[1:])
 
     try:
-        pfad = manifest_pfad(args.manifest)
-        if args.list or not args.dateien:
-            if not pfad:
+        path = manifest_path(args.manifest)
+        if args.list or not args.files:
+            if not path:
                 raise MsuError(
                     "Es ist nicht bekannt, wo die manifest.json liegt.\n"
                     "Entweder --manifest <pfad> angeben oder in "
@@ -952,54 +952,54 @@ def main(argv):
                     "    [updates]\n"
                     '    manifest = "X:/.../Downloads/manifest.json"'
                 )
-            print("Manifest: " + pfad)
+            print("Manifest: " + path)
             print("")
             print("%-46s %-10s %-12s %s" % ("Datei", "KB", "Datum", "Build"))
             print("-" * 84)
             # Nur .msu: alles andere im Manifest (Edge, Defender, MSRT)
             # sind gewoehnliche Installer und laufen ueber "Neues Paket
             # anlegen", nicht ueber diesen Weg.
-            gefunden = False
-            for name, info in sorted(manifest_index(pfad).items()):
+            found = False
+            for name, info in sorted(manifest_index(path).items()):
                 if not name.endswith(".msu"):
                     continue
-                gefunden = True
+                found = True
                 print("%-46s %-10s %-12s %s" % (
                     name[:46], info["kb"] or "-",
                     info["version"] or "-", info["build"] or "-"))
-            if not gefunden:
+            if not found:
                 print("(keine .msu im Manifest)")
-            if not args.dateien:
+            if not args.files:
                 print("")
                 print("Uebernehmen: python bin/win/msuimport.py "
                       "--produkt <id> <datei.msu> [weitere.msu ...]")
             return 0
 
-        index = manifest_index(pfad) if pfad else {}
-        vorgabe = vorschlag(args.dateien, index)
-        werte = {
-            "produkt_id": args.produkt or vorgabe["produkt_id"],
-            "version": args.version or vorgabe["version"],
-            "build": args.build or vorgabe["build"],
-            "name": vorgabe["name"],
-            "beschreibung": "",
+        index = manifest_index(path) if path else {}
+        default = suggestion(args.files, index)
+        values = {
+            "product_id": args.product or default["product_id"],
+            "version": args.version or default["version"],
+            "build": args.build or default["build"],
+            "name": default["name"],
+            "description": "",
         }
-        ziel = os.path.basename(args.dateien[0])
-        fehler = pruefe(werte, args.dateien, ziel)
-        if fehler:
-            raise MsuError("\n".join("  - " + f for f in fehler))
+        target = os.path.basename(args.files[0])
+        error = check(values, args.files, target)
+        if error:
+            raise MsuError("\n".join("  - " + f for f in error))
 
-        eintraege = []
-        for pos, datei in enumerate(args.dateien):
-            info = wissen_ueber(datei, index)
-            eintraege.append({
-                "quelle": datei,
-                "name": os.path.basename(datei),
-                "ziel": pos == 0,
+        entries = []
+        for pos, file in enumerate(args.files):
+            info = knowledge_about(file, index)
+            entries.append({
+                "source": file,
+                "name": os.path.basename(file),
+                "target": pos == 0,
                 "sha256": info.get("sha256", ""),
-                "groesse": info.get("groesse"),
+                "size": info.get("size"),
             })
-        uebernehmen(werte["produkt_id"], eintraege, werte)
+        apply(values["product_id"], entries, values)
         return 0
     except MsuError as exc:
         sys.stderr.write("FEHLER:\n" + str(exc) + "\n")

@@ -73,8 +73,6 @@
   "probed_at": "2026-09-19T12:45:54",
   "product_code": "",
   "product_name": "USB Network Gate",
-  "quellname": "usb_network_gate.exe",
-  "quellname_groesse": 9784248,
   "setup_types": [
     {
       "components": [
@@ -134,9 +132,11 @@
     }
   ],
   "uninstall_display_name": "USB Network Gate 11.0 (Build 11.0.2772)",
+  "vendor_filename": "usb_network_gate.exe",
+  "vendor_filename_size": 9784248,
   "version": "11.0.2772",
-  "version_im_namen": "",
-  "version_im_namen_quelle": "",
+  "version_from_name": "",
+  "version_from_name_source": "",
   "version_note": "Die Versionsangabe wurde aus einem laengeren Text herausgeloest: 'Usb Network Gate 11.0.2772'",
   "version_override": "",
   "version_source": "ProductVersion",

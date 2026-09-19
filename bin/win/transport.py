@@ -52,16 +52,16 @@ TOOL_PATHS = ("bin", "common", "framework.toml")
 TOOL_STAMP = ".ofw-tools.json"
 
 
-def _tool_relevant(relpfad):
+def _tool_relevant(rel_path):
     """Ob eine Datei zu den Werkzeugen zaehlt."""
-    teile = relpfad.replace("\\", "/").split("/")
-    if any(teil in ANY_EXCLUDES for teil in teile):
+    parts = rel_path.replace("\\", "/").split("/")
+    if any(part in ANY_EXCLUDES for part in parts):
         return False
-    if teile[-1].endswith(".pyc"):
+    if parts[-1].endswith(".pyc"):
         return False
     # Die lokalen Zugangsdaten bleiben lokal - sie gehen den Server
     # nichts an und wuerden den Vergleich bei jeder Aenderung ausloesen.
-    if teile[-1] == "config.toml" and "win" in teile:
+    if parts[-1] == "config.toml" and "win" in parts:
         return False
     return True
 
@@ -75,36 +75,36 @@ def tool_manifest(root=None):
     Zeitstempel neu setzt und sonst bei jedem Start etwas uebertragen
     wuerde, obwohl sich nichts geaendert hat.
     """
-    basis = root or ROOT
+    base = root or ROOT
     manifest = {}
-    for eintrag in TOOL_PATHS:
-        pfad = os.path.join(basis, eintrag)
-        if os.path.isfile(pfad):
-            with open(pfad, "rb") as handle:
-                manifest[eintrag] = hashlib.sha256(handle.read()).hexdigest()
+    for entry in TOOL_PATHS:
+        path = os.path.join(base, entry)
+        if os.path.isfile(path):
+            with open(path, "rb") as handle:
+                manifest[entry] = hashlib.sha256(handle.read()).hexdigest()
             continue
-        for wurzel, verzeichnisse, namen in os.walk(pfad):
-            verzeichnisse[:] = [v for v in verzeichnisse if v not in ANY_EXCLUDES]
-            for name in namen:
-                voll = os.path.join(wurzel, name)
-                rel = os.path.relpath(voll, basis).replace(os.sep, "/")
+        for dirpath, directories, names in os.walk(path):
+            directories[:] = [v for v in directories if v not in ANY_EXCLUDES]
+            for name in names:
+                full = os.path.join(dirpath, name)
+                rel = os.path.relpath(full, base).replace(os.sep, "/")
                 if not _tool_relevant(rel):
                     continue
-                with open(voll, "rb") as handle:
+                with open(full, "rb") as handle:
                     manifest[rel] = hashlib.sha256(handle.read()).hexdigest()
     return manifest
 
 
-def manifest_unterschied(lokal, entfernt):
+def manifest_difference(local, removed):
     """
     Rueckgabe: (neu, geaendert, entfallen) - jeweils sortierte Pfadlisten.
     Ein leeres entfernt-Manifest bedeutet "dort ist noch nichts".
     """
-    neu = sorted(p for p in lokal if p not in entfernt)
-    geaendert = sorted(p for p in lokal
-                       if p in entfernt and lokal[p] != entfernt[p])
-    entfallen = sorted(p for p in entfernt if p not in lokal)
-    return neu, geaendert, entfallen
+    new = sorted(p for p in local if p not in removed)
+    changed = sorted(p for p in local
+                       if p in removed and local[p] != removed[p])
+    dropped = sorted(p for p in removed if p not in local)
+    return new, changed, dropped
 
 
 SSH_OPTIONS = (
@@ -171,28 +171,28 @@ def cancel_current():
 # Prozessausfuehrung mit laufender Ausgabe
 # ---------------------------------------------------------------------
 
-def run(cmd, log=print, cwd=None, check=True, stdin_pfad=None):
+def run(cmd, log=print, cwd=None, check=True, stdin_path=None):
     """
     Fuehrt cmd aus und gibt jede Zeile sofort an log weiter, damit die
     Oberflaeche waehrend eines langen Builds nicht stumm bleibt.
 
-    stdin_pfad: eine Datei als Standardeingabe. So wandert ein Archiv
+    stdin_path: eine Datei als Standardeingabe. So wandert ein Archiv
     ueber dieselbe SSH-Verbindung, die es auf dem Server auspackt.
 
     Rueckgabe: (returncode, gesammelte Ausgabe)
     """
     log("$ " + " ".join(str(part) for part in cmd))
-    eingabe = open(stdin_pfad, "rb") if stdin_pfad else None
+    input_field = open(stdin_path, "rb") if stdin_path else None
     try:
         proc = subprocess.Popen(
             cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            stdin=eingabe if eingabe is not None else subprocess.DEVNULL,
+            stdin=input_field if input_field is not None else subprocess.DEVNULL,
             text=True, encoding="utf-8",
             errors="replace", bufsize=1, creationflags=NO_WINDOW,
         )
     except FileNotFoundError:
-        if eingabe is not None:
-            eingabe.close()
+        if input_field is not None:
+            input_field.close()
         raise TransportError("Programm nicht gefunden: " + str(cmd[0]))
 
     global CURRENT
@@ -207,8 +207,8 @@ def run(cmd, log=print, cwd=None, check=True, stdin_pfad=None):
         proc.wait()
     finally:
         CURRENT = None
-        if eingabe is not None:
-            eingabe.close()
+        if input_field is not None:
+            input_field.close()
     if check and proc.returncode != 0:
         raise TransportError(
             "Der Befehl endete mit Rueckgabewert {0}: {1}".format(
@@ -262,7 +262,7 @@ def to_wsl_path(win_path):
 # ---------------------------------------------------------------------
 
 # Was beim Abholen zurueckkommt.
-PAKET_ENDUNGEN = (".opsi", ".opsi.md5", ".opsi.zsync")
+PACKAGE_EXTENSIONS = (".opsi", ".opsi.md5", ".opsi.zsync")
 
 
 def _repo_filter(wanted):
@@ -286,51 +286,51 @@ def _repo_filter(wanted):
     return skip
 
 
-def _merkzettel_anhaengen(tar, manifest):
+def _append_staging(tar, manifest):
     """
     Haengt den Merkzettel als LETZTEN Eintrag an. tar packt der Reihe nach
     aus: bricht die Uebertragung ab, fehlt er also - und behauptet nie,
     etwas liege auf dem Server, was dort gar nicht angekommen ist.
     Frueher schrieb eine eigene SSH-Verbindung ihn hinterher.
     """
-    ordner = tempfile.mkdtemp(prefix="opsi-merkzettel-")
+    folder = tempfile.mkdtemp(prefix="opsi-merkzettel-")
     try:
-        pfad = os.path.join(ordner, TOOL_STAMP)
-        with open(pfad, "w", encoding="utf-8", newline="\n") as handle:
+        path = os.path.join(folder, TOOL_STAMP)
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(manifest, sort_keys=True))
-        tar.add(pfad, arcname=TOOL_STAMP)
+        tar.add(path, arcname=TOOL_STAMP)
     finally:
-        shutil.rmtree(ordner, ignore_errors=True)
+        shutil.rmtree(folder, ignore_errors=True)
 
 
-def packe_repository(archiv, wanted=None, manifest=None, wurzel=None):
+def pack_repository(archive, wanted=None, manifest=None, root=None):
     """Das Repository als tar.gz fuer das Hochladen per scp, Merkzettel zuletzt."""
-    wurzel = wurzel or ROOT
+    root = root or ROOT
     filter_ = _repo_filter(set(wanted or []))
     # Nur schwach komprimieren: Installer sind bereits gepackt, hoehere
     # Stufen kosten viel Zeit und bringen nichts.
-    with tarfile.open(archiv, "w:gz", compresslevel=1) as tar:
-        for entry in sorted(os.listdir(wurzel)):
+    with tarfile.open(archive, "w:gz", compresslevel=1) as tar:
+        for entry in sorted(os.listdir(root)):
             if entry in ROOT_EXCLUDES or entry in ANY_EXCLUDES or entry == TOOL_STAMP:
                 continue
-            tar.add(os.path.join(wurzel, entry), arcname=entry, filter=filter_)
+            tar.add(os.path.join(root, entry), arcname=entry, filter=filter_)
         if manifest is not None:
-            _merkzettel_anhaengen(tar, manifest)
+            _append_staging(tar, manifest)
 
 
-def packe_werkzeuge(archiv, manifest, wurzel=None):
+def pack_tools(archive, manifest, root=None):
     """Nur die Werkzeuge (bin/, common/, framework.toml), Merkzettel zuletzt."""
-    wurzel = wurzel or ROOT
-    with tarfile.open(archiv, "w:gz", compresslevel=1) as tar:
-        for eintrag in TOOL_PATHS:
-            pfad = os.path.join(wurzel, eintrag)
-            if os.path.exists(pfad):
-                tar.add(pfad, arcname=eintrag,
+    root = root or ROOT
+    with tarfile.open(archive, "w:gz", compresslevel=1) as tar:
+        for entry in TOOL_PATHS:
+            path = os.path.join(root, entry)
+            if os.path.exists(path):
+                tar.add(path, arcname=entry,
                         filter=lambda info: info if _tool_relevant(info.name) else None)
-        _merkzettel_anhaengen(tar, manifest)
+        _append_staging(tar, manifest)
 
 
-def rsync_befehl(quelle, merkzettel_quelle, ziel, remote, ssh_remote):
+def rsync_command(source, staging_source, target, remote, ssh_remote):
     """
     Das Hochladen per rsync samt Merkzettel - in EINER Verbindung.
 
@@ -343,7 +343,7 @@ def rsync_befehl(quelle, merkzettel_quelle, ziel, remote, ssh_remote):
     Weil der Merkzettel jetzt Teil der Quelle ist, entfaellt die fruehere
     Ausnahme, mit der --delete ihn verschonen musste.
     """
-    quellen = [q if q.endswith("/") else q + "/" for q in (quelle, merkzettel_quelle)]
+    sources = [q if q.endswith("/") else q + "/" for q in (source, staging_source)]
     cmd = ["wsl", "-e", "rsync", "-az", "--delete", "--delay-updates"]
     for name in ROOT_EXCLUDES:
         # fuehrender Schraegstrich verankert das Muster an der Wurzel
@@ -351,12 +351,12 @@ def rsync_befehl(quelle, merkzettel_quelle, ziel, remote, ssh_remote):
     for name in ANY_EXCLUDES:
         cmd.extend(["--exclude", name])
     cmd.extend(["-e", ssh_remote])
-    cmd.extend(quellen)
-    cmd.append("{0}:{1}/".format(ziel, remote))
+    cmd.extend(sources)
+    cmd.append("{0}:{1}/".format(target, remote))
     return cmd
 
 
-def packe_pakete_aus(strom, dest_dir):
+def unpack_packages(stream, dest_dir):
     """
     Liest ein tar-Archiv aus einem Datenstrom und legt die Paketdateien
     flach in dest_dir ab.
@@ -367,26 +367,26 @@ def packe_pakete_aus(strom, dest_dir):
 
     Rueckgabe: {produkt: [dateinamen]}.
     """
-    geholt = {}
+    fetched = {}
     try:
-        tar = tarfile.open(fileobj=strom, mode="r|")
+        tar = tarfile.open(fileobj=stream, mode="r|")
     except tarfile.ReadError as exc:
         # Ein ganz leerer Strom ist kein Fehler: dann gab es nichts zu holen.
         if "empty" in str(exc).lower():
-            return geholt
+            return fetched
         raise
     with tar:
-        for eintrag in tar:
-            teile = eintrag.name.split("/")
-            if (not eintrag.isfile() or len(teile) != 3 or teile[0] != "build"
-                    or teile[1] in ("", ".", "..")
-                    or not teile[2].endswith(PAKET_ENDUNGEN)):
+        for entry in tar:
+            parts = entry.name.split("/")
+            if (not entry.isfile() or len(parts) != 3 or parts[0] != "build"
+                    or parts[1] in ("", ".", "..")
+                    or not parts[2].endswith(PACKAGE_EXTENSIONS)):
                 continue
-            quelle = tar.extractfile(eintrag)
-            with open(os.path.join(dest_dir, teile[2]), "wb") as ziel:
-                shutil.copyfileobj(quelle, ziel, 1024 * 1024)
-            geholt.setdefault(teile[1], []).append(teile[2])
-    return geholt
+            source = tar.extractfile(entry)
+            with open(os.path.join(dest_dir, parts[2]), "wb") as target:
+                shutil.copyfileobj(source, target, 1024 * 1024)
+            fetched.setdefault(parts[1], []).append(parts[2])
+    return fetched
 
 
 # ---------------------------------------------------------------------
@@ -503,12 +503,12 @@ class Server:
         """
         folder = os.path.dirname(self.identity) or os.path.expanduser("~/.ssh")
         base = os.path.join(folder, "opsi_paketbau")
-        kandidat = base
-        zaehler = 2
-        while os.path.exists(kandidat) or kandidat == self.identity:
-            kandidat = "{0}_{1}".format(base, zaehler)
-            zaehler += 1
-        return kandidat
+        candidate = base
+        counter = 2
+        while os.path.exists(candidate) or candidate == self.identity:
+            candidate = "{0}_{1}".format(base, counter)
+            counter += 1
+        return candidate
 
     def key_is_encrypted(self):
         """
@@ -532,7 +532,7 @@ class Server:
         return result.returncode != 0
 
     def passphrase_hint(self):
-        neu = self.suggested_new_key_path()
+        new = self.suggested_new_key_path()
         return (
             "Der private Schluessel ist mit einer Passphrase geschuetzt:\n"
             "    " + self.identity + "\n\n"
@@ -547,9 +547,9 @@ class Server:
             "  b) Einen eigenen Schluessel ohne Passphrase nur fuer den\n"
             "     Paketbau anlegen. Der Dateiname ist bewusst ein anderer,\n"
             "     damit nichts Vorhandenes ueberschrieben wird:\n"
-            "         " + self.keygen_hint(neu) + "\n\n"
+            "         " + self.keygen_hint(new) + "\n\n"
             "     Danach in bin/win/config.toml eintragen:\n"
-            '         identity_file = "' + neu.replace("\\", "\\\\") + '"\n'
+            '         identity_file = "' + new.replace("\\", "\\\\") + '"\n'
         )
 
     def public_key_text(self):
@@ -647,26 +647,26 @@ class Server:
         Liest den Merkzettel vom Server. Ein leeres Ergebnis heisst "dort
         ist noch nichts oder nichts Lesbares" - dann wird uebertragen.
         """
-        ruhig = log or (lambda _zeile: None)
-        code, ausgabe = self.ssh(
+        quiet = log or (lambda _line: None)
+        code, output = self.ssh(
             "cat {0}/{1} 2>/dev/null".format(self.remote, TOOL_STAMP),
-            log=ruhig, check=False)
+            log=quiet, check=False)
         if code != 0:
             return {}
         # Eine Anmeldemeldung des Servers (motd) wuerde sonst stoeren -
         # deshalb gezielt die JSON-Zeile suchen.
-        for zeile in reversed(ausgabe.splitlines()):
-            zeile = zeile.strip()
-            if zeile.startswith("{") and zeile.endswith("}"):
+        for line in reversed(output.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
                 try:
-                    daten = json.loads(zeile)
+                    data = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(daten, dict):
-                    return daten
+                if isinstance(data, dict):
+                    return data
         return {}
 
-    def _auspacken_aus_stdin(self):
+    def _unpack_from_stdin(self):
         """Der Befehl, der ein tar.gz von der Standardeingabe im Repository auspackt."""
         return self.ssh_base() + [
             "mkdir -p {0} && cd {0} && tar xzf -".format(shlex.quote(self.remote))]
@@ -683,14 +683,14 @@ class Server:
         Aufrufs, der es auspackt. Frueher waren es vier - mkdir, scp, tar
         und der Merkzettel. Der steckt jetzt als letzter Eintrag im Archiv
         und kommt damit erst nach allem anderen an, siehe
-        _merkzettel_anhaengen().
+        _append_staging().
         """
         manifest = manifest if manifest is not None else tool_manifest()
         temp_dir = tempfile.mkdtemp(prefix="opsi-tools-")
         archive = os.path.join(temp_dir, "tools.tar.gz")
         try:
-            packe_werkzeuge(archive, manifest)
-            run(self._auspacken_aus_stdin(), log=log, stdin_pfad=archive)
+            pack_tools(archive, manifest)
+            run(self._unpack_from_stdin(), log=log, stdin_path=archive)
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
         return True
@@ -747,15 +747,15 @@ class Server:
         ssh_remote += " " + " ".join(SSH_OPTIONS)
         if identity:
             ssh_remote += " -i " + identity
-        merkzettel = tempfile.mkdtemp(prefix="opsi-merkzettel-")
+        staging = tempfile.mkdtemp(prefix="opsi-merkzettel-")
         try:
-            with open(os.path.join(merkzettel, TOOL_STAMP), "w",
+            with open(os.path.join(staging, TOOL_STAMP), "w",
                       encoding="utf-8", newline="\n") as handle:
                 handle.write(json.dumps(manifest, sort_keys=True))
-            run(rsync_befehl(source, to_wsl_path(merkzettel), self.target,
+            run(rsync_command(source, to_wsl_path(staging), self.target,
                              self.remote, ssh_remote), log=log)
         finally:
-            shutil.rmtree(merkzettel, ignore_errors=True)
+            shutil.rmtree(staging, ignore_errors=True)
         return True
 
     def _sync_up_scp(self, log, products=None, manifest=None):
@@ -774,10 +774,10 @@ class Server:
         temp_dir = tempfile.mkdtemp(prefix="opsi-sync-")
         archive = os.path.join(temp_dir, "repo.tar.gz")
         try:
-            packe_repository(archive, wanted, manifest)
+            pack_repository(archive, wanted, manifest)
             size = os.path.getsize(archive) / 1048576
             log("Archiv: {0:.1f} MB".format(size))
-            run(self._auspacken_aus_stdin(), log=log, stdin_pfad=archive)
+            run(self._unpack_from_stdin(), log=log, stdin_path=archive)
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
         return True
@@ -785,10 +785,10 @@ class Server:
     # --- Serverstand --------------------------------------------------
 
     def list_depot_products(self, depot_path, prefix, log=print):
-        """Nur die Produkte auf dem Depot - siehe serverstand()."""
-        return self.serverstand(depot_path, prefix, log=log)[0]
+        """Nur die Produkte auf dem Depot - siehe server_status()."""
+        return self.server_status(depot_path, prefix, log=log)[0]
 
-    def serverstand(self, depot_path, prefix, log=print):
+    def server_status(self, depot_path, prefix, log=print):
         """
         Fragt ab, welche Produkte auf dem Depot liegen und was per
         Hochladen im Repository auf dem Server liegt.
@@ -804,85 +804,85 @@ class Server:
                       Leer, wenn das Skript auf dem Server noch die alte
                       Fassung ist.
         """
-        befehl = 'cd {0} && python3 bin/build/depot-list.py "{1}" "{2}"'.format(
+        command = 'cd {0} && python3 bin/build/depot-list.py "{1}" "{2}"'.format(
             self.remote, depot_path, prefix)
-        code, ausgabe = self.ssh(befehl, log=lambda _zeile: None, check=False)
+        code, output = self.ssh(command, log=lambda _line: None, check=False)
 
         if code != 0:
-            if "No such file or directory" in ausgabe or "can't open file" in ausgabe:
+            if "No such file or directory" in output or "can't open file" in output:
                 raise TransportError(
                     "Auf dem Server gibt es bin/build/depot-list.py noch nicht.\n"
                     "Einmal 'Hochladen' ausfuehren, dann erneut versuchen."
                 )
             raise TransportError(
-                "Die Abfrage des Serverstands ist fehlgeschlagen:\n" + ausgabe.strip()
+                "Die Abfrage des Serverstands ist fehlgeschlagen:\n" + output.strip()
             )
 
         # Aus der Ausgabe nur die JSON-Zeile herausziehen: eine
         # Anmeldemeldung des Servers (motd) wuerde sonst stoeren.
-        for zeile in reversed(ausgabe.splitlines()):
-            zeile = zeile.strip()
-            if zeile.startswith("{") and zeile.endswith("}"):
+        for line in reversed(output.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
                 try:
-                    daten = json.loads(zeile)
+                    data = json.loads(line)
                 except ValueError:
                     continue
-                if daten.get("error"):
-                    raise TransportError(daten["error"])
-                return daten.get("products", []), daten.get("home", [])
+                if data.get("error"):
+                    raise TransportError(data["error"])
+                return data.get("products", []), data.get("home", [])
 
         raise TransportError(
-            "Die Antwort des Servers war nicht lesbar:\n" + ausgabe.strip()[:500]
+            "Die Antwort des Servers war nicht lesbar:\n" + output.strip()[:500]
         )
 
     # --- Produkte entfernen -------------------------------------------
 
-    def _produkt_entfernen_aufruf(self, modus, depot_path, prefix, produkte,
-                                  teile=(), force=False):
-        schalter = " ".join(shlex.quote(product_id) for product_id in produkte)
-        for teil in teile:
-            schalter += " --" + teil
+    def _product_remove_call(self, mode, depot_path, prefix, products,
+                                  parts=(), force=False):
+        flag = " ".join(shlex.quote(product_id) for product_id in products)
+        for part in parts:
+            flag += " --" + part
         if force:
-            schalter += " --force"
-        return ('cd {remote} && python3 bin/build/product-remove.py {modus} '
-                '{remote} {depot} {prefix} {schalter}').format(
-            remote=shlex.quote(self.remote), modus=modus,
+            flag += " --force"
+        return ('cd {remote} && python3 bin/build/product-remove.py {mode} '
+                '{remote} {depot} {prefix} {flag}').format(
+            remote=shlex.quote(self.remote), mode=mode,
             depot=shlex.quote(depot_path), prefix=shlex.quote(prefix),
-            schalter=schalter)
+            flag=flag)
 
-    def _entfernen_antwort(self, ausgabe, code):
+    def _remove_response(self, output, code):
         """Die JSON-Zeile aus der Serverantwort - motd-fest wie sonst auch."""
-        for zeile in reversed(ausgabe.splitlines()):
-            zeile = zeile.strip()
-            if zeile.startswith("{") and zeile.endswith("}"):
+        for line in reversed(output.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
                 try:
-                    return json.loads(zeile)
+                    return json.loads(line)
                 except ValueError:
                     continue
-        if code != 0 and ("No such file" in ausgabe or "can't open file" in ausgabe):
+        if code != 0 and ("No such file" in output or "can't open file" in output):
             raise TransportError(
                 "Auf dem Server gibt es bin/build/product-remove.py noch "
                 "nicht.\nEinmal 'Hochladen' ausfuehren, dann erneut "
                 "versuchen."
             )
         raise TransportError(
-            "Die Antwort des Servers war nicht lesbar:\n" + ausgabe.strip()[:500]
+            "Die Antwort des Servers war nicht lesbar:\n" + output.strip()[:500]
         )
 
-    def product_inventory(self, depot_path, prefix, produkte, log=print):
+    def product_inventory(self, depot_path, prefix, products, log=print):
         """
         Was auf dem Server zu diesen Produkten liegt, samt Zahl der
         Clients, die sie installiert haben. Aendert nichts.
         """
-        befehl = self._produkt_entfernen_aufruf(
-            "--inventory", depot_path, prefix, produkte)
-        code, ausgabe = self.ssh(befehl, log=lambda _z: None, check=False)
-        daten = self._entfernen_antwort(ausgabe, code)
-        if daten.get("error"):
-            raise TransportError(daten["error"])
-        return daten.get("produkte", [])
+        command = self._product_remove_call(
+            "--inventory", depot_path, prefix, products)
+        code, output = self.ssh(command, log=lambda _z: None, check=False)
+        data = self._remove_response(output, code)
+        if data.get("error"):
+            raise TransportError(data["error"])
+        return data.get("products", [])
 
-    def product_remove(self, depot_path, prefix, produkte, teile,
+    def product_remove(self, depot_path, prefix, products, parts,
                        force=False, log=print):
         """
         Entfernt die Produkte. "teile" waehlt aus: "depot", "files".
@@ -890,15 +890,15 @@ class Server:
         Ohne force verweigert der Server den Dienst, solange Clients das
         Produkt installiert haben - das ist dort begruendet, nicht hier.
         """
-        befehl = self._produkt_entfernen_aufruf(
-            "--remove", depot_path, prefix, produkte, teile, force)
-        code, ausgabe = self.ssh(befehl, log=lambda _z: None, check=False)
-        daten = self._entfernen_antwort(ausgabe, code)
-        for zeile in daten.get("protokoll", []):
-            log("  " + zeile)
-        if daten.get("error"):
-            raise TransportError(daten["error"])
-        return daten
+        command = self._product_remove_call(
+            "--remove", depot_path, prefix, products, parts, force)
+        code, output = self.ssh(command, log=lambda _z: None, check=False)
+        data = self._remove_response(output, code)
+        for line in data.get("log", []):
+            log("  " + line)
+        if data.get("error"):
+            raise TransportError(data["error"])
+        return data
 
     # --- Uebertragung zurueck ----------------------------------------
 
@@ -915,17 +915,17 @@ class Server:
         Rueckgabe: {produkt: [dateinamen]} - ein Produkt ohne Paket fehlt.
         """
         os.makedirs(dest_dir, exist_ok=True)
-        verzeichnisse = " ".join(shlex.quote("build/" + p) for p in product_ids)
-        befehl = self.ssh_base() + [
+        directories = " ".join(shlex.quote("build/" + p) for p in product_ids)
+        command = self.ssh_base() + [
             'cd {0} && for d in {1}; do for f in "$d"/*.opsi "$d"/*.opsi.md5 '
             '"$d"/*.opsi.zsync; do [ -f "$f" ] && printf "%s\\n" "$f"; done; done '
-            '| tar -cf - -T -'.format(shlex.quote(self.remote), verzeichnisse)]
-        log("$ " + " ".join(befehl))
-        fehlerausgabe = tempfile.TemporaryFile()
+            '| tar -cf - -T -'.format(shlex.quote(self.remote), directories)]
+        log("$ " + " ".join(command))
+        error_output = tempfile.TemporaryFile()
         try:
             try:
-                proc = subprocess.Popen(befehl, stdout=subprocess.PIPE,
-                                        stderr=fehlerausgabe,
+                proc = subprocess.Popen(command, stdout=subprocess.PIPE,
+                                        stderr=error_output,
                                         stdin=subprocess.DEVNULL,
                                         creationflags=NO_WINDOW)
             except FileNotFoundError:
@@ -934,7 +934,7 @@ class Server:
             CURRENT = proc
             try:
                 try:
-                    geholt = packe_pakete_aus(proc.stdout, dest_dir)
+                    fetched = unpack_packages(proc.stdout, dest_dir)
                 except tarfile.TarError as exc:
                     proc.kill()
                     raise TransportError(
@@ -943,26 +943,26 @@ class Server:
                 proc.wait()
             finally:
                 CURRENT = None
-            fehlerausgabe.seek(0)
-            fehlertext = fehlerausgabe.read().decode("utf-8", "replace").strip()
+            error_output.seek(0)
+            error_text = error_output.read().decode("utf-8", "replace").strip()
         finally:
-            fehlerausgabe.close()
+            error_output.close()
         if proc.returncode != 0:
             raise TransportError(
                 "Das Abholen ist fehlgeschlagen (Rueckgabewert {0}):\n{1}".format(
-                    proc.returncode, fehlertext))
+                    proc.returncode, error_text))
 
         for product_id in product_ids:
-            got = geholt.get(product_id, [])
+            got = fetched.get(product_id, [])
             if not got:
                 continue
             log("Zurueckgeholt: " + ", ".join(got))
-            missing = [suffix for suffix in PAKET_ENDUNGEN
+            missing = [suffix for suffix in PACKAGE_EXTENSIONS
                        if not any(n.endswith(suffix) for n in got)]
             if missing:
                 log("WARNUNG: bei " + product_id + " fehlen " + ", ".join(missing)
                     + " - wurde opsi-makepackage mit --no-zsync aufgerufen?")
-        return geholt
+        return fetched
 
 
 def main(argv):

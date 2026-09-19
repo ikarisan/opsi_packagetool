@@ -657,7 +657,7 @@ Woher du sie bekommst: **das Werkzeug schlägt sie dir vor.** Im Repository hei�
 über alle Versionen gleich, beim Hersteller trägt ihr Name aber fast immer die Version —
 und die Download-Adresse steht weiter in der `product.toml`. Bei Weiterleitungsadressen
 wie `download.mozilla.org/?product=…` merkt sich `fetch.py` den Namen, unter dem der
-Server die Datei ausgeliefert hat (`quellname` in `probe.json`).
+Server die Datei ausgeliefert hat (`vendor_filename` in `probe.json`).
 
 Im Fenster nach *Analysieren* ist das Feld **Version** dann schon vorbelegt, und der
 Befund sagt, woher der Wert stammt. Nachsehen musst du trotzdem: geraten wird nur aus

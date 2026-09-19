@@ -33,44 +33,44 @@ import sys
 import tomllib
 
 
-LEER = {"version": "", "package_version": "", "name": "", "description": ""}
+EMPTY = {"version": "", "package_version": "", "name": "", "description": ""}
 
 # Das Repository auf dem Server - dieses Skript liegt in bin/build/.
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def fill_package_times(produkte, depot_path):
+def fill_package_times(products, depot_path):
     """Fuellt fehlende mtime-Felder aus dem Depot-Verzeichnis nach.
 
     Die CLI liefert je nach Serverversion zuweilen keinen Zeitstempel; auf
     dem Depot ist das Verzeichnis selbst aber der naechstliegende Wert.
     """
-    if not depot_path or not isinstance(produkte, list):
-        return produkte
+    if not depot_path or not isinstance(products, list):
+        return products
 
     with os.scandir(depot_path) as entries:
         dir_names = {entry.name for entry in entries if entry.is_dir()}
 
-    for produkt in produkte:
-        if not isinstance(produkt, dict):
+    for product in products:
+        if not isinstance(product, dict):
             continue
-        if produkt.get("mtime") not in (None, "", 0):
+        if product.get("mtime") not in (None, "", 0):
             continue
-        product_id = str(produkt.get("id") or "").strip()
+        product_id = str(product.get("id") or "").strip()
         if not product_id:
             continue
         candidate = os.path.join(depot_path, product_id)
         if os.path.isdir(candidate):
             try:
-                produkt["mtime"] = int(os.path.getmtime(candidate))
+                product["mtime"] = int(os.path.getmtime(candidate))
             except OSError:
                 pass
         elif product_id in dir_names:
             try:
-                produkt["mtime"] = int(os.path.getmtime(os.path.join(depot_path, product_id)))
+                product["mtime"] = int(os.path.getmtime(os.path.join(depot_path, product_id)))
             except OSError:
                 pass
-    return produkte
+    return products
 
 
 def parse_maybe_epoch(value):
@@ -127,37 +127,37 @@ def parse_opsi_cli_package_list(payload):
     if not isinstance(payload, list):
         return []
 
-    produkte = []
-    for eintrag in payload:
-        if not isinstance(eintrag, dict):
+    products = []
+    for entry in payload:
+        if not isinstance(entry, dict):
             continue
         product_id = (
-            eintrag.get("id")
-            or eintrag.get("productId")
-            or eintrag.get("product_id")
+            entry.get("id")
+            or entry.get("productId")
+            or entry.get("product_id")
             or ""
         )
         version = (
-            eintrag.get("version")
-            or eintrag.get("productVersion")
-            or eintrag.get("product_version")
+            entry.get("version")
+            or entry.get("productVersion")
+            or entry.get("product_version")
             or ""
         )
         package_version = (
-            eintrag.get("packageVersion")
-            or eintrag.get("package_version")
-            or eintrag.get("packageVersion")
+            entry.get("packageVersion")
+            or entry.get("package_version")
+            or entry.get("packageVersion")
             or ""
         )
-        name = eintrag.get("name") or eintrag.get("productName") or ""
-        description = eintrag.get("description") or ""
+        name = entry.get("name") or entry.get("productName") or ""
+        description = entry.get("description") or ""
         mtime = parse_maybe_epoch(
-            eintrag.get("mtime")
-            or eintrag.get("modified")
-            or eintrag.get("created")
-            or eintrag.get("created_at")
-            or eintrag.get("creationTime")
-            or eintrag.get("lastModified")
+            entry.get("mtime")
+            or entry.get("modified")
+            or entry.get("created")
+            or entry.get("created_at")
+            or entry.get("creationTime")
+            or entry.get("lastModified")
             or 0
         )
 
@@ -172,8 +172,8 @@ def parse_opsi_cli_package_list(payload):
         }
         if not obj["id"]:
             continue
-        produkte.append(obj)
-    return produkte
+        products.append(obj)
+    return products
 
 
 def read_opsi_cli_package_list(prefix=""):
@@ -194,33 +194,33 @@ def read_opsi_cli_package_list(prefix=""):
     except OSError as exc:
         return [], "opsi-cli konnte nicht gestartet werden: " + str(exc)
 
-    ausgabe = (proc.stdout or "") + (proc.stderr or "")
+    output = (proc.stdout or "") + (proc.stderr or "")
     if proc.returncode != 0:
-        return [], (ausgabe.strip() or "opsi-cli package list war nicht erfolgreich")
+        return [], (output.strip() or "opsi-cli package list war nicht erfolgreich")
 
     try:
-        daten = json.loads(ausgabe)
+        data = json.loads(output)
     except ValueError:
-        for zeile in reversed(ausgabe.splitlines()):
-            zeile = zeile.strip()
-            if zeile.startswith("[") or zeile.startswith("{"):
+        for line in reversed(output.splitlines()):
+            line = line.strip()
+            if line.startswith("[") or line.startswith("{"):
                 try:
-                    daten = json.loads(zeile)
+                    data = json.loads(line)
                     break
                 except ValueError:
                     continue
         else:
             return [], "opsi-cli package list gab kein JSON zurueck"
 
-    produkte = parse_opsi_cli_package_list(daten)
+    products = parse_opsi_cli_package_list(data)
     if prefix:
-        produkte = [p for p in produkte if str(p["id"]).startswith(prefix)]
-    if produkte:
-        produkte = fill_package_times(produkte, "/var/lib/opsi/depot")
-    return produkte, ""
+        products = [p for p in products if str(p["id"]).startswith(prefix)]
+    if products:
+        products = fill_package_times(products, "/var/lib/opsi/depot")
+    return products, ""
 
 
-def lies_datei(pfad):
+def read_file(path):
     """
     Liest eine Datei und benennt das Hindernis, falls es eines gibt.
 
@@ -234,40 +234,40 @@ def lies_datei(pfad):
     Rueckgabe: (inhalt oder None, problem als Klartext oder "")
     """
     try:
-        with open(pfad, "rb") as handle:
+        with open(path, "rb") as handle:
             return handle.read(), ""
     except FileNotFoundError:
         return None, ""
     except PermissionError:
-        return None, ("Zugriff verweigert auf " + pfad + " (Benutzer "
+        return None, ("Zugriff verweigert auf " + path + " (Benutzer "
                       + getpass.getuser() + ")")
     except OSError as exc:
-        return None, "Nicht lesbar: " + pfad + " (" + str(exc) + ")"
+        return None, "Nicht lesbar: " + path + " (" + str(exc) + ")"
 
 
-def parse_legacy(rohtext):
+def parse_legacy(raw_text):
     """Altformat OPSI/control - Zeilen der Form 'schluessel: wert'."""
-    werte = dict(LEER)
-    abschnitt = ""
-    for zeile in rohtext.splitlines():
-        zeile = zeile.rstrip()
-        if zeile.startswith("["):
-            abschnitt = zeile.strip("[]").lower()
+    values = dict(EMPTY)
+    section = ""
+    for line in raw_text.splitlines():
+        line = line.rstrip()
+        if line.startswith("["):
+            section = line.strip("[]").lower()
             continue
-        if ":" not in zeile:
+        if ":" not in line:
             continue
-        schluessel, _, wert = zeile.partition(":")
-        schluessel = schluessel.strip().lower()
-        wert = wert.strip()
-        if abschnitt == "product" and schluessel == "version":
-            werte["version"] = wert
-        elif abschnitt == "package" and schluessel == "version":
-            werte["package_version"] = wert
-        elif abschnitt == "product" and schluessel == "name":
-            werte["name"] = wert
-        elif abschnitt == "product" and schluessel == "description":
-            werte["description"] = wert
-    return werte
+        key, _, value = line.partition(":")
+        key = key.strip().lower()
+        value = value.strip()
+        if section == "product" and key == "version":
+            values["version"] = value
+        elif section == "package" and key == "version":
+            values["package_version"] = value
+        elif section == "product" and key == "name":
+            values["name"] = value
+        elif section == "product" and key == "description":
+            values["description"] = value
+    return values
 
 
 def read_control(product_dir):
@@ -285,10 +285,10 @@ def read_control(product_dir):
     toml_path = os.path.join(product_dir, "OPSI", "control.toml")
     legacy_path = os.path.join(product_dir, "OPSI", "control")
 
-    roh, problem = lies_datei(toml_path)
-    if roh is not None:
+    raw, problem = read_file(toml_path)
+    if raw is not None:
         try:
-            data = tomllib.loads(roh.decode("utf-8", "replace"))
+            data = tomllib.loads(raw.decode("utf-8", "replace"))
             return {
                 "version": data.get("Product", {}).get("version", ""),
                 "package_version": str(data.get("Package", {}).get("version", "")),
@@ -299,20 +299,20 @@ def read_control(product_dir):
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
             problem = "OPSI/control.toml ist syntaktisch fehlerhaft: " + str(exc)
 
-    roh2, problem2 = lies_datei(legacy_path)
-    if roh2 is not None:
-        werte = parse_legacy(roh2.decode("utf-8", "replace"))
+    raw2, problem2 = read_file(legacy_path)
+    if raw2 is not None:
+        values = parse_legacy(raw2.decode("utf-8", "replace"))
         # Das Altformat ist die Rueckfallebene. Wenn daraus keine Version
         # herauskommt, war der eigentliche Grund der von control.toml.
-        werte["problem"] = "" if werte["version"] else (
+        values["problem"] = "" if values["version"] else (
             problem or "In OPSI/control steht keine Produktversion.")
-        return werte
+        return values
 
-    ergebnis = dict(LEER)
-    ergebnis["problem"] = problem or problem2 or (
+    result = dict(EMPTY)
+    result["problem"] = problem or problem2 or (
         "Weder OPSI/control.toml noch OPSI/control vorhanden in "
         + os.path.join(product_dir, "OPSI"))
-    return ergebnis
+    return result
 
 
 def read_home(root, prefix=""):
@@ -327,49 +327,49 @@ def read_home(root, prefix=""):
     Dieselbe Regel wie im Panel (product_status): [source] version, sonst
     die Version aus probe.json; die Paketversion aus [package] version.
     """
-    basis = os.path.join(root, "products")
+    base = os.path.join(root, "products")
     try:
-        namen = sorted(os.listdir(basis))
+        names = sorted(os.listdir(base))
     except OSError:
         return []
 
-    produkte = []
-    for name in namen:
+    products = []
+    for name in names:
         # Nur Produktverzeichnisse. Eine Datei wie products/.gitkeep ergab
         # sonst beim Oeffnen von ".gitkeep/product.toml" einen OSError
         # "kein Verzeichnis" - der zaehlte als Leseproblem, und im Panel
         # stand ein Produkt "intern_.gitkeep".
-        if name.startswith(".") or not os.path.isdir(os.path.join(basis, name)):
+        if name.startswith(".") or not os.path.isdir(os.path.join(base, name)):
             continue
-        roh, problem = lies_datei(os.path.join(basis, name, "product.toml"))
-        if roh is None and not problem:
+        raw, problem = read_file(os.path.join(base, name, "product.toml"))
+        if raw is None and not problem:
             continue
-        eintrag = {"id": prefix + name, "version": "", "package_version": "",
-                   "problem": problem, "gebaut": gebautes_paket(root, name, prefix)}
-        if roh is not None:
+        entry = {"id": prefix + name, "version": "", "package_version": "",
+                   "problem": problem, "built": built_package(root, name, prefix)}
+        if raw is not None:
             try:
-                cfg = tomllib.loads(roh.decode("utf-8", "replace"))
+                cfg = tomllib.loads(raw.decode("utf-8", "replace"))
             except tomllib.TOMLDecodeError as exc:
                 cfg = {}
-                eintrag["problem"] = ("product.toml ist syntaktisch fehlerhaft: "
+                entry["problem"] = ("product.toml ist syntaktisch fehlerhaft: "
                                       + str(exc))
             version = str(cfg.get("source", {}).get("version") or "")
             if not version:
-                probe, _ = lies_datei(os.path.join(basis, name, "probe.json"))
+                probe, _ = read_file(os.path.join(base, name, "probe.json"))
                 if probe is not None:
                     try:
                         version = str(json.loads(
                             probe.decode("utf-8", "replace")).get("version") or "")
                     except (ValueError, AttributeError):
                         pass
-            paket = cfg.get("package", {}).get("version", "")
-            eintrag["version"] = paketversion_wie_beim_bauen(version)
-            eintrag["package_version"] = "" if paket in (None, "") else str(paket)
-        produkte.append(eintrag)
-    return produkte
+            package = cfg.get("package", {}).get("version", "")
+            entry["version"] = package_version_like_when_build(version)
+            entry["package_version"] = "" if package in (None, "") else str(package)
+        products.append(entry)
+    return products
 
 
-def gebautes_paket(root, name, prefix=""):
+def built_package(root, name, prefix=""):
     """
     Die Version des Pakets, das auf dem Server fertig gebaut unter
     build/<name>/ liegt, als "<version>-<paketversion>" - "" wenn keines da
@@ -381,28 +381,28 @@ def gebautes_paket(root, name, prefix=""):
     <praefix><name>_<version>-<paketversion>.opsi ab. Scheitert das
     Paketieren, fehlt es - genau das soll auffallen.
     """
-    verzeichnis = os.path.join(root, "build", name)
+    directory = os.path.join(root, "build", name)
     try:
-        namen = os.listdir(verzeichnis)
+        names = os.listdir(directory)
     except OSError:
         return ""
-    anfang = prefix + name + "_"
-    gefunden = []
-    for datei in namen:
-        if not (datei.startswith(anfang) and datei.endswith(".opsi")):
+    beginning = prefix + name + "_"
+    found = []
+    for file in names:
+        if not (file.startswith(beginning) and file.endswith(".opsi")):
             continue
-        rest = datei[len(anfang):-len(".opsi")]
-        version, trenner, paket = rest.rpartition("-")
-        if trenner and version and paket.isdigit():
+        rest = file[len(beginning):-len(".opsi")]
+        version, separator, package = rest.rpartition("-")
+        if separator and version and package.isdigit():
             try:
-                zeit = os.path.getmtime(os.path.join(verzeichnis, datei))
+                time = os.path.getmtime(os.path.join(directory, file))
             except OSError:
-                zeit = 0
-            gefunden.append((zeit, version + "-" + paket))
-    return max(gefunden)[1] if gefunden else ""
+                time = 0
+            found.append((time, version + "-" + package))
+    return max(found)[1] if found else ""
 
 
-def paketversion_wie_beim_bauen(version):
+def package_version_like_when_build(version):
     """
     Die Version so, wie generate.py sie ins Paket schreibt. Ohne das stand
     in "Version Server" etwa "1.3.315+420b08b2a9", im Depot aber "1.3.315" -
@@ -410,9 +410,9 @@ def paketversion_wie_beim_bauen(version):
     """
     if not version:
         return version
-    verzeichnis = os.path.dirname(os.path.abspath(__file__))
-    if verzeichnis not in sys.path:
-        sys.path.insert(0, verzeichnis)
+    directory = os.path.dirname(os.path.abspath(__file__))
+    if directory not in sys.path:
+        sys.path.insert(0, directory)
     try:
         import generate
         return generate.sanitize_version(version)
@@ -427,14 +427,14 @@ def main(argv):
     depot = argv[1]
     prefix = argv[2] if len(argv) > 2 else ""
 
-    produkte, problem = read_opsi_cli_package_list(prefix)
-    produkte = fill_package_times(produkte, depot)
-    if produkte:
+    products, problem = read_opsi_cli_package_list(prefix)
+    products = fill_package_times(products, depot)
+    if products:
         print(json.dumps({
             "depot": depot,
             "prefix": prefix,
             "user": getpass.getuser(),
-            "products": produkte,
+            "products": products,
             "home": read_home(ROOT, prefix),
         }))
         return 0

@@ -1,6 +1,6 @@
 {
-  "fehler": "",
-  "geprueft_am": "2026-09-19T12:28:38",
+  "checked_at": "2026-09-19T12:28:38",
+  "error": "",
   "url": "https://endoflife.date/api/python/3.13.json",
   "version": "3.13.15150"
 }

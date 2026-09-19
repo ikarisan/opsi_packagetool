@@ -1,6 +1,6 @@
 {
-  "fehler": "",
-  "geprueft_am": "2026-09-18T19:36:42",
+  "checked_at": "2026-09-18T19:36:42",
+  "error": "",
   "url": "https://raw.githubusercontent.com/zabbix/zabbix/refs/heads/master/publiccode.yml",
   "version": "7.4.14"
 }

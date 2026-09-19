@@ -1,6 +1,6 @@
 {
-  "fehler": "",
-  "geprueft_am": "2026-09-19T12:24:46",
+  "checked_at": "2026-09-19T12:24:46",
+  "error": "",
   "url": "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'pdfxchangeeditor')%20and%20IsLatestVersion",
   "version": "11.0.1"
 }

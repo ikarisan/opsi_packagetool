@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-panel_ablauf.py - was getan wird: die Schritte und ihre Ausfuehrung.
+panel_runner.py - was getan wird: die Schritte und ihre Ausfuehrung.
 
   Von URL laden -> Analysieren -> Hochladen -> Paket bauen ->
   Auf Depot einspielen -> Paket abholen
@@ -12,7 +12,7 @@ laesst sich derselbe Ablauf mit --cli automatisieren und im Fenster
 anklicken, ohne dass es ihn zweimal gibt.
 
 Was vorliegt - Produkte, Versionen, Projektname -, steht in
-panel_stand.py; das Fenster baut opsi_panel.py.
+panel_status.py; das Fenster baut opsi_panel.py.
 """
 
 import os
@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import fetch as fetch_mod        # noqa: E402
 import ofwhttp                   # noqa: E402
-import panel_status as stand      # noqa: E402
+import panel_status as status    # noqa: E402
 import probe as probe_mod        # noqa: E402
 import review as review_mod      # noqa: E402
 import transport                 # noqa: E402
@@ -98,22 +98,22 @@ STEP_GROUPS = (
 
 # Praefix der iid im Baum fuer Zeilen, die es nur auf dem Server gibt.
 # Damit kollidieren sie nicht mit den lokalen Produkt-IDs.
-NUR_SERVER = "@server:"
+ONLY_SERVER = "@server:"
 
 # Schritte, die ein lokales Produktverzeichnis brauchen. Fuer eine Zeile,
 # die es nur auf dem Server gibt, sind sie sinnlos und werden ausgegraut.
-BRAUCHT_LOKAL = ("fetch", "probe", "edit", "check", "sync", "build")
+NEEDS_LOCAL = ("fetch", "probe", "edit", "check", "sync", "build")
 
 # Schritte, die auf diesem Rechner laufen. Runner.run fuehrt sie fuer alle
 # Produkte aus, BEVOR hochgeladen wird - alles uebrige danach.
-LOKALE_SCHRITTE = ("fetch", "probe", "edit", "check")
+LOCAL_STEPS = ("fetch", "probe", "edit", "check")
 
 # Schritte, die den Stand auf dem Server veraendern. Nach ihnen gleicht das
 # Panel die Liste von selbst mit dem Server ab.
-SCHRITTE_MIT_SERVERWIRKUNG = ("sync", "build", "publish", "cleanup")
+STEPS_TOUCHING_SERVER = ("sync", "build", "publish", "cleanup")
 
 
-def serverabgleich_noetig(steps, ok):
+def server_sync_needed(steps, ok):
     """
     Ob nach einem Lauf der Serverstand neu abgerufen wird: wenn einer der
     Schritte den Server veraendert hat und mindestens ein Produkt dabei
@@ -121,14 +121,14 @@ def serverabgleich_noetig(steps, ok):
     nach dem Einspielen weiter den alten Stand, und die Zeichen dazwischen
     behaupteten, es stuende noch etwas aus.
     """
-    return bool(ok) and any(step in SCHRITTE_MIT_SERVERWIRKUNG for step in steps)
+    return bool(ok) and any(step in STEPS_TOUCHING_SERVER for step in steps)
 
 
 class Stopped(Exception):
     """Der Benutzer hat den ganzen Durchgang abgebrochen."""
 
 
-class Uebersprungen(Exception):
+class Skipped(Exception):
     """
     Der Benutzer hat nur dieses eine Produkt verworfen.
 
@@ -170,7 +170,7 @@ def server_cleanup_command(product_id, remote_root):
     if not remote_root:
         raise ValueError("remote_root darf nicht leer sein")
 
-    product_prefix_value = stand.product_prefix()
+    product_prefix_value = status.product_prefix()
     build_dir = remote_root + "/build/" + product_id
     dist_prefix = remote_root + "/dist/" + product_prefix_value + product_id + "_"
     escaped_build = build_dir.replace('"', '\\"')
@@ -183,16 +183,16 @@ def server_cleanup_command(product_id, remote_root):
     )
 
 
-def aufraeum_befehl(produkte, remote_root):
+def cleanup_command(products, remote_root):
     """Das Aufraeumen aller Produkte in EINEM Aufruf - siehe server_cleanup_command()."""
-    return "; ".join(server_cleanup_command(p, remote_root) for p in produkte)
+    return "; ".join(server_cleanup_command(p, remote_root) for p in products)
 
 
 # Letzte Zeile von opsi-build.sh: welche Produkte geklappt haben.
-ERGEBNIS_MARKE = "OFW-ERGEBNIS"
+RESULT_MARKER = "OFW-ERGEBNIS"
 
 
-def server_befehl(remote_root, produkte, bauen, einspielen, properties="keep",
+def server_command(remote_root, products, build, deploy, properties="keep",
                   depot="", stop_on_error=False):
     """
     Der EINE Aufruf von opsi-build.sh fuer alle Produkte einer Serverphase.
@@ -205,42 +205,42 @@ def server_befehl(remote_root, produkte, bauen, einspielen, properties="keep",
     auf dem Server, Properties-Modus und Depot stammen aus Dateien, die
     jemand von Hand pflegt.
     """
-    argumente = []
-    if einspielen:
-        argumente.append("--publish" if bauen else "--only-publish")
-        argumente += ["--properties", properties or "keep"]
+    arguments = []
+    if deploy:
+        arguments.append("--publish" if build else "--only-publish")
+        arguments += ["--properties", properties or "keep"]
         if depot:
-            argumente += ["--depot", depot]
+            arguments += ["--depot", depot]
     if stop_on_error:
-        argumente.append("--stop-on-error")
-    argumente += list(produkte)
+        arguments.append("--stop-on-error")
+    arguments += list(products)
     return "cd {0} && bash bin/build/opsi-build.sh {1}".format(
-        shlex.quote(remote_root), " ".join(shlex.quote(a) for a in argumente))
+        shlex.quote(remote_root), " ".join(shlex.quote(a) for a in arguments))
 
 
-def lies_ergebnis(ausgabe):
+def read_result(output):
     """
     (erfolgreich, fehlgeschlagen) aus der Ergebniszeile von opsi-build.sh.
 
     None, wenn sie fehlt: dann ist das Skript vorher abgebrochen, oder auf
     dem Server liegt noch eine Fassung ohne diese Zeile.
     """
-    for zeile in reversed((ausgabe or "").splitlines()):
-        zeile = zeile.strip()
-        if not zeile.startswith(ERGEBNIS_MARKE + " "):
+    for line in reversed((output or "").splitlines()):
+        line = line.strip()
+        if not line.startswith(RESULT_MARKER + " "):
             continue
-        felder = {}
-        for teil in zeile.split()[1:]:
-            name, _, wert = teil.partition("=")
-            felder[name] = [p for p in wert.split(",") if p]
-        return felder.get("erfolgreich", []), felder.get("fehlgeschlagen", [])
+        fields = {}
+        for part in line.split()[1:]:
+            name, _, value = part.partition("=")
+            fields[name] = [p for p in value.split(",") if p]
+        return fields.get("erfolgreich", []), fields.get("fehlgeschlagen", [])
     return None
 
 
-# Reservierter Schluessel im Rueckgabewert von zeige_review(): kein
+# Reservierter Schluessel im Rueckgabewert von show_review(): kein
 # Feld der product.toml, sondern die Protokollzeilen des Bildschreibens.
 # Dasselbe Muster wie "dependency".
-BILD_MELDUNGEN = "__bildmeldungen__"
+IMAGE_MESSAGES = "__bildmeldungen__"
 
 
 class Runner:
@@ -259,7 +259,7 @@ class Runner:
         # Produkte, deren Paketversion in diesem Lauf wegen einer neuen
         # Produktversion auf 1 gesetzt wurde - dort wird beim Hochladen
         # nicht zusaetzlich erhoeht.
-        self._neu_begonnen = set()
+        self._newly_begun = set()
         self.stop_flag = threading.Event()
         self._server = None
         self._config = None
@@ -295,7 +295,7 @@ class Runner:
         self.check_stop()
         self.log("--- " + STEP_LABELS["fetch"] + ": " + product_id)
         return fetch_mod.fetch_product(product_id, cfg=self.config, log=self.log,
-                                       erinnern=False)
+                                       remember=False)
 
     def step_probe(self, product_id):
         self.check_stop()
@@ -306,27 +306,27 @@ class Runner:
         # zeigen: gerade dort werden Beschreibung und Abhaengigkeit
         # gepflegt, und ein Dateipaket ist der haeufigste Fall fuer eine
         # Abhaengigkeit ueberhaupt.
-        if not review_mod.braucht_installer(product_id):
+        if not review_mod.needs_installer(product_id):
             self.log("  Kein Installer in diesem Pakettyp - nichts auszulesen.")
-            self.pruefung_vorlegen(product_id, {}, {})
+            self.check_result_before_create(product_id, {}, {})
             return
         # Den bisherigen Stand sichern, bevor probe.json ueberschrieben
         # wird - erst der Vergleich beider Staende zeigt, was sich
         # geaendert hat.
-        vorher = review_mod.lade_probe(product_id)
+        before = review_mod.load_probe(product_id)
         data, out_path = probe_mod.probe_product(product_id)
         self.log("  Version : {0}   [{1}]".format(
             data.get("version") or "NICHT ERMITTELBAR", data.get("version_source", "")))
-        if data.get("version_im_namen"):
+        if data.get("version_from_name"):
             self.log("  Im Namen: {0}   [{1}]".format(
-                data["version_im_namen"], data["version_im_namen_quelle"]))
+                data["version_from_name"], data["version_from_name_source"]))
         if data.get("product_code"):
             self.log("  Code    : " + data["product_code"])
         if data.get("features"):
             self.log("  Features: " + ", ".join(f["name"] for f in data["features"]))
         self.log("  geschrieben: " + out_path)
 
-        self.pruefung_vorlegen(product_id, data, vorher)
+        self.check_result_before_create(product_id, data, before)
 
     def step_edit(self, product_id):
         """
@@ -338,12 +338,12 @@ class Runner:
         """
         self.check_stop()
         self.log("--- " + STEP_LABELS["edit"] + ": " + product_id)
-        daten = review_mod.lade_probe(product_id)
-        if not daten and review_mod.braucht_installer(product_id):
+        data = review_mod.load_probe(product_id)
+        if not data and review_mod.needs_installer(product_id):
             self.log("  Noch keine probe.json - die Felder zeigen nur, was in "
                      "product.toml steht. " + STEP_LABELS["probe"]
                      + " fuellt die Vorschlaege aus der Datei.")
-        self.pruefung_vorlegen(product_id, daten, daten, modus="bearbeiten")
+        self.check_result_before_create(product_id, data, data, mode="bearbeiten")
 
     def step_check(self, product_id):
         """
@@ -358,23 +358,23 @@ class Runner:
         Deshalb steht er im Protokoll, ohne eine Ausnahme auszuloesen.
         """
         self.check_stop()
-        ergebnis = versioncheck.pruefe(product_id, cfg=self.config)
-        if ergebnis is None:
+        result = versioncheck.check(product_id, cfg=self.config)
+        if result is None:
             self.log("--- {0}: {1} - keine [source] checkUrl hinterlegt.".format(
                 STEP_LABELS["check"], product_id))
             return None
-        if ergebnis["fehler"]:
+        if result["error"]:
             self.log("--- {0}: {1} - FEHLER".format(STEP_LABELS["check"], product_id))
-            for zeile in ergebnis["fehler"].splitlines():
-                self.log("    " + zeile)
-            if ergebnis["version"]:
-                self.log("    Zuletzt bekannt war: " + ergebnis["version"])
+            for line in result["error"].splitlines():
+                self.log("    " + line)
+            if result["version"]:
+                self.log("    Zuletzt bekannt war: " + result["version"])
         else:
             self.log("--- {0}: {1} - Hersteller: {2}".format(
-                STEP_LABELS["check"], product_id, ergebnis["version"]))
-        return ergebnis
+                STEP_LABELS["check"], product_id, result["version"]))
+        return result
 
-    def pruefung_vorlegen(self, product_id, data, vorher, modus="analyse"):
+    def check_result_before_create(self, product_id, data, before, mode="analyse"):
         """
         Abgleich mit product.toml, dann dem Benutzer vorlegen.
 
@@ -383,51 +383,51 @@ class Runner:
         dem es nichts auszulesen gibt. Beide sollen dasselbe Fenster
         sehen.
         """
-        version_vorher = review_mod.produktversion(
-            review_mod.lade_toml(product_id), vorher)
-        pruefung = review_mod.sammle(product_id, data, vorher)
-        pruefung["modus"] = modus
-        review_mod.protokolliere(pruefung, self.log)
-        if not pruefung["befunde"]:
+        version_before = review_mod.product_version(
+            review_mod.load_toml(product_id), before)
+        check_result = review_mod.collect(product_id, data, before)
+        check_result["mode"] = mode
+        review_mod.log_report(check_result, self.log)
+        if not check_result["findings"]:
             self.log("  Abgleich mit product.toml: nichts zu bemerken.")
 
         if self.review_hook is None:
-            self.paketversion_neu_beginnen(product_id, version_vorher, data)
+            self.package_version_new_begin(product_id, version_before, data)
             return
-        geaendert = self.review_hook(pruefung)
-        if geaendert is None:          # verworfen
-            raise Uebersprungen()
-        for zeile in geaendert.pop(BILD_MELDUNGEN, []):
-            self.log(zeile)
-        if geaendert:
+        changed = self.review_hook(check_result)
+        if changed is None:          # verworfen
+            raise Skipped()
+        for line in changed.pop(IMAGE_MESSAGES, []):
+            self.log(line)
+        if changed:
             self.log("  in product.toml uebernommen:")
-            review_mod.schreibe_aenderungen(product_id, geaendert, self.log)
-        self.paketversion_neu_beginnen(product_id, version_vorher, data,
-                                       ausdruecklich="package.version" in geaendert)
+            review_mod.write_changes(product_id, changed, self.log)
+        self.package_version_new_begin(product_id, version_before, data,
+                                       explicit="package.version" in changed)
 
-    def paketversion_neu_beginnen(self, product_id, version_vorher, probe,
-                                  ausdruecklich=False):
+    def package_version_new_begin(self, product_id, version_before, probe,
+                                  explicit=False):
         """
         Hat sich die Produktversion geaendert - durch eine neue Datei oder
         ein geaendertes [source] version -, beginnt die Paketversion
         wieder bei 1. Eine im Fenster ausdruecklich eingetragene
         Paketversion bleibt stehen.
         """
-        version_jetzt = review_mod.produktversion(
-            review_mod.lade_toml(product_id), probe)
-        if not version_vorher or not version_jetzt or version_vorher == version_jetzt:
+        version_now = review_mod.product_version(
+            review_mod.load_toml(product_id), probe)
+        if not version_before or not version_now or version_before == version_now:
             return
-        self._neu_begonnen.add(product_id)
-        if ausdruecklich:
+        self._newly_begun.add(product_id)
+        if explicit:
             return
-        pfad = os.path.join(stand.ROOT, "products", product_id, "product.toml")
-        with open(pfad, "rb") as handle:
-            bisher = tomllib.load(handle).get("package", {}).get("version")
-        if bisher == 1:
+        path = os.path.join(status.ROOT, "products", product_id, "product.toml")
+        with open(path, "rb") as handle:
+            previous = tomllib.load(handle).get("package", {}).get("version")
+        if previous == 1:
             return
-        review_mod.setze_wert(pfad, "package", "version", 1, art="zahl")
+        review_mod.set_value(path, "package", "version", 1, kind="zahl")
         self.log("  Paketversion {0} -> 1: neue Produktversion {1} (bisher {2}).".format(
-            bisher, version_jetzt, version_vorher))
+            previous, version_now, version_before))
 
     def step_sync(self, products=None):
         """Laeuft je Durchgang nur einmal, das Repository ist gemeinsam."""
@@ -445,80 +445,80 @@ class Runner:
     # Verbindung. Frueher waren es bis zu vier Verbindungen je Produkt -
     # bauen, einspielen, auflisten, abholen -, jede mit eigener Anmeldung.
 
-    def step_server(self, produkte, bauen, einspielen):
+    def step_server(self, products, build, deploy):
         """
         Bauen und/oder Einspielen fuer alle Produkte in EINER Verbindung.
         Rueckgabe: die Produkte, die geklappt haben.
         """
         server = self.server()
-        was = [STEP_LABELS[s] for s, an in (("build", bauen), ("publish", einspielen))
-               if an]
+        what = [STEP_LABELS[s] for s, at in (("build", build), ("publish", deploy))
+               if at]
         self.log("")
-        self.log("--- " + " und ".join(was) + ": " + ", ".join(produkte))
+        self.log("--- " + " und ".join(what) + ": " + ", ".join(products))
         # Bewusst ohne --bump: die Paketversion ist zu diesem Zeitpunkt
-        # schon lokal erhoeht und hochgeladen, siehe stand.erhoehe_paketversion().
-        befehl = server_befehl(server.remote, produkte, bauen, einspielen,
+        # schon lokal erhoeht und hochgeladen, siehe stand.bump_package_version().
+        command = server_command(server.remote, products, build, deploy,
                                self.properties, server.depot, self.stop_on_error)
         # Einige Versionen von opsi-package-manager initialisieren curses
         # auch im Batch-Betrieb und brauchen dafuer ein TTY.
-        code, ausgabe = server.ssh(befehl, log=self.log, check=False, tty=einspielen)
-        ergebnis = lies_ergebnis(ausgabe)
-        if ergebnis is None:
+        code, output = server.ssh(command, log=self.log, check=False, tty=deploy)
+        result = read_result(output)
+        if result is None:
             raise transport.TransportError(
                 "opsi-build.sh hat keine Ergebniszeile geliefert (Rueckgabewert "
                 "{0}). Entweder ist es vorher abgebrochen - der Grund steht "
                 "darueber -, oder auf dem Server liegt noch die alte Fassung: "
                 "einmal '{1}' ausfuehren.".format(code, STEP_LABELS["sync"]))
-        erfolgreich, fehlgeschlagen = ergebnis
-        offen = [p for p in produkte if p not in erfolgreich and p not in fehlgeschlagen]
-        if offen:
-            self.log("Nicht mehr bearbeitet: " + ", ".join(offen))
-        return [p for p in produkte if p in erfolgreich]
+        successful, failed = result
+        open_items = [p for p in products if p not in successful and p not in failed]
+        if open_items:
+            self.log("Nicht mehr bearbeitet: " + ", ".join(open_items))
+        return [p for p in products if p in successful]
 
-    def step_abholen(self, produkte):
+    def step_retrieve(self, products):
         """Holt die Pakete aller Produkte in EINER Verbindung zurueck."""
         server = self.server()
-        dest = stand.dist_verzeichnis(self.config)
+        dest = status.dist_directory(self.config)
         self.log("")
-        self.log("--- " + STEP_LABELS["retrieve"] + ": " + ", ".join(produkte)
+        self.log("--- " + STEP_LABELS["retrieve"] + ": " + ", ".join(products)
                  + " -> " + dest)
-        geholt = server.fetch_packages_many(produkte, dest, log=self.log)
-        fehlen = [p for p in produkte if not geholt.get(p)]
-        if fehlen:
-            self.log("Kein fertiges Paket auf dem Server fuer: " + ", ".join(fehlen)
+        fetched = server.fetch_packages_many(products, dest, log=self.log)
+        missing = [p for p in products if not fetched.get(p)]
+        if missing:
+            self.log("Kein fertiges Paket auf dem Server fuer: " + ", ".join(missing)
                      + " - wurde '" + STEP_LABELS["build"] + "' schon ausgefuehrt?")
-        return [p for p in produkte if geholt.get(p)]
+        return [p for p in products if fetched.get(p)]
 
-    def step_aufraeumen(self, produkte):
+    def step_cleanup(self, products):
         """Raeumt die Server-Artefakte aller Produkte in EINER Verbindung auf."""
         server = self.server()
         self.log("")
-        self.log("--- " + display_step_label("cleanup") + ": " + ", ".join(produkte))
-        server.ssh(aufraeum_befehl(produkte, server.remote), log=self.log)
-        return list(produkte)
+        self.log("--- " + display_step_label("cleanup") + ": " + ", ".join(products))
+        server.ssh(cleanup_command(products, server.remote), log=self.log)
+        return list(products)
 
-    def _phase(self, produkte, aufgabe):
+    def _phase(self, products, task):
         """
         Eine Serverphase fuer alle Produkte.
         Rueckgabe: (erfolgreiche Produkte, ganzen Lauf abbrechen)
         """
         try:
             self.check_stop()
-            erfolgreich = aufgabe(produkte)
+            successful = task(products)
         except Stopped:
             self.log("Abgebrochen.")
             return [], True
         except Exception as exc:  # noqa: BLE001
             self.log("")
             self.log("FEHLER: " + str(exc))
-            erfolgreich = []
+            successful = []
         if self.stop_flag.is_set():
             self.log("Abgebrochen.")
-            return erfolgreich, True
-        if self.stop_on_error and len(erfolgreich) < len(produkte):
+            return successful, True
+        if self.stop_on_error and len(successful) < len(products):
             self.log("Abbruch, weil 'bei Fehler ganz abbrechen' gesetzt ist.")
-            return erfolgreich, True
-        return erfolgreich, False
+            return successful, True
+        return successful, False
 
     # --- Ablauf ------------------------------------------------------
 
@@ -553,7 +553,7 @@ class Runner:
         # Lauf gebaut wurde, und ein reines "Hochladen" mit gesetztem Haken
         # liess die Paketversion stehen. Und wer erst hochlaedt und dann
         # mit stehendem Haken baut, bekaeme sonst zwei Nummern auf einmal.
-        erhoehen = self.bump and "sync" in steps
+        bump = self.bump and "sync" in steps
 
         self._synced = False
         started = time.time()
@@ -561,140 +561,140 @@ class Runner:
         self.log("Schritte: " + ", ".join(display_step_label(s) for s in steps))
         self.log("Produkte: " + ", ".join(products))
         self.log("=" * 67)
-        if self.bump and not erhoehen:
+        if self.bump and not bump:
             self.log("Hinweis: 'Paketversion beim Hochladen erhoehen' wirkt beim "
                      + STEP_LABELS["sync"] + ". Ohne diesen Schritt bleibt die "
                      "Paketversion, wie sie ist - gebaut wird der zuletzt "
                      "hochgeladene Stand.")
 
-        def ist_lokal(product_id):
+        def is_local(product_id):
             return os.path.isfile(
-                os.path.join(stand.ROOT, "products", product_id, "product.toml"))
+                os.path.join(status.ROOT, "products", product_id, "product.toml"))
 
-        lokale = [s for s in steps if s in LOKALE_SCHRITTE]
-        entfernte = [s for s in steps if s not in LOKALE_SCHRITTE and s != "sync"]
+        local = [s for s in steps if s in LOCAL_STEPS]
+        removed = [s for s in steps if s not in LOCAL_STEPS and s != "sync"]
         ok, failed = [], []
-        abgebrochen = False
+        cancelled = False
 
         # --- 1. auf diesem Rechner -----------------------------------
         for product_id in products:
-            if not ist_lokal(product_id):
+            if not is_local(product_id):
                 # Zweite Absicherung neben dem Ausgrauen in der Oberflaeche:
                 # ohne lokales Produktverzeichnis sind die meisten Schritte
                 # gegenstandslos. Das betrifft auch den kopflosen Betrieb.
-                offen = [s for s in steps if s in BRAUCHT_LOKAL]
-                if offen:
+                open_items = [s for s in steps if s in NEEDS_LOCAL]
+                if open_items:
                     self.log("Kein lokales Produktverzeichnis products/"
                              + product_id + "/ - folgende Schritte entfallen: "
-                             + ", ".join(STEP_LABELS[s] for s in offen))
+                             + ", ".join(STEP_LABELS[s] for s in open_items))
                 continue
-            if not lokale and not erhoehen:
+            if not local and not bump:
                 continue
-            self._kopf(product_id, "auf diesem Rechner")
-            erfolg, abgebrochen = self._ausfuehren(product_id, lokale, erhoehen)
-            if not erfolg:
+            self._header(product_id, "auf diesem Rechner")
+            success, cancelled = self._execute(product_id, local, bump)
+            if not success:
                 failed.append(product_id)
-            if abgebrochen:
+            if cancelled:
                 break
 
-        verbleibend = [p for p in products if p not in failed]
-        if abgebrochen:
-            return self._abschluss(started, ok, failed)
+        remaining = [p for p in products if p not in failed]
+        if cancelled:
+            return self._finish(started, ok, failed)
 
         # --- 2. einmal hochladen -------------------------------------
         # Gilt fuer das ganze Repository, deshalb nicht je Produkt.
-        if "sync" in steps and any(ist_lokal(p) for p in verbleibend):
+        if "sync" in steps and any(is_local(p) for p in remaining):
             try:
-                self.step_sync([p for p in verbleibend if ist_lokal(p)])
+                self.step_sync([p for p in remaining if is_local(p)])
             except Stopped:
                 self.log("Abgebrochen.")
-                return self._abschluss(started, ok, failed + verbleibend)
+                return self._finish(started, ok, failed + remaining)
             except Exception as exc:  # noqa: BLE001
                 self.log("FEHLER beim Sync: " + str(exc))
                 self.log("Ohne Hochladen haben Bauen und Einspielen keinen Sinn - Abbruch.")
-                return self._abschluss(started, ok, failed + verbleibend)
+                return self._finish(started, ok, failed + remaining)
 
         # --- 3. auf dem Server ---------------------------------------
         # Je Phase EINE Verbindung fuer alle Produkte.
-        beteiligt = []
-        for product_id in verbleibend:
-            if ist_lokal(product_id) or [s for s in entfernte if s not in BRAUCHT_LOKAL]:
-                beteiligt.append(product_id)
+        involved = []
+        for product_id in remaining:
+            if is_local(product_id) or [s for s in removed if s not in NEEDS_LOCAL]:
+                involved.append(product_id)
             else:
                 self.log("Nichts zu tun fuer " + product_id + ".")
-        erfolg = {p: True for p in beteiligt}
+        success = {p: True for p in involved}
 
-        def noch_dabei():
-            return [p for p in beteiligt if erfolg[p]]
+        def still_included():
+            return [p for p in involved if success[p]]
 
-        def eintragen(produkte, erfolgreich):
-            for p in produkte:
-                if p not in erfolgreich:
-                    erfolg[p] = False
+        def record(products, successful):
+            for p in products:
+                if p not in successful:
+                    success[p] = False
 
-        bauen, einspielen = "build" in entfernte, "publish" in entfernte
-        if bauen or einspielen:
-            ziel = [p for p in noch_dabei() if ist_lokal(p) or not bauen]
-            ohne = [p for p in noch_dabei() if p not in ziel]
-            if ohne:
+        build, deploy = "build" in removed, "publish" in removed
+        if build or deploy:
+            target = [p for p in still_included() if is_local(p) or not build]
+            without = [p for p in still_included() if p not in target]
+            if without:
                 self.log("Ohne lokales Produktverzeichnis wird nicht gebaut und "
-                         "damit auch nicht eingespielt: " + ", ".join(ohne))
-                eintragen(ohne, [])
-            if ziel:
-                erfolgreich, abgebrochen = self._phase(
-                    ziel, lambda produkte: self.step_server(produkte, bauen, einspielen))
-                eintragen(ziel, erfolgreich)
+                         "damit auch nicht eingespielt: " + ", ".join(without))
+                record(without, [])
+            if target:
+                successful, cancelled = self._phase(
+                    target, lambda products: self.step_server(products, build, deploy))
+                record(target, successful)
 
-        for step, aufgabe in (("retrieve", self.step_abholen),
-                              ("cleanup", self.step_aufraeumen)):
-            if step not in entfernte or not noch_dabei():
+        for step, task in (("retrieve", self.step_retrieve),
+                              ("cleanup", self.step_cleanup)):
+            if step not in removed or not still_included():
                 continue
-            if abgebrochen:
+            if cancelled:
                 # Wer diese Phase nicht mehr erreicht, hat nicht alles hinter sich.
-                eintragen(noch_dabei(), [])
+                record(still_included(), [])
                 continue
-            ziel = noch_dabei()
-            erfolgreich, abgebrochen = self._phase(ziel, aufgabe)
-            eintragen(ziel, erfolgreich)
+            target = still_included()
+            successful, cancelled = self._phase(target, task)
+            record(target, successful)
 
-        ok = [p for p in beteiligt if erfolg[p]]
-        failed += [p for p in beteiligt if not erfolg[p]]
-        return self._abschluss(started, ok, failed)
+        ok = [p for p in involved if success[p]]
+        failed += [p for p in involved if not success[p]]
+        return self._finish(started, ok, failed)
 
-    def _kopf(self, product_id, wo):
+    def _header(self, product_id, where):
         self.log("")
         self.log("#" * 67)
-        self.log("# " + product_id + "   (" + wo + ")")
+        self.log("# " + product_id + "   (" + where + ")")
         self.log("#" * 67)
 
-    def _ausfuehren(self, product_id, schritte, erhoehen=False):
+    def _execute(self, product_id, steps, bump=False):
         """
         Fuehrt die Schritte fuer ein Produkt aus.
         Rueckgabe: (erfolgreich, ganzer Lauf abbrechen)
         """
         try:
-            for step in schritte:
-                ergebnis = getattr(self, "step_" + step)(product_id)
+            for step in steps:
+                result = getattr(self, "step_" + step)(product_id)
                 # Eine frisch geladene Datei ist ohne Analysieren nicht zu
                 # bauen - probe.json passte nicht mehr, und der Build bricht
                 # ab. Deshalb gleich hinterher, wenn wirklich eine Datei
                 # kam (ohne [source] url liefert "Von URL laden" nichts) und
                 # "Analysieren" nicht ohnehin schon zu den Schritten gehoert.
-                if step == "fetch" and ergebnis and "probe" not in schritte:
+                if step == "fetch" and result and "probe" not in steps:
                     self.log("  Datei geladen - " + STEP_LABELS["probe"]
                              + " laeuft automatisch.")
                     self.step_probe(product_id)
             # Erst nach Laden und Analysieren: wer im Bestaetigungsfenster
             # verwirft, bekommt auch keine neue Paketversion.
-            if erhoehen and product_id in self._neu_begonnen:
+            if bump and product_id in self._newly_begun:
                 self.log("--- Paketversion bleibt bei 1: neue Produktversion, "
                          "'Paketversion beim Hochladen erhoehen' entfaellt.")
-            elif erhoehen:
+            elif bump:
                 self.check_stop()
                 self.log("--- Paketversion erhoehen: " + product_id)
-                stand.erhoehe_paketversion(product_id, log=self.log)
+                status.bump_package_version(product_id, log=self.log)
             return True, False
-        except Uebersprungen:
+        except Skipped:
             self.log("Verworfen - weiter mit dem naechsten Produkt.")
             return False, False
         except Stopped:
@@ -709,7 +709,7 @@ class Runner:
             self.log("Weiter mit dem naechsten Produkt.")
             return False, False
 
-    def _abschluss(self, started, ok, failed):
+    def _finish(self, started, ok, failed):
         """Schlusszeile ins Protokoll; Rueckgabe wie run()."""
         seconds = int(time.time() - started)
         self.log("")
@@ -730,7 +730,7 @@ class Runner:
 # Fall. "ask" oeffnet einen Dialog und taugt ueber SSH ohne Terminal
 # nicht - deshalb fehlt es hier. Bis Stand 16fd22c stand hier "default",
 # das opsi-package-manager nicht kennt.
-PROPERTIES_MODI = ("keep", "package")
+PROPERTIES_MODES = ("keep", "package")
 
 
 def run_cli(args):
@@ -762,8 +762,8 @@ def run_cli(args):
         elif arg == "--properties":
             index += 1
             properties = args[index]
-            if properties not in PROPERTIES_MODI:
-                sys.stderr.write("--properties kennt nur: " + ", ".join(PROPERTIES_MODI)
+            if properties not in PROPERTIES_MODES:
+                sys.stderr.write("--properties kennt nur: " + ", ".join(PROPERTIES_MODES)
                                  + "\n")
                 return 2
         elif arg == "--stop-on-error":
@@ -776,7 +776,7 @@ def run_cli(args):
         index += 1
 
     if use_all:
-        products = stand.list_products()
+        products = status.list_products()
     if not products:
         sys.stderr.write(
             "Kein Produkt angegeben. --products <id[,id]> oder --all verwenden.\n")

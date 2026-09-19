@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-panel_loeschen.py - das Fenster zum Entfernen eines Produkts vom Server.
+panel_remove.py - das Fenster zum Entfernen eines Produkts vom Server.
 
 Das Einzige im Panel, das etwas unwiederbringlich entfernt. Deshalb
 zeigt das Fenster erst, WAS gefunden wurde - Depot, Repository,
@@ -16,22 +16,22 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import panel_widgets as bausteine  # noqa: E402
+import panel_widgets as widgets_mod  # noqa: E402
 
 
-def menschliche_groesse(byte):
+def human_size(byte):
     """Bytes als kurze Zahl. Fuer die Auflistung im Loeschfenster."""
-    zahl = float(byte or 0)
-    for einheit in ("B", "KB", "MB", "GB"):
-        if zahl < 1024 or einheit == "GB":
-            if einheit == "B":
-                return "%d B" % int(zahl)
-            return "%.1f %s" % (zahl, einheit)
-        zahl /= 1024
+    number = float(byte or 0)
+    for unit in ("B", "KB", "MB", "GB"):
+        if number < 1024 or unit == "GB":
+            if unit == "B":
+                return "%d B" % int(number)
+            return "%.1f %s" % (number, unit)
+        number /= 1024
     return ""
 
 
-ARTBESCHRIFTUNG = {
+KIND_LABEL = {
     "quelle": "Quelle auf dem Server",
     "build": "Bauverzeichnis",
     "paket": "Paketdatei",
@@ -39,7 +39,7 @@ ARTBESCHRIFTUNG = {
 }
 
 
-def zeige_loeschen(parent, befunde):
+def show_delete(parent, findings):
     """
     Fragt nach, bevor auf dem Server etwas verschwindet.
 
@@ -52,86 +52,86 @@ def zeige_loeschen(parent, befunde):
     import tkinter as tk
     from tkinter import ttk
 
-    fenster = tk.Toplevel(parent)
-    fenster.title("Produkt auf dem Server löschen")
-    fenster.transient(parent)
-    fenster.grab_set()
-    fenster.geometry("820x560")
-    rahmen = ttk.Frame(fenster, padding=(14, 12))
-    rahmen.pack(fill="both", expand=True)
+    window = tk.Toplevel(parent)
+    window.title("Produkt auf dem Server löschen")
+    window.transient(parent)
+    window.grab_set()
+    window.geometry("820x560")
+    frame = ttk.Frame(window, padding=(14, 12))
+    frame.pack(fill="both", expand=True)
 
-    ergebnis = {"wert": None}
-    betroffen = [b for b in befunde if b.get("clients") or b.get("client_problem")]
+    result = {"value": None}
+    affected = [b for b in findings if b.get("clients") or b.get("client_problem")]
 
-    ttk.Label(rahmen, font=("Segoe UI", 11, "bold"),
+    ttk.Label(frame, font=("Segoe UI", 11, "bold"),
               text="Das wird auf dem Server entfernt").pack(anchor="w")
-    ttk.Label(rahmen, foreground="#555", wraplength=780, justify="left",
+    ttk.Label(frame, foreground="#555", wraplength=780, justify="left",
               text="Auf diesem Rechner bleibt alles unberührt. Was hier "
                    "verschwindet, lässt sich nur durch erneutes Hochladen "
                    "und Bauen wiederherstellen — der Depot-Eintrag nicht "
                    "einmal dadurch.").pack(anchor="w", pady=(2, 10))
 
     # --- Auflistung ----------------------------------------------------
-    liste = ttk.Treeview(rahmen, columns=("art", "groesse"), height=11)
-    liste.heading("#0", text="Produkt / Pfad")
-    liste.heading("art", text="Was")
-    liste.heading("groesse", text="Größe")
-    liste.column("#0", width=520, anchor="w")
-    liste.column("art", width=150, anchor="w")
-    liste.column("groesse", width=90, anchor="e")
-    liste.pack(fill="both", expand=True)
+    items = ttk.Treeview(frame, columns=("art", "groesse"), height=11)
+    items.heading("#0", text="Produkt / Pfad")
+    items.heading("art", text="Was")
+    items.heading("groesse", text="Größe")
+    items.column("#0", width=520, anchor="w")
+    items.column("art", width=150, anchor="w")
+    items.column("groesse", width=90, anchor="e")
+    items.pack(fill="both", expand=True)
 
-    gesamt = 0
-    for befund in befunde:
-        knoten = liste.insert("", "end", text=befund["produkt"],
+    total = 0
+    for finding in findings:
+        node = items.insert("", "end", text=finding["product"],
                               values=("", ""), open=True)
-        if not befund["eintraege"]:
-            liste.insert(knoten, "end", text="(nichts gefunden)",
+        if not finding["entries"]:
+            items.insert(node, "end", text="(nichts gefunden)",
                          values=("", ""))
-        for teil in befund["eintraege"]:
-            gesamt += teil.get("groesse") or 0
-            liste.insert(knoten, "end", text=teil["pfad"],
-                         values=(ARTBESCHRIFTUNG.get(teil["art"], teil["art"]),
-                                 menschliche_groesse(teil.get("groesse"))))
+        for part in finding["entries"]:
+            total += part.get("size") or 0
+            items.insert(node, "end", text=part["path"],
+                         values=(KIND_LABEL.get(part["kind"], part["kind"]),
+                                 human_size(part.get("size"))))
 
-    ttk.Label(rahmen, foreground="#555",
-              text="Zusammen " + menschliche_groesse(gesamt)).pack(
+    ttk.Label(frame, foreground="#555",
+              text="Zusammen " + human_size(total)).pack(
         anchor="e", pady=(4, 0))
 
     # --- Umfang --------------------------------------------------------
-    umfang = ttk.LabelFrame(rahmen, text="Umfang", padding=8)
-    umfang.pack(fill="x", pady=(10, 0))
+    scope = ttk.LabelFrame(frame, text="Umfang", padding=8)
+    scope.pack(fill="x", pady=(10, 0))
     depot_var = tk.BooleanVar(value=True)
-    dateien_var = tk.BooleanVar(value=True)
-    ttk.Checkbutton(umfang, variable=depot_var,
+    files_var = tk.BooleanVar(value=True)
+    ttk.Checkbutton(scope, variable=depot_var,
                     text="Vom opsi-Depot entfernen "
                          "(opsi-package-manager -r)").pack(anchor="w")
-    ttk.Checkbutton(umfang, variable=dateien_var,
+    ttk.Checkbutton(scope, variable=files_var,
                     text="Dateien im Serververzeichnis entfernen "
                          "(products/, build/, dist/)").pack(anchor="w")
 
     # --- Clients -------------------------------------------------------
     force_var = tk.BooleanVar(value=False)
-    if betroffen:
-        warnung = ttk.LabelFrame(rahmen, text="Achtung", padding=8)
-        warnung.pack(fill="x", pady=(10, 0))
-        zeilen = []
-        for befund in betroffen:
-            if befund.get("client_problem"):
-                zeilen.append(befund["produkt"] + ": Zahl der Clients nicht "
-                              "ermittelbar (" + befund["client_problem"] + ")")
+    if affected:
+        warning = ttk.LabelFrame(frame, text="Achtung", padding=8)
+        warning.pack(fill="x", pady=(10, 0))
+        lines = []
+        for finding in affected:
+            if finding.get("client_problem"):
+                lines.append(finding["product"] + ": Zahl der Clients nicht "
+                              "ermittelbar (" + finding["client_problem"] + ")")
             else:
-                namen = ", ".join(befund.get("client_namen") or [])
-                mehr = ""
-                if befund["clients"] > len(befund.get("client_namen") or []):
-                    mehr = " und weitere"
-                zeilen.append(
+                names = ", ".join(finding.get("client_names") or [])
+                more = ""
+                if finding["clients"] > len(finding.get("client_names") or []):
+                    more = " und weitere"
+                lines.append(
                     "%s: %d Client(s) haben es installiert%s"
-                    % (befund["produkt"], befund["clients"],
-                       (" - " + namen + mehr) if namen else ""))
-        ttk.Label(warnung, foreground="#8a1f1f", wraplength=760,
-                  justify="left", text="\n".join(zeilen)).pack(anchor="w")
-        ttk.Label(warnung, wraplength=760, justify="left", foreground="#555",
+                    % (finding["product"], finding["clients"],
+                       (" - " + names + more) if names else ""))
+        ttk.Label(warning, foreground="#8a1f1f", wraplength=760,
+                  justify="left", text="\n".join(lines)).pack(anchor="w")
+        ttk.Label(warning, wraplength=760, justify="left", foreground="#555",
                   text="Wird das Produkt jetzt vom Depot genommen, bleiben "
                        "diese Rechner darauf sitzen: die Datensätze bleiben "
                        "stehen, das Produkt ist weg, und damit lässt sich "
@@ -139,44 +139,44 @@ def zeige_loeschen(parent, befunde):
                        "ist, es erst überall zu deinstallieren.").pack(
             anchor="w", pady=(4, 4))
         ttk.Checkbutton(
-            warnung, variable=force_var,
+            warning, variable=force_var,
             text="Das ist mir bewusst — trotzdem vom Depot entfernen").pack(
             anchor="w")
 
     # --- Knoepfe -------------------------------------------------------
-    knoepfe = ttk.Frame(rahmen)
-    knoepfe.pack(fill="x", pady=(12, 0))
+    buttons = ttk.Frame(frame)
+    buttons.pack(fill="x", pady=(12, 0))
 
-    def loeschen():
-        teile = []
+    def delete():
+        parts = []
         if depot_var.get():
-            teile.append("depot")
-        if dateien_var.get():
-            teile.append("files")
-        ergebnis["wert"] = {"teile": teile, "force": bool(force_var.get())}
-        fenster.destroy()
+            parts.append("depot")
+        if files_var.get():
+            parts.append("files")
+        result["value"] = {"parts": parts, "force": bool(force_var.get())}
+        window.destroy()
 
-    def abbrechen():
-        ergebnis["wert"] = None
-        fenster.destroy()
+    def cancel():
+        result["value"] = None
+        window.destroy()
 
-    loeschknopf = ttk.Button(knoepfe, text="Löschen", command=loeschen)
-    loeschknopf.pack(side="right")
-    ttk.Button(knoepfe, text="Abbrechen", command=abbrechen).pack(
+    delete_button = ttk.Button(buttons, text="Löschen", command=delete)
+    delete_button.pack(side="right")
+    ttk.Button(buttons, text="Abbrechen", command=cancel).pack(
         side="right", padx=(0, 8))
 
-    def pruefe(*_e):
+    def check(*_e):
         """Nichts ausgewaehlt oder Clients betroffen und nicht bestaetigt."""
-        etwas = depot_var.get() or dateien_var.get()
-        gesperrt = bool(betroffen) and depot_var.get() and not force_var.get()
-        loeschknopf.configure(
-            state="normal" if (etwas and not gesperrt) else "disabled")
+        something = depot_var.get() or files_var.get()
+        locked = bool(affected) and depot_var.get() and not force_var.get()
+        delete_button.configure(
+            state="normal" if (something and not locked) else "disabled")
 
-    for var in (depot_var, dateien_var, force_var):
-        var.trace_add("write", pruefe)
-    pruefe()
+    for var in (depot_var, files_var, force_var):
+        var.trace_add("write", check)
+    check()
 
-    fenster.bind("<Escape>", lambda _e: abbrechen())
-    fenster.protocol("WM_DELETE_WINDOW", abbrechen)
-    parent.wait_window(fenster)
-    return ergebnis["wert"]
+    window.bind("<Escape>", lambda _e: cancel())
+    window.protocol("WM_DELETE_WINDOW", cancel)
+    parent.wait_window(window)
+    return result["value"]

@@ -1,6 +1,6 @@
 {
-  "fehler": "",
-  "geprueft_am": "2026-09-18T19:37:25",
+  "checked_at": "2026-09-18T19:37:25",
+  "error": "",
   "url": "https://edgeupdates.microsoft.com/api/products?view=enterprise",
   "version": "153.0.4234.46"
 }

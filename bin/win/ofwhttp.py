@@ -230,10 +230,10 @@ def _is_retryable(exc):
 
 # Der Dateiname aus einem Content-Disposition-Kopf. Auch die Form mit
 # Sternchen und Zeichensatz (RFC 5987): filename*=UTF-8''setup.exe
-VERFUEGUNG = re.compile(r"""filename\*?=(?:UTF-8'')?"?([^";]+)"?""")
+DISPOSITION = re.compile(r"""filename\*?=(?:UTF-8'')?"?([^";]+)"?""")
 
 
-def gelieferter_name(response):
+def delivered_name(response):
     """
     Unter welchem Namen der Server die Datei ausliefert.
 
@@ -245,9 +245,9 @@ def gelieferter_name(response):
     Kann leer bleiben: eine Adresse wie download.mozilla.org/?product=...
     ohne Content-Disposition nennt keinen Namen.
     """
-    treffer = VERFUEGUNG.search(response.headers.get("Content-Disposition", ""))
-    if treffer:
-        name = os.path.basename(treffer.group(1).strip())
+    match = DISPOSITION.search(response.headers.get("Content-Disposition", ""))
+    if match:
+        name = os.path.basename(match.group(1).strip())
         if name:
             return name
     # Aus einem Pfad, also prozentkodiert: Mozilla leitet auf
@@ -277,7 +277,7 @@ def download(url, dest_path, cfg=None, log=print):
     for attempt in range(1, RETRIES + 2):
         try:
             with opener.open(url, timeout=TIMEOUT) as response:
-                quellname = gelieferter_name(response)
+                vendor_filename = delivered_name(response)
                 total = response.headers.get("Content-Length")
                 total = int(total) if total and total.isdigit() else 0
                 done = 0
@@ -293,8 +293,8 @@ def download(url, dest_path, cfg=None, log=print):
                             step = done // (5 * 1024 * 1024)
                             log("  ... {0:.0f} MB von {1:.0f} MB".format(
                                 done / 1048576, total / 1048576))
-            typ = response.headers.get("Content-Type", "").lower()
-            if (typ.startswith("text/html")
+            installer_type = response.headers.get("Content-Type", "").lower()
+            if (installer_type.startswith("text/html")
                     and dest_path.lower().endswith((".msi", ".exe"))):
                 raise ContentError(
                     "Die Adresse liefert eine Webseite (text/html), keine "
@@ -313,9 +313,9 @@ def download(url, dest_path, cfg=None, log=print):
                 os.remove(dest_path)
             os.replace(temp_path, dest_path)
             log("  {0:.1f} MB geladen -> {1}".format(done / 1048576, dest_path))
-            if quellname and quellname != os.path.basename(dest_path):
-                log("  Beim Hersteller heisst die Datei: " + quellname)
-            return dest_path, quellname
+            if vendor_filename and vendor_filename != os.path.basename(dest_path):
+                log("  Beim Hersteller heisst die Datei: " + vendor_filename)
+            return dest_path, vendor_filename
         except ContentError:
             # Bereits eine fertige, verstaendliche Meldung - nicht noch
             # einmal durch explain() schicken.
@@ -357,7 +357,7 @@ def probe_download(url, cfg=None):
     opener, proxy = build_opener(cfg)
     try:
         with opener.open(url, timeout=TIMEOUT) as response:
-            return response.geturl(), gelieferter_name(response)
+            return response.geturl(), delivered_name(response)
     except Exception as exc:  # noqa: BLE001
         raise DownloadError(explain(exc, url, proxy))
 
@@ -366,11 +366,11 @@ def probe_download(url, cfg=None):
 # Deshalb nicht nur application/json anfragen - manche Server antworten
 # sonst mit 406 oder schicken eine JSON-Fassung, in der die gesuchte
 # Angabe gar nicht steht.
-ACCEPT_AUSKUNFT = ("application/json, application/xml;q=0.9, text/xml;q=0.9, "
+ACCEPT_INFO = ("application/json, application/xml;q=0.9, text/xml;q=0.9, "
                    "text/*;q=0.8, */*;q=0.5")
 
 
-def get_text(url, cfg=None, max_bytes=1048576, accept=ACCEPT_AUSKUNFT):
+def get_text(url, cfg=None, max_bytes=1048576, accept=ACCEPT_INFO):
     """
     Holt eine kleine Textantwort und gibt sie als Zeichenkette zurueck.
 
@@ -389,26 +389,26 @@ def get_text(url, cfg=None, max_bytes=1048576, accept=ACCEPT_AUSKUNFT):
     einen Produkts.
     """
     opener, proxy = build_opener(cfg)
-    kopfzeilen = list(opener.addheaders)
+    header_lines = list(opener.addheaders)
     if accept:
-        opener.addheaders = kopfzeilen + [("Accept", accept)]
+        opener.addheaders = header_lines + [("Accept", accept)]
     try:
         with opener.open(url, timeout=TIMEOUT) as response:
             # Ein Byte mehr als erlaubt, damit sich "zu gross" von
             # "gerade noch passend" unterscheiden laesst.
-            rohdaten = response.read(max_bytes + 1)
-            zeichensatz = response.headers.get_content_charset() or "utf-8"
+            raw_data = response.read(max_bytes + 1)
+            charset = response.headers.get_content_charset() or "utf-8"
     except Exception as exc:  # noqa: BLE001 - wird sofort uebersetzt
         raise DownloadError(explain(exc, url, proxy))
     finally:
-        opener.addheaders = kopfzeilen
+        opener.addheaders = header_lines
 
-    if len(rohdaten) > max_bytes:
+    if len(raw_data) > max_bytes:
         raise ContentError(
             "Die Antwort ist groesser als {0} KB - das sieht nicht nach einer "
             "Versionsauskunft aus.\n  URL: {1}".format(max_bytes // 1024, url)
         )
-    return rohdaten.decode(zeichensatz, "replace")
+    return raw_data.decode(charset, "replace")
 
 
 def resolve_final_url(url, cfg=None):

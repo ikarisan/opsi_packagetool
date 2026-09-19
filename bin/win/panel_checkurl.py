@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-panel_pruefadresse.py - das Fenster zum Eintragen einer Pruefadresse.
+panel_checkurl.py - das Fenster zum Eintragen einer Pruefadresse.
 
 Sucht, woher sich die Version eines Herstellers abfragen laesst, und
 traegt Adresse, Feld, Ausdruck und Ersatz in die product.toml. Drei
@@ -18,12 +18,12 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ofwhttp                       # noqa: E402
-import panel_status as stand          # noqa: E402
+import panel_status as status        # noqa: E402
 import review as review_mod          # noqa: E402
 import versioncheck                  # noqa: E402
 
 
-def zeige_pruefadresse(umgebung):
+def show_check_url(env):
     """
     Sucht die Pruefadresse eines Produkts und traegt sie samt Feld,
     Ausdruck und Ersatz in die product.toml.
@@ -45,327 +45,327 @@ def zeige_pruefadresse(umgebung):
     import tkinter as tk
     from tkinter import messagebox, ttk
 
-    produkte = umgebung.selected_products()
-    if len(produkte) != 1:
+    products = env.selected_products()
+    if len(products) != 1:
         messagebox.showinfo(
             "Ein Produkt auswählen",
             "Bitte genau ein Produkt in der Liste auswählen. Die Prüfadresse "
             "gehört zu einem bestimmten Hersteller und lässt sich nicht für "
             "mehrere Produkte auf einmal eintragen.")
         return
-    product_id = produkte[0]
-    toml_pfad = os.path.join(stand.ROOT, "products", product_id, "product.toml")
+    product_id = products[0]
+    toml_path = os.path.join(status.ROOT, "products", product_id, "product.toml")
     try:
-        source = versioncheck.lies_source(product_id)
+        source = versioncheck.read_source(product_id)
     except versioncheck.CheckError as exc:
         messagebox.showerror("product.toml", str(exc))
         return
-    anzeigename = (review_mod.lade_toml(product_id).get("product", {})
+    display_name = (review_mod.load_toml(product_id).get("product", {})
                    or {}).get("name", "")
 
-    fenster = tk.Toplevel(umgebung.root)
-    fenster.title("Prüfadresse suchen - " + product_id)
-    fenster.transient(umgebung.root)
-    rahmen = ttk.Frame(fenster, padding=10)
-    rahmen.pack(fill="both", expand=True)
+    window = tk.Toplevel(env.root)
+    window.title("Prüfadresse suchen - " + product_id)
+    window.transient(env.root)
+    frame = ttk.Frame(window, padding=10)
+    frame.pack(fill="both", expand=True)
 
     url_var = tk.StringVar(value=(source.get("checkUrl") or "").strip())
     json_var = tk.StringVar(value=(source.get("checkJson") or "").strip())
     xml_var = tk.StringVar(value=(source.get("checkXml") or "").strip())
     regex_var = tk.StringVar(value=(source.get("checkRegex") or "").strip())
-    ersatz_var = tk.StringVar(value=(source.get("checkReplace") or "").strip())
-    suche_var = tk.StringVar(value=anzeigename or product_id)
+    replacement_var = tk.StringVar(value=(source.get("checkReplace") or "").strip())
+    search_var = tk.StringVar(value=display_name or product_id)
 
     # Die Vorschlagsliste ist heterogen: je Eintrag (Anzeige, Art,
     # Nutzlast). Was daraus wird, entscheidet erst die Auswahl -
     # ein Evergreen-Manifest etwa wird dann erst geholt.
-    eintraege = []
+    entries = []
 
-    ttk.Label(rahmen, text=(
+    ttk.Label(frame, text=(
         "Suchbegriff eingeben und eine Fundstelle wählen. Die Auswahl unten "
         "füllt die Felder;\n„Adresse prüfen“ holt die Antwort und stellt die "
         "passenden Felder zur Wahl.")).pack(anchor="w")
 
-    suchzeile = ttk.Frame(rahmen)
-    suchzeile.pack(fill="x", pady=(6, 2))
-    ttk.Label(suchzeile, text="Suchbegriff", width=12).pack(side="left")
-    ttk.Entry(suchzeile, textvariable=suche_var).pack(
+    search_line = ttk.Frame(frame)
+    search_line.pack(fill="x", pady=(6, 2))
+    ttk.Label(search_line, text="Suchbegriff", width=12).pack(side="left")
+    ttk.Entry(search_line, textvariable=search_var).pack(
         side="left", fill="x", expand=True, padx=(0, 6))
 
-    auswahl = tk.Listbox(rahmen, height=8, exportselection=False)
-    auswahl.pack(fill="both", expand=True, pady=(2, 8))
+    selection = tk.Listbox(frame, height=8, exportselection=False)
+    selection.pack(fill="both", expand=True, pady=(2, 8))
 
-    hinweis = tk.Text(rahmen, height=6, wrap="word")
+    note = tk.Text(frame, height=6, wrap="word")
 
-    def sage(text):
-        hinweis.delete("1.0", "end")
-        hinweis.insert("1.0", text)
+    def say(text):
+        note.delete("1.0", "end")
+        note.insert("1.0", text)
 
-    def zeige(neue):
-        eintraege[:] = neue
-        auswahl.delete(0, "end")
-        for anzeige, _art, _nutzlast in eintraege:
-            auswahl.insert("end", anzeige)
+    def show(new):
+        entries[:] = new
+        selection.delete(0, "end")
+        for display, _kind, _payload in entries:
+            selection.insert("end", display)
 
-    def evergreen_suchen():
-        begriff = suche_var.get().strip()
-        umgebung.busy(True, "Katalog wird gelesen ...")
-        umgebung.root.update_idletasks()
+    def evergreen_search():
+        term = search_var.get().strip()
+        env.busy(True, "Katalog wird gelesen ...")
+        env.root.update_idletasks()
         try:
-            namen = versioncheck.evergreen_liste(ofwhttp.load_config())
+            names = versioncheck.evergreen_items(ofwhttp.load_config())
         except versioncheck.CheckError as exc:
-            sage(str(exc))
+            say(str(exc))
             return
         finally:
-            umgebung.busy(False, "Bereit.")
-        treffer = versioncheck.evergreen_suche(namen, begriff)
-        if not treffer:
-            treffer = versioncheck.evergreen_vorschlaege(
-                namen, product_id, anzeigename)
-        zeige([("Evergreen: " + name, "evergreen", name) for name in treffer[:60]])
-        sage("{0} Manifeste im Katalog, {1} passen zu „{2}“.".format(
-            len(namen), len(treffer), begriff)
-            if treffer else
+            env.busy(False, "Bereit.")
+        match = versioncheck.evergreen_search(names, term)
+        if not match:
+            match = versioncheck.evergreen_suggestions(
+                names, product_id, display_name)
+        show([("Evergreen: " + name, "evergreen", name) for name in match[:60]])
+        say("{0} Manifeste im Katalog, {1} passen zu „{2}“.".format(
+            len(names), len(match), term)
+            if match else
             "Nichts gefunden. Kürzeren Suchbegriff versuchen - oder GitHub "
             "bzw. Chocolatey, die kennen anderes.")
 
-    def github_suchen():
-        begriff = suche_var.get().strip()
-        umgebung.busy(True, "GitHub wird gefragt ...")
-        umgebung.root.update_idletasks()
+    def github_search():
+        term = search_var.get().strip()
+        env.busy(True, "GitHub wird gefragt ...")
+        env.root.update_idletasks()
         try:
-            treffer = versioncheck.github_suche(begriff, ofwhttp.load_config())
+            match = versioncheck.github_search(term, ofwhttp.load_config())
         except versioncheck.CheckError as exc:
-            sage(str(exc))
+            say(str(exc))
             return
         finally:
-            umgebung.busy(False, "Bereit.")
-        zeige([("GitHub: {0}  ({1} Sterne) {2}".format(
-            voll, sterne, beschreibung[:60]), "github", voll)
-            for voll, sterne, beschreibung in treffer])
-        sage("Nach Sternen sortiert - der gesuchte Hersteller ist fast immer "
+            env.busy(False, "Bereit.")
+        show([("GitHub: {0}  ({1} Sterne) {2}".format(
+            full, stars, description[:60]), "github", full)
+            for full, stars, description in match])
+        say("Nach Sternen sortiert - der gesuchte Hersteller ist fast immer "
              "das bekannteste Repository dieses Namens. Ohne Anmeldung sind "
              "zehn Suchen je Minute erlaubt.")
 
-    def chocolatey_suchen():
-        paket = suche_var.get().strip().lower().replace(" ", "")
-        umgebung.busy(True, "Chocolatey wird gefragt ...")
-        umgebung.root.update_idletasks()
+    def chocolatey_search():
+        package = search_var.get().strip().lower().replace(" ", "")
+        env.busy(True, "Chocolatey wird gefragt ...")
+        env.root.update_idletasks()
         try:
-            version, fehler = versioncheck.chocolatey_probe(
-                paket, ofwhttp.load_config())
-            adresse, erklaerung = versioncheck.chocolatey_au_adresse(
-                paket, ofwhttp.load_config())
+            version, error = versioncheck.chocolatey_probe(
+                package, ofwhttp.load_config())
+            url, explanation = versioncheck.chocolatey_au_url(
+                package, ofwhttp.load_config())
         except versioncheck.CheckError as exc:
-            version, fehler, adresse, erklaerung = "", str(exc), "", ""
+            version, error, url, explanation = "", str(exc), "", ""
         finally:
-            umgebung.busy(False, "Bereit.")
+            env.busy(False, "Bereit.")
 
-        if fehler:
-            zeige([])
-            sage(fehler)
+        if error:
+            show([])
+            say(error)
             return
 
-        neue = [("Chocolatey: {0} meldet {1}".format(paket, version),
-                 "chocolatey", paket)]
-        if adresse:
-            neue.append(("Chocolatey-AU verweist auf: " + adresse,
-                         "adresse", adresse))
-        zeige(neue)
-        sage("Chocolatey kennt „{0}“ mit der Version {1}.\n\n".format(
-            paket, version)
-            + (erklaerung or "Das AU-Skript nennt eine Auskunft, die sich "
+        new = [("Chocolatey: {0} meldet {1}".format(package, version),
+                 "chocolatey", package)]
+        if url:
+            new.append(("Chocolatey-AU verweist auf: " + url,
+                         "adresse", url))
+        show(new)
+        say("Chocolatey kennt „{0}“ mit der Version {1}.\n\n".format(
+            package, version)
+            + (explanation or "Das AU-Skript nennt eine Auskunft, die sich "
                "direkt abfragen lässt - meist die bessere Wahl, weil sie "
                "vom Hersteller selbst kommt."))
 
-    knopfzeile = ttk.Frame(suchzeile)
-    knopfzeile.pack(side="left")
-    ttk.Button(knopfzeile, text="Evergreen",
-               command=evergreen_suchen).pack(side="left")
-    ttk.Button(knopfzeile, text="GitHub",
-               command=github_suchen).pack(side="left", padx=4)
-    ttk.Button(knopfzeile, text="Chocolatey",
-               command=chocolatey_suchen).pack(side="left")
+    button_line = ttk.Frame(search_line)
+    button_line.pack(side="left")
+    ttk.Button(button_line, text="Evergreen",
+               command=evergreen_search).pack(side="left")
+    ttk.Button(button_line, text="GitHub",
+               command=github_search).pack(side="left", padx=4)
+    ttk.Button(button_line, text="Chocolatey",
+               command=chocolatey_search).pack(side="left")
 
-    def setze(werte):
-        url_var.set(werte.get("url", ""))
-        json_var.set(werte.get("json", ""))
-        xml_var.set(werte.get("xml", ""))
-        if werte.get("regex") or not regex_var.get().strip():
-            regex_var.set(werte.get("regex", ""))
-        if werte.get("replace") or not ersatz_var.get().strip():
-            ersatz_var.set(werte.get("replace", ""))
+    def set_value(values):
+        url_var.set(values.get("url", ""))
+        json_var.set(values.get("json", ""))
+        xml_var.set(values.get("xml", ""))
+        if values.get("regex") or not regex_var.get().strip():
+            regex_var.set(values.get("regex", ""))
+        if values.get("replace") or not replacement_var.get().strip():
+            replacement_var.set(values.get("replace", ""))
 
-    def eintrag_waehlen(_event=None):
-        if not auswahl.curselection():
+    def entry_choose(_event=None):
+        if not selection.curselection():
             return
-        _anzeige, art, nutzlast = eintraege[auswahl.curselection()[0]]
-        if art == "github":
-            werte = versioncheck.github_einstellungen(nutzlast)
-            setze(werte)
-            sage(werte["hinweis"])
+        _display, kind, payload = entries[selection.curselection()[0]]
+        if kind == "github":
+            values = versioncheck.github_settings(payload)
+            set_value(values)
+            say(values["note"])
             return
-        if art == "chocolatey":
-            werte = versioncheck.chocolatey_einstellungen(nutzlast)
-            setze(werte)
-            sage(werte["hinweis"])
+        if kind == "chocolatey":
+            values = versioncheck.chocolatey_settings(payload)
+            set_value(values)
+            say(values["note"])
             return
-        if art == "adresse":
-            url_var.set(nutzlast)
-            sage("Adresse übernommen. Jetzt „Adresse prüfen“.")
+        if kind == "adresse":
+            url_var.set(payload)
+            say("Adresse übernommen. Jetzt „Adresse prüfen“.")
             return
 
-        umgebung.busy(True, "Manifest wird gelesen ...")
-        umgebung.root.update_idletasks()
+        env.busy(True, "Manifest wird gelesen ...")
+        env.root.update_idletasks()
         try:
-            daten = versioncheck.evergreen_manifest(nutzlast,
+            data = versioncheck.evergreen_manifest(payload,
                                                     ofwhttp.load_config())
-            adresse, ausdruck, erklaerung = versioncheck.manifest_vorschlag(daten)
+            url, expression, explanation = versioncheck.manifest_suggestion(data)
         except versioncheck.CheckError as exc:
-            sage(str(exc))
+            say(str(exc))
             return
         finally:
-            umgebung.busy(False, "Bereit.")
-        if not adresse:
-            sage(erklaerung)
+            env.busy(False, "Bereit.")
+        if not url:
+            say(explanation)
             return
-        setze({"url": adresse, "json": json_var.get().strip(), "xml": "",
-               "regex": ausdruck, "replace": ersatz_var.get().strip()})
-        sage("Aus " + nutzlast + ": " + adresse
-             + ("\nAusdruck aus dem Manifest übernommen: " + ausdruck
-                if ausdruck else "")
+        set_value({"url": url, "json": json_var.get().strip(), "xml": "",
+               "regex": expression, "replace": replacement_var.get().strip()})
+        say("Aus " + payload + ": " + url
+             + ("\nAusdruck aus dem Manifest übernommen: " + expression
+                if expression else "")
              + "\n\nJetzt „Adresse prüfen“ - daraus ergibt sich das Feld.")
 
-    auswahl.bind("<<ListboxSelect>>", eintrag_waehlen)
+    selection.bind("<<ListboxSelect>>", entry_choose)
 
-    for beschriftung, variable in (("checkUrl", url_var),
+    for label, variable in (("checkUrl", url_var),
                                    ("checkJson", json_var),
                                    ("checkXml", xml_var),
                                    ("checkRegex", regex_var),
-                                   ("checkReplace", ersatz_var)):
-        zeile = ttk.Frame(rahmen)
-        zeile.pack(fill="x", pady=2)
-        ttk.Label(zeile, text=beschriftung, width=12).pack(side="left")
-        ttk.Entry(zeile, textvariable=variable, width=70).pack(
+                                   ("checkReplace", replacement_var)):
+        line = ttk.Frame(frame)
+        line.pack(fill="x", pady=2)
+        ttk.Label(line, text=label, width=12).pack(side="left")
+        ttk.Entry(line, textvariable=variable, width=70).pack(
             side="left", fill="x", expand=True)
 
-    hinweis.pack(fill="both", expand=True, pady=(8, 4))
-    sage("Eine Fundstelle wählen - oder die Adresse gleich von Hand "
+    note.pack(fill="both", expand=True, pady=(8, 4))
+    say("Eine Fundstelle wählen - oder die Adresse gleich von Hand "
          "eintragen und „Adresse prüfen“ drücken.")
 
-    felder = tk.Listbox(rahmen, height=8, exportselection=False)
+    fields = tk.Listbox(frame, height=8, exportselection=False)
 
-    def aktuelle_angaben():
+    def current_specs():
         return {"checkUrl": url_var.get().strip(),
                 "checkJson": json_var.get().strip(),
                 "checkXml": xml_var.get().strip(),
                 "checkRegex": regex_var.get().strip(),
-                "checkReplace": ersatz_var.get().strip()}
+                "checkReplace": replacement_var.get().strip()}
 
-    def adresse_pruefen():
-        angaben = aktuelle_angaben()
-        if not angaben["checkUrl"]:
-            sage("Erst eine Adresse eintragen oder eine Fundstelle wählen.")
+    def url_check():
+        specs = current_specs()
+        if not specs["checkUrl"]:
+            say("Erst eine Adresse eintragen oder eine Fundstelle wählen.")
             return
-        umgebung.busy(True, "Adresse wird abgerufen ...")
-        umgebung.root.update_idletasks()
+        env.busy(True, "Adresse wird abgerufen ...")
+        env.root.update_idletasks()
         try:
-            antwort = ofwhttp.get_text(angaben["checkUrl"],
+            response = ofwhttp.get_text(specs["checkUrl"],
                                        cfg=ofwhttp.load_config())
         except ofwhttp.DownloadError as exc:
-            sage(str(exc))
+            say(str(exc))
             return
         finally:
-            umgebung.busy(False, "Bereit.")
+            env.busy(False, "Bereit.")
 
-        kandidaten = versioncheck.json_auswahl(antwort)
-        art = "checkJson"
-        if not kandidaten:
-            kandidaten = versioncheck.xml_auswahl(antwort)
-            art = "checkXml"
-        felder.delete(0, "end")
-        for pfad, wert in kandidaten:
-            felder.insert("end", "{0} = {1}".format(pfad, wert))
+        candidates = versioncheck.json_selection(response)
+        kind = "checkJson"
+        if not candidates:
+            candidates = versioncheck.xml_selection(response)
+            kind = "checkXml"
+        fields.delete(0, "end")
+        for path, value in candidates:
+            fields.insert("end", "{0} = {1}".format(path, value))
 
-        if not kandidaten:
+        if not candidates:
             # Weder JSON noch XML: YAML, eine Zeile Text, irgendetwas.
             # Dafuer gibt es keinen Pfad - dann macht es der Ausdruck.
-            version, fehler = versioncheck.hole_version(angaben,
+            version, error = versioncheck.fetch_version(specs,
                                                         ofwhttp.load_config())
-            sage("Die Antwort ist weder JSON noch XML - etwa YAML oder eine "
+            say("Die Antwort ist weder JSON noch XML - etwa YAML oder eine "
                  "Zeile Text. Dann bleiben checkJson und checkXml leer, und "
                  "checkRegex holt die Version heraus, zum Beispiel "
                  "version:\\s*\"?([0-9.]+)\n\n"
-                 "Anfang der Antwort: " + versioncheck.kurz(antwort, 200)
+                 "Anfang der Antwort: " + versioncheck.short(response, 200)
                  + "\n\nErgebnis mit den jetzigen Angaben: "
-                 + (version or fehler))
+                 + (version or error))
             return
-        sage("Aus der Antwort ({0}): unten das Feld anklicken, in dem die "
+        say("Aus der Antwort ({0}): unten das Feld anklicken, in dem die "
              "Version steht. Steht dort mehr als die Version (etwa "
              "„140.16.0esr“), gehört ein checkRegex wie ([0-9.]+) dazu. "
              "Steckt das Störende mitten in der Nummer "
              "(„2.55.0.windows.5“), fängt der Ausdruck zwei Gruppen ein "
              "und checkReplace setzt sie mit \\1.\\2 wieder zusammen."
-             .format(art))
+             .format(kind))
 
-    def feld_waehlen(_event=None):
-        if not felder.curselection():
+    def field_choose(_event=None):
+        if not fields.curselection():
             return
-        pfad = felder.get(felder.curselection()[0]).split(" = ")[0]
+        path = fields.get(fields.curselection()[0]).split(" = ")[0]
         # Welches der beiden Felder gemeint ist, entscheidet die Form
         # des Pfades: XML-Pfade haben Schraegstriche oder ein @.
-        if "/" in pfad or "@" in pfad:
-            xml_var.set(pfad)
+        if "/" in path or "@" in path:
+            xml_var.set(path)
             json_var.set("")
         else:
-            json_var.set(pfad)
+            json_var.set(path)
             xml_var.set("")
-        version, fehler = versioncheck.hole_version(aktuelle_angaben(),
+        version, error = versioncheck.fetch_version(current_specs(),
                                                     ofwhttp.load_config())
-        sage("Ergebnis mit diesen Angaben: " + (version or fehler))
+        say("Ergebnis mit diesen Angaben: " + (version or error))
 
-    felder.bind("<<ListboxSelect>>", feld_waehlen)
-    felder.pack(fill="both", expand=True, pady=(0, 6))
+    fields.bind("<<ListboxSelect>>", field_choose)
+    fields.pack(fill="both", expand=True, pady=(0, 6))
 
-    def uebernehmen():
-        for schluessel, variable in (("checkUrl", url_var),
+    def apply():
+        for key, variable in (("checkUrl", url_var),
                                      ("checkJson", json_var),
                                      ("checkXml", xml_var),
                                      ("checkRegex", regex_var),
-                                     ("checkReplace", ersatz_var)):
-            wert = variable.get().strip()
-            review_mod.setze_wert(toml_pfad, "source", schluessel, wert)
-            umgebung.emit("  product.toml: [source] {0} = \"{1}\"".format(schluessel, wert))
-        fenster.destroy()
+                                     ("checkReplace", replacement_var)):
+            value = variable.get().strip()
+            review_mod.set_value(toml_path, "source", key, value)
+            env.emit("  product.toml: [source] {0} = \"{1}\"".format(key, value))
+        window.destroy()
         # Gleich einmal ausfuehren: so steht das Ergebnis sofort in der
         # Spalte, und eine unpassende Angabe faellt jetzt auf und nicht
         # erst beim naechsten Sammellauf.
         try:
-            ergebnis = versioncheck.pruefe(product_id, cfg=ofwhttp.load_config())
+            result = versioncheck.check(product_id, cfg=ofwhttp.load_config())
         except versioncheck.CheckError as exc:
-            umgebung.emit("  " + str(exc))
-            ergebnis = None
-        if ergebnis and ergebnis["fehler"]:
-            umgebung.emit("  Probelauf fehlgeschlagen: " + versioncheck.kurz(
-                ergebnis["fehler"]))
-        elif ergebnis:
-            umgebung.emit("  Probelauf: Hersteller meldet " + ergebnis["version"])
-        umgebung.refresh_tree()
+            env.emit("  " + str(exc))
+            result = None
+        if result and result["error"]:
+            env.emit("  Probelauf fehlgeschlagen: " + versioncheck.short(
+                result["error"]))
+        elif result:
+            env.emit("  Probelauf: Hersteller meldet " + result["version"])
+        env.refresh_tree()
 
-    knoepfe = ttk.Frame(rahmen)
-    knoepfe.pack(fill="x")
-    ttk.Button(knoepfe, text="Adresse prüfen",
-               command=adresse_pruefen).pack(side="left")
-    ttk.Button(knoepfe, text="Übernehmen",
-               command=uebernehmen).pack(side="right")
-    ttk.Button(knoepfe, text="Abbrechen",
-               command=fenster.destroy).pack(side="right", padx=6)
+    buttons = ttk.Frame(frame)
+    buttons.pack(fill="x")
+    ttk.Button(buttons, text="Adresse prüfen",
+               command=url_check).pack(side="left")
+    ttk.Button(buttons, text="Übernehmen",
+               command=apply).pack(side="right")
+    ttk.Button(buttons, text="Abbrechen",
+               command=window.destroy).pack(side="right", padx=6)
 
     # Erster Vorschlag ohne Zutun: Steht in [source] url eine
     # github.com-Adresse, ist das Repository damit schon bekannt.
-    repo = versioncheck.github_aus_adresse(source.get("url", ""))
+    repo = versioncheck.github_from_url(source.get("url", ""))
     if repo:
-        zeige([("GitHub (aus [source] url): " + repo, "github", repo)])
-        sage("In [source] url steht eine GitHub-Adresse - das Repository "
+        show([("GitHub (aus [source] url): " + repo, "github", repo)])
+        say("In [source] url steht eine GitHub-Adresse - das Repository "
              + repo + " ist damit bekannt. Eintrag anklicken, dann "
              "„Adresse prüfen“.")

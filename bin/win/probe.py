@@ -138,17 +138,17 @@ def probe_msi(path):
                 )
     except ProbeError:
         pass
-    result["msi_wrapper"] = msi_ist_huelle(path)
+    result["msi_wrapper"] = msi_is_wrapper(path)
     return result
 
 
 # Custom-Action-Typen, die eine EXE starten (die unteren 6 Bits des Typs):
 # 2 = aus der Binary-Tabelle, 18 = installierte Datei, 34 = Pfad in einem
 # Verzeichnis, 50 = Pfad aus einer Eigenschaft.
-EXE_AKTIONEN = (2, 18, 34, 50)
+EXE_ACTIONS = (2, 18, 34, 50)
 
 
-def msi_ist_huelle(path):
+def msi_is_wrapper(path):
     """
     True, wenn die MSI nur eine Huelle um einen eingebetteten Installer ist:
     sie installiert selbst keine einzige Datei (leere File-Tabelle) und
@@ -170,12 +170,12 @@ def msi_ist_huelle(path):
     except ProbeError:
         pass   # keine File-Tabelle: ebenfalls keine Dateien
     try:
-        aktionen = msi_query(path, "SELECT `Action`,`Type` FROM `CustomAction`", 2)
+        actions = msi_query(path, "SELECT `Action`,`Type` FROM `CustomAction`", 2)
     except ProbeError:
         return False
-    for _name, typ in aktionen:
+    for _name, installer_type in actions:
         try:
-            if (int(typ) & 0x3F) in EXE_AKTIONEN:
+            if (int(installer_type) & 0x3F) in EXE_ACTIONS:
                 return True
         except (TypeError, ValueError):
             continue
@@ -188,10 +188,10 @@ def msi_ist_huelle(path):
 
 # Eine Versionsangabe innerhalb eines laengeren Textes: Ziffern mit
 # mindestens einem Punkt. "11.0.2772" ja, "11." nein, "2019" nein.
-VERSION_IM_TEXT = re.compile(r"\d+(?:\.\d+)+")
+VERSION_IN_TEXT = re.compile(r"\d+(?:\.\d+)+")
 
 
-def bereinige_version(roh):
+def clean_version(raw):
     """
     Holt aus einem Versionsfeld die eigentliche Versionsangabe.
 
@@ -207,21 +207,21 @@ def bereinige_version(roh):
     Rueckgabe: (version, hinweis). Der Hinweis ist leer, wenn nichts zu
     tun war.
     """
-    text = (roh or "").strip()
+    text = (raw or "").strip()
     if not text:
         return "", ""
     # Build-Metadaten nach Semantic Versioning: "1.3.315+420b08b2a9". Der
     # Anhang zaehlt fuer den Versionsvergleich nicht und wuerde beim Bauen
     # zu ".420b08b2a9" - dieselbe Regel wie generate.sanitize_version().
     if "+" in text and text[0].isdigit() and " " not in text.split("+", 1)[0]:
-        kern = text.split("+", 1)[0]
-        return kern, ("Build-Metadaten entfernt: aus {0!r} wird {1!r}. Der Teil nach "
-                      "dem '+' zaehlt fuer den Versionsvergleich nicht.".format(text, kern))
+        core = text.split("+", 1)[0]
+        return core, ("Build-Metadaten entfernt: aus {0!r} wird {1!r}. Der Teil nach "
+                      "dem '+' zaehlt fuer den Versionsvergleich nicht.".format(text, core))
     if " " not in text and "\t" not in text and text[0].isdigit():
         return text, ""
-    treffer = VERSION_IM_TEXT.search(text)
-    if treffer:
-        return treffer.group(0), (
+    match = VERSION_IN_TEXT.search(text)
+    if match:
+        return match.group(0), (
             "Die Versionsangabe wurde aus einem laengeren Text herausgeloest: "
             + repr(text.strip())
         )
@@ -245,17 +245,17 @@ def bereinige_version(roh):
 # Punkt, und davor weder Buchstabe noch Ziffer. Das Letzte ist der Kern -
 # ohne diese Bedingung liest sich "windows11.0-kb5121003-x64.msu" als
 # Version 11.0, und "7z2603-x64.msi" ist richtigerweise gar keine.
-IM_NAMEN = re.compile(r"(?<![A-Za-z0-9])(\d{1,4}(?:\.\d{1,5}){1,3})(?![0-9])")
+IN_NAMES = re.compile(r"(?<![A-Za-z0-9])(\d{1,4}(?:\.\d{1,5}){1,3})(?![0-9])")
 
 # Ein Pfadsegment zaehlt nur, wenn es NICHTS als eine Version ist. Ein
 # gesuchtes Muster darin faende in "v2.55.0.windows.5" die Version
 # "55.0"; als Ganzes gelesen faellt das Segment durch.
-NUR_VERSION = re.compile(r"^v?(\d{1,4}(?:\.\d{1,5}){1,3})$")
+ONLY_VERSION = re.compile(r"^v?(\d{1,4}(?:\.\d{1,5}){1,3})$")
 
-INSTALLER_ENDUNGEN = (".msi", ".exe", ".msu")
+INSTALLER_EXTENSIONS = (".msi", ".exe", ".msu")
 
 
-def version_aus_dateiname(name):
+def version_from_file_name(name):
     """
     Die Versionsangabe aus einem Dateinamen, "" wenn keine darin steht.
 
@@ -264,17 +264,17 @@ def version_aus_dateiname(name):
     """
     if not name:
         return ""
-    kern, endung = os.path.splitext(name)
+    core, extension = os.path.splitext(name)
     # Nur eine bekannte Endung abschneiden. Sonst wuerde aus dem
     # Pfadsegment "26.03" der Rest "26" - splitext sieht darin eine
     # Endung ".03".
-    if endung.lower() not in INSTALLER_ENDUNGEN:
-        kern = name
-    treffer = IM_NAMEN.search(kern)
-    return treffer.group(1) if treffer else ""
+    if extension.lower() not in INSTALLER_EXTENSIONS:
+        core = name
+    match = IN_NAMES.search(core)
+    return match.group(1) if match else ""
 
 
-def version_aus_adresse(url):
+def version_from_url(url):
     """
     Dasselbe fuer eine Downloadadresse, mit Begruendung.
 
@@ -287,20 +287,20 @@ def version_aus_adresse(url):
     """
     if not url:
         return "", ""
-    pfad = urllib.parse.urlparse(url).path
-    name = os.path.basename(pfad)
-    if os.path.splitext(name)[1].lower() in INSTALLER_ENDUNGEN:
-        version = version_aus_dateiname(name)
+    path = urllib.parse.urlparse(url).path
+    name = os.path.basename(path)
+    if os.path.splitext(name)[1].lower() in INSTALLER_EXTENSIONS:
+        version = version_from_file_name(name)
         if version:
             return version, "Dateiname " + name
-    for segment in reversed(pfad.split("/")[:-1]):
-        treffer = NUR_VERSION.match(segment)
-        if treffer:
-            return treffer.group(1), "Pfad /" + segment + "/"
+    for segment in reversed(path.split("/")[:-1]):
+        match = ONLY_VERSION.match(segment)
+        if match:
+            return match.group(1), "Pfad /" + segment + "/"
     return "", ""
 
 
-def uebernommener_quellname(alt, groesse):
+def kept_vendor_filename(old, size):
     """
     Der gemerkte Quellname, sofern er noch zu der Datei gehoert, die
     gerade vorliegt.
@@ -311,12 +311,12 @@ def uebernommener_quellname(alt, groesse):
     das waere der gefaehrliche Fall: eine alte Versionsnummer, die
     glaubwuerdig aussieht.
     """
-    if alt.get("quellname") and alt.get("quellname_groesse") == groesse:
-        return alt["quellname"]
+    if old.get("vendor_filename") and old.get("vendor_filename_size") == size:
+        return old["vendor_filename"]
     return ""
 
 
-def versionsvorschlag(quellname, url):
+def version_suggestion(vendor_filename, url):
     """
     (version, quelle) - erst der Name, unter dem die Datei geliefert
     wurde, dann die Adresse aus der product.toml.
@@ -324,34 +324,34 @@ def versionsvorschlag(quellname, url):
     Der Quellname gehoert zu genau dieser Datei; die Adresse sagt nur,
     wo die Datei herkommen soll, und kann veraltet oder verwechselt sein.
     """
-    if quellname:
-        version = version_aus_dateiname(quellname)
+    if vendor_filename:
+        version = version_from_file_name(vendor_filename)
         if version:
-            return version, "Dateiname " + quellname
-    return version_aus_adresse(url)
+            return version, "Dateiname " + vendor_filename
+    return version_from_url(url)
 
 
-def probe_pfad(product_id):
+def probe_path(product_id):
     return os.path.join(ROOT, "products", product_id, "probe.json")
 
 
-def lies_probe(product_id):
+def read_probe(product_id):
     """Die bisherige probe.json, oder {} wenn es noch keine gibt."""
     try:
-        with open(probe_pfad(product_id), encoding="utf-8") as handle:
+        with open(probe_path(product_id), encoding="utf-8") as handle:
             return json.load(handle)
     except (OSError, ValueError):
         return {}
 
 
-def schreibe_probe(product_id, daten):
-    with open(probe_pfad(product_id), "w", encoding="utf-8", newline="\n") as handle:
-        json.dump(daten, handle, indent=2, ensure_ascii=False, sort_keys=True)
+def write_probe(product_id, data):
+    with open(probe_path(product_id), "w", encoding="utf-8", newline="\n") as handle:
+        json.dump(data, handle, indent=2, ensure_ascii=False, sort_keys=True)
         handle.write("\n")
-    return probe_pfad(product_id)
+    return probe_path(product_id)
 
 
-def merke_quellname(product_id, name, groesse):
+def remember_vendor_filename(product_id, name, size):
     """
     Haelt fest, wie die gerade beschaffte Datei beim Hersteller heisst.
 
@@ -366,10 +366,10 @@ def merke_quellname(product_id, name, groesse):
     """
     if not name:
         return
-    daten = lies_probe(product_id)
-    daten["quellname"] = name
-    daten["quellname_groesse"] = groesse
-    schreibe_probe(product_id, daten)
+    data = read_probe(product_id)
+    data["vendor_filename"] = name
+    data["vendor_filename_size"] = size
+    write_probe(product_id, data)
 
 
 def probe_exe_version(path):
@@ -412,8 +412,8 @@ def probe_exe_version(path):
     langs.append("040904e4")
 
     def string_value(name):
-        for lang in langs:
-            got = query("\\StringFileInfo\\{0}\\{1}".format(lang, name))
+        for long in langs:
+            got = query("\\StringFileInfo\\{0}\\{1}".format(long, name))
             if got:
                 ptr, _length = got
                 # Die von VerQueryValue gemeldete Laenge ist nicht
@@ -435,12 +435,12 @@ def probe_exe_version(path):
     # Versionsfelder, etwa "Usb Network Gate 11.0.2772". Daraus muss die
     # eigentliche Versionsangabe herausgeloest werden - sonst landet der
     # ganze Satz als Produktversion im opsi-Paket.
-    version, source, versionshinweis = "", "", ""
-    for kandidat, feldname in ((product_version, "ProductVersion"),
+    version, source, version_note = "", "", ""
+    for candidate, field_name in ((product_version, "ProductVersion"),
                                (file_version, "FileVersion")):
-        wert, hinweis = bereinige_version(kandidat)
-        if wert:
-            version, source, versionshinweis = wert, feldname, hinweis
+        value, clean_note = clean_version(candidate)
+        if value:
+            version, source, version_note = value, field_name, clean_note
             break
 
     # Rueckfall auf die feste Versionsstruktur
@@ -464,7 +464,7 @@ def probe_exe_version(path):
     # werden. Deshalb wird sie hier erkannt und gemeldet.
     wrapper_hints = (internal_name + " " + original_name).lower()
     trusted = True
-    note = versionshinweis
+    note = version_note
     for marker in ("sfx", "7zs", "self-extract", "setup.stub"):
         if marker in wrapper_hints:
             trusted = False
@@ -515,7 +515,7 @@ MARKERS = (
 )
 
 
-def _marker_varianten():
+def _marker_variants():
     """
     Jeder Marker in beiden Kodierungen, in denen er in einer EXE stehen
     kann: als ASCII und als UTF-16LE.
@@ -528,21 +528,21 @@ def _marker_varianten():
     dort genau einmal vor, und zwar in UTF-16. Der Typ blieb deshalb
     unerkannt, obwohl er in dieser Liste steht.
     """
-    varianten = []
+    variants = []
     for marker, kind in MARKERS:
-        varianten.append((marker, kind))
-        varianten.append((marker.decode("latin1").encode("utf-16-le"), kind))
-    return tuple(varianten)
+        variants.append((marker, kind))
+        variants.append((marker.decode("latin1").encode("utf-16-le"), kind))
+    return tuple(variants)
 
 
-MARKER_VARIANTEN = _marker_varianten()
+MARKER_VARIANTS = _marker_variants()
 
 # Ueberlappung zwischen zwei gelesenen Bloecken, damit ein Marker auf der
 # Blockgrenze nicht verlorengeht. Aus der laengsten Variante abgeleitet
 # statt fest gesetzt: die UTF-16-Formen sind doppelt so lang wie die
 # ASCII-Formen, und ein zu kleiner Wert faellt nur bei bestimmten
 # Dateigroessen auf - also so gut wie nie.
-MARKER_UEBERLAPPUNG = max(len(m) for m, _ in MARKER_VARIANTEN) - 1
+MARKER_OVERLAP = max(len(m) for m, _ in MARKER_VARIANTS) - 1
 
 
 def probe_msu(path):
@@ -557,8 +557,8 @@ def probe_msu(path):
     Erscheinungsdatum des Updates, denn das ist die einzige Angabe, die
     sich zwischen zwei Ausgaben verlaesslich vergleichen laesst.
     """
-    treffer = re.search(r"kb(\d{6,8})", os.path.basename(path), re.IGNORECASE)
-    kb = ("KB" + treffer.group(1)) if treffer else ""
+    match = re.search(r"kb(\d{6,8})", os.path.basename(path), re.IGNORECASE)
+    kb = ("KB" + match.group(1)) if match else ""
     return {
         "version": "",
         "version_trusted": False,
@@ -584,13 +584,13 @@ def probe_inno(path):
     nichts auswaehlen. Der Grund steht in inno_note.
     """
     try:
-        daten = inno.lies_datei(path)
-    except (inno.InnoFehler, OSError) as exc:
+        data = inno.read_file(path)
+    except (inno.InnoError, OSError) as exc:
         return {"features": [], "tasks": [], "setup_types": [],
                 "inno_note": "Komponenten und Aufgaben liessen sich nicht lesen: "
                              + str(exc)}
-    daten["inno_note"] = ""
-    return daten
+    data["inno_note"] = ""
+    return data
 
 
 def detect_type(path):
@@ -617,10 +617,10 @@ def detect_type(path):
                 if not chunk:
                     break
                 window = tail + chunk
-                for marker, kind in MARKER_VARIANTEN:
+                for marker, kind in MARKER_VARIANTS:
                     if marker in window:
                         hits[kind] = hits.get(kind, 0) + 1
-                tail = chunk[-MARKER_UEBERLAPPUNG:]
+                tail = chunk[-MARKER_OVERLAP:]
     except OSError as exc:
         raise ProbeError("Die Datei konnte nicht gelesen werden: " + str(exc))
     if not hits:
@@ -699,15 +699,15 @@ def probe_product(product_id):
     # Was der Hersteller in den Namen seiner Datei geschrieben hat - nur
     # ein Vorschlag, siehe den Abschnitt weiter oben. Der Quellname
     # ueberlebt das Neuschreiben hier, solange die Groesse dazu passt.
-    quellname = uebernommener_quellname(lies_probe(product_id), data["size"])
-    if quellname:
-        data["quellname"] = quellname
-        data["quellname_groesse"] = data["size"]
-    data["version_im_namen"], data["version_im_namen_quelle"] = versionsvorschlag(
-        quellname, source.get("url", ""))
+    vendor_filename = kept_vendor_filename(read_probe(product_id), data["size"])
+    if vendor_filename:
+        data["vendor_filename"] = vendor_filename
+        data["vendor_filename_size"] = data["size"]
+    data["version_from_name"], data["version_from_name_source"] = version_suggestion(
+        vendor_filename, source.get("url", ""))
     data["probed_at"] = datetime.datetime.now().replace(microsecond=0).isoformat()
 
-    return data, schreibe_probe(product_id, data)
+    return data, write_probe(product_id, data)
 
 
 def main(argv):
@@ -736,9 +736,9 @@ def main(argv):
         print("  Datei          : {0} ({1} Byte)".format(data["installer"], data["size"]))
         print("  Version        : {0}   [{1}]".format(
             data.get("version") or "NICHT ERMITTELBAR", data.get("version_source", "")))
-        if data.get("version_im_namen"):
+        if data.get("version_from_name"):
             print("  Im Dateinamen  : {0}   [{1}]".format(
-                data["version_im_namen"], data["version_im_namen_quelle"]))
+                data["version_from_name"], data["version_from_name_source"]))
         if data.get("product_code"):
             print("  MSI-ProductCode: " + data["product_code"])
         if data.get("features"):
@@ -777,12 +777,12 @@ def main(argv):
                 print("           Diese Version darf NICHT als Paketversion benutzt werden.")
                 print("           Die echte Programmversion in product.toml eintragen:")
                 print("               [source]")
-                vorschlag = data.get("version_im_namen", "")
-                if vorschlag:
-                    print('               version = "{0}"'.format(vorschlag))
+                suggestion = data.get("version_from_name", "")
+                if suggestion:
+                    print('               version = "{0}"'.format(suggestion))
                     print("           Dieser Wert stammt aus dem Namen beim Hersteller")
                     print("           ({0}) und ist zu pruefen.".format(
-                        data.get("version_im_namen_quelle", "")))
+                        data.get("version_from_name_source", "")))
                 else:
                     print('               version = "140.3.0"')
                 print("           Ohne das bricht der Build ab - mit einer falschen")

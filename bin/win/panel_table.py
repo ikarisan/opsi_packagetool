@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-panel_tabelle.py - die Produktliste im Hauptfenster.
+panel_table.py - die Produktliste im Hauptfenster.
 
 Eine Zeile je Produkt, daneben die Staende in der Reihenfolge, die eine
 Version durchlaeuft: beim Hersteller, lokal, im Repository auf dem
@@ -11,7 +11,7 @@ Die Tabelle haelt ihren Zustand selbst - den abgefragten Serverstand, die
 Sortierung, die Pfeilbilder. Das Fenster sagt ihr nur, wann sie sich neu
 einlesen soll, und fragt sie nach der Auswahl.
 
-Womit verglichen wird und was dabei herauskommt, steht in panel_stand.py.
+Womit verglichen wird und was dabei herauskommt, steht in panel_status.py.
 """
 
 import os
@@ -20,53 +20,53 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ofwhttp                       # noqa: E402
-import panel_widgets as bausteine  # noqa: E402
-import panel_status as stand          # noqa: E402
+import panel_widgets as widgets_mod  # noqa: E402
+import panel_status as status        # noqa: E402
 
 
 # immer am rechten Rand (Layout "side right") - dafuer der eigene Stil in
-# mittiges_ueberschriften_layout(). Und Bild und Text teilen sich dann
+# centered_headings_layout(). Und Bild und Text teilen sich dann
 # denselben Platz; der Sortierpfeil ist deshalb Teil des Bildes.
-PFEIL_ZEICHEN = "\u21d4"
-PFEIL_PFAD = ('<path d="M7 2 L2 7 L7 12 M17 2 L22 7 L17 12 M4 5 H20 M4 9 H20" '
+ARROW_CHAR = "\u21d4"
+ARROW_PATH = ('<path d="M7 2 L2 7 L7 12 M17 2 L22 7 L17 12 M4 5 H20 M4 9 H20" '
               'fill="none" stroke="#202020" stroke-width="1.8" '
               'stroke-linecap="round" stroke-linejoin="round"/>')
 # Wie das Zeichen hinter den anderen Ueberschriften: ▲ aufsteigend, ▼ absteigend.
-SORTIER_PFAD = {None: "",
+SORT_PATH = {None: "",
                 "auf": '<path d="M29 10 L32.5 4 L36 10 Z" fill="#202020"/>',
                 "ab": '<path d="M29 4 L36 4 L32.5 10 Z" fill="#202020"/>'}
-VERGLEICH_STIL = "Vergleich.Treeview"
+COMPARISON_STYLE = "Vergleich.Treeview"
 
 
-def pfeil_bilder(widget):
+def arrow_images(widget):
     """
     Die Doppelpfeile als Bilder in Bildschirmgroesse, je Sortierrichtung
     (None, "auf", "ab") eines - oder None ohne SVG-Unterstuetzung.
     """
     import tkinter
-    faktor = widget.winfo_fpixels("1i") / 96.0
-    bilder = {}
+    factor = widget.winfo_fpixels("1i") / 96.0
+    images = {}
     try:
-        for richtung, sortierung in SORTIER_PFAD.items():
-            breite = 24 if richtung is None else 38
-            bilder[richtung] = tkinter.PhotoImage(
+        for direction, sorting in SORT_PATH.items():
+            width = 24 if direction is None else 38
+            images[direction] = tkinter.PhotoImage(
                 master=widget, format="svg",
                 data=('<svg xmlns="http://www.w3.org/2000/svg" width="{0}" height="{1}" '
                       'viewBox="0 0 {2} 14">{3}{4}</svg>').format(
-                          round(breite * 0.85 * faktor), round(12 * faktor), breite,
-                          PFEIL_PFAD, sortierung))
+                          round(width * 0.85 * factor), round(12 * factor), width,
+                          ARROW_PATH, sorting))
     except tkinter.TclError:
         return None
-    return bilder
+    return images
 
 
-def mittiges_ueberschriften_layout(style):
+def centered_headings_layout(style):
     """
-    Der Stil VERGLEICH_STIL: wie Treeview, nur steht ein Bild in der
+    Der Stil COMPARISON_STYLE: wie Treeview, nur steht ein Bild in der
     Spaltenueberschrift mittig statt am rechten Rand. Ueberschriften mit
     Text sehen unveraendert aus - das Bild-Element ist bei ihnen leer.
     """
-    style.layout(VERGLEICH_STIL + ".Heading", [
+    style.layout(COMPARISON_STYLE + ".Heading", [
         ("Treeheading.cell", {"sticky": "nswe"}),
         ("Treeheading.border", {"sticky": "nswe", "children": [
             ("Treeheading.padding", {"sticky": "nswe", "children": [
@@ -88,96 +88,96 @@ def mittiges_ueberschriften_layout(style):
 # Depot aus dem Stand auf dem Server. Das Zeichen steht deshalb in der
 # Zelle selbst, vor der Version - eine Vergleichsspalte zwischen Depot
 # und dist/ laese sich als Vergleich dieser beiden.
-SPALTEN = ("type", "hersteller", "hersteller_lokal", "version",
-           "lokal_server", "server", "server_depot",
+COLUMNS = ("type", "vendor", "vendor_local", "version",
+           "local_server", "server", "server_depot",
            "depot", "server_dist", "dist", "installer", "probe")
 # Die schmalen Vergleichsspalten zeigen in der Ueberschrift einen
 # Doppelpfeil wie U+21D4 - siehe PFEIL_SVG. server_dist vergleicht dabei
-# Server gegen dist/, nicht Depot gegen dist/ - siehe V_SPALTEN.
-UEBERSCHRIFTEN = {
-    "type": "Typ", "hersteller": "Version Hersteller", "hersteller_lokal": "",
-    "version": "Version lokal", "lokal_server": "",
+# Server gegen dist/, nicht Depot gegen dist/ - siehe V_COLUMNS.
+HEADINGS = {
+    "type": "Typ", "vendor": "Version Hersteller", "vendor_local": "",
+    "version": "Version lokal", "local_server": "",
     "server": "Version Server", "server_depot": "", "depot": "Version Depot",
     "server_dist": "",
     "dist": "Version dist/", "installer": "Installer", "probe": "probe.json",
 }
-BREITEN = {"type": 85, "hersteller": 120, "hersteller_lokal": 34,
-          "version": 120, "lokal_server": 34, "server": 120,
+WIDTHS = {"type": 85, "vendor": 120, "vendor_local": 34,
+          "version": 120, "local_server": 34, "server": 120,
           "server_depot": 34, "depot": 120, "server_dist": 34, "dist": 120,
           "installer": 85,
           "probe": 85}
 
 
-class Produkttabelle:
+class ProductTable:
     """
     Die Produktliste als eigenes Ding.
 
-    bei_auswahl laeuft, sobald sich die Markierung aendert - das Fenster
+    on_selection laeuft, sobald sich die Markierung aendert - das Fenster
     graut danach die Schaltflaechen aus, die fuer die Auswahl nicht
     taugen. Der Rueckruf wird als Lambda hereingereicht, weil er im
     Fenster erst spaeter entsteht.
     """
 
-    def __init__(self, eltern, bei_auswahl):
+    def __init__(self, parent, on_selection):
         from tkinter import ttk
 
-        self.bei_auswahl = bei_auswahl
+        self.on_selection = on_selection
         # Serverstand: opsi-Produkt-ID -> Eintrag aus depot-list.py.
         # Bleibt leer, bis "Serverstand abrufen" gelaufen ist - das Panel
         # soll ohne Serververbindung uneingeschraenkt benutzbar sein.
         self.server = {}
         # Was per Hochladen im Repository auf dem Server liegt.
         self.home = {}
-        self.abgefragt = False
-        self.praefix = stand.product_prefix()
+        self.queried = False
+        self.prefix = status.product_prefix()
         # Sortierung der Liste: (Spalte, absteigend). "#0" ist die
         # Namensspalte des Baums.
-        self.sortierung = ("#0", False)
+        self.sorting = ("#0", False)
         # Eine eigene Kopie: ohne SVG-Unterstuetzung wird das Pfeilzeichen
         # unten in die Ueberschriften der Vergleichsspalten geschrieben.
-        self.ueberschriften = dict(UEBERSCHRIFTEN)
-        self.pfeile = pfeil_bilder(eltern.winfo_toplevel())
-        if self.pfeile is not None:
-            mittiges_ueberschriften_layout(ttk.Style())
-        self.baum = ttk.Treeview(
-            eltern, columns=SPALTEN, selectmode="extended", height=9,
-            style=VERGLEICH_STIL if self.pfeile else "Treeview")
-        self.baum.heading("#0", text="Produkt")
-        self.baum.column("#0", width=180, anchor="w")
-        for name in SPALTEN:
-            self.baum.heading(name, text=self.ueberschriften[name])
-            self.baum.column(name, width=BREITEN[name], anchor="w")
-        scroll = ttk.Scrollbar(eltern, orient="vertical", command=self.baum.yview)
-        self.gitter = bausteine.Gitternetz(self.baum)
-        self.baum.configure(yscrollcommand=lambda *a: (scroll.set(*a), self.gitter.planen()))
-        self.baum.pack(side="left", fill="both", expand=True)
+        self.headings = dict(HEADINGS)
+        self.arrows = arrow_images(parent.winfo_toplevel())
+        if self.arrows is not None:
+            centered_headings_layout(ttk.Style())
+        self.tree = ttk.Treeview(
+            parent, columns=COLUMNS, selectmode="extended", height=9,
+            style=COMPARISON_STYLE if self.arrows else "Treeview")
+        self.tree.heading("#0", text="Produkt")
+        self.tree.column("#0", width=180, anchor="w")
+        for name in COLUMNS:
+            self.tree.heading(name, text=self.headings[name])
+            self.tree.column(name, width=WIDTHS[name], anchor="w")
+        scroll = ttk.Scrollbar(parent, orient="vertical", command=self.tree.yview)
+        self.grid = widgets_mod.Grid(self.tree)
+        self.tree.configure(yscrollcommand=lambda *a: (scroll.set(*a), self.grid.plan()))
+        self.tree.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
-        self.baum.tag_configure("stale", foreground="#b06000")
-        self.baum.tag_configure("missing", foreground="#a00000")
-        self.baum.tag_configure("nur_server", foreground="#606060")
-        for _spalte in stand.V_SPALTEN:
-            self.baum.column(_spalte, anchor="center")
-        for _spalte in stand.V_SPALTEN:
-            if self.pfeile is not None:
-                self.baum.heading(_spalte, image=self.pfeile[None])
+        self.tree.tag_configure("stale", foreground="#b06000")
+        self.tree.tag_configure("missing", foreground="#a00000")
+        self.tree.tag_configure("nur_server", foreground="#606060")
+        for _column in status.V_COLUMNS:
+            self.tree.column(_column, anchor="center")
+        for _column in status.V_COLUMNS:
+            if self.arrows is not None:
+                self.tree.heading(_column, image=self.arrows[None])
             else:
-                self.ueberschriften[_spalte] = PFEIL_ZEICHEN
-                self.baum.heading(_spalte, text=PFEIL_ZEICHEN)
-        for _tag, _farbe in (("v_gleich", "#1a7f37"), ("v_neuer", "#d97706"),
+                self.headings[_column] = ARROW_CHAR
+                self.tree.heading(_column, text=ARROW_CHAR)
+        for _tag, _color in (("v_gleich", "#1a7f37"), ("v_neuer", "#d97706"),
                              ("v_bauen", "#d97706"),
                              ("v_aelter", "#c62828"), ("v_fehlt", "#c62828")):
-            self.baum.tag_configure(_tag, foreground=_farbe,
+            self.tree.tag_configure(_tag, foreground=_color,
                                     font=("Segoe UI", 11, "bold"))
 
-        self.baum.bind("<<TreeviewSelect>>", lambda _e: self.bei_auswahl())
-        self.baum.bind("<Control-a>", self.alles_markieren)
-        self.baum.bind("<Control-A>", self.alles_markieren)
+        self.tree.bind("<<TreeviewSelect>>", lambda _e: self.on_selection())
+        self.tree.bind("<Control-a>", self.select_all)
+        self.tree.bind("<Control-A>", self.select_all)
         # Klick auf eine Ueberschrift sortiert danach.
-        self.baum.heading("#0", command=lambda: self.sortiere("#0"))
-        for _name in SPALTEN:
-            self.baum.heading(_name, command=lambda s=_name: self.sortiere(s))
+        self.tree.heading("#0", command=lambda: self.sort("#0"))
+        for _name in COLUMNS:
+            self.tree.heading(_name, command=lambda s=_name: self.sort(s))
 
-    def _zelle_faerben(self, iid, spalte, tag):
+    def _cell_colorize(self, iid, column, tag):
         """
         Faerbt eine einzelne Zelle - das Zeichen in einer Vergleichsspalte.
         Einzelne Zellen kann erst Tk 9 gestalten ("tag cell", TIP 552); mit
@@ -185,164 +185,164 @@ class Produkttabelle:
         """
         import tkinter
         try:
-            self.baum.tk.call(self.baum, "tag", "cell", "add", tag, [(iid, spalte)])
+            self.tree.tk.call(self.tree, "tag", "cell", "add", tag, [(iid, column)])
         except tkinter.TclError:
             pass
 
-    def alles_markieren(self, _ereignis=None):
+    def select_all(self, _event=None):
         """Markiert alle sichtbaren Zeilen (Strg+A)."""
-        alle = self.baum.get_children("")
-        if alle:
-            self.baum.selection_set(alle)
-        self.bei_auswahl()
+        all_of = self.tree.get_children("")
+        if all_of:
+            self.tree.selection_set(all_of)
+        self.on_selection()
         return "break"
 
-    def aktualisieren(self):
+    def refresh(self):
         """Liest products/ neu ein und baut die Liste auf."""
-        selected = set(self.baum.selection())
-        self.baum.delete(*self.baum.get_children())
+        selected = set(self.tree.selection())
+        self.tree.delete(*self.tree.get_children())
         server = self.server
         home = self.home
-        abgefragt = self.abgefragt
-        gesehen = set()
+        queried = self.queried
+        seen = set()
         try:
-            dist_dir = stand.dist_verzeichnis(ofwhttp.load_config())
+            dist_dir = status.dist_directory(ofwhttp.load_config())
         except Exception:  # noqa: BLE001 - ohne config.toml gilt dist/
-            dist_dir = stand.dist_verzeichnis()
+            dist_dir = status.dist_directory()
 
-        for product_id in stand.list_products():
-            info = stand.product_status(product_id, dist_dir)
-            opsi_id = self.praefix + product_id
-            eintrag = server.get(opsi_id)
-            hochgeladen = home.get(opsi_id)
-            gesehen.add(opsi_id)
+        for product_id in status.list_products():
+            info = status.product_status(product_id, dist_dir)
+            opsi_id = self.prefix + product_id
+            entry = server.get(opsi_id)
+            uploaded = home.get(opsi_id)
+            seen.add(opsi_id)
 
             # Produkt- und Paketversion, in derselben Form in allen
             # Versionsspalten. Ist die lokale Produktversion unbekannt,
             # bleibt es beim "-": ein "?-3" saehe nach mehr Wissen aus, als
             # da ist, und warum, sagt die Spalte probe.json.
-            werte = dict(info)
+            values = dict(info)
             if info["version"] not in ("", "-"):
-                werte["version"] = stand.versionsanzeige(
+                values["version"] = status.version_display(
                     info["version"],
                     "" if info["package"] == "-" else info["package"])
 
-            if hochgeladen:
-                werte["server"] = stand.versionsanzeige(
-                    hochgeladen.get("version"),
-                    hochgeladen.get("package_version")) or "?"
+            if uploaded:
+                values["server"] = status.version_display(
+                    uploaded.get("version"),
+                    uploaded.get("package_version")) or "?"
             else:
-                werte["server"] = "-" if abgefragt else ""
-            if eintrag:
+                values["server"] = "-" if queried else ""
+            if entry:
                 # "?" heisst: im Depot vorhanden, die Version aber nicht
                 # lesbar. Der Grund steht im Protokoll von "Serverstand
                 # abrufen".
-                werte["depot"] = stand.versionsanzeige(
-                    eintrag.get("version"), eintrag.get("package_version")) or "?"
+                values["depot"] = status.version_display(
+                    entry.get("version"), entry.get("package_version")) or "?"
             else:
-                werte["depot"] = "-" if abgefragt else ""
-            zellen = {}
-            for spalte, links, rechts in (("server_depot", "server", "depot"),
+                values["depot"] = "-" if queried else ""
+            cells = {}
+            for column, left, right in (("server_depot", "server", "depot"),
                                           ("server_dist", "server", "dist")):
-                werte[spalte], zellen[spalte] = stand.vergleich(werte[links], werte[rechts])
-            werte["lokal_server"], zellen["lokal_server"] = stand.vergleich_lokal_server(
-                werte["version"], werte["server"],
-                hochgeladen.get("gebaut") if hochgeladen else None)
-            werte["hersteller_lokal"], zellen["hersteller_lokal"] = (
-                stand.vergleich_hersteller(werte["hersteller"], werte["version"]))
-            tag = stand.zeilen_markierung(info)
+                values[column], cells[column] = status.comparison(values[left], values[right])
+            values["local_server"], cells["local_server"] = status.comparison_local_server(
+                values["version"], values["server"],
+                uploaded.get("built") if uploaded else None)
+            values["vendor_local"], cells["vendor_local"] = (
+                status.comparison_vendor(values["vendor"], values["version"]))
+            tag = status.lines_marker(info)
 
-            self.baum.insert("", "end", iid=product_id, text=product_id,
-                        values=tuple(werte[name] for name in SPALTEN),
+            self.tree.insert("", "end", iid=product_id, text=product_id,
+                        values=tuple(values[name] for name in COLUMNS),
                         tags=(tag,) if tag else ())
-            for spalte, zelltag in zellen.items():
-                if zelltag:
-                    self._zelle_faerben(product_id, spalte, zelltag)
+            for column, cell_tag in cells.items():
+                if cell_tag:
+                    self._cell_colorize(product_id, column, cell_tag)
 
         # Produkte, die es nur auf dem Server gibt - auf dem Depot oder im
         # Repository dort.
-        for opsi_id in sorted((set(server) | set(home)) - gesehen):
-            eintrag = server.get(opsi_id)
-            hochgeladen = home.get(opsi_id)
-            werte = {name: "" for name in SPALTEN}
-            werte["type"] = "nur Server"
-            werte["server"] = (stand.versionsanzeige(
-                hochgeladen.get("version"), hochgeladen.get("package_version"))
-                or "?") if hochgeladen else "-"
-            werte["depot"] = (stand.versionsanzeige(
-                eintrag.get("version"), eintrag.get("package_version"))
-                or "?") if eintrag else "-"
+        for opsi_id in sorted((set(server) | set(home)) - seen):
+            entry = server.get(opsi_id)
+            uploaded = home.get(opsi_id)
+            values = {name: "" for name in COLUMNS}
+            values["type"] = "nur Server"
+            values["server"] = (status.version_display(
+                uploaded.get("version"), uploaded.get("package_version"))
+                or "?") if uploaded else "-"
+            values["depot"] = (status.version_display(
+                entry.get("version"), entry.get("package_version"))
+                or "?") if entry else "-"
             # Ohne lokales Produkt bleibt der Vergleich lokal/Server leer.
-            werte["server_depot"], zelltag = stand.vergleich(werte["server"], werte["depot"])
-            self.baum.insert("", "end", iid=stand.NUR_SERVER + opsi_id, text=opsi_id,
-                        values=tuple(werte[name] for name in SPALTEN),
+            values["server_depot"], cell_tag = status.comparison(values["server"], values["depot"])
+            self.tree.insert("", "end", iid=status.ONLY_SERVER + opsi_id, text=opsi_id,
+                        values=tuple(values[name] for name in COLUMNS),
                         tags=("nur_server",))
-            if zelltag:
-                self._zelle_faerben(stand.NUR_SERVER + opsi_id, "server_depot", zelltag)
+            if cell_tag:
+                self._cell_colorize(status.ONLY_SERVER + opsi_id, "server_depot", cell_tag)
 
         for iid in selected:
-            if self.baum.exists(iid):
-                self.baum.selection_add(iid)
+            if self.tree.exists(iid):
+                self.tree.selection_add(iid)
         # Der Baum wird bei jeder Aktualisierung neu aufgebaut, deshalb
         # muss die gewaehlte Sortierung danach erneut angewandt werden.
-        self._sortierung_anwenden()
-        self.bei_auswahl()
+        self._sorting_apply()
+        self.on_selection()
 
-    def _sortierung_anwenden(self):
-        spalte, absteigend = self.sortierung
-        zeilen = list(self.baum.get_children(""))
+    def _sorting_apply(self):
+        column, descending = self.sorting
+        lines = list(self.tree.get_children(""))
 
-        def schluessel(iid):
-            wert = self.baum.item(iid, "text") if spalte == "#0" else self.baum.set(iid, spalte)
-            return stand.sortier_schluessel(spalte, wert)
+        def key(iid):
+            value = self.tree.item(iid, "text") if column == "#0" else self.tree.set(iid, column)
+            return status.sort_key(column, value)
 
-        zeilen.sort(key=schluessel, reverse=absteigend)
-        for platz, iid in enumerate(zeilen):
-            self.baum.move(iid, "", platz)
+        lines.sort(key=key, reverse=descending)
+        for space, iid in enumerate(lines):
+            self.tree.move(iid, "", space)
 
         # Die Richtung an der Ueberschrift zeigen - sonst raet man, wie
         # der naechste Klick wirkt.
-        for name in ("#0",) + SPALTEN:
-            if name in stand.V_SPALTEN and self.pfeile is not None:
-                richtung = None if name != spalte else ("ab" if absteigend else "auf")
-                self.baum.heading(name, image=self.pfeile[richtung])
+        for name in ("#0",) + COLUMNS:
+            if name in status.V_COLUMNS and self.arrows is not None:
+                direction = None if name != column else ("ab" if descending else "auf")
+                self.tree.heading(name, image=self.arrows[direction])
                 continue
-            text = "Produkt" if name == "#0" else self.ueberschriften[name]
-            if name == spalte:
-                text += "  ▼" if absteigend else "  ▲"
-            self.baum.heading(name, text=text)
+            text = "Produkt" if name == "#0" else self.headings[name]
+            if name == column:
+                text += "  ▼" if descending else "  ▲"
+            self.tree.heading(name, text=text)
 
-    def sortiere(self, spalte):
+    def sort(self, column):
         """Erneuter Klick auf dieselbe Spalte dreht die Richtung um."""
         """Erneuter Klick auf dieselbe Spalte dreht die Richtung um."""
-        aktuell, absteigend = self.sortierung
-        self.sortierung = (spalte,
-                               not absteigend if spalte == aktuell else False)
-        self._sortierung_anwenden()
+        current, descending = self.sorting
+        self.sorting = (column,
+                               not descending if column == current else False)
+        self._sorting_apply()
 
-    def hinweise(self, status_paar):
+    def notes(self, status_pair):
         """
         Die Erklaerungen zu Ueberschriften und Vergleichszeichen. Erst
         nach dem Bauen zu haben: sie schreiben auch in die Statuszeile,
         und die entsteht im Fenster weiter unten.
         """
-        bausteine.UeberschriftHinweise(self.baum, {
+        widgets_mod.HeadingNotes(self.tree, {
             "#0": "Die Produkt-ID, so wie das Verzeichnis unter products/ heißt. Das "
                   "Präfix aus framework.toml kommt erst beim Bauen dazu. Ein Klick auf "
                   "eine Überschrift sortiert die Liste, ein zweiter kehrt die Reihenfolge um.",
             "type": "Der Installertyp aus product.toml, zum Beispiel msi, inno oder msu. "
                     "„nur Server“ steht bei Produkten, die es nur auf dem Server gibt.",
-            "hersteller": "Die Version, die beim Hersteller aktuell ist - zuletzt "
+            "vendor": "Die Version, die beim Hersteller aktuell ist - zuletzt "
                           "abgefragt von „Versionen prüfen“. Die Spalte bleibt leer, "
                           "solange in product.toml keine [source] checkUrl steht.",
-            "hersteller_lokal": "Vergleicht „Version Hersteller“ mit „Version lokal“. "
+            "vendor_local": "Vergleicht „Version Hersteller“ mit „Version lokal“. "
                                 "⯈ heißt: Der Hersteller ist weiter, ein Update steht an. "
                                 "✓ heißt: aktuell. Verglichen wird nur die Produktversion, "
                                 "denn eine Paketversion kennt der Hersteller nicht.",
             "version": "Produkt- und Paketversion, mit der lokal gebaut würde. Die "
                        "Produktversion stammt aus der Analyse der Installerdatei oder "
                        "aus [source] version, die Paketversion aus [package] version.",
-            "lokal_server": "Vergleicht „Version lokal“ mit „Version Server“. ✓ heißt "
+            "local_server": "Vergleicht „Version lokal“ mit „Version Server“. ✓ heißt "
                             "gleich und auf dem Server gebaut, \u26ed gleich, aber noch "
                             "nicht gebaut (Paket bauen steht aus), ⯈ lokal neuer "
                             "(Hochladen steht aus), ⯇ lokal älter und ✗ auf dem Server "
@@ -363,45 +363,45 @@ class Produkttabelle:
                          "keine Datei da ist; so lässt sich das Produkt nicht bauen.",
             "probe": "Ob probe.json zur Installerdatei passt. „veraltet“ heißt, dass sich "
                      "die Datei seit dem letzten Analysieren geändert hat.",
-        }, status_paar, zellen={
-            "hersteller_lokal": {
-                stand.V_GLEICH[0]: "Das Paket ist auf dem Stand des Herstellers.",
-                stand.V_NEUER[0]: "Beim Hersteller gibt es eine neuere Version. „Von URL "
+        }, status_pair, cells={
+            "vendor_local": {
+                status.V_SAME[0]: "Das Paket ist auf dem Stand des Herstellers.",
+                status.V_NEWER[0]: "Beim Hersteller gibt es eine neuere Version. „Von URL "
                             "laden“ und „Analysieren“ stehen an.",
-                stand.V_AELTER[0]: "Lokal liegt eine neuere Version als beim Hersteller - "
+                status.V_OLDER[0]: "Lokal liegt eine neuere Version als beim Hersteller - "
                              "etwa eine Vorabfassung oder eine zurückgezogene Version.",
                 "?": "Die Versionen lassen sich nicht vergleichen, weil eine davon "
                      "nicht lesbar ist.",
             },
-            "lokal_server": {
-                stand.V_GLEICH[0]: "Stimmt mit dem OPSI-Paket auf dem Server überein.",
-                stand.V_BAUEN[0]: "Dateien übertragen, aber „Paket bauen“ muss "
+            "local_server": {
+                status.V_SAME[0]: "Stimmt mit dem OPSI-Paket auf dem Server überein.",
+                status.V_BUILD[0]: "Dateien übertragen, aber „Paket bauen“ muss "
                             "noch ausgeführt werden.",
-                stand.V_FEHLT[0]: "Paket ist auf dem Server nicht vorhanden.",
-                stand.V_NEUER[0]: "Lokal liegt eine neuere Version als auf dem Server. "
+                status.V_MISSING[0]: "Paket ist auf dem Server nicht vorhanden.",
+                status.V_NEWER[0]: "Lokal liegt eine neuere Version als auf dem Server. "
                             "„Hochladen“ muss noch ausgeführt werden.",
-                stand.V_AELTER[0]: "Auf dem Server liegt eine neuere Version als lokal, etwa "
+                status.V_OLDER[0]: "Auf dem Server liegt eine neuere Version als lokal, etwa "
                              "von einem anderen Rechner hochgeladen.",
                 "?": "Die Versionen lassen sich nicht vergleichen, weil eine davon "
                      "nicht lesbar ist.",
             },
             "server_depot": {
-                stand.V_GLEICH[0]: "Das Depot hat denselben Stand wie der Server.",
-                stand.V_FEHLT[0]: "Das Produkt ist auf dem Depot nicht eingespielt.",
-                stand.V_NEUER[0]: "Auf dem Server liegt eine neuere Version als auf dem Depot. "
+                status.V_SAME[0]: "Das Depot hat denselben Stand wie der Server.",
+                status.V_MISSING[0]: "Das Produkt ist auf dem Depot nicht eingespielt.",
+                status.V_NEWER[0]: "Auf dem Server liegt eine neuere Version als auf dem Depot. "
                             "„Paket bauen“ und „Auf Depot einspielen“ stehen noch aus.",
-                stand.V_AELTER[0]: "Auf dem Depot ist eine neuere Version eingespielt, als auf "
+                status.V_OLDER[0]: "Auf dem Depot ist eine neuere Version eingespielt, als auf "
                              "dem Server liegt.",
                 "?": "Die Versionen lassen sich nicht vergleichen, weil eine davon "
                      "nicht lesbar ist.",
             },
             "server_dist": {
-                stand.V_GLEICH[0]: "Das neueste Paket in dist/ entspricht dem "
+                status.V_SAME[0]: "Das neueste Paket in dist/ entspricht dem "
                              "Stand auf dem Server.",
-                stand.V_FEHLT[0]: "In dist/ liegt kein Paket dieses Produkts.",
-                stand.V_NEUER[0]: "Auf dem Server liegt eine neuere Version als in dist/. "
+                status.V_MISSING[0]: "In dist/ liegt kein Paket dieses Produkts.",
+                status.V_NEWER[0]: "Auf dem Server liegt eine neuere Version als in dist/. "
                             "„Paket bauen“ und „Paket abholen“ stehen noch aus.",
-                stand.V_AELTER[0]: "In dist/ liegt eine neuere Version, als auf dem Server liegt.",
+                status.V_OLDER[0]: "In dist/ liegt eine neuere Version, als auf dem Server liegt.",
                 "?": "Die Versionen lassen sich nicht vergleichen, weil eine davon "
                      "nicht lesbar ist.",
             },
@@ -409,28 +409,28 @@ class Produkttabelle:
 
     # --- Was das Fenster von der Auswahl wissen will -----------------
 
-    def auswahl(self):
+    def selection(self):
         """Nur die lokal vorhandenen Produkte der Auswahl."""
-        return [iid for iid in self.baum.selection()
-                if not iid.startswith(stand.NUR_SERVER)]
+        return [iid for iid in self.tree.selection()
+                if not iid.startswith(status.ONLY_SERVER)]
 
-    def auswahl_mit_server(self):
+    def selection_with_server(self):
         """
         Alle ausgewaehlten Produkte, auch die, die es nur auf dem Server
         gibt - ohne das Praefix, das solche Zeilen im Baum tragen. Nur
         das Loeschen auf dem Server braucht sie.
         """
-        return [iid.replace(stand.NUR_SERVER, "")
-                for iid in self.baum.selection()]
+        return [iid.replace(status.ONLY_SERVER, "")
+                for iid in self.tree.selection()]
 
-    def nur_server_ausgewaehlt(self):
+    def only_server_from_selected(self):
         """True, wenn ausgewaehlt wurde, aber ausschliesslich Server-Zeilen."""
-        auswahl = self.baum.selection()
-        return bool(auswahl) and all(iid.startswith(stand.NUR_SERVER)
-                                     for iid in auswahl)
+        selection = self.tree.selection()
+        return bool(selection) and all(iid.startswith(status.ONLY_SERVER)
+                                     for iid in selection)
 
-    def setze_serverstand(self, produkte, hochgeladen):
+    def set_server_status(self, products, uploaded):
         """Das Ergebnis von "Serverstand abrufen" uebernehmen."""
-        self.server = {p["id"]: p for p in produkte}
-        self.home = {h["id"]: h for h in hochgeladen}
-        self.abgefragt = True
+        self.server = {p["id"]: p for p in products}
+        self.home = {h["id"]: h for h in uploaded}
+        self.queried = True

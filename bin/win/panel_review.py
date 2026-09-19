@@ -17,13 +17,13 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import panel_runner as ablauf        # noqa: E402
-import panel_widgets as bausteine  # noqa: E402
-import panel_status as stand          # noqa: E402
+import panel_runner as runner_mod    # noqa: E402
+import panel_widgets as widgets_mod  # noqa: E402
+import panel_status as status        # noqa: E402
 import review as review_mod          # noqa: E402
 
 
-def zeige_review(parent, pruefung):
+def show_review(parent, check_result):
     """
     Zeigt die aus der Datei gelesenen Angaben zur Bestaetigung.
 
@@ -36,9 +36,9 @@ def zeige_review(parent, pruefung):
     import tkinter as tk
     from tkinter import filedialog, ttk
 
-    fenster = tk.Toplevel(parent)
-    fenster.title(("Bearbeiten: " if pruefung.get("modus") == "bearbeiten"
-                   else "Analyse: ") + pruefung["produkt"])
+    window = tk.Toplevel(parent)
+    window.title(("Bearbeiten: " if check_result.get("mode") == "bearbeiten"
+                   else "Analyse: ") + check_result["product"])
     # Kein transient(): unter Windows verliert ein solches Fenster die
     # Schaltflaechen zum Maximieren und Minimieren. Modal bleibt es ueber
     # grab_set() am Ende.
@@ -47,29 +47,29 @@ def zeige_review(parent, pruefung):
     # gedacht ist: drei Viertel der Breite, fast die ganze Hoehe. Die
     # frueher festen 1100x860 Punkte reichten bei Windows-Skalierung
     # (125 %, 150 %) nicht - die Schrift waechst mit, das Fenster nicht.
-    schirm_b, schirm_h = fenster.winfo_screenwidth(), fenster.winfo_screenheight()
-    breite = min(max(1100, int(schirm_b * 0.75)), schirm_b - 40)
-    hoehe = min(max(860, int(schirm_h * 0.9)), schirm_h - 80)
-    fenster.geometry("{0}x{1}+{2}+{3}".format(
-        breite, hoehe, max(0, (schirm_b - breite) // 2), max(0, (schirm_h - hoehe) // 3)))
-    fenster.minsize(760, 520)
+    screen_b, screen_h = window.winfo_screenwidth(), window.winfo_screenheight()
+    width = min(max(1100, int(screen_b * 0.75)), screen_b - 40)
+    height = min(max(860, int(screen_h * 0.9)), screen_h - 80)
+    window.geometry("{0}x{1}+{2}+{3}".format(
+        width, height, max(0, (screen_b - width) // 2), max(0, (screen_h - height) // 3)))
+    window.minsize(760, 520)
 
-    ergebnis = {"wert": None}
-    ist_neu = pruefung["neu_angelegt"]
+    result = {"value": None}
+    is_new = check_result["new_created"]
 
-    rahmen = ttk.Frame(fenster, padding=12)
-    rahmen.pack(fill="both", expand=True)
+    frame = ttk.Frame(window, padding=12)
+    frame.pack(fill="both", expand=True)
 
     ttk.Label(
-        rahmen,
-        text=("Neues Produkt " if ist_neu else "Vorhandenes Produkt ")
-             + pruefung["produkt"],
+        frame,
+        text=("Neues Produkt " if is_new else "Vorhandenes Produkt ")
+             + check_result["product"],
         font=("TkDefaultFont", 11, "bold"),
     ).pack(anchor="w")
     ttk.Label(
-        rahmen, wraplength=900, foreground="#555",
+        frame, wraplength=900, foreground="#555",
         text=("Die Angaben stammen aus der Installerdatei. Was hier bestätigt "
-              "wird, landet in product.toml." if ist_neu else
+              "wird, landet in product.toml." if is_new else
               "Links steht, was bisher in product.toml eingetragen ist, rechts "
               "der Wert, mit dem gebaut wird. Abweichungen sind hervorgehoben."),
     ).pack(anchor="w", pady=(2, 10))
@@ -81,99 +81,99 @@ def zeige_review(parent, pruefung):
     # was fehlen darf - ohne sie laesst sich das Fenster nur noch ueber
     # das Schliesskreuz beantworten.
     # Grund, warum das Fenster beim Uebernehmen offen bleibt. Muss vor
-    # uebernehmen() stehen, damit die Funktion darauf zugreifen kann.
-    einwand_var = tk.StringVar()
+    # apply() stehen, damit die Funktion darauf zugreifen kann.
+    objection_var = tk.StringVar()
 
-    def uebernehmen():
-        geaendert = {}
-        einwaende = []
-        aktueller_typ = (eingaben["source.type"].get().strip()
-                         if "source.type" in eingaben else "")
-        for feld in pruefung["felder"]:
+    def apply():
+        changed = {}
+        objections = []
+        current_installer_type = (inputs["source.type"].get().strip()
+                         if "source.type" in inputs else "")
+        for field in check_result["fields"]:
             # Ausgeblendete typabhaengige Felder nicht schreiben: wer den
             # Typ waehrend der Bearbeitung wechselt, soll den Rest des
             # vorigen Typs nicht in der product.toml wiederfinden.
-            if feld.get("nur_bei_typ") and aktueller_typ not in feld["nur_bei_typ"]:
+            if field.get("only_on_installer_type") and current_installer_type not in field["only_on_installer_type"]:
                 continue
-            neu = eingaben[feld["schluessel"]].get().strip()
-            meldung = review_mod.pruefe_feldwert(feld, neu)
-            if meldung:
-                einwaende.append(meldung)
+            new = inputs[field["key"]].get().strip()
+            message = review_mod.check_field_value(field, new)
+            if message:
+                objections.append(message)
                 continue
-            if neu != str(feld["bisher"]):
-                geaendert[feld["schluessel"]] = neu
+            if new != str(field["previous"]):
+                changed[field["key"]] = new
         # Widersprueche zwischen mehreren Feldern. Ohne diese Runde
         # liesse sich ein Zustand bestaetigen, den erst der Bau ablehnt -
         # lange nachdem das Fenster zu ist.
-        einwaende += review_mod.pruefe_felder(
-            {f["schluessel"]: eingaben[f["schluessel"]].get().strip()
-             for f in pruefung["felder"]})
-        if einwaende:
+        objections += review_mod.check_fields(
+            {f["key"]: inputs[f["key"]].get().strip()
+             for f in check_result["fields"]})
+        if objections:
             # Nicht schliessen: sonst waere die Eingabe weg und der
             # Grund mit ihr.
-            einwand_var.set("\n".join("• " + e for e in einwaende))
+            objection_var.set("\n".join("• " + e for e in objections))
             return
         # Bloecke: nur die geaenderten Arten pruefen und schreiben. Ein
         # schon fehlerhafter, unveraenderter Block soll nicht verhindern,
         # dass sich anderes speichern laesst - den meldet der Bau.
-        bloecke = {t.name: t.werte() for t in block_tabellen if t.geaendert()}
-        werte_jetzt = {f["schluessel"]: eingaben[f["schluessel"]].get()
-                       for f in pruefung["felder"]}
-        pruef_bloecke = dict(bloecke)
-        args_alt = next((str(f["bisher"]) for f in pruefung["felder"]
-                         if f["schluessel"] == "install.property_args"), "")
-        if "property" in bloecke or werte_jetzt.get("install.property_args", "").strip() \
-                != args_alt.strip():
-            pruef_bloecke.setdefault("property", next(
-                t.werte() for t in block_tabellen if t.name == "property"))
+        blocks = {t.name: t.values() for t in block_tables if t.changed()}
+        values_now = {f["key"]: inputs[f["key"]].get()
+                       for f in check_result["fields"]}
+        check_blocks = dict(blocks)
+        args_old = next((str(f["previous"]) for f in check_result["fields"]
+                         if f["key"] == "install.property_args"), "")
+        if "property" in blocks or values_now.get("install.property_args", "").strip() \
+                != args_old.strip():
+            check_blocks.setdefault("property", next(
+                t.values() for t in block_tables if t.name == "property"))
         else:
-            werte_jetzt.pop("install.property_args", None)
-        einwaende = review_mod.pruefe_bloecke(pruef_bloecke, werte_jetzt)
-        if einwaende:
-            einwand_var.set("\n".join("• " + e for e in einwaende))
+            values_now.pop("install.property_args", None)
+        objections = review_mod.check_blocks(check_blocks, values_now)
+        if objections:
+            objection_var.set("\n".join("• " + e for e in objections))
             return
-        if bloecke:
-            geaendert[review_mod.BLOECKE_SCHLUESSEL] = bloecke
-        if dep_liste is not None:
-            gewaehlt = [dep_liste.get(i) for i in dep_liste.curselection()]
-            if gewaehlt != list(pruefung["dependency"]):
-                geaendert["dependency"] = gewaehlt
+        if blocks:
+            changed[review_mod.BLOCKS_KEY] = blocks
+        if dep_items is not None:
+            selected = [dep_items.get(i) for i in dep_items.curselection()]
+            if selected != list(check_result["dependency"]):
+                changed["dependency"] = selected
 
         # Das Bild wird HIER geschrieben, im Tk-Faden: das Verkleinern
         # laeuft ueber PhotoImage, und Tk ist nicht threadsicher. Nach
         # draussen geht nur der Protokolltext - genauso wie bei
         # "dependency" ein reservierter Schluessel, kein Feld.
-        meldungen = []
-        uebernimm_bild(meldungen.append)
-        if meldungen:
-            geaendert[ablauf.BILD_MELDUNGEN] = meldungen
+        messages = []
+        apply_image(messages.append)
+        if messages:
+            changed[runner_mod.IMAGE_MESSAGES] = messages
 
-        ergebnis["wert"] = geaendert
-        fenster.destroy()
+        result["value"] = changed
+        window.destroy()
 
-    def abbrechen():
-        ergebnis["wert"] = None
-        fenster.destroy()
+    def cancel():
+        result["value"] = None
+        window.destroy()
 
-    knoepfe = ttk.Frame(rahmen)
-    knoepfe.pack(side="bottom", fill="x", pady=(10, 0))
+    buttons = ttk.Frame(frame)
+    buttons.pack(side="bottom", fill="x", pady=(10, 0))
     # Nicht "Abbrechen": das waere zweideutig, wenn mehrere Produkte
     # ausgewaehlt sind. Verworfen wird genau dieses eine.
-    bausteine.hinweis(ttk.Button(knoepfe, text="Dieses Produkt überspringen", command=abbrechen),
+    widgets_mod.note(ttk.Button(buttons, text="Dieses Produkt überspringen", command=cancel),
             "Verwirft alle Änderungen in diesem Fenster. Für dieses Produkt "
             "entfallen die weiteren Schritte des laufenden Durchgangs; andere "
             "ausgewählte Produkte laufen weiter.").pack(side="right")
-    bausteine.hinweis(ttk.Button(knoepfe, text="Übernehmen und weiter", command=uebernehmen),
+    widgets_mod.note(ttk.Button(buttons, text="Übernehmen und weiter", command=apply),
             "Prüft alle Angaben und schreibt die geänderten in product.toml. "
             "Bei einem Widerspruch bleibt das Fenster offen, und der Grund "
             "steht darüber.").pack(side="right", padx=(0, 8))
-    if review_mod.hat_fehler(pruefung):
-        ttk.Label(knoepfe, foreground="#b00000", wraplength=520,
+    if review_mod.has_error(check_result):
+        ttk.Label(buttons, foreground="#b00000", wraplength=520,
                   text="Mit diesen Befunden wird der Bau fehlschlagen.").pack(
             side="left")
-    ttk.Label(rahmen, textvariable=einwand_var, foreground="#b00000",
+    ttk.Label(frame, textvariable=objection_var, foreground="#b00000",
               wraplength=880, justify="left").pack(side="bottom", anchor="w")
-    ttk.Separator(rahmen, orient="horizontal").pack(side="bottom", fill="x")
+    ttk.Separator(frame, orient="horizontal").pack(side="bottom", fill="x")
 
     # --- Die Felder ---------------------------------------------------
     # Registerkarten statt einer langen Liste: sechzehn Felder
@@ -184,255 +184,255 @@ def zeige_review(parent, pruefung):
     #
     # Die Karten sind die Sektionen der product.toml - wer ein Feld
     # sucht, findet es dort, wo es auch in der Datei steht.
-    buch = ttk.Notebook(rahmen)
-    buch.pack(fill="x", pady=(0, 6))
+    notebook = ttk.Notebook(frame)
+    notebook.pack(fill="x", pady=(0, 6))
 
-    eingaben = {}
-    typen = review_mod.bekannte_typen()
+    inputs = {}
+    installer_types = review_mod.known_installer_types()
     # Widgets typabhaengiger Felder, um sie beim Wechsel des
     # Installertyps ein- und auszublenden.
-    typ_abhaengig = []
-    typ_variable = {"wert": None}
+    installer_type_dependent = []
+    installer_type_variable = {"value": None}
 
     # Das Bild im Installationsfenster. "quelle" ist der Pfad der
     # gewaehlten Vorlage, solange sie noch ausserhalb des Produkts
     # liegt; "foto" haelt die Referenz auf das angezeigte PhotoImage.
     # Ohne die raeumt Python es ab und das Bild verschwindet wieder -
     # der Klassiker bei tkinter.
-    bildzustand = {"quelle": "", "bild": None, "text": None, "foto": None}
-    produkt_dir = os.path.join(stand.ROOT, "products", pruefung["produkt"])
+    image_state = {"source": "", "image": None, "text": None, "photo": None}
+    product_dir = os.path.join(status.ROOT, "products", check_result["product"])
     # Die Vorschau des Installeraufrufs auf der Karte Installation. Nicht
     # "vorschau" - so heisst in der Kartenschleife schon der Rahmen der
     # Bildvorschau, und der ueberschrieb dieses Dictionary.
-    aufruf_vorschau = {"text": None, "meldung": None}
+    call_preview = {"text": None, "message": None}
 
-    def zeige_bild(pfad):
+    def show_image(path):
         """Vorschau auffrischen. Sie zeigt das Ergebnis, nicht die Vorlage."""
-        if bildzustand["bild"] is None:
+        if image_state["image"] is None:
             return
-        bildzustand["bild"].configure(image="")
-        bildzustand["foto"] = None
-        if not pfad:
-            bildzustand["text"].configure(text="Kein Bild hinterlegt.")
+        image_state["image"].configure(image="")
+        image_state["photo"] = None
+        if not path:
+            image_state["text"].configure(text="Kein Bild hinterlegt.")
             return
-        if not os.path.isfile(pfad):
-            bildzustand["text"].configure(
-                text="Die Datei fehlt: " + pfad + "  Der Bau bricht damit ab.")
+        if not os.path.isfile(path):
+            image_state["text"].configure(
+                text="Die Datei fehlt: " + path + "  Der Bau bricht damit ab.")
             return
-        foto, meldung = bausteine.bild_fuer_produkt(tk, pfad)
-        bildzustand["text"].configure(text=meldung)
-        if foto is not None:
-            bildzustand["bild"].configure(image=foto)
-            bildzustand["foto"] = foto
+        photo, message = widgets_mod.image_for_product(tk, path)
+        image_state["text"].configure(text=message)
+        if photo is not None:
+            image_state["image"].configure(image=photo)
+            image_state["photo"] = photo
 
-    def waehle_bild(variable):
-        pfad = filedialog.askopenfilename(
-            parent=fenster, title="Bild fuer das Installationsfenster",
+    def choose_image(variable):
+        path = filedialog.askopenfilename(
+            parent=window, title="Bild fuer das Installationsfenster",
             filetypes=[("PNG-Bilder", "*.png"),
                        ("Alle Dateien", "*.*")])
-        if not pfad:
+        if not path:
             return
-        bildzustand["quelle"] = pfad
+        image_state["source"] = path
         # Im Feld steht der Zielname, nicht der Quellpfad: geschrieben
         # wird immer PNG, wenn wir das Bild selbst erzeugen, sonst die
         # Endung der Vorlage.
-        endung = os.path.splitext(pfad)[1].lower()
-        variable.set("icon" + (".png" if endung == ".png" else endung))
-        zeige_bild(pfad)
+        extension = os.path.splitext(path)[1].lower()
+        variable.set("icon" + (".png" if extension == ".png" else extension))
+        show_image(path)
 
-    def uebernimm_bild(log):
+    def apply_image(log):
         """
         Legt das gewaehlte Bild im Produktverzeichnis ab. Laeuft erst
         beim Uebernehmen - wer das Fenster verwirft, hinterlaesst nichts.
         """
-        quelle = bildzustand["quelle"]
-        if not quelle or not os.path.isfile(quelle):
+        source = image_state["source"]
+        if not source or not os.path.isfile(source):
             return
-        name = eingaben["product.icon"].get().strip()
+        name = inputs["product.icon"].get().strip()
         if not name:
             return
-        ziel = os.path.join(produkt_dir, name)
-        if os.path.abspath(quelle) == os.path.abspath(ziel):
+        target = os.path.join(product_dir, name)
+        if os.path.abspath(source) == os.path.abspath(target):
             return
-        foto, _meldung = bausteine.bild_fuer_produkt(tk, quelle)
-        kante = review_mod.icon_kante()
-        if foto is not None and (foto.width(), foto.height()) == (kante, kante) \
-                and review_mod.bildmasse(quelle) != (kante, kante):
-            foto.write(ziel, format="png")
-            log("  Bild auf {0}x{0} verkleinert: {1}".format(kante, name))
+        photo, _message = widgets_mod.image_for_product(tk, source)
+        edge = review_mod.icon_edge()
+        if photo is not None and (photo.width(), photo.height()) == (edge, edge) \
+                and review_mod.image_dimensions(source) != (edge, edge):
+            photo.write(target, format="png")
+            log("  Bild auf {0}x{0} verkleinert: {1}".format(edge, name))
         else:
-            shutil.copy2(quelle, ziel)
+            shutil.copy2(source, target)
             log("  Bild uebernommen: " + name)
 
     # Komponenten und Aufgaben eines Inno-Setups. Die Aufgaben-Auswahl
     # braucht die Komponenten-Auswahl, um abhaengige Aufgaben zu markieren.
-    inno = pruefung.get("inno") or {"typen": [], "komponenten": [], "aufgaben": []}
+    inno = check_result.get("inno") or {"types": [], "components": [], "tasks": []}
     inno_widgets = {}
 
-    nach_gruppe = {}
-    for feld in pruefung["felder"]:
-        nach_gruppe.setdefault(feld.get("gruppe", "Sonstiges"), []).append(feld)
+    to_group = {}
+    for field in check_result["fields"]:
+        to_group.setdefault(field.get("group", "Sonstiges"), []).append(field)
     # Die Array-Tabellen ([[pre.registry]] ...) stehen unter den Feldern
     # ihrer Karte; eine Karte kann auch nur aus ihnen bestehen.
-    bloecke_nach_gruppe = {}
-    for _block in review_mod.BLOECKE:
-        bloecke_nach_gruppe.setdefault(_block["gruppe"], []).append(_block["name"])
-        nach_gruppe.setdefault(_block["gruppe"], [])
-    block_tabellen = []
-    reihenfolge = [g for g in review_mod.GRUPPEN if g in nach_gruppe]
-    reihenfolge += [g for g in nach_gruppe if g not in reihenfolge]
+    blocks_to_group = {}
+    for _block in review_mod.BLOCKS:
+        blocks_to_group.setdefault(_block["group"], []).append(_block["name"])
+        to_group.setdefault(_block["group"], [])
+    block_tables = []
+    order = [g for g in review_mod.GROUPS if g in to_group]
+    order += [g for g in to_group if g not in order]
 
-    karten = []
-    for gruppe in reihenfolge:
-        blatt = ttk.Frame(buch, padding=10)
-        buch.add(blatt, text=" " + gruppe + " ")
-        blatt.columnconfigure(2, weight=1)
-        if not ist_neu and nach_gruppe[gruppe]:
-            ttk.Label(blatt, text="bisher", foreground="#777").grid(
+    cards = []
+    for group in order:
+        sheet = ttk.Frame(notebook, padding=10)
+        notebook.add(sheet, text=" " + group + " ")
+        sheet.columnconfigure(2, weight=1)
+        if not is_new and to_group[group]:
+            ttk.Label(sheet, text="bisher", foreground="#777").grid(
                 row=0, column=1, sticky="w", padx=(0, 10))
-            ttk.Label(blatt, text="wird gebaut mit", foreground="#777").grid(
+            ttk.Label(sheet, text="wird gebaut mit", foreground="#777").grid(
                 row=0, column=2, sticky="w")
 
-        karten_felder = []
-        for zeile, feld in enumerate(nach_gruppe[gruppe], start=1):
-            art = feld.get("art", "text")
+        card_fields = []
+        for line, field in enumerate(to_group[group], start=1):
+            kind = field.get("kind", "text")
             # Mehrzeilige Bedienelemente: Beschriftung oben, nicht mittig.
-            oben = art in ("zeilen", "umgebung", "mehrzeilig", "features", "aufgaben")
-            beschriftung = ttk.Label(blatt, text=feld["beschriftung"] + ":")
-            beschriftung.grid(row=zeile, column=0, sticky="nw" if oben else "w",
+            top = kind in ("zeilen", "umgebung", "mehrzeilig", "features", "aufgaben")
+            label = ttk.Label(sheet, text=field["label"] + ":")
+            label.grid(row=line, column=0, sticky="nw" if top else "w",
                               pady=4, padx=(0, 10))
-            if not ist_neu:
-                abweichung = str(feld["bisher"]) != str(feld["vorschlag"])
-                bisher_label = ttk.Label(
-                    blatt, text=feld["bisher"] or "-", width=28,
+            if not is_new:
+                deviation = str(field["previous"]) != str(field["suggestion"])
+                previous_label = ttk.Label(
+                    sheet, text=field["previous"] or "-", width=28,
                     wraplength=240, justify="left",
-                    foreground="#b06000" if abweichung else "#777",
+                    foreground="#b06000" if deviation else "#777",
                 )
-                bisher_label.grid(row=zeile, column=1, padx=(0, 10), pady=4,
-                                  sticky="nw" if oben else "w")
+                previous_label.grid(row=line, column=1, padx=(0, 10), pady=4,
+                                  sticky="nw" if top else "w")
             else:
-                bisher_label = None
-            variable = tk.StringVar(value=feld["vorschlag"])
-            if art in ("zeilen", "umgebung"):
-                variable = bausteine.ZeilenFeld(blatt, feld["vorschlag"])
+                previous_label = None
+            variable = tk.StringVar(value=field["suggestion"])
+            if kind in ("zeilen", "umgebung"):
+                variable = widgets_mod.LinesField(sheet, field["suggestion"])
                 widget = variable.widget
-            elif art == "mehrzeilig":
-                variable = bausteine.ZeilenFeld(blatt, feld["vorschlag"],
-                                      hoehe=feld.get("hoehe", 3), umbrechen=True)
+            elif kind == "mehrzeilig":
+                variable = widgets_mod.LinesField(sheet, field["suggestion"],
+                                      height=field.get("height", 3), wrap=True)
                 widget = variable.widget
-            elif art == "setuptyp" and inno["typen"]:
-                variable = bausteine.SetupTypAuswahl(blatt, inno["typen"], feld["vorschlag"])
+            elif kind == "setuptyp" and inno["types"]:
+                variable = widgets_mod.SetupInstallerTypeSelection(sheet, inno["types"], field["suggestion"])
                 widget = variable.widget
-                inno_widgets["typ"] = variable
-            elif art == "setuptyp":
-                widget = ttk.Entry(blatt, textvariable=variable)
-            elif art == "features" and inno["komponenten"]:
-                variable = bausteine.InnoAuswahl(blatt, inno["komponenten"], feld["vorschlag"],
-                                       typen=inno["typen"])
+                inno_widgets["installer_type"] = variable
+            elif kind == "setuptyp":
+                widget = ttk.Entry(sheet, textvariable=variable)
+            elif kind == "features" and inno["components"]:
+                variable = widgets_mod.InnoSelection(sheet, inno["components"], field["suggestion"],
+                                       installer_types=inno["types"])
                 widget = variable.widget
-                inno_widgets["komponenten"] = variable
-                if inno_widgets.get("typ"):
-                    variable.verbinde_typ(inno_widgets["typ"])
-            elif art == "aufgaben" and inno["aufgaben"]:
-                variable = bausteine.InnoAuswahl(blatt, inno["aufgaben"], feld["vorschlag"],
-                                       aufgaben=True)
+                inno_widgets["components"] = variable
+                if inno_widgets.get("installer_type"):
+                    variable.join_installer_type(inno_widgets["installer_type"])
+            elif kind == "aufgaben" and inno["tasks"]:
+                variable = widgets_mod.InnoSelection(sheet, inno["tasks"], field["suggestion"],
+                                       tasks=True)
                 widget = variable.widget
-                if inno_widgets.get("komponenten"):
-                    variable.verbinde_komponenten(inno_widgets["komponenten"])
-            elif art == "aufgaben":
-                widget = ttk.Frame(blatt)
+                if inno_widgets.get("components"):
+                    variable.join_components(inno_widgets["components"])
+            elif kind == "aufgaben":
+                widget = ttk.Frame(sheet)
                 ttk.Entry(widget, textvariable=variable).pack(fill="x")
                 ttk.Label(widget, foreground="#555", wraplength=520, justify="left",
                           text="Die Datei nennt keine Aufgaben. Namen von Hand, mit "
                                "Komma getrennt; leer = ausdrücklich keine, "
-                               + review_mod.AUFGABEN_VORGABE
+                               + review_mod.TASKS_DEFAULT
                                + " = so, wie der Installer es vorsieht.").pack(anchor="w")
-            elif art == "features" and pruefung["features"]:
-                variable = bausteine.FeatureAuswahl(
-                    blatt, pruefung["features"],
-                    pruefung.get("feature_titel", {}),
-                    review_mod.aus_text("features", feld["vorschlag"]))
+            elif kind == "features" and check_result["features"]:
+                variable = widgets_mod.FeatureSelection(
+                    sheet, check_result["features"],
+                    check_result.get("feature_title", {}),
+                    review_mod.from_text("features", field["suggestion"]))
                 widget = variable.widget
-            elif art == "features":
+            elif kind == "features":
                 # Die Datei nennt keine Features - etwa ein Inno-Setup, das
                 # sich nicht lesen liess, oder eines ohne Komponenten.
-                widget = ttk.Frame(blatt)
+                widget = ttk.Frame(sheet)
                 ttk.Entry(widget, textvariable=variable).pack(fill="x")
                 ttk.Label(widget, foreground="#555", wraplength=520,
                           justify="left",
                           text="Die Datei nennt keine Features. Namen von Hand, "
                                "mit Komma getrennt - bei Inno die "
                                "Komponenten.").pack(anchor="w")
-            elif art == "auswahl" and feld.get("werte") is not None:
-                widget = ttk.Combobox(blatt, textvariable=variable,
-                                      values=list(feld["werte"]),
+            elif kind == "auswahl" and field.get("values") is not None:
+                widget = ttk.Combobox(sheet, textvariable=variable,
+                                      values=list(field["values"]),
                                       state="readonly")
-            elif art == "auswahl":
-                widget = ttk.Combobox(blatt, textvariable=variable,
-                                      values=typen)
-                if feld["schluessel"] == "source.type":
-                    typ_variable["wert"] = variable
-            elif art == "ja_nein_leer":
-                widget = ttk.Combobox(blatt, textvariable=variable,
-                                      values=list(review_mod.JA_NEIN),
+            elif kind == "auswahl":
+                widget = ttk.Combobox(sheet, textvariable=variable,
+                                      values=installer_types)
+                if field["key"] == "source.type":
+                    installer_type_variable["value"] = variable
+            elif kind == "ja_nein_leer":
+                widget = ttk.Combobox(sheet, textvariable=variable,
+                                      values=list(review_mod.YES_NO),
                                       state="readonly")
-            elif art == "datei":
-                widget = ttk.Frame(blatt)
+            elif kind == "datei":
+                widget = ttk.Frame(sheet)
                 ttk.Entry(widget, textvariable=variable).pack(
                     side="left", fill="x", expand=True)
                 ttk.Button(widget, text="Auswählen …",
-                           command=lambda v=variable: waehle_bild(v)).pack(
+                           command=lambda v=variable: choose_image(v)).pack(
                     side="left", padx=(6, 0))
             else:
-                widget = ttk.Entry(blatt, textvariable=variable)
-            widget.grid(row=zeile, column=2, sticky="ew", pady=4)
-            eingaben[feld["schluessel"]] = variable
-            widgets = [w for w in (beschriftung, bisher_label, widget) if w]
-            karten_felder.append((feld, widgets))
-            if feld.get("nur_bei_typ"):
-                typ_abhaengig.append((feld, widgets))
+                widget = ttk.Entry(sheet, textvariable=variable)
+            widget.grid(row=line, column=2, sticky="ew", pady=4)
+            inputs[field["key"]] = variable
+            widgets = [w for w in (label, previous_label, widget) if w]
+            card_fields.append((field, widgets))
+            if field.get("only_on_installer_type"):
+                installer_type_dependent.append((field, widgets))
 
         # Die Vorschau steht unter dem Raster, nicht daneben: 160 Punkte
         # Hoehe wuerden die Zeilenhoehe der ganzen Karte sprengen.
-        if any(f.get("art") == "datei" for f in nach_gruppe[gruppe]):
-            vorschau = ttk.Frame(blatt)
-            vorschau.grid(row=len(nach_gruppe[gruppe]) + 1, column=1,
+        if any(f.get("kind") == "datei" for f in to_group[group]):
+            preview = ttk.Frame(sheet)
+            preview.grid(row=len(to_group[group]) + 1, column=1,
                           columnspan=2, sticky="w", pady=(10, 0))
-            bildzustand["bild"] = ttk.Label(vorschau, relief="solid",
+            image_state["image"] = ttk.Label(preview, relief="solid",
                                             borderwidth=1)
-            bildzustand["bild"].pack(side="left")
-            bildzustand["text"] = ttk.Label(vorschau, foreground="#555",
+            image_state["image"].pack(side="left")
+            image_state["text"] = ttk.Label(preview, foreground="#555",
                                             wraplength=420, justify="left")
-            bildzustand["text"].pack(side="left", padx=(10, 0), anchor="n")
+            image_state["text"].pack(side="left", padx=(10, 0), anchor="n")
 
         # Was aus den Feldern dieser Karte am Client wird. Wer Argumente
         # blind eintippt, sieht sonst erst im Log des Clients, dass ein
         # Schalter doppelt dasteht oder ein Anfuehrungszeichen fehlt.
-        if any(f["schluessel"] == "install.args" for f in nach_gruppe[gruppe]):
-            aufruf = ttk.LabelFrame(
-                blatt, text="So wird der Installer am Client aufgerufen",
+        if any(f["key"] == "install.args" for f in to_group[group]):
+            call = ttk.LabelFrame(
+                sheet, text="So wird der Installer am Client aufgerufen",
                 padding=8)
-            aufruf.grid(row=len(nach_gruppe[gruppe]) + 1, column=0,
+            call.grid(row=len(to_group[group]) + 1, column=0,
                         columnspan=3, sticky="ew", pady=(10, 0))
-            aufruf_vorschau["text"] = tk.Text(
-                aufruf, height=3, width=40, wrap="char", relief="flat",
+            call_preview["text"] = tk.Text(
+                call, height=3, width=40, wrap="char", relief="flat",
                 font="TkFixedFont",
                 background=ttk.Style().lookup("TFrame", "background") or "#f0f0f0")
-            aufruf_vorschau["text"].pack(fill="x")
-            aufruf_vorschau["meldung"] = ttk.Label(aufruf, wraplength=880,
+            call_preview["text"].pack(fill="x")
+            call_preview["message"] = ttk.Label(call, wraplength=880,
                                                    justify="left")
-            aufruf_vorschau["meldung"].pack(anchor="w", pady=(4, 0))
+            call_preview["message"].pack(anchor="w", pady=(4, 0))
 
-        for nummer, block_name in enumerate(bloecke_nach_gruppe.get(gruppe, [])):
-            tabelle = bausteine.BlockTabelle(blatt, block_name,
-                                   pruefung.get("bloecke", {}).get(block_name, []), fenster)
-            tabelle.widget.grid(row=len(nach_gruppe[gruppe]) + 2 + nummer, column=0,
+        for number, block_name in enumerate(blocks_to_group.get(group, [])):
+            table = widgets_mod.BlockTable(sheet, block_name,
+                                   check_result.get("blocks", {}).get(block_name, []), window)
+            table.widget.grid(row=len(to_group[group]) + 2 + number, column=0,
                                 columnspan=3, sticky="ew", pady=(10, 0))
-            block_tabellen.append(tabelle)
+            block_tables.append(table)
 
-        karten.append((blatt, karten_felder))
+        cards.append((sheet, card_fields))
 
-    def zeige_typabhaengige(*_e):
+    def show_type_dependent(*_e):
         """
         Blendet die Felder ein, die nur zu einem bestimmten Installertyp
         gehoeren. Muss auf Aenderungen reagieren: wer den Typ hier erst
@@ -440,11 +440,11 @@ def zeige_review(parent, pruefung):
         Installationsbefehl sofort und nicht erst beim naechsten
         Analysieren.
         """
-        aktuell = typ_variable["wert"].get().strip() if typ_variable["wert"] else ""
-        for feld, widgets in typ_abhaengig:
-            sichtbar = aktuell in feld["nur_bei_typ"]
+        current = installer_type_variable["value"].get().strip() if installer_type_variable["value"] else ""
+        for field, widgets in installer_type_dependent:
+            visible = current in field["only_on_installer_type"]
             for widget in widgets:
-                if sichtbar:
+                if visible:
                     widget.grid()
                 else:
                     widget.grid_remove()
@@ -454,122 +454,122 @@ def zeige_review(parent, pruefung):
         # ergaenztes Feld sonst leer hinterliesse. "hidden" statt forget():
         # es behaelt die Position, forget() haenge die Karte beim
         # Zurueckholen ans Ende.
-        for blatt, karten_felder in karten:
-            uebrig = any(
-                (not feld.get("nur_bei_typ")) or aktuell in feld["nur_bei_typ"]
-                for feld, _w in karten_felder) or not karten_felder
-            buch.tab(blatt, state="normal" if uebrig else "hidden")
+        for sheet, card_fields in cards:
+            remaining = any(
+                (not field.get("only_on_installer_type")) or current in field["only_on_installer_type"]
+                for field, _w in card_fields) or not card_fields
+            notebook.tab(sheet, state="normal" if remaining else "hidden")
 
-    if typ_variable["wert"] is not None:
-        typ_variable["wert"].trace_add("write", zeige_typabhaengige)
-    zeige_typabhaengige()
+    if installer_type_variable["value"] is not None:
+        installer_type_variable["value"].trace_add("write", show_type_dependent)
+    show_type_dependent()
 
     # Steht schon ein Bild in der product.toml, gleich zeigen. Fehlt die
     # Datei, sagt die Unterschrift das - generate.py bricht in dem Fall
     # ab, und das soll man vorher sehen und nicht erst beim Bauen.
-    if "product.icon" in eingaben:
-        vorhanden = eingaben["product.icon"].get().strip()
-        zeige_bild(os.path.join(produkt_dir, vorhanden) if vorhanden else "")
+    if "product.icon" in inputs:
+        existing = inputs["product.icon"].get().strip()
+        show_image(os.path.join(product_dir, existing) if existing else "")
 
-    def aktualisiere_vorschau():
-        if aufruf_vorschau["text"] is None:
+    def refresh_preview():
+        if call_preview["text"] is None:
             return
-        werte = {kennung: v.get() for kennung, v in eingaben.items()}
-        zeile, meldung = review_mod.vorschau_aufruf(
-            werte.get("source.type", "").strip(), pruefung.get("installer", ""),
-            pruefung["produkt"], werte, pruefung.get("transform", ""),
-            [a["name"] for a in inno["aufgaben"]])
-        feld = aufruf_vorschau["text"]
-        feld.configure(state="normal")
-        feld.delete("1.0", "end")
-        feld.insert("1.0", zeile or "-")
-        feld.configure(state="disabled")
-        aufruf_vorschau["meldung"].configure(
-            text=meldung, foreground="#555" if zeile else "#b00000")
+        values = {tag: v.get() for tag, v in inputs.items()}
+        line, message = review_mod.preview_call(
+            values.get("source.type", "").strip(), check_result.get("installer", ""),
+            check_result["product"], values, check_result.get("transform", ""),
+            [a["name"] for a in inno["tasks"]])
+        field = call_preview["text"]
+        field.configure(state="normal")
+        field.delete("1.0", "end")
+        field.insert("1.0", line or "-")
+        field.configure(state="disabled")
+        call_preview["message"].configure(
+            text=message, foreground="#555" if line else "#b00000")
 
-    for kennung in ("source.type", "install.command", "install.msiProperties",
+    for tag in ("source.type", "install.command", "install.msiProperties",
                     "install.setupType", "install.addLocal", "install.tasks",
                     "install.args"):
-        if kennung in eingaben:
-            bausteine.bei_aenderung(eingaben[kennung], aktualisiere_vorschau)
-    aktualisiere_vorschau()
+        if tag in inputs:
+            widgets_mod.on_change(inputs[tag], refresh_preview)
+    refresh_preview()
 
     # --- Abhaengigkeiten ----------------------------------------------
-    abh = ttk.LabelFrame(rahmen, text="Setzt voraus", padding=8)
-    abh.pack(fill="both", expand=True, pady=(10, 0))
-    dep_liste = None
+    dep_frame = ttk.LabelFrame(frame, text="Setzt voraus", padding=8)
+    dep_frame.pack(fill="both", expand=True, pady=(10, 0))
+    dep_items = None
 
-    if pruefung["dependency_einfach"]:
-        ttk.Label(abh, foreground="#555", wraplength=880,
+    if check_result["dependency_simple"]:
+        ttk.Label(dep_frame, foreground="#555", wraplength=880,
                   text="Produkte, die vorher installiert sein müssen. opsi sorgt "
                        "selbst für die Reihenfolge und holt Fehlendes nach. "
                        "Mehrfachauswahl mit Strg oder Umschalt; nichts ausgewählt "
                        "bedeutet: keine Abhängigkeit.").pack(anchor="w",
                                                              pady=(0, 6))
-        kasten = ttk.Frame(abh)
-        kasten.pack(fill="both", expand=True)
-        dep_liste = tk.Listbox(kasten, selectmode="extended", height=5,
+        box = ttk.Frame(dep_frame)
+        box.pack(fill="both", expand=True)
+        dep_items = tk.Listbox(box, selectmode="extended", height=5,
                                exportselection=False, activestyle="none")
-        leiste = ttk.Scrollbar(kasten, orient="vertical",
-                               command=dep_liste.yview)
-        dep_liste.configure(yscrollcommand=leiste.set)
-        dep_liste.pack(side="left", fill="both", expand=True)
-        leiste.pack(side="right", fill="y")
-        for zeile, name in enumerate(pruefung["dependency_auswahl"]):
-            dep_liste.insert("end", name)
-            if name in pruefung["dependency"]:
-                dep_liste.selection_set(zeile)
+        bar = ttk.Scrollbar(box, orient="vertical",
+                               command=dep_items.yview)
+        dep_items.configure(yscrollcommand=bar.set)
+        dep_items.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
+        for line, name in enumerate(check_result["dependency_selection"]):
+            dep_items.insert("end", name)
+            if name in check_result["dependency"]:
+                dep_items.selection_set(line)
         # Eine bereits eingetragene Abhaengigkeit auf ein Produkt, das es
         # hier nicht mehr gibt, darf nicht stillschweigend verschwinden.
-        verwaist = [z for z in pruefung["dependency"]
-                    if z not in pruefung["dependency_auswahl"]]
-        if verwaist:
-            ttk.Label(abh, foreground="#b00000", wraplength=880,
+        orphaned = [z for z in check_result["dependency"]
+                    if z not in check_result["dependency_selection"]]
+        if orphaned:
+            ttk.Label(dep_frame, foreground="#b00000", wraplength=880,
                       text="Eingetragen, aber nicht im Repository: "
-                           + ", ".join(verwaist)
+                           + ", ".join(orphaned)
                            + ". Beim Übernehmen geht dieser Eintrag verloren.").pack(
                 anchor="w", pady=(6, 0))
     else:
         # Abweichende Felder lassen sich mit einer blossen Produktliste
         # nicht abbilden, ohne beim Speichern etwas zu verlieren.
         # Also anzeigen, nicht anfassen.
-        dep_liste = None
-        for zeile, dep in enumerate(review_mod.lade_dependencies(
-                pruefung["produkt"])):
-            ttk.Label(abh, text="• " + (dep.get("requiredProduct") or "?")
+        dep_items = None
+        for line, dep in enumerate(review_mod.load_dependencies(
+                check_result["product"])):
+            ttk.Label(dep_frame, text="• " + (dep.get("requiredProduct") or "?")
                       + "   (" + ", ".join(
                           k + "=" + str(v) for k, v in sorted(dep.items())
                           if k != "requiredProduct") + ")").grid(
-                row=zeile, column=0, columnspan=2, sticky="w")
-        ttk.Label(abh, foreground="#b06000", wraplength=880,
+                row=line, column=0, columnspan=2, sticky="w")
+        ttk.Label(dep_frame, foreground="#b06000", wraplength=880,
                   text="Diese Abhängigkeiten weichen von der einfachen Form ab "
                        "und werden hier nicht verändert — bitte in product.toml "
                        "bearbeiten.").grid(
             row=99, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
     # --- Die Befunde --------------------------------------------------
-    befunde = ttk.LabelFrame(rahmen, text="Befunde", padding=8)
-    befunde.pack(fill="both", expand=True, pady=(10, 10))
-    text = tk.Text(befunde, height=8, wrap="word", relief="flat",
-                   background=fenster.cget("background"))
+    findings = ttk.LabelFrame(frame, text="Befunde", padding=8)
+    findings.pack(fill="both", expand=True, pady=(10, 10))
+    text = tk.Text(findings, height=8, wrap="word", relief="flat",
+                   background=window.cget("background"))
     text.pack(fill="both", expand=True)
-    text.tag_configure(review_mod.FEHLER, foreground="#b00000")
-    text.tag_configure(review_mod.WARNUNG, foreground="#b06000")
-    text.tag_configure(review_mod.HINWEIS, foreground="#333333")
-    if pruefung["befunde"]:
-        for befund in pruefung["befunde"]:
-            text.insert("end", review_mod.STUFEN_TEXT[befund["stufe"]] + ": "
-                        + befund["text"] + "\n\n", befund["stufe"])
+    text.tag_configure(review_mod.ERROR, foreground="#b00000")
+    text.tag_configure(review_mod.WARNING, foreground="#b06000")
+    text.tag_configure(review_mod.NOTE, foreground="#333333")
+    if check_result["findings"]:
+        for finding in check_result["findings"]:
+            text.insert("end", review_mod.LEVELS_TEXT[finding["level"]] + ": "
+                        + finding["text"] + "\n\n", finding["level"])
     else:
-        text.insert("end", "Nichts zu bemerken.", review_mod.HINWEIS)
+        text.insert("end", "Nichts zu bemerken.", review_mod.NOTE)
     text.configure(state="disabled")
 
     # Das Schliesskreuz zaehlt als Abbruch - sonst haengt der
     # Arbeitsthread, der auf die Antwort wartet.
-    fenster.protocol("WM_DELETE_WINDOW", abbrechen)
+    window.protocol("WM_DELETE_WINDOW", cancel)
     # Ohne transient() liegt das Fenster nicht von selbst ueber dem Panel.
-    fenster.lift()
-    fenster.focus_force()
-    fenster.grab_set()
-    fenster.wait_window()
-    return ergebnis["wert"]
+    window.lift()
+    window.focus_force()
+    window.grab_set()
+    window.wait_window()
+    return result["value"]

@@ -1,6 +1,6 @@
 {
-  "fehler": "",
-  "geprueft_am": "2026-09-18T19:36:41",
+  "checked_at": "2026-09-18T19:36:41",
+  "error": "",
   "url": "https://update.code.visualstudio.com/api/releases/stable",
   "version": "1.138.0"
 }

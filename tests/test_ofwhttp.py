@@ -24,30 +24,30 @@ HTTP = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HTTP)
 
 
-class Antwort:
-    """Das Wenige, was gelieferter_name() von einer Antwort braucht."""
+class Response:
+    """Das Wenige, was delivered_name() von einer Antwort braucht."""
 
-    def __init__(self, url, verfuegung=''):
+    def __init__(self, url, disposition=''):
         self._url = url
-        self.headers = {'Content-Disposition': verfuegung}
+        self.headers = {'Content-Disposition': disposition}
 
     def geturl(self):
         return self._url
 
 
-class GelieferterNameTest(unittest.TestCase):
+class DeliveredNameTest(unittest.TestCase):
 
-    def namen(self, url, verfuegung=''):
-        return HTTP.gelieferter_name(Antwort(url, verfuegung))
+    def names(self, url, disposition=''):
+        return HTTP.delivered_name(Response(url, disposition))
 
     def test_aus_der_zieladresse(self):
         self.assertEqual(
-            self.namen('https://dl.beispiel.invalid/x/python-3.14.7-amd64.exe'),
+            self.names('https://dl.beispiel.invalid/x/python-3.14.7-amd64.exe'),
             'python-3.14.7-amd64.exe')
 
     def test_prozentkodierung_wird_aufgeloest(self):
         self.assertEqual(
-            self.namen('https://dl.beispiel.invalid/Firefox%20Setup%20156.0.msi'),
+            self.names('https://dl.beispiel.invalid/Firefox%20Setup%20156.0.msi'),
             'Firefox Setup 156.0.msi')
 
     def test_kodierter_schraegstrich_bleibt_draussen(self):
@@ -56,7 +56,7 @@ class GelieferterNameTest(unittest.TestCase):
         aus "%2F" hinterher wieder ein Verzeichnistrenner.
         """
         self.assertEqual(
-            self.namen('https://beispiel.invalid/a%2Fsetup.exe'), 'setup.exe')
+            self.names('https://beispiel.invalid/a%2Fsetup.exe'), 'setup.exe')
 
     def test_content_disposition_geht_vor(self):
         """
@@ -64,20 +64,20 @@ class GelieferterNameTest(unittest.TestCase):
         dagegen nennt den Namen, unter dem gespeichert werden soll.
         """
         self.assertEqual(
-            self.namen('https://api.beispiel.invalid/v3/installer/latest/21',
+            self.names('https://api.beispiel.invalid/v3/installer/latest/21',
                        'attachment; filename="OpenJDK21U-jre_21.0.12.1_1.msi"'),
             'OpenJDK21U-jre_21.0.12.1_1.msi')
 
     def test_content_disposition_mit_zeichensatz(self):
         """Die Form nach RFC 5987, mit Sternchen und Zeichensatz."""
         self.assertEqual(
-            self.namen('https://beispiel.invalid/laden',
+            self.names('https://beispiel.invalid/laden',
                        "attachment; filename*=UTF-8''VSCodeSetup-x64-1.138.0.exe"),
             'VSCodeSetup-x64-1.138.0.exe')
 
     def test_weitere_angaben_dahinter(self):
         self.assertEqual(
-            self.namen('https://beispiel.invalid/laden',
+            self.names('https://beispiel.invalid/laden',
                        'attachment; filename=setup.exe; size=4096'),
             'setup.exe')
 
@@ -89,7 +89,7 @@ class GelieferterNameTest(unittest.TestCase):
         anderes sein als ein Dateiname.
         """
         self.assertEqual(
-            self.namen('https://beispiel.invalid/laden',
+            self.names('https://beispiel.invalid/laden',
                        'attachment; filename="../../etc/passwd"'),
             'passwd')
 
@@ -98,7 +98,7 @@ class GelieferterNameTest(unittest.TestCase):
         Eine Adresse ohne Pfad und ohne Kopf nennt keinen Namen. Leer ist
         die richtige Antwort - geraten wird nichts.
         """
-        self.assertEqual(self.namen('https://download.beispiel.invalid/'), '')
+        self.assertEqual(self.names('https://download.beispiel.invalid/'), '')
 
 
 if __name__ == '__main__':

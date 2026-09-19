@@ -1,6 +1,6 @@
 {
-  "fehler": "",
-  "geprueft_am": "2026-09-19T12:24:20",
+  "checked_at": "2026-09-19T12:24:20",
+  "error": "",
   "url": "https://api.github.com/repos/git-for-windows/git/releases/latest",
   "version": "2.55.0.5"
 }

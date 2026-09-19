@@ -43,15 +43,15 @@ BUILD_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build")
 
 # Grenzen fuer das Verkleinern eines Produktbildes, siehe
-# skalierungsfaktor(). Tk zoomt erst hoch und tastet dann unter; ohne
+# scale_factor(). Tk zoomt erst hoch und tastet dann unter; ohne
 # Deckel entstuende bei krummen Kantenlaengen ein absurdes Zwischenbild.
 MAX_ZOOM = 8
-MAX_ZWISCHENKANTE = 8192
+MAX_INTERMEDIATE_EDGE = 8192
 
 # Stufen, nach Dringlichkeit
-FEHLER = "fehler"
-WARNUNG = "warnung"
-HINWEIS = "hinweis"
+ERROR = "fehler"
+WARNING = "warnung"
+NOTE = "hinweis"
 
 
 class ReviewError(Exception):
@@ -62,28 +62,28 @@ class ReviewError(Exception):
 # Lesen
 # ---------------------------------------------------------------------
 
-def produkt_pfad(product_id):
+def product_path(product_id):
     return os.path.join(ROOT, "products", product_id)
 
 
-def lade_toml(product_id):
-    pfad = os.path.join(produkt_pfad(product_id), "product.toml")
-    if not os.path.isfile(pfad) or tomllib is None:
+def load_toml(product_id):
+    path = os.path.join(product_path(product_id), "product.toml")
+    if not os.path.isfile(path) or tomllib is None:
         return {}
     try:
-        with open(pfad, "rb") as handle:
+        with open(path, "rb") as handle:
             return tomllib.load(handle)
     except (OSError, tomllib.TOMLDecodeError):
         return {}
 
 
-def lade_probe(product_id):
+def load_probe(product_id):
     """Die aktuelle probe.json - vor einem erneuten Analysieren aufrufen."""
-    pfad = os.path.join(produkt_pfad(product_id), "probe.json")
-    if not os.path.isfile(pfad):
+    path = os.path.join(product_path(product_id), "probe.json")
+    if not os.path.isfile(path):
         return {}
     try:
-        with open(pfad, encoding="utf-8") as handle:
+        with open(path, encoding="utf-8") as handle:
             return json.load(handle)
     except (OSError, ValueError):
         return {}
@@ -93,7 +93,7 @@ def lade_probe(product_id):
 # Auswertung
 # ---------------------------------------------------------------------
 
-def _muster_passt(muster, name):
+def _pattern_matches(pattern, name):
     """
     Prueft, ob detect.displayName noch auf den Namen passt.
 
@@ -102,24 +102,24 @@ def _muster_passt(muster, name):
     prueft dies wirklich das, was auf dem Client geschieht; eine zweite,
     eigene Auslegung waere ein Fehler, der erst auf dem Client auffiele.
     """
-    if not muster or not name:
+    if not pattern or not name:
         return True
-    pfad = BUILD_DIR
-    if pfad not in sys.path:
-        sys.path.insert(0, pfad)
+    path = BUILD_DIR
+    if path not in sys.path:
+        sys.path.insert(0, path)
     try:
         import generate
-        kern, modus = generate.split_display_name(muster)
+        core, mode = generate.split_display_name(pattern)
     except Exception:  # noqa: BLE001 - ohne Bauwerkzeug keine Aussage
         return True
-    kern, name = kern.lower(), name.lower()
-    if not kern:
+    core, name = core.lower(), name.lower()
+    if not core:
         return True
-    if modus == "contains":
-        return kern in name
-    if modus == "prefix":
-        return name.startswith(kern)
-    return name == kern
+    if mode == "contains":
+        return core in name
+    if mode == "prefix":
+        return name.startswith(core)
+    return name == core
 
 
 # ---------------------------------------------------------------------
@@ -127,11 +127,11 @@ def _muster_passt(muster, name):
 # ---------------------------------------------------------------------
 #
 # Die einzige Beschreibung dessen, was im Bestaetigungsfenster steht.
-# Sie wird an drei Stellen gebraucht - sammle() baut die Liste daraus,
-# die Oberflaeche waehlt danach ihr Bedienelement, und uebernehmen()
+# Sie wird an drei Stellen gebraucht - collect() baut die Liste daraus,
+# die Oberflaeche waehlt danach ihr Bedienelement, und apply()
 # schlaegt Sektion und Art darin nach. Frueher stand das doppelt da,
-# einmal als Liste in sammle() und einmal als Dictionary in
-# uebernehmen(); ein neues Feld brauchte beide, und wer nur eines
+# einmal als Liste in collect() und einmal als Dictionary in
+# apply(); ein neues Feld brauchte beide, und wer nur eines
 # aenderte, bekam ein Feld, das sich anzeigen aber nicht speichern liess.
 #
 # schluessel    der Name in product.toml
@@ -150,13 +150,13 @@ def _muster_passt(muster, name):
 #               Eintraege, die selbst ein Komma enthalten koennen
 #               (INSTALLDIR="C:\A,B"). "features" ist eine Liste, die das
 #               Fenster als Auswahl aus probe.json zeigt; "aufgaben"
-#               ebenso, mit AUFGABEN_VORGABE als drittem Zustand;
-#               "setuptyp" ist einer der Setup-Typen oder AUFGABEN_VORGABE.
+#               ebenso, mit TASKS_DEFAULT als drittem Zustand;
+#               "setuptyp" ist einer der Setup-Typen oder TASKS_DEFAULT.
 # gruppe        Registerkarte im Fenster; die Reihenfolge steht in GRUPPEN
 # aus_probe     optional: Feld aus probe.json, das einspringt, solange in
 #               product.toml nichts steht
 # form          optional: eine inhaltliche Regel ueber die Art hinaus,
-#               siehe pruefe_feldwert()
+#               siehe check_field_value()
 # werte         optional bei "auswahl": die festen Moeglichkeiten. Ohne
 #               sie bietet die Auswahl die Installertypen an.
 # bereich       optional bei "ganzzahl": (kleinster, groesster) Wert
@@ -164,7 +164,7 @@ def _muster_passt(muster, name):
 # nur_bei_typ   optional: Tupel von Installertypen, bei denen das Feld zu
 #               sehen ist
 # nur_bei_regel optional: dasselbe, aber aus der Typtabelle abgeleitet -
-#               (schluessel, wert) fuer typen_mit(), oder ein Tupel
+#               (schluessel, wert) fuer installer_types_with(), oder ein Tupel
 #               mehrerer solcher Paare, von denen eines genuegt. Ein neuer
 #               Typ mit derselben Eigenschaft erscheint damit von selbst.
 
@@ -173,14 +173,14 @@ def _muster_passt(muster, name):
 # gesetzt (dann entscheidet der Installertyp), ja, nein. Eine
 # Ankreuzflaeche koennte den ersten nicht ausdruecken und schriebe
 # stillschweigend false, wo gar nichts stehen sollte.
-VORGABE = "(Vorgabe des Installertyps)"
-JA_NEIN = (VORGABE, "ja", "nein")
+DEFAULT = "(Vorgabe des Installertyps)"
+YES_NO = (DEFAULT, "ja", "nein")
 
 # Die Aufgaben eines Inno-Setups kennen ebenfalls drei Zustaende, und
 # zwei davon saehen als Liste gleich aus: [install] tasks fehlt (der
 # Installer entscheidet) und tasks = [] (ausdruecklich keine). Im Fenster
 # steht fuer den ersten dieser Text, fuer den zweiten ein leeres Feld.
-AUFGABEN_VORGABE = "(Vorgabe des Installers)"
+TASKS_DEFAULT = "(Vorgabe des Installers)"
 
 # Die Registerkarten des Bestaetigungsfensters, in dieser Reihenfolge.
 # Weitgehend die Sektionen der product.toml - nur die kleinsten sind
@@ -195,71 +195,71 @@ AUFGABEN_VORGABE = "(Vorgabe des Installers)"
 # ueber die Bildschirmhoehe gehoben - es ist so hoch wie seine hoechste
 # Karte. Sie ist auch die einzige, die ganz verschwinden darf: bei einem
 # Typ ohne Installeraufruf (files) steht darauf nichts.
-GRUPPEN = ("Produkt", "Erkennung", "Installeraufruf", "Properties", "Installation",
+GROUPS = ("Produkt", "Erkennung", "Installeraufruf", "Properties", "Installation",
            "Vorbereitung", "Nach der Installation", "Nachbereitung", "Deinstallation")
 
 # Die Erkennungswege - dieselben wie DETECT_MODES in generate.py; ein Test
 # haelt beide gleich. Hier als Abschrift, weil der Katalog beim Laden des
 # Moduls feststehen muss und generate.py nur bei Bedarf geladen wird.
-ERKENNUNGSWEGE = ("", "osbuild", "kb", "bios")
+DETECT_ROUTES = ("", "osbuild", "kb", "bios")
 
-FELDER = (
-    {"schluessel": "name", "sektion": "product", "art": "text",
-     "gruppe": "Produkt", "beschriftung": "Anzeigename",
-     "aus_probe": "product_name"},
-    {"schluessel": "description", "sektion": "product", "art": "text",
-     "gruppe": "Produkt", "beschriftung": "Beschreibung"},
+FIELDS = (
+    {"key": "name", "section": "product", "kind": "text",
+     "group": "Produkt", "label": "Anzeigename",
+     "from_probe": "product_name"},
+    {"key": "description", "section": "product", "kind": "text",
+     "group": "Produkt", "label": "Beschreibung"},
     # In opsi der "Hinweis" zum Produkt. Oft mehrzeilig ("""...""") -
-    # setze_wert() ersetzt dann den ganzen Block.
-    {"schluessel": "advice", "sektion": "product", "art": "mehrzeilig",
-     "gruppe": "Produkt", "beschriftung": "Hinweis", "hoehe": 3},
+    # set_value() ersetzt dann den ganzen Block.
+    {"key": "advice", "section": "product", "kind": "mehrzeilig",
+     "group": "Produkt", "label": "Hinweis", "height": 3},
     # Das Bild, das opsi-script waehrend der Installation am Client
     # zeigt. Bis hierher war es das einzige Feld, das nur von Hand ging -
     # Datei ins Produktverzeichnis legen, Namen eintippen, und ob es
     # taugt sah man erst auf einem Client. Entsprechend war es in allen
     # Produkten leer.
-    {"schluessel": "icon", "sektion": "product", "art": "datei",
-     "gruppe": "Produkt", "beschriftung": "Bild im Installationsfenster"},
+    {"key": "icon", "section": "product", "kind": "datei",
+     "group": "Produkt", "label": "Bild im Installationsfenster"},
 
-    {"schluessel": "type", "sektion": "source", "art": "auswahl",
-     "gruppe": "Produkt", "beschriftung": "Installertyp",
-     "aus_probe": "detected_type"},
-    {"schluessel": "version", "sektion": "source", "art": "text",
-     "gruppe": "Produkt", "beschriftung": "Version (leer = aus der Datei)"},
-    {"schluessel": "url", "sektion": "source", "art": "text",
-     "gruppe": "Produkt", "beschriftung": "Download-Adresse",
-     "form": "url", "nur_bei_regel": ("needs_installer", True)},
+    {"key": "type", "section": "source", "kind": "auswahl",
+     "group": "Produkt", "label": "Installertyp",
+     "from_probe": "detected_type"},
+    {"key": "version", "section": "source", "kind": "text",
+     "group": "Produkt", "label": "Version (leer = aus der Datei)"},
+    {"key": "url", "section": "source", "kind": "text",
+     "group": "Produkt", "label": "Download-Adresse",
+     "form": "url", "only_on_rule": ("needs_installer", True)},
     # Die Versionspruefung. Getrennt von der Download-Adresse, weil beide
     # selten dieselbe sind: geladen wird die Datei, gefragt wird eine
     # Auskunft. Wo die Adresse herkommt, steht in howto.md; der Menuepunkt
     # "Pruefadresse suchen" traegt sie ein.
-    {"schluessel": "checkUrl", "sektion": "source", "art": "text",
-     "gruppe": "Produkt", "beschriftung": "Versionspruefung: Adresse",
+    {"key": "checkUrl", "section": "source", "kind": "text",
+     "group": "Produkt", "label": "Versionspruefung: Adresse",
      "form": "url"},
-    {"schluessel": "checkJson", "sektion": "source", "art": "text",
-     "gruppe": "Produkt",
-     "beschriftung": "Versionspruefung: Feld im JSON (leer = Rohtext)"},
-    {"schluessel": "checkXml", "sektion": "source", "art": "text",
-     "gruppe": "Produkt",
-     "beschriftung": "Versionspruefung: Pfad im XML (statt checkJson)"},
-    {"schluessel": "checkRegex", "sektion": "source", "art": "text",
-     "gruppe": "Produkt",
-     "beschriftung": "Versionspruefung: Ausdruck, Gruppe 1 zaehlt"},
-    {"schluessel": "checkReplace", "sektion": "source", "art": "text",
-     "gruppe": "Produkt",
-     "beschriftung": "Versionspruefung: Ersatz, \\1 und \\2 wie bei re.sub"},
-    {"schluessel": "version", "sektion": "package", "art": "zahl",
-     "gruppe": "Produkt", "beschriftung": "Paketversion"},
+    {"key": "checkJson", "section": "source", "kind": "text",
+     "group": "Produkt",
+     "label": "Versionspruefung: Feld im JSON (leer = Rohtext)"},
+    {"key": "checkXml", "section": "source", "kind": "text",
+     "group": "Produkt",
+     "label": "Versionspruefung: Pfad im XML (statt checkJson)"},
+    {"key": "checkRegex", "section": "source", "kind": "text",
+     "group": "Produkt",
+     "label": "Versionspruefung: Ausdruck, Gruppe 1 zaehlt"},
+    {"key": "checkReplace", "section": "source", "kind": "text",
+     "group": "Produkt",
+     "label": "Versionspruefung: Ersatz, \\1 und \\2 wie bei re.sub"},
+    {"key": "version", "section": "package", "kind": "zahl",
+     "group": "Produkt", "label": "Paketversion"},
     # opsi erlaubt -100 bis 100; hoeher wird frueher installiert.
-    {"schluessel": "priority", "sektion": "product", "art": "ganzzahl",
-     "gruppe": "Produkt", "beschriftung": "Prioritaet (-100 bis 100)",
-     "bereich": (-100, 100)},
-    {"schluessel": "licenseRequired", "sektion": "product",
-     "art": "ja_nein_leer", "gruppe": "Produkt",
-     "beschriftung": "Lizenz erforderlich"},
-    {"schluessel": "min_os_build", "sektion": "product", "art": "text",
-     "gruppe": "Produkt", "form": "buildnummer",
-     "beschriftung": "Mindest-Windows-Build (leer = keine Pruefung)"},
+    {"key": "priority", "section": "product", "kind": "ganzzahl",
+     "group": "Produkt", "label": "Prioritaet (-100 bis 100)",
+     "area": (-100, 100)},
+    {"key": "licenseRequired", "section": "product",
+     "kind": "ja_nein_leer", "group": "Produkt",
+     "label": "Lizenz erforderlich"},
+    {"key": "min_os_build", "section": "product", "kind": "text",
+     "group": "Produkt", "form": "buildnummer",
+     "label": "Mindest-Windows-Build (leer = keine Pruefung)"},
     # Typabhaengige Felder stehen IMMER im Katalog, auch wenn der Typ
     # gerade ein anderer ist - nur_bei_typ sagt der Oberflaeche, wann sie
     # zu sehen sind.
@@ -271,43 +271,43 @@ FELDER = (
     # muessen. Der Bau brach danach ab ("muss [install] command gesetzt
     # sein"), und das Feld erschien erst beim naechsten Analysieren. Bei
     # probe.py-Ergebnissen ohne erkannten Typ ist das der Normalfall.
-    {"schluessel": "command", "sektion": "install", "art": "text",
-     "gruppe": "Installeraufruf", "beschriftung": "Installationsbefehl",
-     "nur_bei_typ": ("generic",)},
+    {"key": "command", "section": "install", "kind": "text",
+     "group": "Installeraufruf", "label": "Installationsbefehl",
+     "only_on_installer_type": ("generic",)},
 
-    {"schluessel": "displayName", "sektion": "detect", "art": "text",
-     "gruppe": "Erkennung", "beschriftung": "Erkennungsmuster"},
+    {"key": "displayName", "section": "detect", "kind": "text",
+     "group": "Erkennung", "label": "Erkennungsmuster"},
     # Alternative zum Erkennungsmuster, nicht typgebunden: manche
     # Produkte hinterlassen keinen Uninstall-Eintrag, ihre Version laesst
     # sich aber abfragen. Steht immer im Fenster, damit sichtbar ist,
     # dass es diesen Weg gibt.
-    {"schluessel": "exePath", "sektion": "detect", "art": "text",
-     "gruppe": "Erkennung",
-     "beschriftung": "Programmdatei (Rueckfallebene)"},
-    {"schluessel": "msiProductCode", "sektion": "detect", "art": "text",
-     "gruppe": "Erkennung", "form": "guid",
-     "beschriftung": "MSI-ProductCode (leer = aus der Datei)",
-     "nur_bei_regel": ("platzhalter", "msi_properties")},
-    {"schluessel": "mode", "sektion": "detect", "art": "auswahl",
-     "gruppe": "Erkennung", "werte": ERKENNUNGSWEGE,
-     "beschriftung": "Erkennungsweg (leer = automatisch)"},
-    {"schluessel": "versionCommand", "sektion": "detect", "art": "text",
-     "gruppe": "Erkennung",
-     "beschriftung": "Versionsbefehl (statt Erkennungsmuster)"},
+    {"key": "exePath", "section": "detect", "kind": "text",
+     "group": "Erkennung",
+     "label": "Programmdatei (Rueckfallebene)"},
+    {"key": "msiProductCode", "section": "detect", "kind": "text",
+     "group": "Erkennung", "form": "guid",
+     "label": "MSI-ProductCode (leer = aus der Datei)",
+     "only_on_rule": ("platzhalter", "msi_properties")},
+    {"key": "mode", "section": "detect", "kind": "auswahl",
+     "group": "Erkennung", "values": DETECT_ROUTES,
+     "label": "Erkennungsweg (leer = automatisch)"},
+    {"key": "versionCommand", "section": "detect", "kind": "text",
+     "group": "Erkennung",
+     "label": "Versionsbefehl (statt Erkennungsmuster)"},
     # Der Zielwert ist der Angelpunkt der Nachpruefung - ein Zahlendreher
     # faellt sonst erst auf dem Client auf, und zwar nach dem Neustart.
-    {"schluessel": "targetBuild", "sektion": "detect", "art": "text",
-     "gruppe": "Erkennung",
-     "beschriftung": "Ziel-Buildnummer (z. B. 26200.9168)",
-     "nur_bei_regel": ("detect_mode", "osbuild")},
+    {"key": "targetBuild", "section": "detect", "kind": "text",
+     "group": "Erkennung",
+     "label": "Ziel-Buildnummer (z. B. 26200.9168)",
+     "only_on_rule": ("detect_mode", "osbuild")},
     # Die Alternative dazu, und fuer jedes .msu ausser dem
     # Kumulativupdate der richtige Weg: ein .NET-Rollup, ein
     # Servicing-Stack-Update oder die Defender-Plattform aendern die
     # Windows-Buildnummer nicht.
-    {"schluessel": "kb", "sektion": "detect", "art": "text",
-     "gruppe": "Erkennung",
-     "beschriftung": "KB-Nummer (statt Ziel-Buildnummer)",
-     "nur_bei_regel": ("detect_mode", "osbuild")},
+    {"key": "kb", "section": "detect", "kind": "text",
+     "group": "Erkennung",
+     "label": "KB-Nummer (statt Ziel-Buildnummer)",
+     "only_on_rule": ("detect_mode", "osbuild")},
 
     # Die drei Felder, die den Installeraufruf verlaengern. Sie greifen zu
     # verschiedenen Zeitpunkten und bei verschiedenen Typen - deshalb
@@ -322,123 +322,123 @@ FELDER = (
     #
     # Bei jedem anderen Typ wirkt der Wert nicht, und das Fenster blendet
     # das Feld aus. Was die drei zusammen ergeben, zeigt die Vorschau auf
-    # derselben Karte - siehe vorschau_aufruf().
-    {"schluessel": "msiProperties", "sektion": "install", "art": "zeilen",
-     "gruppe": "Installeraufruf",
-     "beschriftung": "MSI-Eigenschaften (je Zeile NAME=Wert)",
+    # derselben Karte - siehe preview_call().
+    {"key": "msiProperties", "section": "install", "kind": "zeilen",
+     "group": "Installeraufruf",
+     "label": "MSI-Eigenschaften (je Zeile NAME=Wert)",
      "form": "msi_eigenschaft",
-     "nur_bei_regel": ("platzhalter", "msi_properties")},
+     "only_on_rule": ("platzhalter", "msi_properties")},
     # Nur Inno: die Setup-Typen, die der jeweilige Installer anbietet -
     # gelesen aus der Datei, nie fest vorgegeben. Vorgabe der Property
     # "setup_type", am Client zu /TYPE= - siehe resolve_setup_type().
-    {"schluessel": "transform", "sektion": "source", "art": "text",
-     "gruppe": "Installeraufruf",
-     "beschriftung": "Transform-Datei (.mst, relativ zum Produkt)",
-     "nur_bei_regel": ("runtime_args", "transform")},
-    {"schluessel": "setupType", "sektion": "install", "art": "setuptyp",
-     "gruppe": "Installeraufruf", "beschriftung": "Setup-Typ",
-     "nur_bei_regel": ("runtime_args", "setuptype")},
-    {"schluessel": "addLocal", "sektion": "install", "art": "features",
-     "gruppe": "Installeraufruf",
-     "beschriftung": "Features (leer = Standardumfang)",
-     "nur_bei_regel": (("runtime_args", "addlocal"),
+    {"key": "transform", "section": "source", "kind": "text",
+     "group": "Installeraufruf",
+     "label": "Transform-Datei (.mst, relativ zum Produkt)",
+     "only_on_rule": ("runtime_args", "transform")},
+    {"key": "setupType", "section": "install", "kind": "setuptyp",
+     "group": "Installeraufruf", "label": "Setup-Typ",
+     "only_on_rule": ("runtime_args", "setuptype")},
+    {"key": "addLocal", "section": "install", "kind": "features",
+     "group": "Installeraufruf",
+     "label": "Features (leer = Standardumfang)",
+     "only_on_rule": (("runtime_args", "addlocal"),
                        ("runtime_args", "components"))},
     # Nur Inno: Verknuepfungen, Kontextmenue, PATH ... Die Vorgabe der
     # Property "tasks", am Client zu /TASKS= - siehe resolve_tasks() in
     # generate.py.
-    {"schluessel": "tasks", "sektion": "install", "art": "aufgaben",
-     "gruppe": "Installeraufruf", "beschriftung": "Aufgaben",
-     "nur_bei_regel": ("runtime_args", "tasks")},
-    {"schluessel": "args", "sektion": "install", "art": "text",
-     "gruppe": "Installeraufruf", "beschriftung": "Zusaetzliche Argumente",
+    {"key": "tasks", "section": "install", "kind": "aufgaben",
+     "group": "Installeraufruf", "label": "Aufgaben",
+     "only_on_rule": ("runtime_args", "tasks")},
+    {"key": "args", "section": "install", "kind": "text",
+     "group": "Installeraufruf", "label": "Zusaetzliche Argumente",
      "form": "argumente",
-     "nur_bei_regel": ("runtime_args", "extra")},
+     "only_on_rule": ("runtime_args", "extra")},
     # Argumente mit Werten aus eigenen Properties - je Zeile eine Einheit,
     # die bei leerer Property ganz entfaellt. Siehe property_arg_entries()
     # in generate.py; die Properties selbst stehen als [[property]] in der
     # Datei.
-    {"schluessel": "property_args", "sektion": "install", "art": "zeilen",
-     "gruppe": "Installeraufruf",
-     "beschriftung": "Argumente aus Properties (je Zeile, z. B. SERVER=\"{property:name}\")",
+    {"key": "property_args", "section": "install", "kind": "zeilen",
+     "group": "Installeraufruf",
+     "label": "Argumente aus Properties (je Zeile, z. B. SERVER=\"{property:name}\")",
      "form": "property_args",
-     "nur_bei_regel": ("runtime_args", "extra")},
+     "only_on_rule": ("runtime_args", "extra")},
     # Umgebungsvariablen nur fuer den Installer - er laeuft dann ueber
     # cmd.exe, siehe environment_entries() in generate.py. Nicht bei
     # Typen, deren Arbeit ein Dienst erledigt (MSI, MSU).
-    {"schluessel": "environment", "sektion": "install", "art": "umgebung",
-     "gruppe": "Installeraufruf",
-     "beschriftung": "Umgebungsvariablen (je Zeile NAME=Wert)",
-     "nur_bei_regel": ("environment", True)},
+    {"key": "environment", "section": "install", "kind": "umgebung",
+     "group": "Installeraufruf",
+     "label": "Umgebungsvariablen (je Zeile NAME=Wert)",
+     "only_on_rule": ("environment", True)},
 
-    {"schluessel": "blockingProcesses", "sektion": "install", "art": "liste",
-     "gruppe": "Installation",
-     "beschriftung": "Verhindern die Installation"},
+    {"key": "blockingProcesses", "section": "install", "kind": "liste",
+     "group": "Installation",
+     "label": "Verhindern die Installation"},
     # Zwei verschiedene Listen, absichtlich getrennt: die obere
     # verhindert die Installation, diese hier nur den automatischen
     # Neustart danach. Sie ist typunabhaengig - ein Dell-BIOS profitiert
     # davon genauso wie ein Windows-Update.
-    {"schluessel": "rebootBlockingProcesses", "sektion": "install",
-     "art": "liste", "gruppe": "Installation",
-     "beschriftung": "Verhindern den automatischen Neustart (Vorgabe)"},
-    {"schluessel": "minSpaceMB", "sektion": "install", "art": "zahl",
-     "gruppe": "Installation", "beschriftung": "Freier Platz noetig (MB)"},
-    {"schluessel": "exitCodesOk", "sektion": "install", "art": "zahlenliste",
-     "gruppe": "Installation",
-     "beschriftung": "Erfolgreiche Exitcodes (leer = 0, 3010, 1641)"},
+    {"key": "rebootBlockingProcesses", "section": "install",
+     "kind": "liste", "group": "Installation",
+     "label": "Verhindern den automatischen Neustart (Vorgabe)"},
+    {"key": "minSpaceMB", "section": "install", "kind": "zahl",
+     "group": "Installation", "label": "Freier Platz noetig (MB)"},
+    {"key": "exitCodesOk", "section": "install", "kind": "zahlenliste",
+     "group": "Installation",
+     "label": "Erfolgreiche Exitcodes (leer = 0, 3010, 1641)"},
     # Nicht dasselbe wie [uninstall] possible, auch wenn es sich aehnlich
     # liest. Hier geht es allein um die AKTUALISIERUNG: soll die
     # Vorversion vorher weichen oder darf der Installer darueber? Edge
     # wechselt mit jeder Ausgabe den ProductCode, weshalb das Framework
     # sonst jedes Mal zuerst entfernt - unnoetig, und der msiexec-Aufruf
     # zum Deinstallieren soll trotzdem erhalten bleiben.
-    {"schluessel": "overinstall", "sektion": "install", "art": "ja_nein_leer",
-     "gruppe": "Installation",
-     "beschriftung": "Beim Aktualisieren ueberinstallieren"},
+    {"key": "overinstall", "section": "install", "kind": "ja_nein_leer",
+     "group": "Installation",
+     "label": "Beim Aktualisieren ueberinstallieren"},
 
     # Nicht jedes Produkt laesst sich entfernen. Wichtiger als die
     # Deinstallation ist dabei das AKTUALISIEREN: ohne diese Angabe will
     # das Framework zuerst die Vorversion entfernen, findet keinen Weg
     # und bricht ab - das Update scheitert an einem Schritt, den es gar
     # nicht braucht.
-    {"schluessel": "possible", "sektion": "uninstall", "art": "ja_nein_leer",
-     "gruppe": "Deinstallation", "beschriftung": "Laesst sich deinstallieren"},
-    {"schluessel": "note", "sektion": "uninstall", "art": "text",
-     "gruppe": "Deinstallation",
-     "beschriftung": "Begruendung, wenn nicht"},
-    {"schluessel": "command", "sektion": "uninstall", "art": "text",
-     "gruppe": "Deinstallation",
-     "beschriftung": "Eigener Deinstallationsbefehl"},
+    {"key": "possible", "section": "uninstall", "kind": "ja_nein_leer",
+     "group": "Deinstallation", "label": "Laesst sich deinstallieren"},
+    {"key": "note", "section": "uninstall", "kind": "text",
+     "group": "Deinstallation",
+     "label": "Begruendung, wenn nicht"},
+    {"key": "command", "section": "uninstall", "kind": "text",
+     "group": "Deinstallation",
+     "label": "Eigener Deinstallationsbefehl"},
 
-    {"schluessel": "paths", "sektion": "cleanup", "art": "liste",
-     "gruppe": "Deinstallation",
-     "beschriftung": "Reste, die der Deinstaller stehen laesst"},
+    {"key": "paths", "section": "cleanup", "kind": "liste",
+     "group": "Deinstallation",
+     "label": "Reste, die der Deinstaller stehen laesst"},
     # Zeilen statt Komma: ein Registry-Schluessel darf ein Komma enthalten.
-    {"schluessel": "registry", "sektion": "cleanup", "art": "zeilen",
-     "gruppe": "Deinstallation",
-     "beschriftung": "Registry-Reste (je Zeile ein Schluessel)"},
+    {"key": "registry", "section": "cleanup", "kind": "zeilen",
+     "group": "Deinstallation",
+     "label": "Registry-Reste (je Zeile ein Schluessel)"},
 
-    {"schluessel": "services", "sektion": "post", "art": "liste",
-     "gruppe": "Nach der Installation",
-     "beschriftung": "Dienste abschalten (Selbstaktualisierung)"},
-    {"schluessel": "tasks", "sektion": "post", "art": "liste",
-     "gruppe": "Nach der Installation",
-     "beschriftung": "Geplante Aufgaben abschalten"},
-    {"schluessel": "icon_name", "sektion": "post", "art": "text",
-     "gruppe": "Nach der Installation",
-     "beschriftung": "Desktop-Verknuepfung: Name"},
-    {"schluessel": "icon_target", "sektion": "post", "art": "text",
-     "gruppe": "Nach der Installation",
-     "beschriftung": "Desktop-Verknuepfung: Ziel"},
-    {"schluessel": "icon_working_dir", "sektion": "post", "art": "text",
-     "gruppe": "Nach der Installation",
-     "beschriftung": "Desktop-Verknuepfung: Arbeitsverzeichnis"},
-    {"schluessel": "payload_target", "sektion": "post", "art": "text",
-     "gruppe": "Nach der Installation",
-     "beschriftung": "Ziel fuer payload/ (Altform, nicht mit [[payload]])"},
+    {"key": "services", "section": "post", "kind": "liste",
+     "group": "Nach der Installation",
+     "label": "Dienste abschalten (Selbstaktualisierung)"},
+    {"key": "tasks", "section": "post", "kind": "liste",
+     "group": "Nach der Installation",
+     "label": "Geplante Aufgaben abschalten"},
+    {"key": "icon_name", "section": "post", "kind": "text",
+     "group": "Nach der Installation",
+     "label": "Desktop-Verknuepfung: Name"},
+    {"key": "icon_target", "section": "post", "kind": "text",
+     "group": "Nach der Installation",
+     "label": "Desktop-Verknuepfung: Ziel"},
+    {"key": "icon_working_dir", "section": "post", "kind": "text",
+     "group": "Nach der Installation",
+     "label": "Desktop-Verknuepfung: Arbeitsverzeichnis"},
+    {"key": "payload_target", "section": "post", "kind": "text",
+     "group": "Nach der Installation",
+     "label": "Ziel fuer payload/ (Altform, nicht mit [[payload]])"},
 )
 
 
-def feld_id(feld):
+def field_id(field):
     """
     Der Name, unter dem ein Feld zwischen Auswertung und Oberflaeche
     gehandelt wird.
@@ -447,17 +447,17 @@ def feld_id(feld):
     [install] command und [uninstall] command heissen beide "command"
     und wuerden einander im Fenster ueberschreiben.
     """
-    return feld["sektion"] + "." + feld["schluessel"]
+    return field["section"] + "." + field["key"]
 
 
-def katalog_feld(kennung):
-    for feld in FELDER:
-        if feld_id(feld) == kennung:
-            return feld
+def catalog_field(tag):
+    for field in FIELDS:
+        if field_id(field) == tag:
+            return field
     return None
 
 
-def als_text(art, wert):
+def as_text(kind, value):
     """
     Der Wert, wie er im Fenster steht.
 
@@ -465,163 +465,163 @@ def als_text(art, wert):
     jedes Oeffnen nach einer Aenderung aus: in product.toml ist
     blockingProcesses eine Liste, im Fenster "OUTLOOK, WINWORD".
     """
-    if art == "setuptyp":
-        return str(wert).strip() if wert not in (None, "") else AUFGABEN_VORGABE
-    if art == "aufgaben":
-        if wert is None:
-            return AUFGABEN_VORGABE
-        return ", ".join(str(x) for x in wert) if isinstance(wert, (list, tuple)) \
-            else str(wert)
-    if art in ("liste", "features"):
-        if isinstance(wert, (list, tuple)):
-            return ", ".join(str(x) for x in wert)
-        return str(wert or "")
-    if art == "zeilen":
-        if isinstance(wert, (list, tuple)):
-            return "\n".join(str(x) for x in wert)
-        return str(wert or "")
-    if art == "zahlenliste":
-        if isinstance(wert, (list, tuple)):
-            return ", ".join(str(x) for x in wert)
-        return "" if wert is None else str(wert)
-    if art == "umgebung":
-        if isinstance(wert, dict):
-            return "\n".join("{0}={1}".format(n, w) for n, w in wert.items())
-        return str(wert or "")
-    if art == "ja_nein_leer":
-        if wert is True:
+    if kind == "setuptyp":
+        return str(value).strip() if value not in (None, "") else TASKS_DEFAULT
+    if kind == "aufgaben":
+        if value is None:
+            return TASKS_DEFAULT
+        return ", ".join(str(x) for x in value) if isinstance(value, (list, tuple)) \
+            else str(value)
+    if kind in ("liste", "features"):
+        if isinstance(value, (list, tuple)):
+            return ", ".join(str(x) for x in value)
+        return str(value or "")
+    if kind == "zeilen":
+        if isinstance(value, (list, tuple)):
+            return "\n".join(str(x) for x in value)
+        return str(value or "")
+    if kind == "zahlenliste":
+        if isinstance(value, (list, tuple)):
+            return ", ".join(str(x) for x in value)
+        return "" if value is None else str(value)
+    if kind == "umgebung":
+        if isinstance(value, dict):
+            return "\n".join("{0}={1}".format(n, w) for n, w in value.items())
+        return str(value or "")
+    if kind == "ja_nein_leer":
+        if value is True:
             return "ja"
-        if wert is False:
+        if value is False:
             return "nein"
-        return VORGABE
-    if wert is None:
+        return DEFAULT
+    if value is None:
         return ""
-    return str(wert)
+    return str(value)
 
 
-def aus_text(art, text):
+def from_text(kind, text):
     """
     Umgekehrt: was aus dem Fenster kommt, als Python-Wert. None heisst
     "der Eintrag gehoert aus der Datei entfernt".
     """
     text = (text or "").strip()
-    if art == "setuptyp":
-        return None if text in ("", AUFGABEN_VORGABE) else text
-    if art == "aufgaben":
-        if text == AUFGABEN_VORGABE:
+    if kind == "setuptyp":
+        return None if text in ("", TASKS_DEFAULT) else text
+    if kind == "aufgaben":
+        if text == TASKS_DEFAULT:
             return None
-        return [teil.strip() for teil in text.split(",") if teil.strip()]
-    if art in ("liste", "features"):
-        return [teil.strip() for teil in text.split(",") if teil.strip()]
-    if art == "zeilen":
-        return [teil.strip() for teil in text.splitlines() if teil.strip()]
-    if art == "zahlenliste":
-        teile = [teil.strip() for teil in text.split(",") if teil.strip()]
-        return [int(teil) for teil in teile] if teile else None
-    if art == "ganzzahl":
+        return [part.strip() for part in text.split(",") if part.strip()]
+    if kind in ("liste", "features"):
+        return [part.strip() for part in text.split(",") if part.strip()]
+    if kind == "zeilen":
+        return [part.strip() for part in text.splitlines() if part.strip()]
+    if kind == "zahlenliste":
+        parts = [part.strip() for part in text.split(",") if part.strip()]
+        return [int(part) for part in parts] if parts else None
+    if kind == "ganzzahl":
         return int(text) if text else None
-    if art == "umgebung":
+    if kind == "umgebung":
         # Nur am ersten "=" trennen: der Wert darf selbst eines enthalten.
         # Leerzeichen um den Namen fallen weg, im Wert bleiben sie.
-        umgebung = {}
-        for zeile in text.splitlines():
-            if zeile.strip():
-                name, _gleich, wert = zeile.partition("=")
-                umgebung[name.strip()] = wert
-        return umgebung
-    if art == "ja_nein_leer":
+        env = {}
+        for line in text.splitlines():
+            if line.strip():
+                name, _same, value = line.partition("=")
+                env[name.strip()] = value
+        return env
+    if kind == "ja_nein_leer":
         if text == "ja":
             return True
         if text == "nein":
             return False
         return None
-    if art == "zahl":
+    if kind == "zahl":
         return int(text) if text else None
     return text
 
 
-def pruefe_feldwert(feld, text):
+def check_field_value(field, text):
     """
-    Klartextfehler oder "" - dasselbe Muster wie pruefe() in
+    Klartextfehler oder "" - dasselbe Muster wie check() in
     msuimport.py.
 
     Als reine Funktion, damit sie sich testen laesst und im kopflosen
     Betrieb dieselbe Regel gilt wie im Fenster.
     """
     text = (text or "").strip()
-    art = feld.get("art", "text")
-    if art == "zahl" and text:
+    kind = field.get("kind", "text")
+    if kind == "zahl" and text:
         if not text.isdigit() or int(text) <= 0:
             return ("{0}: '{1}' ist keine Zahl. Erwartet wird eine ganze "
                     "Zahl groesser null, oder nichts.".format(
-                        feld["beschriftung"], text))
-    if art == "ganzzahl" and text:
+                        field["label"], text))
+    if kind == "ganzzahl" and text:
         if not re.fullmatch(r"-?\d+", text):
             return ("{0}: '{1}' ist keine ganze Zahl.".format(
-                feld["beschriftung"], text))
-        bereich = feld.get("bereich")
-        if bereich and not bereich[0] <= int(text) <= bereich[1]:
+                field["label"], text))
+        area = field.get("area")
+        if area and not area[0] <= int(text) <= area[1]:
             return ("{0}: {1} liegt nicht zwischen {2} und {3}.".format(
-                feld["beschriftung"], text, bereich[0], bereich[1]))
-    if art == "zahlenliste":
-        for teil in text.split(","):
-            if teil.strip() and not re.fullmatch(r"-?\d+", teil.strip()):
+                field["label"], text, area[0], area[1]))
+    if kind == "zahlenliste":
+        for part in text.split(","):
+            if part.strip() and not re.fullmatch(r"-?\d+", part.strip()):
                 return ("{0}: '{1}' ist keine ganze Zahl. Erwartet werden "
                         "Zahlen mit Komma, z. B. 0, 3010.".format(
-                            feld["beschriftung"], teil.strip()))
-    if art == "auswahl" and feld.get("werte") is not None \
-            and text not in feld["werte"]:
+                            field["label"], part.strip()))
+    if kind == "auswahl" and field.get("values") is not None \
+            and text not in field["values"]:
         return "{0}: '{1}' ist keine der Moeglichkeiten {2}.".format(
-            feld["beschriftung"], text,
-            ", ".join(w or '""' for w in feld["werte"]))
-    if art == "ja_nein_leer" and text not in JA_NEIN:
+            field["label"], text,
+            ", ".join(w or '""' for w in field["values"]))
+    if kind == "ja_nein_leer" and text not in YES_NO:
         return "{0}: '{1}' ist keine der Moeglichkeiten {2}.".format(
-            feld["beschriftung"], text, ", ".join(JA_NEIN))
-    if art == "datei" and text:
-        erlaubt = icon_endungen()
-        if erlaubt and not text.lower().endswith(erlaubt):
+            field["label"], text, ", ".join(YES_NO))
+    if kind == "datei" and text:
+        allowed = icon_extensions()
+        if allowed and not text.lower().endswith(allowed):
             return ("{0}: '{1}' hat keine der moeglichen Endungen {2}."
-                    .format(feld["beschriftung"], text, ", ".join(erlaubt)))
-    if art == "umgebung" and text:
-        fehler = _pruefe_umgebung(text)
-        if fehler:
-            return "{0}: {1}".format(feld["beschriftung"], fehler)
-    form = feld.get("form", "")
+                    .format(field["label"], text, ", ".join(allowed)))
+    if kind == "umgebung" and text:
+        error = _check_env(text)
+        if error:
+            return "{0}: {1}".format(field["label"], error)
+    form = field.get("form", "")
     if form == "guid" and text and not re.fullmatch(
             r"\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
             r"[0-9A-Fa-f]{12}\}", text):
         return ("{0}: '{1}' hat nicht die Form "
                 "{{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}}.".format(
-                    feld["beschriftung"], text))
+                    field["label"], text))
     if form == "buildnummer" and text and not re.fullmatch(r"\d+(\.\d+)*", text):
         return ("{0}: '{1}' ist keine Buildnummer, z. B. 19045 oder "
-                "26100.4061.".format(feld["beschriftung"], text))
+                "26100.4061.".format(field["label"], text))
     if form == "url" and text and not re.match(r"https?://", text):
         return ("{0}: '{1}' beginnt nicht mit http:// oder https://.".format(
-            feld["beschriftung"], text))
+            field["label"], text))
     if form == "msi_eigenschaft":
-        for eintrag in aus_text("zeilen", text):
-            fehler = _pruefe_msi_eigenschaft(eintrag)
-            if fehler:
-                return "{0}: {1}".format(feld["beschriftung"], fehler)
+        for entry in from_text("zeilen", text):
+            error = _check_msi_property(entry)
+            if error:
+                return "{0}: {1}".format(field["label"], error)
     if form == "argumente" and "{property:" in text:
         return ("{0}: {{property:...}} wirkt hier nicht - solche Argumente "
-                "gehoeren in 'Argumente aus Properties'.".format(feld["beschriftung"]))
+                "gehoeren in 'Argumente aus Properties'.".format(field["label"]))
     if form == "argumente" and re.search(r"\$\w+\$", text):
         return ("{0}: etwas der Form $Name$ ersetzt opsi-script am Client nicht. "
                 "Eigene Properties gehoeren als {{property:name}} in 'Argumente aus "
-                "Properties'.".format(feld["beschriftung"]))
+                "Properties'.".format(field["label"]))
     if form == "property_args" and text:
-        fehler = _pruefe_property_args(text)
-        if fehler:
-            return "{0}: {1}".format(feld["beschriftung"], fehler)
+        error = _check_property_args(text)
+        if error:
+            return "{0}: {1}".format(field["label"], error)
     if form == "argumente" and '"' in text and "'" in text:
         # Dieselbe Grenze wie o_str() in generate.py, nur frueher: dort
         # bricht der Bau ab, lange nachdem das Fenster zu ist.
         return ("{0}: enthaelt einfache UND doppelte Anfuehrungszeichen. "
                 "opsi-script kann einen solchen Wert nicht darstellen - bitte "
                 "nur eine der beiden Sorten verwenden.".format(
-                    feld["beschriftung"]))
+                    field["label"]))
     return ""
 
 
@@ -631,25 +631,25 @@ def pruefe_feldwert(feld, text):
 _MSI_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
 
 
-def _pruefe_msi_eigenschaft(eintrag):
+def _check_msi_property(entry):
     """
     Klartextfehler fuer einen Eintrag aus msiProperties, oder "".
 
     Jede dieser Regeln steht fuer einen Aufruf, der sich bauen laesst und
     am Client still etwas anderes tut als gemeint.
     """
-    if eintrag.startswith("/"):
+    if entry.startswith("/"):
         return ("'{0}' ist ein Schalter, keine Eigenschaft. Schalter gehoeren "
-                "in 'Zusaetzliche Argumente'.".format(eintrag))
-    name, gleich, wert = eintrag.partition("=")
-    if not gleich or not _MSI_NAME.fullmatch(name):
+                "in 'Zusaetzliche Argumente'.".format(entry))
+    name, same, value = entry.partition("=")
+    if not same or not _MSI_NAME.fullmatch(name):
         return ("'{0}' hat nicht die Form NAME=Wert, z. B. ALLUSERS=1."
-                .format(eintrag))
+                .format(entry))
     if name != name.upper():
         return ("'{0}': msiexec uebernimmt von der Kommandozeile nur "
                 "oeffentliche Eigenschaften, und deren Name ist durchgehend "
                 "grossgeschrieben. '{1}' wuerde still verworfen - gemeint "
-                "ist vermutlich {2}.".format(eintrag, name, name.upper()))
+                "ist vermutlich {2}.".format(entry, name, name.upper()))
     if name.upper() == "ADDLOCAL":
         return ("ADDLOCAL gehoert nicht hierher, sondern ins Feld Features. "
                 "Nur von dort wird es zur Property 'features', die sich je "
@@ -658,59 +658,59 @@ def _pruefe_msi_eigenschaft(eintrag):
     if name.upper() == "TRANSFORMS":
         return ("TRANSFORMS gehoert nicht hierher: das Framework setzt es "
                 "selbst aus [source] transform.")
-    if "'" in wert or "$" in wert:
+    if "'" in value or "$" in value:
         return ("'{0}': einfache Anfuehrungszeichen und '$' sind in einer "
                 "MSI-Eigenschaft nicht moeglich. Der Aufruf steht in "
                 "opsi-script in einer Zeichenkette, die das eine als Ende "
-                "und das andere als Variable liest.".format(eintrag))
-    if re.search(r"\s", wert) and not (len(wert) >= 2 and wert[0] == wert[-1] == '"'):
+                "und das andere als Variable liest.".format(entry))
+    if re.search(r"\s", value) and not (len(value) >= 2 and value[0] == value[-1] == '"'):
         return ("'{0}': ein Wert mit Leerzeichen gehoert in doppelte "
                 "Anfuehrungszeichen, sonst liest msiexec nur den Teil bis zum "
-                "ersten Leerzeichen: {1}=\"{2}\"".format(eintrag, name, wert))
+                "ersten Leerzeichen: {1}=\"{2}\"".format(entry, name, value))
     return ""
 
 
-def _pruefe_property_args(text):
+def _check_property_args(text):
     """
     Klartextfehler fuer das Feld Argumente aus Properties, oder "". Die
     Regeln stehen in generate.property_arg_entries(); ob es die Property
     gibt, prueft erst der Bau - das Fenster kennt die [[property]]-Bloecke
     nicht.
     """
-    pfad = BUILD_DIR
-    if pfad not in sys.path:
-        sys.path.insert(0, pfad)
+    path = BUILD_DIR
+    if path not in sys.path:
+        sys.path.insert(0, path)
     try:
         import generate
     except Exception:  # noqa: BLE001 - ohne Bauwerkzeug prueft der Bau
         return ""
     try:
-        generate.property_arg_entries({"property_args": aus_text("zeilen", text)})
-    except generate.BuildError as fehler:
-        return str(fehler)
+        generate.property_arg_entries({"property_args": from_text("zeilen", text)})
+    except generate.BuildError as error:
+        return str(error)
     return ""
 
 
-def _pruefe_umgebung(text):
+def _check_env(text):
     """
     Klartextfehler fuer das Feld Umgebungsvariablen, oder "". Die Regeln
     selbst stehen in generate.environment_entries() - hier kommt nur
     dazu, was im Fenster, aber nicht in der TOML-Tabelle vorkommen kann:
     eine Zeile ohne "=" und derselbe Name zweimal.
     """
-    namen = []
-    for zeile in text.splitlines():
-        if not zeile.strip():
+    names = []
+    for line in text.splitlines():
+        if not line.strip():
             continue
-        name, gleich, _wert = zeile.partition("=")
-        if not gleich or not name.strip():
-            return "'{0}' hat nicht die Form NAME=Wert.".format(zeile.strip())
-        if name.strip().upper() in namen:
+        name, same, _value = line.partition("=")
+        if not same or not name.strip():
+            return "'{0}' hat nicht die Form NAME=Wert.".format(line.strip())
+        if name.strip().upper() in names:
             return "{0} steht zweimal da.".format(name.strip())
-        namen.append(name.strip().upper())
-    pfad = BUILD_DIR
-    if pfad not in sys.path:
-        sys.path.insert(0, pfad)
+        names.append(name.strip().upper())
+    path = BUILD_DIR
+    if path not in sys.path:
+        sys.path.insert(0, path)
     try:
         import generate
     except Exception:  # noqa: BLE001 - ohne Bauwerkzeug prueft der Bau
@@ -718,54 +718,54 @@ def _pruefe_umgebung(text):
     try:
         # Der Typ spielt fuer die Form keine Rolle; das Feld ist bei
         # Typen ohne Wirkung ohnehin ausgeblendet.
-        generate.environment_entries({"environment": aus_text("umgebung", text)},
+        generate.environment_entries({"environment": from_text("umgebung", text)},
                                      "generic")
-    except generate.BuildError as fehler:
-        return str(fehler).replace("[install] environment: ", "")
+    except generate.BuildError as error:
+        return str(error).replace("[install] environment: ", "")
     return ""
 
 
-def icon_endungen():
+def icon_extensions():
     """
     Die Endungen, die generate.py fuer das Bild zulaesst. Von dort
     gelesen und nicht abgeschrieben - eine zweite Liste waere genau die
     Art Doppelpflege, die hier schon einmal danebengegangen ist.
     """
-    pfad = BUILD_DIR
-    if pfad not in sys.path:
-        sys.path.insert(0, pfad)
+    path = BUILD_DIR
+    if path not in sys.path:
+        sys.path.insert(0, path)
     try:
         import generate
-        return tuple(generate.ICON_ENDUNGEN)
+        return tuple(generate.ICON_EXTENSIONS)
     except Exception:  # noqa: BLE001 - ohne Bauwerkzeug keine Aussage
         return ()
 
 
-def bildmasse(pfad):
+def image_dimensions(path):
     """(breite, hoehe) eines Bildes - die Auswertung steht in generate.py."""
-    verz = BUILD_DIR
-    if verz not in sys.path:
-        sys.path.insert(0, verz)
+    directory = BUILD_DIR
+    if directory not in sys.path:
+        sys.path.insert(0, directory)
     try:
         import generate
-        return generate.bildmasse(pfad)
+        return generate.image_dimensions(path)
     except Exception:  # noqa: BLE001
         return (0, 0)
 
 
-def icon_kante():
+def icon_edge():
     """Die Kantenlaenge, die opsi verlangt. Ebenfalls aus generate.py."""
-    pfad = BUILD_DIR
-    if pfad not in sys.path:
-        sys.path.insert(0, pfad)
+    path = BUILD_DIR
+    if path not in sys.path:
+        sys.path.insert(0, path)
     try:
         import generate
-        return int(generate.ICON_KANTE)
+        return int(generate.ICON_EDGE)
     except Exception:  # noqa: BLE001
         return 160
 
 
-def skalierungsfaktor(kante):
+def scale_factor(edge):
     """
     Der Bruch, mit dem sich ein quadratisches Bild genau auf die von
     opsi verlangte Kantenlaenge bringen laesst - oder None, wenn das
@@ -793,37 +793,37 @@ def skalierungsfaktor(kante):
         Solche Kantenlaengen kommen bei Symbolen nicht vor; 512, 256,
         1024 und 128 schon.
     """
-    ziel = icon_kante()
-    if kante <= ziel:
+    target = icon_edge()
+    if edge <= target:
         return None
-    faktor = Fraction(ziel, int(kante))
-    if faktor.numerator > MAX_ZOOM:
+    factor = Fraction(target, int(edge))
+    if factor.numerator > MAX_ZOOM:
         return None
-    if kante * faktor.numerator > MAX_ZWISCHENKANTE:
+    if edge * factor.numerator > MAX_INTERMEDIATE_EDGE:
         return None
-    return faktor
+    return factor
 
 
-def pruefe_felder(werte):
+def check_fields(values):
     """
     Widersprueche zwischen mehreren Feldern. Liste von Klartextfehlern,
     leer heisst in Ordnung.
 
-    pruefe_feldwert() sieht immer nur ein Feld. Es gibt aber Angaben, die
+    check_field_value() sieht immer nur ein Feld. Es gibt aber Angaben, die
     einzeln stimmen und zusammen nicht - und der Bau bricht dann ab,
     lange nachdem das Fenster zu ist. Genau das ist einmal passiert:
     "Laesst sich deinstallieren = nein" neben einem funktionierenden
     msiexec-Aufruf liess sich bestaetigen und danach nicht mehr bauen.
 
-    "werte" ist dasselbe Dictionary wie fuer uebernehmen():
+    "werte" ist dasselbe Dictionary wie fuer apply():
     "sektion.schluessel" -> Text aus dem Fenster.
     """
-    fehler = []
+    error = []
 
-    possible = werte.get("uninstall.possible")
-    befehl = str(werte.get("uninstall.command", "")).strip()
-    if possible == "nein" and befehl:
-        fehler.append(
+    possible = values.get("uninstall.possible")
+    command = str(values.get("uninstall.command", "")).strip()
+    if possible == "nein" and command:
+        error.append(
             "'Laesst sich deinstallieren = nein' und ein eigener "
             "Deinstallationsbefehl widersprechen sich - der Befehl kaeme nie "
             "zum Zug. Ist der Befehl gemeint, gehoert das Feld auf 'ja' oder "
@@ -832,19 +832,19 @@ def pruefe_felder(werte):
             "das richtige Feld."
         )
 
-    ueber = werte.get("install.overinstall")
-    if possible == "nein" and ueber == "nein":
-        fehler.append(
+    about = values.get("install.overinstall")
+    if possible == "nein" and about == "nein":
+        error.append(
             "'Laesst sich deinstallieren = nein' und 'Beim Aktualisieren "
             "ueberinstallieren = nein' widersprechen sich: das Framework "
             "soll vor dem Aktualisieren entfernen, hat dafuer aber keinen "
             "Weg."
         )
 
-    return fehler
+    return error
 
 
-def vorschau_aufruf(typ, installer, product_id, werte, transform="", aufgaben=()):
+def preview_call(installer_type, installer, product_id, values, transform="", tasks=()):
     """
     Die Kommandozeile, mit der der Installer am Client aufgerufen wird -
     fuer die Vorschau im Bestaetigungsfenster.
@@ -852,7 +852,7 @@ def vorschau_aufruf(typ, installer, product_id, werte, transform="", aufgaben=()
     Rueckgabe (zeile, meldung). Laesst sich kein Aufruf bilden, ist zeile
     leer und meldung sagt warum; sonst ist meldung ein Hinweis oder "".
 
-    "werte" ist dasselbe Dictionary wie fuer uebernehmen().
+    "werte" ist dasselbe Dictionary wie fuer apply().
 
     Der feste Teil kommt aus generate.render_install_command() - also
     genau das, was beim Bauen entsteht, samt dessen Abbruechen. Die
@@ -867,118 +867,118 @@ def vorschau_aufruf(typ, installer, product_id, werte, transform="", aufgaben=()
     dasselbe; "aufgaben" sind alle Aufgaben des Installers, gebraucht fuer
     "ausdruecklich keine".
     """
-    spec = typ_spec(typ)
+    spec = type_spec(installer_type)
     if not spec:
-        return "", ("Unbekannter Installertyp '{0}'.".format(typ) if typ
+        return "", ("Unbekannter Installertyp '{0}'.".format(installer_type) if installer_type
                     else "Noch kein Installertyp gesetzt.")
     if not spec.get("install"):
         return "", "Dieser Typ ruft keinen Installer auf."
-    pfad = BUILD_DIR
-    if pfad not in sys.path:
-        sys.path.insert(0, pfad)
+    path = BUILD_DIR
+    if path not in sys.path:
+        sys.path.insert(0, path)
     try:
         import generate
     except Exception:  # noqa: BLE001
         return "", "Das Bauwerkzeug ist nicht erreichbar."
 
     install_cfg = {
-        "msiProperties": aus_text("zeilen", werte.get("install.msiProperties", "")),
-        "command": str(werte.get("install.command", "")).strip(),
+        "msiProperties": from_text("zeilen", values.get("install.msiProperties", "")),
+        "command": str(values.get("install.command", "")).strip(),
     }
     name = os.path.basename(str(installer or "").replace("\\", "/")) or "<installer>"
     try:
         # Das Praefix steckt im Namen des Installer-Logs.
         prefix = (generate.load_framework(ROOT).get("products", {})
                   .get("prefix") or "").strip()
-        fest = generate.render_install_command(typ, name, prefix + product_id,
+        fixed = generate.render_install_command(installer_type, name, prefix + product_id,
                                                install_cfg)
-        generate.o_str(fest)
-    except generate.BuildError as fehler:
-        return "", str(fehler)
+        generate.o_str(fixed)
+    except generate.BuildError as error:
+        return "", str(error)
 
-    features = aus_text("features", werte.get("install.addLocal", ""))
-    args = str(werte.get("install.args", "")).strip()
-    teile = [fest]
+    features = from_text("features", values.get("install.addLocal", ""))
+    args = str(values.get("install.args", "")).strip()
+    parts = [fixed]
     for slot in spec.get("runtime_args", ()):
         if slot == "addlocal" and features:
-            teile.append("ADDLOCAL=" + ",".join(features))
+            parts.append("ADDLOCAL=" + ",".join(features))
         elif slot == "setuptype":
-            typ_name = aus_text("setuptyp", werte.get("install.setupType", ""))
-            if typ_name:
-                teile.append("/TYPE=" + typ_name)
+            installer_type_name = from_text("setuptyp", values.get("install.setupType", ""))
+            if installer_type_name:
+                parts.append("/TYPE=" + installer_type_name)
         elif slot == "components" and features:
-            teile.append('/COMPONENTS="' + ",".join(features) + '"')
-        elif slot == "tasks" and aufgaben:
-            argument = aufgaben_argument(
-                aus_text("aufgaben", werte.get("install.tasks", AUFGABEN_VORGABE)),
-                aufgaben)
+            parts.append('/COMPONENTS="' + ",".join(features) + '"')
+        elif slot == "tasks" and tasks:
+            argument = tasks_argument(
+                from_text("aufgaben", values.get("install.tasks", TASKS_DEFAULT)),
+                tasks)
             if argument:
-                teile.append(argument)
+                parts.append(argument)
         elif slot == "transform" and transform:
-            teile.append('TRANSFORMS="%ScriptPath%\\files\\'
+            parts.append('TRANSFORMS="%ScriptPath%\\files\\'
                          + os.path.basename(transform.replace("\\", "/")) + '"')
         elif slot == "extra" and args:
             try:
                 generate.o_str(args)
-            except generate.BuildError as fehler:
-                return "", str(fehler)
-            teile.append(args)
+            except generate.BuildError as error:
+                return "", str(error)
+            parts.append(args)
         if slot == "extra":
             # Der Wert steht erst am Client fest: <name> statt Wert.
             try:
-                eigene = generate.property_arg_entries(
-                    {"property_args": aus_text(
-                        "zeilen", werte.get("install.property_args", ""))})
-            except generate.BuildError as fehler:
-                return "", str(fehler)
-            teile += [generate.PROPERTY_PLATZHALTER.sub(
-                lambda treffer: "<" + treffer.group(1) + ">", e["text"]) for e in eigene]
+                own = generate.property_arg_entries(
+                    {"property_args": from_text(
+                        "zeilen", values.get("install.property_args", ""))})
+            except generate.BuildError as error:
+                return "", str(error)
+            parts += [generate.PROPERTY_PLACEHOLDER.sub(
+                lambda match: "<" + match.group(1) + ">", e["text"]) for e in own]
 
-    zeile = " ".join(teile)
-    umgebung = aus_text("umgebung", werte.get("install.environment", ""))
-    if umgebung:
+    line = " ".join(parts)
+    env = from_text("umgebung", values.get("install.environment", ""))
+    if env:
         try:
-            vorspann = generate.environment_set(
-                generate.environment_entries({"environment": umgebung}, typ))
-        except generate.BuildError as fehler:
-            return "", str(fehler)
-        zeile = generate.environment_wrap(zeile, vorspann)
+            preamble = generate.environment_set(
+                generate.environment_entries({"environment": env}, installer_type))
+        except generate.BuildError as error:
+            return "", str(error)
+        line = generate.environment_wrap(line, preamble)
 
     # Ein Schalter, den die Vorlage schon setzt, steht sonst doppelt da.
     # Meist harmlos, aber bei Widerspruechen (/qb gegen /qn) entscheidet
     # der Installer, und nicht jeder gleich.
-    hinweis = ""
+    note = ""
     if args:
-        vorhanden = {t.lower() for t in fest.split()}
-        doppelt = [t for t in args.split() if t.lower() in vorhanden]
-        if doppelt:
-            hinweis = ("Steht schon im festen Teil des Aufrufs: "
-                       + ", ".join(doppelt))
+        existing = {t.lower() for t in fixed.split()}
+        duplicate = [t for t in args.split() if t.lower() in existing]
+        if duplicate:
+            note = ("Steht schon im festen Teil des Aufrufs: "
+                       + ", ".join(duplicate))
     if ("setuptype" in spec.get("runtime_args", ()) and features
-            and aus_text("setuptyp", werte.get("install.setupType", ""))):
-        hinweis = ((hinweis + " ") if hinweis else "") + (
+            and from_text("setuptyp", values.get("install.setupType", ""))):
+        note = ((note + " ") if note else "") + (
             "Setup-Typ und Features sind gewaehlt - es gelten die Features, Inno "
             "wechselt dabei selbst auf den benutzerdefinierten Typ.")
-    return zeile, hinweis
+    return line, note
 
 
-def aufgaben_argument(gewaehlt, alle):
+def tasks_argument(selected, all_of):
     """
     Dasselbe wie Sub_ofw_init am Client: None -> nichts, eine Auswahl ->
     /TASKS="...", eine leere Auswahl -> /MERGETASKS="!a,!b".
     """
-    if gewaehlt is None or not alle:
+    if selected is None or not all_of:
         return ""
-    if gewaehlt:
-        return '/TASKS="' + ",".join(gewaehlt) + '"'
-    return '/MERGETASKS="' + ",".join("!" + a for a in alle) + '"'
+    if selected:
+        return '/TASKS="' + ",".join(selected) + '"'
+    return '/MERGETASKS="' + ",".join("!" + a for a in all_of) + '"'
 
 
-def _toml_string(wert):
-    return '"' + str(wert).replace("\\", "\\\\").replace('"', '\\"') + '"'
+def _toml_string(value):
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def toml_wert(art, wert):
+def toml_value(kind, value):
     """
     Der Wert als TOML-Text. None bedeutet: die Zeile gehoert entfernt.
 
@@ -986,42 +986,42 @@ def toml_wert(art, wert):
     generate.py nicht rechnet, und possible = "false", was den Bau
     abbricht - resolve_uninstall() verlangt einen echten Wahrheitswert.
     """
-    if art in ("aufgaben", "setuptyp") and wert is None:
+    if kind in ("aufgaben", "setuptyp") and value is None:
         return None
-    if art == "zahlenliste":
-        if not wert:
+    if kind == "zahlenliste":
+        if not value:
             return None
-        return "[" + ", ".join(str(int(x)) for x in wert) + "]"
-    if art == "ganzzahl":
-        return None if wert in (None, "") else str(int(wert))
-    if art == "mehrzeilig":
-        text = "" if wert is None else str(wert)
+        return "[" + ", ".join(str(int(x)) for x in value) + "]"
+    if kind == "ganzzahl":
+        return None if value in (None, "") else str(int(value))
+    if kind == "mehrzeilig":
+        text = "" if value is None else str(value)
         if "\n" not in text:
             return _toml_string(text)
         # Mehrzeiliger TOML-String. Ein Zeilenumbruch direkt nach den
         # oeffnenden Anfuehrungszeichen entfiele beim Lesen - deshalb
         # beginnt der Text gleich dahinter, wie in den Vorlagen.
-        innen = text.replace("\\", "\\\\").replace('"', '\\"')
-        return '"""' + innen + '"""'
-    if art == "umgebung":
-        if not wert:
+        inner = text.replace("\\", "\\\\").replace('"', '\\"')
+        return '"""' + inner + '"""'
+    if kind == "umgebung":
+        if not value:
             return None
         return "{ " + ", ".join(n + " = " + _toml_string(w)
-                                for n, w in wert.items()) + " }"
-    if art in ("liste", "zeilen", "features", "aufgaben"):
-        if not wert:
+                                for n, w in value.items()) + " }"
+    if kind in ("liste", "zeilen", "features", "aufgaben"):
+        if not value:
             return "[]"
-        return "[" + ", ".join(_toml_string(x) for x in wert) + "]"
-    if art == "ja_nein_leer":
-        if wert is None:
+        return "[" + ", ".join(_toml_string(x) for x in value) + "]"
+    if kind == "ja_nein_leer":
+        if value is None:
             return None
-        return "true" if wert else "false"
-    if art == "zahl":
-        return None if wert in (None, "") else str(int(wert))
-    return _toml_string("" if wert is None else wert)
+        return "true" if value else "false"
+    if kind == "zahl":
+        return None if value in (None, "") else str(int(value))
+    return _toml_string("" if value is None else value)
 
 
-def _zwei_stellen(version):
+def _two_places(version):
     """
     "26.03.00.0" -> "26.03". Nur die ersten beiden Stellen, weil
     Dateiname und Versionsblock dieselbe Fassung verschieden genau
@@ -1030,7 +1030,7 @@ def _zwei_stellen(version):
     return ".".join(str(version).split(".")[:2])
 
 
-def versionsvorschlag_setzen(felder, version):
+def version_suggestion_set_value(fields, version):
     """
     Belegt das Feld "Version" ([source] version) vor.
 
@@ -1044,14 +1044,14 @@ def versionsvorschlag_setzen(felder, version):
     """
     if not version:
         return ""
-    feld = next((f for f in felder if f["schluessel"] == "source.version"), None)
-    if feld is None:
+    field = next((f for f in fields if f["key"] == "source.version"), None)
+    if field is None:
         return ""
-    feld["vorschlag"] = version
+    field["suggestion"] = version
     return version
 
 
-def sammle(product_id, neu, alt=None, neu_angelegt=None):
+def collect(product_id, new, old=None, new_created=None):
     """
     Stellt die Angaben zusammen, die der Benutzer bestaetigen soll.
 
@@ -1061,14 +1061,14 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     Rueckgabe:
       {
         "produkt": <id>,
-        "neu_angelegt": bool,
+        "new_created": bool,
         "felder": [ {schluessel, sektion, beschriftung, bisher, vorschlag}, ... ],
         "befunde": [ {stufe, text}, ... ],
         "features": [ namen ],
       }
     """
-    alt = alt or {}
-    cfg = lade_toml(product_id)
+    old = old or {}
+    cfg = load_toml(product_id)
     product = cfg.get("product", {})
     source = cfg.get("source", {})
     detect = cfg.get("detect", {})
@@ -1077,119 +1077,119 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     # Beim Anlegen eines Produkts steht die product.toml schon, sie
     # enthaelt aber nur Platzhalter - dann ist der Vergleich mit
     # "bisher" wertlos und der Aufrufer sagt es ausdruecklich.
-    ist_neu = (not bool(cfg)) if neu_angelegt is None else bool(neu_angelegt)
-    features = [f["name"] for f in neu.get("features", [])]
+    is_new = (not bool(cfg)) if new_created is None else bool(new_created)
+    features = [f["name"] for f in new.get("features", [])]
 
-    typ_effektiv = source.get("type", "") or neu.get("detected_type", "")
+    installer_type_effective = source.get("type", "") or new.get("detected_type", "")
 
     # --- Felder, die der Benutzer bestaetigen oder aendern kann -------
     # Was hier steht, kommt vollstaendig aus FELDER. Der Katalog ist die
     # einzige Quelle - siehe dort, warum das frueher zwei waren.
-    felder = []
-    for muster in FELDER:
-        art = muster["art"]
-        vorhanden = cfg.get(muster["sektion"], {})
-        gesetzt = muster["schluessel"] in vorhanden
-        wert = vorhanden.get(muster["schluessel"])
-        bisher = als_text(art, wert) if gesetzt else als_text(art, None)
+    fields = []
+    for pattern in FIELDS:
+        kind = pattern["kind"]
+        existing = cfg.get(pattern["section"], {})
+        is_set = pattern["key"] in existing
+        value = existing.get(pattern["key"])
+        previous = as_text(kind, value) if is_set else as_text(kind, None)
 
         # Solange in product.toml nichts steht, springt die Analyse ein.
-        vorschlag = bisher
-        if not gesetzt or not str(wert or "").strip():
-            ersatz = neu.get(muster.get("aus_probe", ""), "")
-            if ersatz:
-                vorschlag = als_text(art, ersatz)
+        suggestion = previous
+        if not is_set or not str(value or "").strip():
+            replacement = new.get(pattern.get("from_probe", ""), "")
+            if replacement:
+                suggestion = as_text(kind, replacement)
 
-        feld = {
-            "schluessel": feld_id(muster),
-            "sektion": muster["sektion"],
-            "art": art,
-            "gruppe": muster["gruppe"],
-            "beschriftung": muster["beschriftung"],
-            "bisher": bisher,
-            "vorschlag": vorschlag,
+        field = {
+            "key": field_id(pattern),
+            "section": pattern["section"],
+            "kind": kind,
+            "group": pattern["group"],
+            "label": pattern["label"],
+            "previous": previous,
+            "suggestion": suggestion,
         }
-        for zusatz in ("form", "werte", "bereich", "hoehe"):
-            if zusatz in muster:
-                feld[zusatz] = muster[zusatz]
-        if "nur_bei_typ" in muster:
-            feld["nur_bei_typ"] = muster["nur_bei_typ"]
-        elif "nur_bei_regel" in muster:
-            feld["nur_bei_typ"] = typen_fuer_regel(muster["nur_bei_regel"])
-        felder.append(feld)
+        for extra in ("form", "values", "area", "height"):
+            if extra in pattern:
+                field[extra] = pattern[extra]
+        if "only_on_installer_type" in pattern:
+            field["only_on_installer_type"] = pattern["only_on_installer_type"]
+        elif "only_on_rule" in pattern:
+            field["only_on_installer_type"] = kinds_for_rule(pattern["only_on_rule"])
+        fields.append(field)
 
     # --- Abhaengigkeit ------------------------------------------------
-    dep_einfach, dep_ziel = dependency_einfach(product_id)
+    dep_simple, dep_target = dependency_simple(product_id)
 
-    befunde = []
+    findings = []
 
-    def melde(stufe, text):
-        befunde.append({"stufe": stufe, "text": text})
+    def report(level, text):
+        findings.append({"level": level, "text": text})
 
     # --- Version ------------------------------------------------------
     # Neue Produktversion: die Paketversion beginnt wieder bei 1. opsi
     # zaehlt sie je Produktversion - 140.17.0.0-7 nach 140.16.0.0-6 waere
     # kein Fehler, aber irrefuehrend. Der Vorschlag im Feld zeigt es
     # gleich; was im Fenster geaendert wird (etwa [source] version),
-    # faengt Runner.pruefung_vorlegen() nach dem Uebernehmen ab.
-    if alt:
-        vorher_pv, nachher_pv = produktversion(cfg, alt), produktversion(cfg, neu)
-        paket = next((f for f in felder if f["schluessel"] == "package.version"), None)
-        if (vorher_pv and nachher_pv and vorher_pv != nachher_pv and paket
-                and str(paket["vorschlag"]) not in ("", "1")):
-            melde(HINWEIS, "Neue Produktversion {0} -> {1}: die Paketversion "
+    # faengt Runner.check_result_before_create() nach dem Uebernehmen ab.
+    if old:
+        before_pv, after_pv = product_version(cfg, old), product_version(cfg, new)
+        package = next((f for f in fields if f["key"] == "package.version"), None)
+        if (before_pv and after_pv and before_pv != after_pv and package
+                and str(package["suggestion"]) not in ("", "1")):
+            report(NOTE, "Neue Produktversion {0} -> {1}: die Paketversion "
                            "beginnt wieder bei 1 (bisher {2}).".format(
-                               vorher_pv, nachher_pv, paket["vorschlag"]))
-            paket["vorschlag"] = "1"
+                               before_pv, after_pv, package["suggestion"]))
+            package["suggestion"] = "1"
 
-    alte_version = alt.get("version", "")
-    neue_version = neu.get("version", "")
+    old_version = old.get("version", "")
+    new_version = new.get("version", "")
     # Die Version aus dem Namen, unter dem der Hersteller die Datei
     # ausliefert - probe.py legt sie ab, siehe dort den Abschnitt dazu.
-    im_namen = neu.get("version_im_namen", "")
-    if alte_version and neue_version and alte_version != neue_version:
-        melde(HINWEIS, "Version: {0}  ->  {1}".format(alte_version, neue_version))
-    elif alte_version and alte_version == neue_version:
-        melde(HINWEIS, "Version unveraendert ({0}). Wenn sich der Inhalt "
-                       "geaendert hat, die Paketversion erhoehen.".format(neue_version))
+    in_names = new.get("version_from_name", "")
+    if old_version and new_version and old_version != new_version:
+        report(NOTE, "Version: {0}  ->  {1}".format(old_version, new_version))
+    elif old_version and old_version == new_version:
+        report(NOTE, "Version unveraendert ({0}). Wenn sich der Inhalt "
+                       "geaendert hat, die Paketversion erhoehen.".format(new_version))
 
     # Bei manchen Typen traegt die Datei grundsaetzlich keine Version -
     # ein Windows-Update etwa. Dort ist das kein Befund ueber DIESE
     # Datei, sondern die Bauart, und die Meldung waere jedes Mal
     # dieselbe. Verlangt wird trotzdem ein Wert, nur mit passendem Text.
-    if typ_spec(typ_effektiv).get("version_required") and not source.get("version"):
-        if typ_spec(typ_effektiv).get("detect_mode") == "bios":
+    if type_spec(installer_type_effective).get("version_required") and not source.get("version"):
+        if type_spec(installer_type_effective).get("detect_mode") == "bios":
             # Die Datei traegt schon eine Version - aber die des
             # Update-Rahmens. Gegen die Paketversion prueft der Client nach
             # dem Neustart, was Win32_BIOS meldet.
-            melde(FEHLER, "Bei source.type = '{0}' ist die Version in der Datei "
+            report(ERROR, "Bei source.type = '{0}' ist die Version in der Datei "
                           "die des Update-Rahmens, nicht die des BIOS. Bitte im "
                           "Feld Version die BIOS-Version von der Dell-Downloadseite "
                           "eintragen, z. B. 1.28.0 - genau so, wie das BIOS-Setup "
-                          "sie anzeigt.".format(typ_effektiv))
+                          "sie anzeigt.".format(installer_type_effective))
         else:
-            melde(FEHLER, "Bei source.type = '{0}' traegt die Datei keine Version. "
+            report(ERROR, "Bei source.type = '{0}' traegt die Datei keine Version. "
                           "Bitte im Feld Version das Erscheinungsdatum eintragen, "
-                          "z. B. 2026.06.09.".format(typ_effektiv))
-    elif not neu.get("version_trusted", True) and not source.get("version"):
+                          "z. B. 2026.06.09.".format(installer_type_effective))
+    elif not new.get("version_trusted", True) and not source.get("version"):
         text = ("Die aus der Datei gelesene Version ist nicht verwendbar: "
-                + (neu.get("version_note") or ""))
+                + (new.get("version_note") or ""))
         # Die Datei gibt nichts her - dann bleibt nur noch der Name, unter
         # dem der Hersteller sie ausliefert. Das Feld wird damit
         # vorbelegt, ausdruecklich hier und nicht ueber "aus_probe": die
         # Zuordnung dort ist absichtlich stumpf und koennte den
         # Unterschied zwischen "Datei schweigt" und "Datei hat geantwortet"
         # nicht treffen. Geschrieben wird erst mit Uebernehmen.
-        vorschlag = versionsvorschlag_setzen(felder, im_namen)
-        if vorschlag:
+        suggestion = version_suggestion_set_value(fields, in_names)
+        if suggestion:
             text += (" Vorschlag aus dem Namen beim Hersteller ({0}): {1} - "
                      "bitte gegen die Herstellerseite pruefen.".format(
-                         neu.get("version_im_namen_quelle", ""), vorschlag))
+                         new.get("version_from_name_source", ""), suggestion))
         else:
             text += " Bitte die echte Version im Feld Version eintragen."
-        melde(FEHLER, text)
-    elif neu.get("version_note") and not typ_spec(typ_effektiv).get("version_required"):
-        melde(HINWEIS, neu["version_note"])
+        report(ERROR, text)
+    elif new.get("version_note") and not type_spec(installer_type_effective).get("version_required"):
+        report(NOTE, new["version_note"])
 
     # Datei und Dateiname widersprechen sich. Das sagt meist nichts ueber
     # die Datei, sondern ueber die Adresse: sie wurde von einem anderen
@@ -1197,53 +1197,53 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     # ersten beiden Stellen - "26.03" gegen "26.03.00.0" und "21.0.12.1"
     # gegen "21.0.12.101" sind dieselbe Fassung, nur verschieden genau
     # geschrieben, und eine Meldung darueber waere reines Rauschen.
-    if (im_namen and neue_version and neu.get("version_trusted", True)
-            and not typ_spec(typ_effektiv).get("version_required")
-            and _zwei_stellen(im_namen) != _zwei_stellen(neue_version)):
-        melde(WARNUNG,
+    if (in_names and new_version and new.get("version_trusted", True)
+            and not type_spec(installer_type_effective).get("version_required")
+            and _two_places(in_names) != _two_places(new_version)):
+        report(WARNING,
               "Die Datei meldet Version {0}, der Name beim Hersteller sagt {1} "
               "({2}). Meist stimmt dann die Download-Adresse nicht - sie zeigt "
               "auf ein anderes Produkt oder eine andere Fassung.".format(
-                  neue_version, im_namen, neu.get("version_im_namen_quelle", "")))
+                  new_version, in_names, new.get("version_from_name_source", "")))
 
     # --- Installertyp -------------------------------------------------
-    erkannt = neu.get("detected_type", "")
-    gesetzt = source.get("type", "")
-    if erkannt and gesetzt and erkannt != gesetzt:
-        melde(WARNUNG, "Installertyp: eingetragen ist '{0}', erkannt wurde '{1}'. "
+    detected = new.get("detected_type", "")
+    is_set = source.get("type", "")
+    if detected and is_set and detected != is_set:
+        report(WARNING, "Installertyp: eingetragen ist '{0}', erkannt wurde '{1}'. "
                        "Hat der Hersteller gewechselt? Dann den Typ anpassen, sonst "
-                       "schlaegt die stille Installation fehl.".format(gesetzt, erkannt))
-    if not erkannt and not gesetzt:
-        melde(WARNUNG, "Der Installertyp konnte nicht erkannt werden und ist auch "
+                       "schlaegt die stille Installation fehl.".format(is_set, detected))
+    if not detected and not is_set:
+        report(WARNING, "Der Installertyp konnte nicht erkannt werden und ist auch "
                        "nicht eingetragen. Bitte setzen.")
 
     # Ziel-Buildnummer: ohne sie kann der Client weder entscheiden noch
     # nachweisen. Die Form wird mitgeprueft, weil ein Wert wie
     # "10.0.26200.8655" oder "26200" sich erst auf dem Client als falsch
     # zeigen wuerde - und dann als Fehlschlag nach dem Neustart.
-    ziel = str(detect.get("targetBuild", "")).strip()
+    target = str(detect.get("targetBuild", "")).strip()
     kb = str(detect.get("kb", "")).strip()
-    if typ_spec(typ_effektiv).get("detect_mode") == "osbuild":
-        if not ziel and not kb:
-            melde(FEHLER, "Es fehlt die Angabe, woran der Client erkennt, ob das "
+    if type_spec(installer_type_effective).get("detect_mode") == "osbuild":
+        if not target and not kb:
+            report(ERROR, "Es fehlt die Angabe, woran der Client erkennt, ob das "
                           "Update schon drauf ist. Bei einem Kumulativupdate ist "
                           "das die Ziel-Buildnummer; sie steht im Titel in "
                           "Klammern, z. B. '(26200.9168)'. Jede andere .msu - "
                           "ein .NET-Rollup, ein Servicing-Stack-Update, die "
                           "Defender-Plattform - aendert die Buildnummer nicht "
                           "und braucht stattdessen die KB-Nummer.")
-        elif ziel and not re.fullmatch(r"\d{5}\.\d+", ziel):
-            melde(FEHLER, "Die Ziel-Buildnummer '{0}' hat nicht die erwartete Form "
+        elif target and not re.fullmatch(r"\d{5}\.\d+", target):
+            report(ERROR, "Die Ziel-Buildnummer '{0}' hat nicht die erwartete Form "
                           "<Build>.<Revision>, z. B. 26200.9168. Die Angabe "
                           "'10.0.26200.9168' aus der Registry muss ohne das "
-                          "fuehrende '10.0.' eingetragen werden.".format(ziel))
+                          "fuehrende '10.0.' eingetragen werden.".format(target))
 
     if kb and not re.fullmatch(r"KB\d{6,8}", kb):
-        melde(FEHLER, "Die KB-Nummer '{0}' hat nicht die erwartete Form KB "
+        report(ERROR, "Die KB-Nummer '{0}' hat nicht die erwartete Form KB "
                       "gefolgt von Ziffern, z. B. KB5120708.".format(kb))
 
-    if ziel and kb:
-        melde(WARNUNG, "Es sind Ziel-Buildnummer und KB-Nummer eingetragen. Der "
+    if target and kb:
+        report(WARNING, "Es sind Ziel-Buildnummer und KB-Nummer eingetragen. Der "
                        "Client vergleicht dann die Buildnummer; die KB-Nummer "
                        "bleibt ungenutzt. Bei einem Kumulativupdate ist das "
                        "richtig - bei allem anderen gehoert die Buildnummer "
@@ -1255,15 +1255,15 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     # Installer meldete Erfolg, aber das Produkt ist danach nicht
     # auffindbar". Das faellt sonst erst nach dem Ausrollen auf, und
     # dann bei allen gleichzeitig.
-    typ_daten = typ_spec(typ_effektiv)
-    if (not typ_daten.get("detect_mode")
+    installer_type_data = type_spec(installer_type_effective)
+    if (not installer_type_data.get("detect_mode")
             and not str(detect.get("displayName", "")).strip()
             and not str(detect.get("versionCommand", "")).strip()
             and not str(detect.get("msiProductCode", "")).strip()
-            and not neu.get("product_code")
+            and not new.get("product_code")
             and not str(detect.get("exePath", "")).strip()
-            and typ_effektiv != "files"):
-        melde(FEHLER,
+            and installer_type_effective != "files"):
+        report(ERROR,
               "Es ist kein Weg angegeben, die Installation zu erkennen: weder "
               "Erkennungsmuster noch Versionsbefehl noch Programmdatei. Das "
               "Paket laesst sich bauen, meldet aber auf jedem Client "
@@ -1273,7 +1273,7 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
 
     if str(detect.get("versionCommand", "")).strip() and re.search(
             r"\$\w+\$", str(detect.get("versionCommand", ""))):
-        melde(FEHLER,
+        report(ERROR,
               "Der Versionsbefehl enthaelt etwas der Form $Name$. opsi-script "
               "wuerde das als eigene Variable lesen; der Bau bricht deshalb "
               "ab. PowerShell-Schreibweisen ohne abschliessendes Dollar "
@@ -1284,26 +1284,26 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     # Widersprueche zwischen [uninstall] possible, [uninstall] command und
     # [install] overinstall. Dieselbe Regel wie im Fenster, damit der
     # kopflose Betrieb sie nicht erst beim Bauen erfaehrt.
-    quer = {}
+    cross = {}
     if "possible" in uninstall:
-        quer["uninstall.possible"] = als_text("ja_nein_leer",
+        cross["uninstall.possible"] = as_text("ja_nein_leer",
                                               uninstall.get("possible"))
     if uninstall.get("command"):
-        quer["uninstall.command"] = str(uninstall["command"])
+        cross["uninstall.command"] = str(uninstall["command"])
     if "overinstall" in install:
-        quer["install.overinstall"] = als_text("ja_nein_leer",
+        cross["install.overinstall"] = as_text("ja_nein_leer",
                                                install.get("overinstall"))
-    for text in pruefe_felder(quer):
-        melde(FEHLER, text)
+    for text in check_fields(cross):
+        report(ERROR, text)
 
     # Ein Deinstallationsbefehl, der nichts tut, ist eine Notloesung aus
     # der Zeit vor [uninstall] possible. Er hat einen echten Zweck
     # erfuellt - ohne ihn brach jede Aktualisierung solcher Produkte im
     # Schritt "Vorversion entfernen" ab -, meldet opsi aber
     # "deinstalliert", ohne dass etwas geschehen ist.
-    befehl = str(uninstall.get("command", "")).strip().lower()
-    if befehl and re.search(r"exit\s*/b\s*0|(^|\s)(rem|true)(\s|$)", befehl):
-        melde(WARNUNG,
+    command = str(uninstall.get("command", "")).strip().lower()
+    if command and re.search(r"exit\s*/b\s*0|(^|\s)(rem|true)(\s|$)", command):
+        report(WARNING,
               "[uninstall] command tut nichts ('{0}'). Das war frueher noetig, "
               "damit das Aktualisieren nicht am Schritt 'Vorversion entfernen' "
               "scheitert. Dafuer gibt es jetzt [install] overinstall = true - "
@@ -1316,8 +1316,8 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
 
     if uninstall.get("possible") is False and not str(
             uninstall.get("note", "")).strip():
-        if not typ_spec(typ_effektiv).get("removal_note"):
-            melde(HINWEIS,
+        if not type_spec(installer_type_effective).get("removal_note"):
+            report(NOTE,
                   "[uninstall] possible = false ist gesetzt, aber ohne note. "
                   "Wer die Deinstallation trotzdem anfordert, liest im Log "
                   "nur, dass es nicht geht - nicht warum. Ein Satz unter "
@@ -1325,84 +1325,84 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
 
     # Bei generic ist [install] command Pflicht, weil es keinen
     # vordefinierten Schalter-Satz gibt.
-    if typ_effektiv == "generic" and not str(install.get("command", "")).strip():
-        melde(FEHLER, "Bei source.type = 'generic' fehlt [install] command. "
+    if installer_type_effective == "generic" and not str(install.get("command", "")).strip():
+        report(ERROR, "Bei source.type = 'generic' fehlt [install] command. "
               "Ohne diesen Aufruf kann das Paket nicht gebaut werden.")
 
     # --- Felder, die beim eingetragenen Typ nichts bewirken -----------
     # msiProperties bei einem NSIS-Installer, args bei generic: generate.py
     # uebergeht beides ohne ein Wort. Wer den Wert eingetragen hat, meint
     # aber etwas damit.
-    if typ_spec(typ_effektiv):
-        for feld in felder:
-            typen = feld.get("nur_bei_typ")
-            if not typen or typ_effektiv in typen:
+    if type_spec(installer_type_effective):
+        for field in fields:
+            installer_types = field.get("only_on_installer_type")
+            if not installer_types or installer_type_effective in installer_types:
                 continue
-            wert = cfg.get(feld["sektion"], {}).get(
-                feld["schluessel"].split(".", 1)[1])
-            if wert in (None, "", [], ()):
+            value = cfg.get(field["section"], {}).get(
+                field["key"].split(".", 1)[1])
+            if value in (None, "", [], ()):
                 continue
-            melde(WARNUNG,
+            report(WARNING,
                   "[{0}] {1} ist gesetzt, wirkt beim Installertyp '{2}' aber "
                   "nicht - der Wert wird beim Bauen uebergangen. Gilt nur "
-                  "fuer: {3}.".format(feld["sektion"],
-                                      feld["schluessel"].split(".", 1)[1],
-                                      typ_effektiv, ", ".join(typen)))
+                  "fuer: {3}.".format(field["section"],
+                                      field["key"].split(".", 1)[1],
+                                      installer_type_effective, ", ".join(installer_types)))
 
     # Dieselben inhaltlichen Regeln wie im Fenster, fuer von Hand
     # gepflegte Werte.
-    for muster in FELDER:
-        if "form" not in muster:
+    for pattern in FIELDS:
+        if "form" not in pattern:
             continue
-        vorhanden = cfg.get(muster["sektion"], {})
-        if muster["schluessel"] not in vorhanden:
+        existing = cfg.get(pattern["section"], {})
+        if pattern["key"] not in existing:
             continue
-        text = pruefe_feldwert(
-            muster, als_text(muster["art"], vorhanden[muster["schluessel"]]))
+        text = check_field_value(
+            pattern, as_text(pattern["kind"], existing[pattern["key"]]))
         if text:
-            melde(FEHLER, text)
+            report(ERROR, text)
 
     # --- Features -----------------------------------------------------
-    gewuenscht = install.get("addLocal", [])
-    if gewuenscht and features:
-        fehlend = [f for f in gewuenscht if f not in features]
-        if fehlend:
+    wanted = install.get("addLocal", [])
+    if wanted and features:
+        missing = [f for f in wanted if f not in features]
+        if missing:
             # Nicht alle aufzaehlen: LibreOffice hat 1680 Features, und
             # die Auswahl im Fenster zeigt sie ohnehin.
-            vorhanden = ", ".join(features[:20])
+            existing = ", ".join(features[:20])
             if len(features) > 20:
-                vorhanden += " ... ({0} insgesamt)".format(len(features))
-            melde(FEHLER,
+                existing += " ... ({0} insgesamt)".format(len(features))
+            report(ERROR,
                   "In install.addLocal stehen Features, die es in dieser Datei "
-                  "nicht gibt: " + ", ".join(fehlend)
-                  + ". Vorhanden sind: " + vorhanden
+                  "nicht gibt: " + ", ".join(missing)
+                  + ". Vorhanden sind: " + existing
                   + ". Ein ADDLOCAL mit unbekanntem Feature endet auf dem Client "
                     "in einem schwer deutbaren Fehler.")
-    alte_features = [f["name"] for f in alt.get("features", [])]
-    if alte_features and features:
-        entfallen = [f for f in alte_features if f not in features]
-        neue = [f for f in features if f not in alte_features]
-        if entfallen:
-            melde(WARNUNG, "Features entfallen: " + ", ".join(entfallen))
-        if neue:
-            text = "Features neu hinzugekommen: " + ", ".join(neue)
-            if gewuenscht:
+    old_features = [f["name"] for f in old.get("features", [])]
+    if old_features and features:
+        dropped = [f for f in old_features if f not in features]
+        added = [f for f in features if f not in old_features]
+        if dropped:
+            report(WARNING, "Features entfallen: " + ", ".join(dropped))
+        if added:
+            text = "Features neu hinzugekommen: " + ", ".join(added)
+            if wanted:
                 text += (". Die eingetragene Auswahl nennt sie nicht - sie werden also "
                          "nicht installiert, solange sie dort nicht ergaenzt werden.")
-            melde(HINWEIS, text)
+            report(NOTE, text)
 
     # --- Registry-Eintraege und Befehle vor/nach der Installation -----
     # Dieselbe Pruefung wie beim Bauen - ein vertippter Typ oder ein
     # Anfuehrungszeichen im Wert soll schon hier auffallen.
-    for text in pre_post_befunde(cfg):
-        melde(FEHLER, text)
+    for text in pre_post_findings(cfg):
+        report(ERROR, text)
 
     # --- Inno: Komponenten, Aufgaben, Setup-Typen ----------------------
-    if typ_effektiv == "inno":
-        for text, stufe in inno_befunde(neu, install):
-            melde(stufe, text)
-        for text, stufe in inno_aenderungen(alt, neu, install):
-            melde(stufe, text)
+    if installer_type_effective == "inno":
+        for text, level in inno_findings(new, install):
+            report(level, text)
+        for text, level in inno_changes(old, new, install):
+            report(level, text)
 
     # --- MSI-ProductCode ----------------------------------------------
     # Der ProductCode wechselt bei vielen Herstellern mit JEDER Ausgabe -
@@ -1416,24 +1416,24 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     # Gemeint war und ist: das Paket macht das selbst, auf dem Client,
     # im selben Lauf (setup.opsiscript ruft Sub_ofw_uninstall_existing
     # vor Sub_ofw_install).
-    alt_code = alt.get("product_code", "")
-    neu_code = neu.get("product_code", "")
-    alt_upgrade = alt.get("upgrade_code", "")
-    neu_upgrade = neu.get("upgrade_code", "")
-    if alt_code and neu_code and alt_code != neu_code:
-        if alt_upgrade and neu_upgrade and alt_upgrade != neu_upgrade:
-            melde(WARNUNG,
+    old_code = old.get("product_code", "")
+    new_code = new.get("product_code", "")
+    old_upgrade = old.get("upgrade_code", "")
+    new_upgrade = new.get("upgrade_code", "")
+    if old_code and new_code and old_code != new_code:
+        if old_upgrade and new_upgrade and old_upgrade != new_upgrade:
+            report(WARNING,
                   "ProductCode UND UpgradeCode haben sich geaendert. Damit hat "
                   "der Hersteller die Produktidentitaet gewechselt - Windows "
                   "sieht die neue Fassung nicht mehr als Nachfolger der alten. "
                   "Bitte pruefen, ob detect.displayName noch passt und ob sich "
                   "die Vorversion ueberhaupt sauber entfernen laesst.")
         else:
-            zusatz = (" Der UpgradeCode ist unveraendert, es ist also dieselbe "
-                      "Produktlinie." if alt_upgrade and neu_upgrade else "")
-            melde(HINWEIS,
+            extra = (" Der UpgradeCode ist unveraendert, es ist also dieselbe "
+                      "Produktlinie." if old_upgrade and new_upgrade else "")
+            report(NOTE,
                   "Der MSI-ProductCode hat sich geaendert - bei einem "
-                  "Versionssprung normal." + zusatz + " Windows kann deshalb "
+                  "Versionssprung normal." + extra + " Windows kann deshalb "
                   "nicht an Ort und Stelle aktualisieren. Das Paket entfernt "
                   "die Vorversion selbst, bevor es installiert, und zwar auf "
                   "dem Client im selben Lauf. Von Hand ist nichts zu tun.")
@@ -1452,50 +1452,50 @@ def sammle(product_id, neu, alt=None, neu_angelegt=None):
     # Programmliste schreibt dort der innere Installer - bei Firefox ESR
     # heisst die MSI "Mozilla Firefox 140.16.0esr x64 de", der Eintrag
     # "Mozilla Firefox ESR (x64 de)". Die Warnung war dort ein Fehlalarm.
-    aus_msi = bool(neu.get("product_code")) and not neu.get("msi_wrapper")
-    muster = detect.get("displayName", "")
-    name_neu = (neu.get("arp_display_name") or neu.get("product_name") or "") \
-        if aus_msi else ""
-    if neu.get("msi_wrapper") and muster:
-        melde(HINWEIS, "Diese MSI installiert selbst keine Dateien, sondern startet "
+    from_msi = bool(new.get("product_code")) and not new.get("msi_wrapper")
+    pattern = detect.get("displayName", "")
+    name_new = (new.get("arp_display_name") or new.get("product_name") or "") \
+        if from_msi else ""
+    if new.get("msi_wrapper") and pattern:
+        report(NOTE, "Diese MSI installiert selbst keine Dateien, sondern startet "
                        "einen eingebetteten Installer. Den Namen in der Programmliste "
                        "schreibt dieser - ob das Erkennungsmuster '{0}' passt, laesst "
                        "sich aus der Datei nicht pruefen. Massgeblich ist der Eintrag "
-                       "unter 'Installierte Apps' auf einem Client.".format(muster))
-    if muster and name_neu and not _muster_passt(muster, name_neu):
-        melde(WARNUNG, "Das Erkennungsmuster '{0}' passt nicht mehr zum Namen in "
+                       "unter 'Installierte Apps' auf einem Client.".format(pattern))
+    if pattern and name_new and not _pattern_matches(pattern, name_new):
+        report(WARNING, "Das Erkennungsmuster '{0}' passt nicht mehr zum Namen in "
                        "der Datei ('{1}'). Ohne Treffer meldet das Paket nach der "
-                       "Installation einen Fehler.".format(muster, name_neu))
+                       "Installation einen Fehler.".format(pattern, name_new))
 
     return {
-        "produkt": product_id,
-        "neu_angelegt": ist_neu,
-        "felder": felder,
-        "befunde": befunde,
+        "product": product_id,
+        "new_created": is_new,
+        "fields": fields,
+        "findings": findings,
         "features": features,
         # Die Titel sagen oft mehr als die Namen - "gm_p_Wrt" ist Writer.
-        "feature_titel": {f["name"]: f.get("title", "")
-                          for f in neu.get("features", []) if f.get("name")},
+        "feature_title": {f["name"]: f.get("title", "")
+                          for f in new.get("features", []) if f.get("name")},
         # Inno: was sich an- und abwaehlen laesst, samt Einschraenkungen.
         # Leer bei allen anderen Typen und bei unlesbaren Setups.
         "inno": {
-            "typen": neu.get("setup_types", []),
-            "komponenten": neu.get("features", []) if "inno_version" in neu else [],
-            "aufgaben": neu.get("tasks", []),
+            "types": new.get("setup_types", []),
+            "components": new.get("features", []) if "inno_version" in new else [],
+            "tasks": new.get("tasks", []),
         },
         # Fuer die Vorschau des Installeraufrufs.
         "installer": source.get("installer", ""),
         "transform": source.get("transform", ""),
         # Abhaengigkeit: nur der Alltagsfall ist hier bearbeitbar.
-        "dependency": dep_ziel,
-        "dependency_einfach": dep_einfach,
-        "dependency_auswahl": andere_produkte(product_id),
+        "dependency": dep_target,
+        "dependency_simple": dep_simple,
+        "dependency_selection": other_products(product_id),
         # Die Array-Tabellen ([[pre.registry]] ...) - siehe BLOECKE.
-        "bloecke": lade_bloecke(cfg),
+        "blocks": load_blocks(cfg),
     }
 
 
-def produktversion(cfg, probe):
+def product_version(cfg, probe):
     """
     Die Produktversion, mit der gebaut wird - dieselbe Regel wie in
     generate.py: [source] version, sonst die aus probe.json; bei Typen mit
@@ -1505,15 +1505,15 @@ def produktversion(cfg, probe):
     """
     source = (cfg or {}).get("source", {})
     probe = probe or {}
-    typ = source.get("type", "") or probe.get("detected_type", "")
-    if typ_spec(typ).get("version_required"):
-        roh = source.get("version") or ""
+    installer_type = source.get("type", "") or probe.get("detected_type", "")
+    if type_spec(installer_type).get("version_required"):
+        raw = source.get("version") or ""
     else:
-        roh = source.get("version") or probe.get("version") or ""
-    return paketversion(str(roh)) if roh else ""
+        raw = source.get("version") or probe.get("version") or ""
+    return package_version(str(raw)) if raw else ""
 
 
-def paketversion(version):
+def package_version(version):
     """
     Die Produktversion so, wie generate.py sie ins Paket schreibt - fuer
     "Version lokal" im Panel. Zeigte das Panel den Rohwert, stuende dort
@@ -1522,9 +1522,9 @@ def paketversion(version):
     """
     if not version or version == "-":
         return version
-    pfad = BUILD_DIR
-    if pfad not in sys.path:
-        sys.path.insert(0, pfad)
+    path = BUILD_DIR
+    if path not in sys.path:
+        sys.path.insert(0, path)
     try:
         import generate
         return generate.sanitize_version(version)
@@ -1532,31 +1532,31 @@ def paketversion(version):
         return version
 
 
-def pre_post_befunde(cfg):
+def pre_post_findings(cfg):
     """
     Fehler in [[pre.registry]], [[post.registry]], [[pre.command]] und
     [[post.command]], als Klartexte. Die Pruefung selbst steht in
     generate.registry_entries() und generate.command_entries() - eine
     zweite Auslegung hier liefe irgendwann auseinander.
     """
-    pfad = BUILD_DIR
-    if pfad not in sys.path:
-        sys.path.insert(0, pfad)
+    path = BUILD_DIR
+    if path not in sys.path:
+        sys.path.insert(0, path)
     try:
         import generate
     except Exception:  # noqa: BLE001 - ohne Bauwerkzeug keine Aussage
         return []
-    befunde = []
-    for abschnitt in ("pre", "post"):
-        for pruefung in (generate.registry_entries, generate.command_entries):
+    findings = []
+    for section in ("pre", "post"):
+        for check_result in (generate.registry_entries, generate.command_entries):
             try:
-                pruefung(cfg, abschnitt)
-            except generate.BuildError as fehler:
-                befunde.append(str(fehler))
-    return befunde
+                check_result(cfg, section)
+            except generate.BuildError as error:
+                findings.append(str(error))
+    return findings
 
 
-def inno_befunde(probe, install):
+def inno_findings(probe, install):
     """
     Befunde zu Komponenten und Aufgaben eines Inno-Setups, als Liste von
     (text, stufe). Als eigene Funktion, weil das Fenster sie bei jeder
@@ -1565,87 +1565,87 @@ def inno_befunde(probe, install):
 
     install: {"setupType": "...", "addLocal": [...], "tasks": [...] oder None}
     """
-    befunde = []
+    findings = []
     if probe.get("inno_note"):
-        befunde.append((probe["inno_note"] + " Komponenten und Aufgaben lassen "
-                        "sich dann nur von Hand eintragen.", HINWEIS))
+        findings.append((probe["inno_note"] + " Komponenten und Aufgaben lassen "
+                        "sich dann nur von Hand eintragen.", NOTE))
     if "inno_version" not in probe:
-        return befunde
+        return findings
 
-    komponenten = {k["name"].lower(): k for k in probe.get("features", [])}
-    aufgaben = {a["name"].lower(): a for a in probe.get("tasks", [])}
-    gewaehlt_k = [k for k in install.get("addLocal") or []]
-    gewaehlt_a = install.get("tasks")
+    components = {k["name"].lower(): k for k in probe.get("features", [])}
+    tasks = {a["name"].lower(): a for a in probe.get("tasks", [])}
+    selected_k = [k for k in install.get("addLocal") or []]
+    selected_a = install.get("tasks")
 
-    if gewaehlt_k and komponenten and not any(
+    if selected_k and components and not any(
             t.get("custom") for t in probe.get("setup_types", [])):
-        befunde.append((
+        findings.append((
             "Features sind gewaehlt, das Setup hat aber keinen Typ 'custom'. "
             "Inno uebergeht /COMPONENTS in diesem Fall - installiert wird der "
-            "Standardumfang.", WARNUNG))
+            "Standardumfang.", WARNING))
 
-    fest = [k["name"] for k in probe.get("features", []) if k.get("fixed")]
-    fehlt_fest = [n for n in fest if gewaehlt_k
-                  and n.lower() not in {g.lower() for g in gewaehlt_k}]
-    if fehlt_fest:
-        befunde.append((
-            "Die Komponente(n) " + ", ".join(fehlt_fest) + " sind im Setup als fest "
+    fixed = [k["name"] for k in probe.get("features", []) if k.get("fixed")]
+    missing_fixed = [n for n in fixed if selected_k
+                  and n.lower() not in {g.lower() for g in selected_k}]
+    if missing_fixed:
+        findings.append((
+            "Die Komponente(n) " + ", ".join(missing_fixed) + " sind im Setup als fest "
             "markiert, stehen aber nicht in der Auswahl. Vorsichtshalber mit "
             "auswaehlen - ob Inno sie bei /COMPONENTS von selbst ergaenzt, ist "
-            "nicht belegt.", WARNUNG))
+            "nicht belegt.", WARNING))
 
-    typ_name = str(install.get("setupType") or "").strip()
-    typ_namen = [t["name"] for t in probe.get("setup_types", [])]
-    if typ_name and typ_name.lower() not in {t.lower() for t in typ_namen}:
-        befunde.append((
-            "Den Setup-Typ '" + typ_name + "' gibt es in dieser Datei nicht. Vorhanden "
-            "sind: " + (", ".join(typ_namen) or "keine") + ".", FEHLER))
+    installer_type_name = str(install.get("setupType") or "").strip()
+    installer_type_names = [t["name"] for t in probe.get("setup_types", [])]
+    if installer_type_name and installer_type_name.lower() not in {t.lower() for t in installer_type_names}:
+        findings.append((
+            "Den Setup-Typ '" + installer_type_name + "' gibt es in dieser Datei nicht. Vorhanden "
+            "sind: " + (", ".join(installer_type_names) or "keine") + ".", ERROR))
 
-    if gewaehlt_a:
-        unbekannt = [a for a in gewaehlt_a if a.lower() not in aufgaben]
-        if unbekannt:
-            befunde.append((
+    if selected_a:
+        unknown = [a for a in selected_a if a.lower() not in tasks]
+        if unknown:
+            findings.append((
                 "In install.tasks stehen Aufgaben, die es in dieser Datei nicht "
-                "gibt: " + ", ".join(unbekannt) + ". Vorhanden sind: "
-                + ", ".join(a["name"] for a in probe.get("tasks", [])) + ".", FEHLER))
+                "gibt: " + ", ".join(unknown) + ". Vorhanden sind: "
+                + ", ".join(a["name"] for a in probe.get("tasks", [])) + ".", ERROR))
 
-    for name in gewaehlt_k:
-        eintrag = komponenten.get(name.lower())
-        if eintrag and not eintrag.get("applies_win11", True):
-            befunde.append((
-                "Die Komponente " + eintrag["name"] + " ist gewaehlt, das Setup "
+    for name in selected_k:
+        entry = components.get(name.lower())
+        if entry and not entry.get("applies_win11", True):
+            findings.append((
+                "Die Komponente " + entry["name"] + " ist gewaehlt, das Setup "
                 "bietet sie unter Windows 11 aber gar nicht an (MinVersion / "
-                "OnlyBelowVersion).", WARNUNG))
-    for name in gewaehlt_a or []:
-        eintrag = aufgaben.get(name.lower())
-        if not eintrag:
+                "OnlyBelowVersion).", WARNING))
+    for name in selected_a or []:
+        entry = tasks.get(name.lower())
+        if not entry:
             continue
-        if not eintrag.get("applies_win11", True):
-            befunde.append((
-                "Die Aufgabe " + eintrag["name"] + " ist gewaehlt, das Setup "
+        if not entry.get("applies_win11", True):
+            findings.append((
+                "Die Aufgabe " + entry["name"] + " ist gewaehlt, das Setup "
                 "bietet sie unter Windows 11 aber gar nicht an (MinVersion / "
-                "OnlyBelowVersion) - sie bleibt wirkungslos.", WARNUNG))
-        noetig = inno_komponenten_im_ausdruck(eintrag.get("components", ""))
-        if noetig and gewaehlt_k and not any(
-                n.lower() in {g.lower() for g in gewaehlt_k} for n in noetig):
-            befunde.append((
-                "Die Aufgabe " + eintrag["name"] + " gehoert zur Komponente "
-                + " / ".join(noetig) + ", die nicht gewaehlt ist - sie wird "
-                "nicht ausgefuehrt.", WARNUNG))
+                "OnlyBelowVersion) - sie bleibt wirkungslos.", WARNING))
+        needed = inno_components_in_expression(entry.get("components", ""))
+        if needed and selected_k and not any(
+                n.lower() in {g.lower() for g in selected_k} for n in needed):
+            findings.append((
+                "Die Aufgabe " + entry["name"] + " gehoert zur Komponente "
+                + " / ".join(needed) + ", die nicht gewaehlt ist - sie wird "
+                "nicht ausgefuehrt.", WARNING))
 
     if probe.get("has_code"):
-        befunde.append((
+        findings.append((
             "Das Setup enthaelt eigenen Programmcode ([Code]). Meldungen, die "
             "von dort kommen, unterdrueckt /SUPPRESSMSGBOXES nicht zwingend. "
-            "Haengt die Installation am Client, ist das ein Kandidat.", HINWEIS))
-    return befunde
+            "Haengt die Installation am Client, ist das ein Kandidat.", NOTE))
+    return findings
 
 
-def inno_aenderungen(alt, neu, install):
+def inno_changes(old, new, install):
     """
     Was eine neue Fassung des Installers gegenueber der letzten Analyse
     anders anbietet - Setup-Typen und Aufgaben. Die Features meldet
-    sammle() schon allgemein.
+    collect() schon allgemein.
 
     Nichts davon ist je Produkt hinterlegt: verglichen wird die alte mit
     der neuen probe.json. Ein Hersteller kann mit jeder Version Optionen
@@ -1654,48 +1654,48 @@ def inno_aenderungen(alt, neu, install):
     Nur wenn beide Fassungen gelesen werden konnten - sonst saehe ein
     einmal unlesbares Setup so aus, als seien alle Optionen entfallen.
     """
-    befunde = []
-    if "inno_version" not in alt or "inno_version" not in neu:
-        return befunde
-    for schluessel, name, feld in (("setup_types", "Setup-Typen", None),
+    findings = []
+    if "inno_version" not in old or "inno_version" not in new:
+        return findings
+    for key, name, field in (("setup_types", "Setup-Typen", None),
                                    ("tasks", "Aufgaben", "tasks")):
-        vorher = [e["name"] for e in alt.get(schluessel, [])]
-        jetzt = [e["name"] for e in neu.get(schluessel, [])]
-        entfallen = [n for n in vorher if n not in jetzt]
-        dazu = [n for n in jetzt if n not in vorher]
-        if entfallen:
-            befunde.append((name + " entfallen: " + ", ".join(entfallen), WARNUNG))
-        if dazu:
-            text = name + " neu hinzugekommen: " + ", ".join(dazu) + "."
-            if feld and install.get(feld) is not None:
+        before = [e["name"] for e in old.get(key, [])]
+        now = [e["name"] for e in new.get(key, [])]
+        dropped = [n for n in before if n not in now]
+        added = [n for n in now if n not in before]
+        if dropped:
+            findings.append((name + " entfallen: " + ", ".join(dropped), WARNING))
+        if added:
+            text = name + " neu hinzugekommen: " + ", ".join(added) + "."
+            if field and install.get(field) is not None:
                 text += (" Die eingetragene Auswahl nennt sie nicht - sie laufen also "
                          "nicht, solange sie dort nicht ergaenzt werden.")
-            befunde.append((text, HINWEIS))
-    return befunde
+            findings.append((text, NOTE))
+    return findings
 
 
-def inno_komponenten_im_ausdruck(ausdruck):
+def inno_components_in_expression(expression):
     """'a' oder 'a and not b' -> ['a'] bzw. ['a', 'b']."""
-    return [w for w in re.findall(r"[A-Za-z0-9_\\]+", ausdruck or "")
+    return [w for w in re.findall(r"[A-Za-z0-9_\\]+", expression or "")
             if w.lower() not in ("and", "or", "not")]
 
 
-def hat_fehler(review):
-    return any(b["stufe"] == FEHLER for b in review.get("befunde", []))
+def has_error(review):
+    return any(b["level"] == ERROR for b in review.get("findings", []))
 
 
 # Die Vorgabewerte einer einfachen Abhaengigkeit: "muss vorher da sein".
 # Alles andere gilt als Handarbeit und wird von der Oberflaeche nicht
-# angefasst - siehe dependency_einfach().
-DEP_VORGABE = {"action": "setup", "requiredStatus": "installed",
+# angefasst - siehe dependency_simple().
+DEP_DEFAULT = {"action": "setup", "requiredStatus": "installed",
                "requirementType": "before"}
 
 
-def lade_dependencies(product_id):
-    return lade_toml(product_id).get("dependency", [])
+def load_dependencies(product_id):
+    return load_toml(product_id).get("dependency", [])
 
 
-def dependency_einfach(product_id):
+def dependency_simple(product_id):
     """
     Ob die Abhaengigkeiten dieses Produkts von der Oberflaeche bearbeitet
     werden duerfen.
@@ -1708,90 +1708,90 @@ def dependency_einfach(product_id):
 
     Rueckgabe: (einfach, [ziele])
     """
-    ziele = []
-    for dep in lade_dependencies(product_id):
+    targets = []
+    for dep in load_dependencies(product_id):
         if dep.get("requiredAction"):
             return False, []
-        for schluessel, vorgabe in DEP_VORGABE.items():
-            if dep.get(schluessel, vorgabe) != vorgabe:
+        for key, default in DEP_DEFAULT.items():
+            if dep.get(key, default) != default:
                 return False, []
-        ziel = (dep.get("requiredProduct") or "").strip()
-        if ziel:
-            ziele.append(ziel)
-    return True, ziele
+        target = (dep.get("requiredProduct") or "").strip()
+        if target:
+            targets.append(target)
+    return True, targets
 
 
-def andere_produkte(product_id):
+def other_products(product_id):
     """Alle anderen Produkte des Repositorys, als Auswahl."""
-    basis = os.path.join(ROOT, "products")
-    if not os.path.isdir(basis):
+    base = os.path.join(ROOT, "products")
+    if not os.path.isdir(base):
         return []
     return sorted(
-        name for name in os.listdir(basis)
+        name for name in os.listdir(base)
         if name != product_id
-        and os.path.isfile(os.path.join(basis, name, "product.toml")))
+        and os.path.isfile(os.path.join(base, name, "product.toml")))
 
 
-DEP_MARKE = "# Voraussetzung fuer dieses Paket."
+DEP_MARKER = "# Voraussetzung fuer dieses Paket."
 
 
-def _entferne_einen_dependency_block(zeilen):
+def _remove_a_dependency_block(lines):
     """
     Entfernt den ersten [[dependency]]-Block aus der Zeilenliste.
     Rueckgabe: (zeilen, gefunden)
     """
     start = None
-    for index, zeile in enumerate(zeilen):
-        if zeile.strip() == "[[dependency]]":
+    for index, line in enumerate(lines):
+        if line.strip() == "[[dependency]]":
             start = index
             break
     if start is None:
-        return zeilen, False
+        return lines, False
 
-    ende = start + 1
-    while ende < len(zeilen) and not zeilen[ende].lstrip().startswith("["):
-        ende += 1
+    end = start + 1
+    while end < len(lines) and not lines[end].lstrip().startswith("["):
+        end += 1
     # angehaengte Leerzeilen gehoeren noch zum Block
-    while ende > start + 1 and not zeilen[ende - 1].strip():
-        ende -= 1
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
     # Kommentarzeilen unmittelbar oberhalb ebenfalls - sonst blieben
     # Waisen stehen, die auf einen nicht mehr vorhandenen Block zeigen.
-    while start > 0 and zeilen[start - 1].lstrip().startswith("#"):
+    while start > 0 and lines[start - 1].lstrip().startswith("#"):
         start -= 1
-    rest = zeilen[ende:]
+    rest = lines[end:]
     while rest and not rest[0].strip():
         rest.pop(0)
-    return zeilen[:start] + rest, True
+    return lines[:start] + rest, True
 
 
-def setze_dependencies(product_id, ziele, log=print):
+def set_dependencies(product_id, targets, log=print):
     """
     Schreibt die Abhaengigkeiten neu: alle vorhandenen Bloecke weg, fuer
     jedes genannte Produkt einer hin. Leere Liste heisst: keine.
 
-    Zeilenweise wie setze_wert(), aus demselben Grund: die Kommentare in
+    Zeilenweise wie set_value(), aus demselben Grund: die Kommentare in
     product.toml sollen erhalten bleiben. Ein Tabellenblock reicht
     allerdings ueber mehrere Zeilen, deshalb der eigene Weg.
     """
-    pfad = os.path.join(produkt_pfad(product_id), "product.toml")
-    with io.open(pfad, encoding="utf-8") as handle:
-        zeilen = handle.read().splitlines()
+    path = os.path.join(product_path(product_id), "product.toml")
+    with io.open(path, encoding="utf-8") as handle:
+        lines = handle.read().splitlines()
 
     while True:
-        zeilen, gefunden = _entferne_einen_dependency_block(zeilen)
-        if not gefunden:
+        lines, found = _remove_a_dependency_block(lines)
+        if not found:
             break
 
-    if ziele:
+    if targets:
         block = [
-            DEP_MARKE,
+            DEP_MARKER,
             "# requiredProduct steht ohne Praefix da, genau wie id - das",
             "# Praefix aus framework.toml kommt beim Bauen dazu.",
         ]
-        for ziel in ziele:
+        for target in targets:
             block += [
                 "[[dependency]]",
-                'requiredProduct = "' + ziel + '"',
+                'requiredProduct = "' + target + '"',
                 'action          = "setup"',
                 'requiredStatus  = "installed"',
                 'requirementType = "before"',
@@ -1800,16 +1800,16 @@ def setze_dependencies(product_id, ziele, log=print):
         # Vor [package] einsortieren, sonst ans Ende. [package] steht in
         # allen Vorlagen direkt hinter [product] und ist damit eine
         # verlaessliche Marke.
-        ziel_index = len(zeilen)
-        for index, zeile in enumerate(zeilen):
-            if zeile.strip() == "[package]":
-                ziel_index = index
+        target_index = len(lines)
+        for index, line in enumerate(lines):
+            if line.strip() == "[package]":
+                target_index = index
                 break
-        zeilen = zeilen[:ziel_index] + block + zeilen[ziel_index:]
+        lines = lines[:target_index] + block + lines[target_index:]
 
-    with io.open(pfad, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write("\n".join(zeilen).rstrip("\n") + "\n")
-    log("  Abhaengigkeiten: " + (", ".join(ziele) if ziele else "keine"))
+    with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(lines).rstrip("\n") + "\n")
+    log("  Abhaengigkeiten: " + (", ".join(targets) if targets else "keine"))
     return True
 
 
@@ -1825,7 +1825,7 @@ def setze_dependencies(product_id, ziele, log=print):
 # braechte.
 #
 # Geschrieben wird Block fuer Block an Ort und Stelle, siehe
-# setze_bloecke(): unveraenderte Bloecke bleiben Zeichen fuer Zeichen
+# set_blocks(): unveraenderte Bloecke bleiben Zeichen fuer Zeichen
 # stehen, samt der Kommentare darueber.
 #
 # Arten einer Angabe:
@@ -1835,128 +1835,128 @@ def setze_dependencies(product_id, ziele, log=print):
 #   ja_nein  "", "ja", "nein" - leer heisst: nicht angegeben
 #   zeilen   Liste, ein Eintrag je Zeile
 #   wert     registry value bzw. property default - die Form haengt an
-#            einer anderen Angabe (type, multivalue), siehe _block_wert()
+#            einer anderen Angabe (type, multivalue), siehe _block_value()
 
-HERKUNFT = "__herkunft__"
+ORIGIN = "__herkunft__"
 # Reservierter Schluessel im Rueckgabewert des Fensters, wie "dependency":
 # {blockart: [bloecke]} fuer die geaenderten Arten.
-BLOECKE_SCHLUESSEL = "__bloecke__"
-JA_NEIN_LEER = ("", "ja", "nein")
+BLOCKS_KEY = "__bloecke__"
+YES_NO_EMPTY = ("", "ja", "nein")
 
-_REGISTRY_ANGABEN = (
-    {"schluessel": "key", "beschriftung": "Schluessel", "art": "text", "pflicht": True,
-     "hinweis": "z. B. HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Hersteller"},
-    {"schluessel": "name", "beschriftung": "Name", "art": "text", "immer": True,
-     "hinweis": "leer = der (Standard)-Wert des Schluessels"},
-    {"schluessel": "type", "beschriftung": "Typ", "art": "auswahl",
-     "werte": ("string", "expandstring", "dword", "qword", "multistring", "binary"),
-     "vorgabe": "string"},
-    {"schluessel": "value", "beschriftung": "Wert", "art": "wert", "pflicht": True,
-     "hinweis": "dword/qword: Zahl, auch 0x...; binary: \"00 01 0F\"; "
+_REGISTRY_SPECS = (
+    {"key": "key", "label": "Schluessel", "kind": "text", "required": True,
+     "note": "z. B. HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Hersteller"},
+    {"key": "name", "label": "Name", "kind": "text", "always": True,
+     "note": "leer = der (Standard)-Wert des Schluessels"},
+    {"key": "type", "label": "Typ", "kind": "auswahl",
+     "values": ("string", "expandstring", "dword", "qword", "multistring", "binary"),
+     "default": "string"},
+    {"key": "value", "label": "Wert", "kind": "wert", "required": True,
+     "note": "dword/qword: Zahl, auch 0x...; binary: \"00 01 0F\"; "
                 "multistring: ein Eintrag je Zeile"},
-    {"schluessel": "view", "beschriftung": "Ansicht", "art": "auswahl",
-     "werte": ("64", "32"), "vorgabe": "64",
-     "hinweis": "32 = der 32-Bit-Zweig (WOW6432Node)"},
-    {"schluessel": "uninstall", "beschriftung": "Beim Deinstallieren", "art": "auswahl",
-     "werte": ("remove", "keep"), "vorgabe": "remove"},
+    {"key": "view", "label": "Ansicht", "kind": "auswahl",
+     "values": ("64", "32"), "default": "64",
+     "note": "32 = der 32-Bit-Zweig (WOW6432Node)"},
+    {"key": "uninstall", "label": "Beim Deinstallieren", "kind": "auswahl",
+     "values": ("remove", "keep"), "default": "remove"},
 )
 
 
-def _befehl_angaben(mit_when):
-    angaben = [
-        {"schluessel": "name", "beschriftung": "Name (fuers Log)", "art": "text",
-         "pflicht": True},
-        {"schluessel": "run", "beschriftung": "PowerShell", "art": "code",
-         "pflicht": True, "hoehe": 10, "zeilenende": True},
-        {"schluessel": "on_error", "beschriftung": "Bei Fehler", "art": "auswahl",
-         "werte": ("fail", "warn"), "vorgabe": "fail",
-         "hinweis": "fail = Paket schlaegt fehl, warn = nur Warnung"},
+def _command_specs(with_when):
+    specs = [
+        {"key": "name", "label": "Name (fuers Log)", "kind": "text",
+         "required": True},
+        {"key": "run", "label": "PowerShell", "kind": "code",
+         "required": True, "height": 10, "line_end": True},
+        {"key": "on_error", "label": "Bei Fehler", "kind": "auswahl",
+         "values": ("fail", "warn"), "default": "fail",
+         "note": "fail = Paket schlaegt fehl, warn = nur Warnung"},
     ]
-    if mit_when:
-        angaben.append(
-            {"schluessel": "when", "beschriftung": "Laeuft", "art": "auswahl",
-             "werte": ("success", "always"), "vorgabe": "success",
-             "hinweis": "always = auch nach einem Fehlschlag der Installation"})
-    return tuple(angaben)
+    if with_when:
+        specs.append(
+            {"key": "when", "label": "Laeuft", "kind": "auswahl",
+             "values": ("success", "always"), "default": "success",
+             "note": "always = auch nach einem Fehlschlag der Installation"})
+    return tuple(specs)
 
 
-BLOECKE = (
-    {"name": "pre.registry", "gruppe": "Vorbereitung",
-     "titel": "Registry-Eintraege vor der Installation",
-     "angaben": _REGISTRY_ANGABEN, "spalten": ("key", "name", "type", "value"),
-     "vor": ("[post]", "[[post.", "[cleanup]", "[uninstall]")},
-    {"name": "pre.command", "gruppe": "Vorbereitung",
-     "titel": "PowerShell-Befehle vor der Installation",
-     "angaben": _befehl_angaben(False), "spalten": ("name", "on_error", "run"),
-     "vor": ("[post]", "[[post.", "[cleanup]", "[uninstall]")},
-    {"name": "post.registry", "gruppe": "Nachbereitung",
-     "titel": "Registry-Eintraege nach der Installation",
-     "angaben": _REGISTRY_ANGABEN, "spalten": ("key", "name", "type", "value"),
-     "vor": ("[cleanup]", "[uninstall]")},
-    {"name": "post.command", "gruppe": "Nachbereitung",
-     "titel": "PowerShell-Befehle nach der Installation",
-     "angaben": _befehl_angaben(True), "spalten": ("name", "when", "on_error", "run"),
-     "vor": ("[cleanup]", "[uninstall]")},
-    {"name": "payload", "gruppe": "Nach der Installation",
-     "titel": "Dateien aus payload/",
-     "angaben": (
-         {"schluessel": "from", "beschriftung": "Unterordner von payload/", "art": "text",
-          "hinweis": "leer = der ganze Ordner payload/"},
-         {"schluessel": "to", "beschriftung": "Ziel auf dem Client", "art": "text",
-          "pflicht": True, "hinweis": "z. B. %ProgramFiles64Dir%\\Programm\\plugins"},
+BLOCKS = (
+    {"name": "pre.registry", "group": "Vorbereitung",
+     "title": "Registry-Eintraege vor der Installation",
+     "specs": _REGISTRY_SPECS, "columns": ("key", "name", "type", "value"),
+     "before": ("[post]", "[[post.", "[cleanup]", "[uninstall]")},
+    {"name": "pre.command", "group": "Vorbereitung",
+     "title": "PowerShell-Befehle vor der Installation",
+     "specs": _command_specs(False), "columns": ("name", "on_error", "run"),
+     "before": ("[post]", "[[post.", "[cleanup]", "[uninstall]")},
+    {"name": "post.registry", "group": "Nachbereitung",
+     "title": "Registry-Eintraege nach der Installation",
+     "specs": _REGISTRY_SPECS, "columns": ("key", "name", "type", "value"),
+     "before": ("[cleanup]", "[uninstall]")},
+    {"name": "post.command", "group": "Nachbereitung",
+     "title": "PowerShell-Befehle nach der Installation",
+     "specs": _command_specs(True), "columns": ("name", "when", "on_error", "run"),
+     "before": ("[cleanup]", "[uninstall]")},
+    {"name": "payload", "group": "Nach der Installation",
+     "title": "Dateien aus payload/",
+     "specs": (
+         {"key": "from", "label": "Unterordner von payload/", "kind": "text",
+          "note": "leer = der ganze Ordner payload/"},
+         {"key": "to", "label": "Ziel auf dem Client", "kind": "text",
+          "required": True, "note": "z. B. %ProgramFiles64Dir%\\Programm\\plugins"},
      ),
-     "spalten": ("from", "to"),
-     "vor": ("[detect]", "[install]", "[post]", "[[post.", "[cleanup]", "[uninstall]")},
-    {"name": "property", "gruppe": "Properties",
-     "titel": "Eigene Properties",
-     "angaben": (
-         {"schluessel": "name", "beschriftung": "Name", "art": "text", "pflicht": True,
-          "hinweis": "Kleinbuchstaben, Ziffern und _"},
-         {"schluessel": "type", "beschriftung": "Typ", "art": "auswahl",
-          "werte": ("unicode", "bool"), "vorgabe": "unicode", "immer": True},
-         {"schluessel": "description", "beschriftung": "Beschreibung", "art": "code",
-          "hoehe": 3, "immer": True},
-         {"schluessel": "values", "beschriftung": "Auswaehlbare Werte", "art": "zeilen",
-          "hinweis": "ein Wert je Zeile; leer = freie Eingabe"},
-         {"schluessel": "default", "beschriftung": "Vorgabe", "art": "wert", "immer": True,
-          "hinweis": "bool: ja/nein; bei multivalue ein Wert je Zeile"},
-         {"schluessel": "multivalue", "beschriftung": "Mehrfachauswahl", "art": "ja_nein"},
-         {"schluessel": "editable", "beschriftung": "Freie Eingabe", "art": "ja_nein"},
-         {"schluessel": "required", "beschriftung": "Pflicht (leer -> failed)",
-          "art": "ja_nein"},
+     "columns": ("from", "to"),
+     "before": ("[detect]", "[install]", "[post]", "[[post.", "[cleanup]", "[uninstall]")},
+    {"name": "property", "group": "Properties",
+     "title": "Eigene Properties",
+     "specs": (
+         {"key": "name", "label": "Name", "kind": "text", "required": True,
+          "note": "Kleinbuchstaben, Ziffern und _"},
+         {"key": "type", "label": "Typ", "kind": "auswahl",
+          "values": ("unicode", "bool"), "default": "unicode", "always": True},
+         {"key": "description", "label": "Beschreibung", "kind": "code",
+          "height": 3, "always": True},
+         {"key": "values", "label": "Auswaehlbare Werte", "kind": "zeilen",
+          "note": "ein Wert je Zeile; leer = freie Eingabe"},
+         {"key": "default", "label": "Vorgabe", "kind": "wert", "always": True,
+          "note": "bool: ja/nein; bei multivalue ein Wert je Zeile"},
+         {"key": "multivalue", "label": "Mehrfachauswahl", "kind": "ja_nein"},
+         {"key": "editable", "label": "Freie Eingabe", "kind": "ja_nein"},
+         {"key": "required", "label": "Pflicht (leer -> failed)",
+          "kind": "ja_nein"},
      ),
-     "spalten": ("name", "type", "default", "description"),
-     "vor": ("[install]", "[post]", "[[post.", "[cleanup]", "[uninstall]")},
+     "columns": ("name", "type", "default", "description"),
+     "before": ("[install]", "[post]", "[[post.", "[cleanup]", "[uninstall]")},
 )
 
 
 def block_def(name):
-    for eintrag in BLOECKE:
-        if eintrag["name"] == name:
-            return eintrag
+    for entry in BLOCKS:
+        if entry["name"] == name:
+            return entry
     raise KeyError(name)
 
 
-def _block_liste(cfg, name):
+def _block_items(cfg, name):
     """Die Bloecke einer Art aus einer geladenen TOML-Tabelle."""
-    knoten = cfg or {}
-    teile = name.split(".")
-    for teil in teile[:-1]:
-        knoten = knoten.get(teil, {}) if isinstance(knoten, dict) else {}
-    liste = knoten.get(teile[-1], []) if isinstance(knoten, dict) else []
-    return liste if isinstance(liste, list) else []
+    node = cfg or {}
+    parts = name.split(".")
+    for part in parts[:-1]:
+        node = node.get(part, {}) if isinstance(node, dict) else {}
+    items = node.get(parts[-1], []) if isinstance(node, dict) else []
+    return items if isinstance(items, list) else []
 
 
-def lade_bloecke(cfg):
+def load_blocks(cfg):
     """{name: [block, ...]} fuer alle Blockarten aus BLOECKE."""
-    return {b["name"]: [dict(e) for e in _block_liste(cfg, b["name"]) if isinstance(e, dict)]
-            for b in BLOECKE}
+    return {b["name"]: [dict(e) for e in _block_items(cfg, b["name"]) if isinstance(e, dict)]
+            for b in BLOCKS}
 
 
 def _generate():
-    pfad = BUILD_DIR
-    if pfad not in sys.path:
-        sys.path.insert(0, pfad)
+    path = BUILD_DIR
+    if path not in sys.path:
+        sys.path.insert(0, path)
     try:
         import generate
         return generate
@@ -1964,365 +1964,365 @@ def _generate():
         return None
 
 
-def _als_zeilen(wert):
-    if isinstance(wert, list):
-        return "\n".join(str(w) for w in wert)
-    return "" if wert is None else str(wert)
+def _as_lines(value):
+    if isinstance(value, list):
+        return "\n".join(str(w) for w in value)
+    return "" if value is None else str(value)
 
 
-def _ist_bool_property(eintrag):
-    return str(eintrag.get("type", "unicode")) == "bool"
+def _is_bool_property(entry):
+    return str(entry.get("type", "unicode")) == "bool"
 
 
-def block_texte(name, eintrag):
+def block_texts(name, entry):
     """Ein Block als {angabe: Text}, so wie das Fenster ihn zeigt."""
-    texte = {}
-    for angabe in block_def(name)["angaben"]:
-        schluessel, art = angabe["schluessel"], angabe["art"]
-        if schluessel not in eintrag:
-            texte[schluessel] = angabe.get("vorgabe", "") if art == "auswahl" else ""
+    texts = {}
+    for spec in block_def(name)["specs"]:
+        key, kind = spec["key"], spec["kind"]
+        if key not in entry:
+            texts[key] = spec.get("default", "") if kind == "auswahl" else ""
             continue
-        wert = eintrag[schluessel]
-        if art == "ja_nein" or isinstance(wert, bool):
-            texte[schluessel] = "ja" if wert else "nein"
-        elif art in ("zeilen", "wert"):
-            texte[schluessel] = _als_zeilen(wert)
+        value = entry[key]
+        if kind == "ja_nein" or isinstance(value, bool):
+            texts[key] = "ja" if value else "nein"
+        elif kind in ("zeilen", "wert"):
+            texts[key] = _as_lines(value)
         else:
-            texte[schluessel] = str(wert)
-    return texte
+            texts[key] = str(value)
+    return texts
 
 
-def block_aus_texten(name, texte, original=None):
+def block_from_texts(name, texts, original=None):
     """
-    Das Gegenstueck zu block_texte(): der Block, wie er in die Datei
+    Das Gegenstueck zu block_texts(): der Block, wie er in die Datei
     kommt. Angaben, die das Fenster nicht kennt, bleiben aus dem Original
     erhalten. Eine Angabe, deren Text sich nicht geaendert hat, behaelt
     ihren urspruenglichen Wert samt Datentyp - aus value = 1 wird nicht
     still value = "1".
     """
     original = dict(original or {})
-    alt_texte = block_texte(name, original)
-    ergebnis = {}
-    for angabe in block_def(name)["angaben"]:
-        schluessel, art = angabe["schluessel"], angabe["art"]
-        text = texte.get(schluessel, "")
-        text = text if art in ("code", "zeilen", "wert") else text.strip()
-        if schluessel in original and text == alt_texte.get(schluessel):
-            ergebnis[schluessel] = original[schluessel]
+    old_texts = block_texts(name, original)
+    result = {}
+    for spec in block_def(name)["specs"]:
+        key, kind = spec["key"], spec["kind"]
+        text = texts.get(key, "")
+        text = text if kind in ("code", "zeilen", "wert") else text.strip()
+        if key in original and text == old_texts.get(key):
+            result[key] = original[key]
             continue
-        if art == "auswahl":
-            if not text or (text == angabe.get("vorgabe") and schluessel not in original
-                            and not angabe.get("immer")):
+        if kind == "auswahl":
+            if not text or (text == spec.get("default") and key not in original
+                            and not spec.get("always")):
                 continue
-            ergebnis[schluessel] = text
-        elif art == "ja_nein":
+            result[key] = text
+        elif kind == "ja_nein":
             if text in ("ja", "nein"):
-                ergebnis[schluessel] = text == "ja"
-        elif art == "zeilen":
-            zeilen = [z.strip() for z in text.splitlines() if z.strip()]
-            if zeilen or schluessel in original:
-                ergebnis[schluessel] = zeilen
-        elif art == "code":
+                result[key] = text == "ja"
+        elif kind == "zeilen":
+            lines = [z.strip() for z in text.splitlines() if z.strip()]
+            if lines or key in original:
+                result[key] = lines
+        elif kind == "code":
             text = text.rstrip()
-            if not text and not angabe.get("immer") and schluessel not in original:
+            if not text and not spec.get("always") and key not in original:
                 continue
             # Ein mehrzeiliger Befehl endet mit einem Zeilenumbruch - dann
             # steht das schliessende Trennzeichen in der Datei auf eigener
             # Zeile.
-            if angabe.get("zeilenende") and "\n" in text:
+            if spec.get("line_end") and "\n" in text:
                 text += "\n"
-            ergebnis[schluessel] = text
-        elif art == "wert":
-            ergebnis[schluessel] = _block_wert(name, schluessel, text, texte)
+            result[key] = text
+        elif kind == "wert":
+            result[key] = _block_value(name, key, text, texts)
         else:
-            if not text and not angabe.get("immer") and not angabe.get("pflicht") \
-                    and schluessel not in original:
+            if not text and not spec.get("always") and not spec.get("required") \
+                    and key not in original:
                 continue
-            ergebnis[schluessel] = text
-    for schluessel, wert in original.items():
-        if schluessel not in ergebnis and schluessel not in alt_texte:
-            ergebnis[schluessel] = wert
-    return ergebnis
+            result[key] = text
+    for key, value in original.items():
+        if key not in result and key not in old_texts:
+            result[key] = value
+    return result
 
 
-def _block_wert(name, schluessel, text, texte):
+def _block_value(name, key, text, texts):
     """registry value und property default: die Form haengt am Typ."""
-    zeilen = [z.strip() for z in text.splitlines() if z.strip()]
+    lines = [z.strip() for z in text.splitlines() if z.strip()]
     if name.endswith("registry"):
-        if texte.get("type", "string").strip() == "multistring":
-            return zeilen
+        if texts.get("type", "string").strip() == "multistring":
+            return lines
         return text.strip()
     # property default
-    if texte.get("type", "unicode").strip() == "bool":
+    if texts.get("type", "unicode").strip() == "bool":
         return text.strip().lower() in ("ja", "true", "1")
-    if texte.get("multivalue", "").strip() == "ja":
-        return zeilen
+    if texts.get("multivalue", "").strip() == "ja":
+        return lines
     return text.strip()
 
 
-def block_zeile(name, eintrag):
+def block_line(name, entry):
     """Die Spalten einer Zeile in der Tabelle des Fensters."""
-    texte = block_texte(name, eintrag)
-    zeile = []
-    for schluessel in block_def(name)["spalten"]:
-        text = " | ".join(t for t in texte.get(schluessel, "").splitlines() if t.strip())
-        zeile.append(text if len(text) <= 80 else text[:77] + "...")
-    return tuple(zeile)
+    texts = block_texts(name, entry)
+    line = []
+    for key in block_def(name)["columns"]:
+        text = " | ".join(t for t in texts.get(key, "").splitlines() if t.strip())
+        line.append(text if len(text) <= 80 else text[:77] + "...")
+    return tuple(line)
 
 
-def pruefe_block(name, eintraege, cfg=None):
+def check_block(name, entries, cfg=None):
     """
     Klartextfehler fuer die Bloecke einer Art, oder "". Dieselben
     Pruefungen wie beim Bauen; "cfg" ist der Rest der product.toml, soweit
     eine Pruefung ihn braucht.
     """
     generate = _generate()
-    eintraege = [{k: v for k, v in e.items() if k != HERKUNFT} for e in eintraege]
-    for nummer, eintrag in enumerate(eintraege, start=1):
-        for angabe in block_def(name)["angaben"]:
-            wert = eintrag.get(angabe["schluessel"])
-            if angabe.get("pflicht") and (wert is None or wert == "" or wert == []):
+    entries = [{k: v for k, v in e.items() if k != ORIGIN} for e in entries]
+    for number, entry in enumerate(entries, start=1):
+        for spec in block_def(name)["specs"]:
+            value = entry.get(spec["key"])
+            if spec.get("required") and (value is None or value == "" or value == []):
                 return "[[{0}]] Nr. {1}: {2} fehlt.".format(
-                    name, nummer, angabe["beschriftung"])
-            if angabe["art"] == "text" and isinstance(wert, str) \
-                    and any(ord(z) < 32 for z in wert):
+                    name, number, spec["label"])
+            if spec["kind"] == "text" and isinstance(value, str) \
+                    and any(ord(z) < 32 for z in value):
                 return "[[{0}]] Nr. {1}: {2} enthaelt einen Zeilenumbruch.".format(
-                    name, nummer, angabe["beschriftung"])
+                    name, number, spec["label"])
     if generate is None:
         return ""
     try:
         if name in ("pre.registry", "post.registry"):
-            abschnitt = name.split(".")[0]
-            generate.registry_entries({abschnitt: {"registry": eintraege}}, abschnitt)
+            section = name.split(".")[0]
+            generate.registry_entries({section: {"registry": entries}}, section)
         elif name in ("pre.command", "post.command"):
-            abschnitt = name.split(".")[0]
-            generate.command_entries({abschnitt: {"command": eintraege}}, abschnitt)
+            section = name.split(".")[0]
+            generate.command_entries({section: {"command": entries}}, section)
         elif name == "property":
-            generate.own_property_entries({"property": eintraege})
-            namen = [e.get("name") for e in eintraege]
-            doppelt = sorted({n for n in namen if namen.count(n) > 1})
-            if doppelt:
-                return "Die Property " + ", ".join(doppelt) + " steht mehrfach da."
+            generate.own_property_entries({"property": entries})
+            names = [e.get("name") for e in entries]
+            duplicate = sorted({n for n in names if names.count(n) > 1})
+            if duplicate:
+                return "Die Property " + ", ".join(duplicate) + " steht mehrfach da."
         elif name == "payload":
-            for nummer, eintrag in enumerate(eintraege, start=1):
-                for wert in (eintrag.get("from", ""), eintrag.get("to", "")):
-                    if "|" in str(wert) or ">>" in str(wert):
+            for number, entry in enumerate(entries, start=1):
+                for value in (entry.get("from", ""), entry.get("to", "")):
+                    if "|" in str(value) or ">>" in str(value):
                         return ("[[payload]] Nr. {0}: Pfade duerfen weder '|' noch '>>' "
-                                "enthalten.".format(nummer))
-            if eintraege and ((cfg or {}).get("post", {}) or {}).get("payload_target"):
+                                "enthalten.".format(number))
+            if entries and ((cfg or {}).get("post", {}) or {}).get("payload_target"):
                 return ("[[payload]] und [post] payload_target schliessen sich aus - "
                         "bitte das Ziel fuer payload/ leeren.")
-    except generate.BuildError as fehler:
-        return str(fehler)
+    except generate.BuildError as error:
+        return str(error)
     return ""
 
 
-def pruefe_bloecke(bloecke, werte):
+def check_blocks(blocks, values):
     """
     Widersprueche zwischen den Bloecken und den Feldern des Fensters,
-    als Liste von Klartextfehlern. "werte" wie bei pruefe_felder().
+    als Liste von Klartextfehlern. "werte" wie bei check_fields().
     """
-    fehler = []
-    cfg = {"post": {"payload_target": str(werte.get("post.payload_target", "")).strip()}}
-    for name, eintraege in bloecke.items():
-        meldung = pruefe_block(name, eintraege, cfg)
-        if meldung:
-            fehler.append(meldung)
+    error = []
+    cfg = {"post": {"payload_target": str(values.get("post.payload_target", "")).strip()}}
+    for name, entries in blocks.items():
+        message = check_block(name, entries, cfg)
+        if message:
+            error.append(message)
     generate = _generate()
-    if generate is not None and "install.property_args" in werte:
+    if generate is not None and "install.property_args" in values:
         try:
             generate.property_arg_entries(
-                {"property_args": aus_text("zeilen", werte["install.property_args"])},
-                None, [{k: v for k, v in e.items() if k != HERKUNFT}
-                       for e in bloecke.get("property", [])])
-        except generate.BuildError as meldung:
-            fehler.append(str(meldung))
-    return fehler
+                {"property_args": from_text("zeilen", values["install.property_args"])},
+                None, [{k: v for k, v in e.items() if k != ORIGIN}
+                       for e in blocks.get("property", [])])
+        except generate.BuildError as message:
+            error.append(str(message))
+    return error
 
 
 # --- Schreiben ----------------------------------------------------------
 
-def _toml_block_wert(wert):
-    if isinstance(wert, bool):
-        return "true" if wert else "false"
-    if isinstance(wert, (int, float)):
-        return str(wert)
-    if isinstance(wert, list):
-        return "[" + ", ".join(_toml_block_wert(w) for w in wert) + "]"
-    text = str(wert)
+def _toml_block_value(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_block_value(w) for w in value) + "]"
+    text = str(value)
     if "\n" in text:
         # Literal: im PowerShell-Text bleiben \ und " so, wie sie dastehen.
         if "'''" not in text:
             return "'''\n" + text + "'''"
-        innen = text.replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
-        return '"""\n' + innen + '"""'
+        inner = text.replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
+        return '"""\n' + inner + '"""'
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\t", "\\t") + '"'
 
 
-def render_block(name, eintrag):
+def render_block(name, entry):
     """Die Zeilen eines Blocks, Schluessel ausgerichtet wie in den Vorlagen."""
-    reihenfolge = [a["schluessel"] for a in block_def(name)["angaben"]]
-    schluessel = [k for k in reihenfolge if k in eintrag]
-    schluessel += [k for k in eintrag if k not in schluessel and k != HERKUNFT]
-    breite = max((len(k) for k in schluessel), default=0)
-    zeilen = ["[[" + name + "]]"]
-    for k in schluessel:
-        zeilen += (k.ljust(breite) + " = " + _toml_block_wert(eintrag[k])).split("\n")
-    return zeilen
+    order = [a["key"] for a in block_def(name)["specs"]]
+    key = [k for k in order if k in entry]
+    key += [k for k in entry if k not in key and k != ORIGIN]
+    width = max((len(k) for k in key), default=0)
+    lines = ["[[" + name + "]]"]
+    for k in key:
+        lines += (k.ljust(width) + " = " + _toml_block_value(entry[k])).split("\n")
+    return lines
 
 
-_ANGABE_ZEILE = re.compile(r"^\s*([A-Za-z0-9_-]+)\s*=\s*")
+_SPEC_LINE = re.compile(r"^\s*([A-Za-z0-9_-]+)\s*=\s*")
 
 
-def _kommentar_start(text):
+def _comment_start(text):
     """Position eines Kommentars hinter einem Wert, oder -1."""
     in_text = None
     index = 0
     while index < len(text):
-        zeichen = text[index]
+        char = text[index]
         if in_text:
-            if zeichen == "\\" and in_text == '"':
+            if char == "\\" and in_text == '"':
                 index += 1
-            elif zeichen == in_text:
+            elif char == in_text:
                 in_text = None
-        elif zeichen in "\"'":
-            in_text = zeichen
-        elif zeichen == "#":
+        elif char in "\"'":
+            in_text = char
+        elif char == "#":
             return index
         index += 1
     return -1
 
 
-def _block_anpassen(zeilen, name, alt, neu):
+def _block_adjust(lines, name, old, new):
     """
     Aendert in einem vorhandenen Block (zeilen[0] ist der Kopf) nur die
     Angaben, die sich geaendert haben: Reihenfolge, Ausrichtung und
     Kommentare am Zeilenende bleiben. None, wenn der Block dafuer zu
     ungewoehnlich aufgebaut ist - dann wird er neu geschrieben.
     """
-    orte = {}
+    places = {}
     index = 1
-    while index < len(zeilen):
-        treffer = _ANGABE_ZEILE.match(zeilen[index])
-        if treffer:
-            ende = _ende_mehrzeilig(zeilen, index)
-            if ende is None:
+    while index < len(lines):
+        match = _SPEC_LINE.match(lines[index])
+        if match:
+            end = _end_multiline(lines, index)
+            if end is None:
                 return None
-            wert = zeilen[index][treffer.end():]
-            if ende == index and wert.startswith("[") and wert.count("[") != wert.count("]"):
+            value = lines[index][match.end():]
+            if end == index and value.startswith("[") and value.count("[") != value.count("]"):
                 return None          # Liste ueber mehrere Zeilen
-            orte[treffer.group(1)] = (index, ende)
-            index = ende
-        elif zeilen[index].strip() and not zeilen[index].lstrip().startswith("#"):
+            places[match.group(1)] = (index, end)
+            index = end
+        elif lines[index].strip() and not lines[index].lstrip().startswith("#"):
             return None
         index += 1
-    if set(orte) != set(alt):
+    if set(places) != set(old):
         return None
 
-    ergebnis = list(zeilen)
-    aenderungen = sorted(((orte[k], k) for k in alt if k not in neu or neu[k] != alt[k]),
+    result = list(lines)
+    changes = sorted(((places[k], k) for k in old if k not in new or new[k] != old[k]),
                          reverse=True)
-    for (anfang, ende), k in aenderungen:
-        if k not in neu:
-            del ergebnis[anfang:ende + 1]
+    for (beginning, end), k in changes:
+        if k not in new:
+            del result[beginning:end + 1]
             continue
-        wert_text = _toml_block_wert(neu[k])
-        zeile = ergebnis[anfang]
-        kopf = _ANGABE_ZEILE.match(zeile).group(0)
-        rest = zeile[len(kopf):]
-        kommentar = _kommentar_start(rest) if ende == anfang else -1
-        rumpf = kopf + wert_text
-        if kommentar >= 0 and "\n" not in wert_text:
-            spalte = len(kopf) + kommentar
-            rumpf += " " * max(spalte - len(rumpf), 3) + rest[kommentar:]
-        ergebnis[anfang:ende + 1] = rumpf.split("\n")
-    dazu = [k for k in neu if k not in alt]
-    if dazu:
-        breite = max(len(k) for k in list(neu))
-        letzte = len(ergebnis)
-        while letzte > 1 and (not ergebnis[letzte - 1].strip()
-                              or ergebnis[letzte - 1].lstrip().startswith("#")):
-            letzte -= 1
-        neue_zeilen = []
-        for k in dazu:
-            neue_zeilen += (k.ljust(breite) + " = " + _toml_block_wert(neu[k])).split("\n")
-        ergebnis[letzte:letzte] = neue_zeilen
-    return ergebnis
+        value_text = _toml_block_value(new[k])
+        line = result[beginning]
+        header = _SPEC_LINE.match(line).group(0)
+        rest = line[len(header):]
+        comment = _comment_start(rest) if end == beginning else -1
+        body = header + value_text
+        if comment >= 0 and "\n" not in value_text:
+            column = len(header) + comment
+            body += " " * max(column - len(body), 3) + rest[comment:]
+        result[beginning:end + 1] = body.split("\n")
+    added = [k for k in new if k not in old]
+    if added:
+        width = max(len(k) for k in list(new))
+        last = len(result)
+        while last > 1 and (not result[last - 1].strip()
+                              or result[last - 1].lstrip().startswith("#")):
+            last -= 1
+        new_lines = []
+        for k in added:
+            new_lines += (k.ljust(width) + " = " + _toml_block_value(new[k])).split("\n")
+        result[last:last] = new_lines
+    return result
 
 
-def _ist_kopf(zeile):
-    gestutzt = zeile.strip()
-    return gestutzt.startswith("[") and not gestutzt.startswith("[\"")
+def _is_header(line):
+    trimmed = line.strip()
+    return trimmed.startswith("[") and not trimmed.startswith("[\"")
 
 
-def _block_bereiche(zeilen, name):
+def _block_ranges(lines, name):
     """
     Wo die Bloecke einer Art in der Datei stehen: je Block (anfang, kopf,
     ende). anfang schliesst Kommentarzeilen unmittelbar darueber ein, ende
     ist exklusiv und laesst nachfolgende Leer- und Kommentarzeilen aus -
     die gehoeren zum Naechsten.
     """
-    kopf_muster = re.compile(r"^\s*\[\[\s*" + re.escape(name) + r"\s*\]\]\s*(#.*)?$")
-    koepfe = []
+    header_pattern = re.compile(r"^\s*\[\[\s*" + re.escape(name) + r"\s*\]\]\s*(#.*)?$")
+    headers = []
     index = 0
-    while index < len(zeilen):
-        zeile = zeilen[index]
-        if _ist_kopf(zeile):
-            koepfe.append(index)
-        elif "=" in zeile and not zeile.lstrip().startswith("#"):
-            ende = _ende_mehrzeilig(zeilen, index)
-            if ende is None:
+    while index < len(lines):
+        line = lines[index]
+        if _is_header(line):
+            headers.append(index)
+        elif "=" in line and not line.lstrip().startswith("#"):
+            end = _end_multiline(lines, index)
+            if end is None:
                 raise ReviewError("Ein mehrzeiliger Text in product.toml endet nicht - "
                                   "bitte von Hand pruefen.")
-            index = ende
+            index = end
         index += 1
-    bereiche = []
-    for nummer, kopf in enumerate(koepfe):
-        if not kopf_muster.match(zeilen[kopf]):
+    ranges = []
+    for number, header in enumerate(headers):
+        if not header_pattern.match(lines[header]):
             continue
-        naechster = koepfe[nummer + 1] if nummer + 1 < len(koepfe) else len(zeilen)
-        ende = naechster
-        while ende > kopf + 1 and (not zeilen[ende - 1].strip()
-                                   or zeilen[ende - 1].lstrip().startswith("#")):
-            ende -= 1
-        anfang = kopf
-        while anfang > 0 and zeilen[anfang - 1].lstrip().startswith("#"):
-            anfang -= 1
-        bereiche.append((anfang, kopf, ende))
-    return bereiche
+        next_one = headers[number + 1] if number + 1 < len(headers) else len(lines)
+        end = next_one
+        while end > header + 1 and (not lines[end - 1].strip()
+                                   or lines[end - 1].lstrip().startswith("#")):
+            end -= 1
+        beginning = header
+        while beginning > 0 and lines[beginning - 1].lstrip().startswith("#"):
+            beginning -= 1
+        ranges.append((beginning, header, end))
+    return ranges
 
 
-def _anker(zeilen, name):
+def _anchor(lines, name):
     """Wohin der erste Block einer Art kommt, die es noch nicht gibt."""
-    vor = block_def(name)["vor"]
-    for index, zeile in enumerate(zeilen):
-        gestutzt = zeile.strip()
-        if _ist_kopf(zeile) and gestutzt.startswith(vor):
-            while index > 0 and zeilen[index - 1].lstrip().startswith("#"):
+    before = block_def(name)["before"]
+    for index, line in enumerate(lines):
+        trimmed = line.strip()
+        if _is_header(line) and trimmed.startswith(before):
+            while index > 0 and lines[index - 1].lstrip().startswith("#"):
                 index -= 1
             return index
-    return len(zeilen)
+    return len(lines)
 
 
-def _ohne_bloecke(cfg, name):
+def _without_blocks(cfg, name):
     """Eine tiefe Kopie ohne die Bloecke dieser Art - fuer den Vergleich."""
-    kopie = json.loads(json.dumps(cfg, default=str))
-    knoten = kopie
-    teile = name.split(".")
-    for teil in teile[:-1]:
-        knoten = knoten.get(teil, {})
-    if isinstance(knoten, dict):
-        knoten.pop(teile[-1], None)
+    copy = json.loads(json.dumps(cfg, default=str))
+    node = copy
+    parts = name.split(".")
+    for part in parts[:-1]:
+        node = node.get(part, {})
+    if isinstance(node, dict):
+        node.pop(parts[-1], None)
     # Eine durch das Entfernen leer gewordene Tabelle [pre] zaehlt nicht.
-    if len(teile) > 1 and kopie.get(teile[0]) == {}:
-        kopie.pop(teile[0])
-    return kopie
+    if len(parts) > 1 and copy.get(parts[0]) == {}:
+        copy.pop(parts[0])
+    return copy
 
 
-def setze_bloecke(product_id, name, eintraege, log=print):
+def set_blocks(product_id, name, entries, log=print):
     """
     Schreibt die Bloecke einer Art. "eintraege" sind Dictionaries wie aus
-    lade_bloecke(); HERKUNFT nennt den Platz des Blocks in der Datei (oder
+    load_blocks(); HERKUNFT nennt den Platz des Blocks in der Datei (oder
     fehlt bei einem neuen).
 
     Unveraenderte Bloecke bleiben Zeichen fuer Zeichen stehen, geaenderte
@@ -2335,95 +2335,95 @@ def setze_bloecke(product_id, name, eintraege, log=print):
     genau oder hat sich sonst etwas veraendert, bleibt die Datei, wie sie
     war, und es gibt einen ReviewError.
     """
-    pfad = os.path.join(produkt_pfad(product_id), "product.toml")
-    with io.open(pfad, encoding="utf-8") as handle:
+    path = os.path.join(product_path(product_id), "product.toml")
+    with io.open(path, encoding="utf-8") as handle:
         original = handle.read()
-    zeilen = original.splitlines()
+    lines = original.splitlines()
     cfg = tomllib.loads(original)
-    alt = _block_liste(cfg, name)
-    neu = [{k: v for k, v in e.items() if k != HERKUNFT} for e in eintraege]
-    if neu == alt:
+    old = _block_items(cfg, name)
+    new = [{k: v for k, v in e.items() if k != ORIGIN} for e in entries]
+    if new == old:
         return False
-    bereiche = _block_bereiche(zeilen, name)
-    if len(bereiche) != len(alt):
+    ranges = _block_ranges(lines, name)
+    if len(ranges) != len(old):
         raise ReviewError(
             "[[{0}]]: in product.toml stehen {1} Bloecke, gefunden wurden {2}. Die Datei "
             "ist ungewoehnlich aufgebaut - bitte von Hand bearbeiten.".format(
-                name, len(alt), len(bereiche)))
+                name, len(old), len(ranges)))
 
-    stuecke = []
-    for eintrag, sauber in zip(eintraege, neu):
-        herkunft = eintrag.get(HERKUNFT)
-        if isinstance(herkunft, int) and 0 <= herkunft < len(alt):
-            anfang, kopf, ende = bereiche[herkunft]
-            if sauber == alt[herkunft]:
-                stuecke.append(zeilen[anfang:ende])
+    chunks = []
+    for entry, clean in zip(entries, new):
+        origin = entry.get(ORIGIN)
+        if isinstance(origin, int) and 0 <= origin < len(old):
+            beginning, header, end = ranges[origin]
+            if clean == old[origin]:
+                chunks.append(lines[beginning:end])
             else:
-                stuecke.append(zeilen[anfang:kopf] + (
-                    _block_anpassen(zeilen[kopf:ende], name, alt[herkunft], sauber)
-                    or render_block(name, sauber)))
+                chunks.append(lines[beginning:header] + (
+                    _block_adjust(lines[header:end], name, old[origin], clean)
+                    or render_block(name, clean)))
         else:
-            stuecke.append(render_block(name, sauber))
+            chunks.append(render_block(name, clean))
 
-    herkuenfte = [e.get(HERKUNFT) for e in eintraege]
-    if alt and herkuenfte == list(range(len(alt))):
-        for nummer in reversed(range(len(alt))):
-            anfang, _kopf, ende = bereiche[nummer]
-            zeilen[anfang:ende] = stuecke[nummer]
+    origins = [e.get(ORIGIN) for e in entries]
+    if old and origins == list(range(len(old))):
+        for number in reversed(range(len(old))):
+            beginning, _header, end = ranges[number]
+            lines[beginning:end] = chunks[number]
     else:
-        ziel = bereiche[0][0] if bereiche else _anker(zeilen, name)
-        for anfang, _kopf, ende in reversed(bereiche):
-            while ende < len(zeilen) and not zeilen[ende].strip():
-                ende += 1
-            del zeilen[anfang:ende]
-        einschub = []
-        for stueck in stuecke:
-            einschub += stueck + [""]
-        if not bereiche:
-            while ziel > 0 and ziel == len(zeilen) and not zeilen[ziel - 1].strip():
-                zeilen.pop()
-                ziel -= 1
-            if einschub and ziel > 0 and zeilen[ziel - 1].strip():
-                einschub = [""] + einschub
-        if ziel >= len(zeilen):
-            while einschub and not einschub[-1].strip():
-                einschub.pop()
-        zeilen[ziel:ziel] = einschub
+        target = ranges[0][0] if ranges else _anchor(lines, name)
+        for beginning, _header, end in reversed(ranges):
+            while end < len(lines) and not lines[end].strip():
+                end += 1
+            del lines[beginning:end]
+        indent = []
+        for chunk in chunks:
+            indent += chunk + [""]
+        if not ranges:
+            while target > 0 and target == len(lines) and not lines[target - 1].strip():
+                lines.pop()
+                target -= 1
+            if indent and target > 0 and lines[target - 1].strip():
+                indent = [""] + indent
+        if target >= len(lines):
+            while indent and not indent[-1].strip():
+                indent.pop()
+        lines[target:target] = indent
 
-    text = "\n".join(zeilen) + "\n"
+    text = "\n".join(lines) + "\n"
     try:
-        geprueft = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as fehler:
+        checked = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
         raise ReviewError("[[{0}]]: das Ergebnis waere kein gueltiges TOML ({1}) - "
-                          "product.toml bleibt unveraendert.".format(name, fehler))
-    if _block_liste(geprueft, name) != neu or _ohne_bloecke(geprueft, name) != \
-            _ohne_bloecke(cfg, name):
+                          "product.toml bleibt unveraendert.".format(name, error))
+    if _block_items(checked, name) != new or _without_blocks(checked, name) != \
+            _without_blocks(cfg, name):
         raise ReviewError("[[{0}]]: das Ergebnis stimmt nicht mit der Eingabe ueberein - "
                           "product.toml bleibt unveraendert.".format(name))
-    with io.open(pfad, "w", encoding="utf-8", newline="\n") as handle:
+    with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
-    log("  [[{0}]]: {1} Block/Bloecke (vorher {2})".format(name, len(neu), len(alt)))
+    log("  [[{0}]]: {1} Block/Bloecke (vorher {2})".format(name, len(new), len(old)))
     return True
 
 
-def typ_spec(typ):
+def type_spec(installer_type):
     """
     Der Eintrag eines Installertyps aus der Tabelle in generate.py -
     die einzige Quelle fuer alles, was ein Typ ueber sich weiss.
     Unbekannter Typ oder nicht erreichbares Bauwerkzeug: leerer Eintrag,
     damit hier nichts abbricht.
     """
-    pfad = BUILD_DIR
-    if pfad not in sys.path:
-        sys.path.insert(0, pfad)
+    path = BUILD_DIR
+    if path not in sys.path:
+        sys.path.insert(0, path)
     try:
         import generate
-        return generate.INSTALLER_TYPES.get(typ, {})
+        return generate.INSTALLER_TYPES.get(installer_type, {})
     except Exception:  # noqa: BLE001
         return {}
 
 
-def typen_mit(schluessel, wert):
+def installer_types_with(key, value):
     """
     Alle Installertypen, bei denen ein Tabelleneintrag einen bestimmten
     Wert hat - z. B. alle mit detect_mode == "osbuild".
@@ -2432,18 +2432,18 @@ def typen_mit(schluessel, wert):
     dort muss vor dem Oeffnen feststehen, bei welchen Typen ein Feld zu
     sehen ist, nicht erst beim Rendern.
     """
-    pfad = BUILD_DIR
-    if pfad not in sys.path:
-        sys.path.insert(0, pfad)
+    path = BUILD_DIR
+    if path not in sys.path:
+        sys.path.insert(0, path)
     try:
         import generate
         return tuple(sorted(name for name, spec in generate.INSTALLER_TYPES.items()
-                            if _typ_hat(spec, schluessel, wert)))
+                            if _installer_type_has(spec, key, value)))
     except Exception:  # noqa: BLE001
         return ()
 
 
-def _typ_hat(spec, schluessel, wert):
+def _installer_type_has(spec, key, value):
     """
     Ob ein Eintrag der Typtabelle eine Eigenschaft hat.
 
@@ -2453,40 +2453,40 @@ def _typ_hat(spec, schluessel, wert):
         die mit der Vorlage auseinanderlaufen koennte
       * sonst: Gleichheit, etwa detect_mode == "osbuild"
     """
-    if schluessel == "platzhalter":
-        return "{" + wert + "}" in str(spec.get("install", ""))
-    vorhanden = spec.get(schluessel)
-    if isinstance(vorhanden, (list, tuple)):
-        return wert in vorhanden
-    return vorhanden == wert
+    if key == "platzhalter":
+        return "{" + value + "}" in str(spec.get("install", ""))
+    existing = spec.get(key)
+    if isinstance(existing, (list, tuple)):
+        return value in existing
+    return existing == value
 
 
-def typen_fuer_regel(regel):
+def kinds_for_rule(rule):
     """
     Die Typen zu "nur_bei_regel": ein Paar (schluessel, wert) oder ein
     Tupel solcher Paare, von denen eines genuegt. addLocal braucht das -
     es wirkt bei MSI als ADDLOCAL und bei Inno als /COMPONENTS.
     """
-    if regel and isinstance(regel[0], str):
-        regel = (regel,)
-    typen = set()
-    for schluessel, wert in regel:
-        typen.update(typen_mit(schluessel, wert))
-    return tuple(sorted(typen))
+    if rule and isinstance(rule[0], str):
+        rule = (rule,)
+    installer_types = set()
+    for key, value in rule:
+        installer_types.update(installer_types_with(key, value))
+    return tuple(sorted(installer_types))
 
 
-def braucht_installer(product_id):
+def needs_installer(product_id):
     """
     Ob dieser Pakettyp ueberhaupt eine Installerdatei hat. Die Antwort
     steht in derselben Tabelle wie die Silent-Schalter; ein unbekannter
     Typ gilt als "braucht einen", damit ein Tippfehler nicht still zum
     Ueberspringen fuehrt.
     """
-    typ = lade_toml(product_id).get("source", {}).get("type", "")
-    return typ_spec(typ).get("needs_installer", True)
+    installer_type = load_toml(product_id).get("source", {}).get("type", "")
+    return type_spec(installer_type).get("needs_installer", True)
 
 
-def bekannte_typen():
+def known_installer_types():
     """
     Die gueltigen Installertypen - gelesen aus der Tabelle in
     generate.py, damit ein neuer Typ auch hier ohne Zutun erscheint.
@@ -2494,9 +2494,9 @@ def bekannte_typen():
     zur Verfuegung, ist die Auswahl eben leer und das Feld frei
     beschreibbar.
     """
-    pfad = BUILD_DIR
-    if pfad not in sys.path:
-        sys.path.insert(0, pfad)
+    path = BUILD_DIR
+    if path not in sys.path:
+        sys.path.insert(0, path)
     try:
         import generate
         return sorted(generate.INSTALLER_TYPES)
@@ -2508,7 +2508,7 @@ def bekannte_typen():
 # Zurueckschreiben
 # ---------------------------------------------------------------------
 
-def _todo_erledigt(kommentar, wert):
+def _todo_done(comment, value):
     """
     Ob ein Kommentar am Zeilenende mit dem neuen Wert hinfaellig wird.
 
@@ -2526,12 +2526,12 @@ def _todo_erledigt(kommentar, wert):
     nicht: wer ein einmal gefuelltes Feld wieder leert, bekommt kein
     neues TODO.
     """
-    if not str(wert).strip():
+    if not str(value).strip():
         return False
-    return kommentar.strip().upper().startswith("TODO")
+    return comment.strip().upper().startswith("TODO")
 
 
-def _entferne_auskommentierten_hinweis(zeilen, ziel, schluessel):
+def _remove_commented_out_note(lines, target, key):
     """
     Nimmt eine auskommentierte Musterzeile fuer denselben Schluessel weg,
     sobald der echte Wert danebensteht.
@@ -2542,49 +2542,49 @@ def _entferne_auskommentierten_hinweis(zeilen, ziel, schluessel):
     Wert Verschiedenes, und die Fortsetzungszeilen des Hinweises erklaeren
     etwas, das laengst entschieden ist.
     """
-    muster = re.compile(r"^\s*#\s*" + re.escape(schluessel) + r"\s*=")
-    in_sektion = False
+    pattern = re.compile(r"^\s*#\s*" + re.escape(key) + r"\s*=")
+    in_section = False
     index = 0
-    while index < len(zeilen):
-        gestutzt = zeilen[index].strip()
-        if gestutzt.startswith("[") and gestutzt.endswith("]"):
-            if in_sektion:
+    while index < len(lines):
+        trimmed = lines[index].strip()
+        if trimmed.startswith("[") and trimmed.endswith("]"):
+            if in_section:
                 return
-            in_sektion = (gestutzt == ziel)
+            in_section = (trimmed == target)
             index += 1
             continue
-        if in_sektion and muster.match(zeilen[index]):
-            del zeilen[index]
+        if in_section and pattern.match(lines[index]):
+            del lines[index]
             # Die eingerueckte Fortsetzung des Hinweises gehoert dazu.
-            while (index < len(zeilen)
-                   and zeilen[index].lstrip().startswith("#")
-                   and not zeilen[index].lstrip().startswith("# ---")
-                   and "=" not in zeilen[index]):
-                del zeilen[index]
+            while (index < len(lines)
+                   and lines[index].lstrip().startswith("#")
+                   and not lines[index].lstrip().startswith("# ---")
+                   and "=" not in lines[index]):
+                del lines[index]
             return
         index += 1
 
 
-def _ende_mehrzeilig(zeilen, index):
+def _end_multiline(lines, index):
     """
     Die letzte Zeile des Werts, der in zeilen[index] beginnt: index selbst
     fuer einen einzeiligen Wert, die Zeile mit den schliessenden
     Anfuehrungszeichen fuer \"\"\"...\"\"\" bzw. '''...''', None, wenn
     der Text nie endet.
     """
-    wert = zeilen[index].partition("=")[2].lstrip()
-    for trenner in ('"""', "'''"):
-        if wert.startswith(trenner):
-            if trenner in wert[3:]:
+    value = lines[index].partition("=")[2].lstrip()
+    for separator in ('"""', "'''"):
+        if value.startswith(separator):
+            if separator in value[3:]:
                 return index
-            for folge in range(index + 1, len(zeilen)):
-                if trenner in zeilen[folge]:
-                    return folge
+            for sequence in range(index + 1, len(lines)):
+                if separator in lines[sequence]:
+                    return sequence
             return None
     return index
 
 
-def setze_wert(pfad, sektion, schluessel, wert, art="text"):
+def set_value(path, section, key, value, kind="text"):
     """
     Aendert einen einzelnen Wert in einer TOML-Datei, zeilenweise.
 
@@ -2594,98 +2594,98 @@ def setze_wert(pfad, sektion, schluessel, wert, art="text"):
     geben. Deshalb wird genau die eine Zeile ersetzt, alles andere
     bleibt Zeichen fuer Zeichen erhalten.
 
-    "art" bestimmt, wie der Wert dasteht - siehe toml_wert(). Liefert
+    "art" bestimmt, wie der Wert dasteht - siehe toml_value(). Liefert
     die None, gehoert der Eintrag entfernt: so laesst sich ein einmal
     gesetztes possible = false ueber das Fenster wieder auf die Vorgabe
     des Installertyps zuruecknehmen.
 
     Fehlt die Sektion, wird sie angelegt. Frueher gab es hier nur ein
-    False zurueck, und uebernehmen() verwarf die Eingabe stillschweigend
+    False zurueck, und apply() verwarf die Eingabe stillschweigend
     - bei [uninstall] waere das der Normalfall gewesen, denn die Sektion
     fehlt in den meisten product.toml.
 
     Mehrzeilige Werte (\"\"\"...\"\"\") werden als Ganzes ersetzt - siehe
-    _ende_mehrzeilig().
+    _end_multiline().
     """
-    with io.open(pfad, encoding="utf-8") as handle:
-        zeilen = handle.read().splitlines()
-    ziel = "[" + sektion + "]"
-    in_sektion = False
-    sektion_gefunden = False
-    letzte_zeile_der_sektion = -1
-    schluessel_muster = re.compile(r"^\s*" + re.escape(schluessel) + r"\s*=")
+    with io.open(path, encoding="utf-8") as handle:
+        lines = handle.read().splitlines()
+    target = "[" + section + "]"
+    in_section = False
+    section_found = False
+    last_line_of_section = -1
+    key_pattern = re.compile(r"^\s*" + re.escape(key) + r"\s*=")
 
-    wert_text = toml_wert(art, wert)
-    entfernen = wert_text is None
-    neuer_text = "" if entfernen else schluessel + " = " + wert_text
+    value_text = toml_value(kind, value)
+    remove = value_text is None
+    new_text = "" if remove else key + " = " + value_text
 
-    def schreibe():
-        with io.open(pfad, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write("\n".join(zeilen) + "\n")
+    def write():
+        with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("\n".join(lines) + "\n")
 
-    for index, zeile in enumerate(zeilen):
-        gestutzt = zeile.strip()
-        if gestutzt.startswith("[") and gestutzt.endswith("]"):
-            if in_sektion:
+    for index, line in enumerate(lines):
+        trimmed = line.strip()
+        if trimmed.startswith("[") and trimmed.endswith("]"):
+            if in_section:
                 break
-            in_sektion = (gestutzt == ziel)
-            sektion_gefunden = sektion_gefunden or in_sektion
+            in_section = (trimmed == target)
+            section_found = section_found or in_section
             continue
-        if not in_sektion:
+        if not in_section:
             continue
         # Leerzeilen nicht mitzaehlen: ein fehlender Schluessel wird ans
         # Ende der Sektion gehaengt, und der gehoert zu den Eintraegen -
         # nicht hinter die Leerzeile, die den Abstand zur naechsten
         # Sektion haelt.
-        if zeile.strip():
-            letzte_zeile_der_sektion = index
-        if schluessel_muster.match(zeile):
-            ende = _ende_mehrzeilig(zeilen, index)
-            if ende is None:
+        if line.strip():
+            last_line_of_section = index
+        if key_pattern.match(line):
+            end = _end_multiline(lines, index)
+            if end is None:
                 raise ReviewError(
                     "Der Wert {0}.{1} beginnt einen mehrzeiligen Text, der "
                     "nicht endet - bitte product.toml von Hand pruefen.".format(
-                        sektion, schluessel))
-            if ende > index or '"""' in zeile or "'''" in zeile:
+                        section, key))
+            if end > index or '"""' in line or "'''" in line:
                 # Ein mehrzeiliger Wert wird als Ganzes ersetzt. Ein
                 # Kommentar am Ende laesst sich dabei keiner Spalte mehr
                 # zuordnen und entfaellt.
-                kopf = re.match(r"^\s*" + re.escape(schluessel) + r"\s*=\s*",
-                                zeile).group(0)
-                if entfernen:
-                    del zeilen[index:ende + 1]
+                header = re.match(r"^\s*" + re.escape(key) + r"\s*=\s*",
+                                line).group(0)
+                if remove:
+                    del lines[index:end + 1]
                 else:
-                    zeilen[index:ende + 1] = (kopf + wert_text).split("\n")
-                schreibe()
+                    lines[index:end + 1] = (header + value_text).split("\n")
+                write()
                 return True
-            if entfernen:
-                del zeilen[index]
-                schreibe()
+            if remove:
+                del lines[index]
+                write()
                 return True
             # Einrueckung, Spaltenausrichtung und einen etwaigen Kommentar
             # am Zeilenende erhalten - die Dateien sind durchgehend
             # ausgerichtet, das soll eine Aenderung nicht zerstoeren.
-            kopf = re.match(r"^\s*" + re.escape(schluessel) + r"\s*=\s*",
-                            zeile).group(0)
-            rumpf = kopf + wert_text
-            kommentar = ""
-            todo_weg = False
-            if "#" in zeile:
-                vor, _, nach = zeile.partition("#")
+            header = re.match(r"^\s*" + re.escape(key) + r"\s*=\s*",
+                            line).group(0)
+            body = header + value_text
+            comment = ""
+            todo_route = False
+            if "#" in line:
+                before, _, to = line.partition("#")
                 # Ein '#' innerhalb des Werts ist kein Kommentar. Steht
                 # eine ungerade Zahl Anfuehrungszeichen davor, sind wir
                 # mitten in einer Zeichenkette.
-                if vor.count('"') % 2 == 0:
-                    if _todo_erledigt(nach, wert):
-                        todo_weg = True
+                if before.count('"') % 2 == 0:
+                    if _todo_done(to, value):
+                        todo_route = True
                     else:
                         # Den Kommentar in seiner Spalte belassen, solange
                         # der neue Wert dort noch hineinpasst - auch die
                         # Kommentare sind in diesen Dateien ausgerichtet.
-                        luecke = max(len(vor) - len(rumpf), 3)
-                        kommentar = " " * luecke + "#" + nach
-            zeilen[index] = rumpf + kommentar
-            if todo_weg:
+                        gap = max(len(before) - len(body), 3)
+                        comment = " " * gap + "#" + to
+            lines[index] = body + comment
+            if todo_route:
                 # Ein Merkposten von newproduct.py geht ueber mehrere
                 # Zeilen: der erste steht hinter dem Wert, die Fortsetzung
                 # in eigenen Kommentarzeilen darunter. Nur den Kopf zu
@@ -2693,115 +2693,115 @@ def setze_wert(pfad, sektion, schluessel, wert, art="text"):
                 # dann etwas, das nicht mehr stimmt, etwa "probe.py
                 # konnte den Typ nicht erkennen" hinter einem gesetzten
                 # Typ.
-                while (index + 1 < len(zeilen)
-                       and zeilen[index + 1].strip().startswith("#")
-                       and not zeilen[index + 1].lstrip().startswith("# ---")):
-                    del zeilen[index + 1]
-            schreibe()
+                while (index + 1 < len(lines)
+                       and lines[index + 1].strip().startswith("#")
+                       and not lines[index + 1].lstrip().startswith("# ---")):
+                    del lines[index + 1]
+            write()
             return True
 
     # Der Schluessel steht noch nicht in der Datei.
-    if entfernen:
+    if remove:
         return True          # nichts zu entfernen ist auch ein Erfolg
 
-    if letzte_zeile_der_sektion >= 0:
-        zeilen.insert(letzte_zeile_der_sektion + 1, neuer_text)
-        _entferne_auskommentierten_hinweis(zeilen, ziel, schluessel)
-        schreibe()
+    if last_line_of_section >= 0:
+        lines.insert(last_line_of_section + 1, new_text)
+        _remove_commented_out_note(lines, target, key)
+        write()
         return True
 
-    if sektion_gefunden:
+    if section_found:
         # Die Sektion ist da, aber leer.
-        for index, zeile in enumerate(zeilen):
-            if zeile.strip() == ziel:
-                zeilen.insert(index + 1, neuer_text)
-                _entferne_auskommentierten_hinweis(zeilen, ziel, schluessel)
-                schreibe()
+        for index, line in enumerate(lines):
+            if line.strip() == target:
+                lines.insert(index + 1, new_text)
+                _remove_commented_out_note(lines, target, key)
+                write()
                 return True
 
     # Sektion fehlt ganz: ans Dateiende. Das ist gueltiges TOML - eine
     # neue Tabelle beendet jede vorherige, und die Array-Tabellen
     # [[dependency]] und [[payload]] stehen in diesen Dateien nie zuletzt.
-    while zeilen and not zeilen[-1].strip():
-        zeilen.pop()
-    zeilen += ["", ziel, neuer_text]
-    schreibe()
+    while lines and not lines[-1].strip():
+        lines.pop()
+    lines += ["", target, new_text]
+    write()
     return True
 
 
-def schreibe_aenderungen(product_id, geaendert, log=print):
+def write_changes(product_id, changed, log=print):
     """
     Alles, was das Fenster geaendert hat: Abhaengigkeiten, Bloecke und
     einfache Werte. Eine Stelle fuer beide Wege ins Fenster - Analysieren
     und Neues Paket anlegen.
     """
-    geaendert = dict(geaendert)
-    if "dependency" in geaendert:
-        setze_dependencies(product_id, geaendert.pop("dependency"), log)
-    for name, eintraege in geaendert.pop(BLOECKE_SCHLUESSEL, {}).items():
+    changed = dict(changed)
+    if "dependency" in changed:
+        set_dependencies(product_id, changed.pop("dependency"), log)
+    for name, entries in changed.pop(BLOCKS_KEY, {}).items():
         try:
-            setze_bloecke(product_id, name, eintraege, log)
-        except ReviewError as fehler:
-            log("  NICHT uebernommen - " + str(fehler))
-    return uebernehmen(product_id, geaendert, log)
+            set_blocks(product_id, name, entries, log)
+        except ReviewError as error:
+            log("  NICHT uebernommen - " + str(error))
+    return apply(product_id, changed, log)
 
 
-def uebernehmen(product_id, werte, log=print):
+def apply(product_id, values, log=print):
     """
     Schreibt die bestaetigten Felder zurueck. werte ist ein Dictionary
-    "sektion.schluessel" -> Text aus dem Fenster, wie ihn sammle() in
+    "sektion.schluessel" -> Text aus dem Fenster, wie ihn collect() in
     "felder" beschreibt.
 
     Verglichen wird im selben Textraum, in dem auch angezeigt wird:
     blockingProcesses ist in der product.toml eine Liste, im Fenster
-    "OUTLOOK, WINWORD". Ohne die gemeinsame Formatierung ueber als_text()
+    "OUTLOOK, WINWORD". Ohne die gemeinsame Formatierung ueber as_text()
     saehe jedes Oeffnen nach einer Aenderung aus.
     """
-    pfad = os.path.join(produkt_pfad(product_id), "product.toml")
-    geaendert = 0
-    vorher = lade_toml(product_id)
-    for kennung, text in werte.items():
-        feld = katalog_feld(kennung)
-        if feld is None:
-            log("  uebergangen: " + str(kennung) + " steht nicht im Feldkatalog.")
+    path = os.path.join(product_path(product_id), "product.toml")
+    changed = 0
+    before = load_toml(product_id)
+    for tag, text in values.items():
+        field = catalog_field(tag)
+        if field is None:
+            log("  uebergangen: " + str(tag) + " steht nicht im Feldkatalog.")
             continue
-        art = feld["art"]
-        sektion, schluessel = feld["sektion"], feld["schluessel"]
+        kind = field["kind"]
+        section, key = field["section"], field["key"]
 
-        # Erst pruefen, dann umwandeln: aus_text() wuerde bei einem
+        # Erst pruefen, dann umwandeln: from_text() wuerde bei einem
         # unbrauchbaren Zahlenwert mit einem ValueError abbrechen,
         # und der Aufrufer bekaeme statt einer Meldung eine Ausnahme.
-        fehler = pruefe_feldwert(feld, text)
-        if fehler:
-            log("  NICHT uebernommen - " + fehler)
+        error = check_field_value(field, text)
+        if error:
+            log("  NICHT uebernommen - " + error)
             continue
 
-        vorhanden = vorher.get(sektion, {})
-        bisher = (als_text(art, vorhanden.get(schluessel))
-                  if schluessel in vorhanden else als_text(art, None))
-        if bisher == als_text(art, aus_text(art, text)):
+        existing = before.get(section, {})
+        previous = (as_text(kind, existing.get(key))
+                  if key in existing else as_text(kind, None))
+        if previous == as_text(kind, from_text(kind, text)):
             continue
 
-        if setze_wert(pfad, sektion, schluessel, aus_text(art, text), art):
+        if set_value(path, section, key, from_text(kind, text), kind):
             log("  {0}.{1}: {2!r} -> {3!r}".format(
-                sektion, schluessel, bisher, text))
-            geaendert += 1
+                section, key, previous, text))
+            changed += 1
         else:
             # Frueher war das der stille Fall: keine Meldung, kein
             # Eintrag, und niemand erfuhr, dass die Eingabe verloren ist.
             log("  NICHT uebernommen: {0}.{1} liess sich in product.toml "
-                "nicht setzen.".format(sektion, schluessel))
-    return geaendert
+                "nicht setzen.".format(section, key))
+    return changed
 
 
 # ---------------------------------------------------------------------
 # Ausgabe fuer den kopflosen Betrieb
 # ---------------------------------------------------------------------
 
-STUFEN_TEXT = {FEHLER: "FEHLER ", WARNUNG: "WARNUNG", HINWEIS: "Hinweis"}
+LEVELS_TEXT = {ERROR: "FEHLER ", WARNING: "WARNUNG", NOTE: "Hinweis"}
 
 
-def protokolliere(review, log=print):
+def log_report(review, log=print):
     """Schreibt die Befunde ins Protokoll - fuer --cli und das Panel."""
-    for befund in review.get("befunde", []):
-        log("  " + STUFEN_TEXT[befund["stufe"]] + ": " + befund["text"])
+    for finding in review.get("findings", []):
+        log("  " + LEVELS_TEXT[finding["level"]] + ": " + finding["text"])

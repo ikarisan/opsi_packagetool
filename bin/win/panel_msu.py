@@ -19,23 +19,23 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import msuimport as msuimport_mod    # noqa: E402
-import panel_widgets as bausteine  # noqa: E402
-import panel_status as stand          # noqa: E402
+import panel_widgets as widgets_mod  # noqa: E402
+import panel_status as status        # noqa: E402
 import probe as probe_mod            # noqa: E402
 import review as review_mod          # noqa: E402
 
 
-def msu_modus_zustand(modus, vorhandene, vorlage=""):
+def msu_mode_state(mode, existing, template=""):
     """Startzustand der drei Arbeitsweisen im MSU-Verwaltungsdialog."""
-    vorlage = vorlage if vorlage in vorhandene else (vorhandene[0] if vorhandene else "")
-    if modus == "bearbeiten":
-        return {"vorlage": vorlage, "produkt": vorlage, "laden": bool(vorlage)}
-    if modus == "kopieren":
-        return {"vorlage": vorlage, "produkt": "", "laden": bool(vorlage)}
-    return {"vorlage": "", "produkt": "", "laden": False}
+    template = template if template in existing else (existing[0] if existing else "")
+    if mode == "bearbeiten":
+        return {"template": template, "product": template, "load": bool(template)}
+    if mode == "kopieren":
+        return {"template": template, "product": "", "load": bool(template)}
+    return {"template": "", "product": "", "load": False}
 
 
-def zeige_msu(umgebung):
+def show_msu(env):
     """
     Verwaltet MSU-Update-Dateien in einem Produkt.
 
@@ -48,134 +48,134 @@ def zeige_msu(umgebung):
     import tkinter as tk
     from tkinter import filedialog, ttk
 
-    dialog = tk.Toplevel(umgebung.root)
+    dialog = tk.Toplevel(env.root)
     dialog.title("MSU-Update verwalten")
-    dialog.transient(umgebung.root)
+    dialog.transient(env.root)
     dialog.geometry("760x620")
-    rahmen = ttk.Frame(dialog, padding=(14, 12))
-    rahmen.pack(fill="both", expand=True)
-    rahmen.columnconfigure(1, weight=1)
+    frame = ttk.Frame(dialog, padding=(14, 12))
+    frame.pack(fill="both", expand=True)
+    frame.columnconfigure(1, weight=1)
 
     try:
         manifest = msuimport_mod.manifest_index(
-            msuimport_mod.manifest_pfad())
+            msuimport_mod.manifest_path())
     except Exception as exc:  # noqa: BLE001 - ohne Manifest geht es auch
         manifest = {}
-        umgebung.emit("Hinweis: manifest.json nicht lesbar (" + str(exc)
+        env.emit("Hinweis: manifest.json nicht lesbar (" + str(exc)
              + "). Die Felder muessen von Hand gefuellt werden.")
 
     # --- Arbeitsweise --------------------------------------------
-    vorhandene = [p for p in stand.list_products()
-                  if stand.lade_source_typ(p) == "msu"]
-    modus_var = tk.StringVar(value="bearbeiten" if vorhandene else "neu")
-    vorlage_var = tk.StringVar(value=(vorhandene[0] if vorhandene else ""))
-    produkt_var = tk.StringVar()
-    ttk.Label(rahmen, text="Arbeitsweise:").grid(
+    existing = [p for p in status.list_products()
+                  if status.load_source_installer_type(p) == "msu"]
+    mode_var = tk.StringVar(value="bearbeiten" if existing else "neu")
+    template_var = tk.StringVar(value=(existing[0] if existing else ""))
+    product_var = tk.StringVar()
+    ttk.Label(frame, text="Arbeitsweise:").grid(
         row=0, column=0, sticky="w", pady=4)
-    modus_rahmen = ttk.Frame(rahmen)
-    modus_rahmen.grid(row=0, column=1, sticky="w", pady=4)
-    umgebung.mit_hinweis(ttk.Radiobutton(modus_rahmen, text="Bearbeiten", value="bearbeiten",
-                                variable=modus_var),
+    mode_frame = ttk.Frame(frame)
+    mode_frame.grid(row=0, column=1, sticky="w", pady=4)
+    env.with_note(ttk.Radiobutton(mode_frame, text="Bearbeiten", value="bearbeiten",
+                                variable=mode_var),
                 "Aktualisiert das als Vorlage gewählte Produkt, zum Beispiel mit "
                 "dem Update des neuen Monats.").pack(side="left")
-    umgebung.mit_hinweis(ttk.Radiobutton(modus_rahmen, text="Kopieren", value="kopieren",
-                                variable=modus_var),
+    env.with_note(ttk.Radiobutton(mode_frame, text="Kopieren", value="kopieren",
+                                variable=mode_var),
                 "Legt ein neues Produkt an und übernimmt dafür die Angaben der "
                 "Vorlage. Die Vorlage selbst bleibt unverändert.").pack(
         side="left", padx=(12, 0))
-    umgebung.mit_hinweis(ttk.Radiobutton(modus_rahmen, text="Neu anlegen", value="neu",
-                                variable=modus_var),
+    env.with_note(ttk.Radiobutton(mode_frame, text="Neu anlegen", value="neu",
+                                variable=mode_var),
                 "Legt ein neues Produkt ohne Vorlage an. Alle Angaben werden aus "
                 "den Dateien ermittelt oder von Hand eingetragen.").pack(
         side="left", padx=(12, 0))
-    ttk.Label(rahmen, text="Vorlage:").grid(row=1, column=0, sticky="w", pady=4)
-    vorlage_box = ttk.Combobox(rahmen, textvariable=vorlage_var,
-                               values=vorhandene, width=42, state="readonly")
-    vorlage_box.grid(row=1, column=1, sticky="we", pady=4)
-    umgebung.mit_hinweis(vorlage_box, "Das vorhandene MSU-Produkt, das bearbeitet oder "
+    ttk.Label(frame, text="Vorlage:").grid(row=1, column=0, sticky="w", pady=4)
+    template_box = ttk.Combobox(frame, textvariable=template_var,
+                               values=existing, width=42, state="readonly")
+    template_box.grid(row=1, column=1, sticky="we", pady=4)
+    env.with_note(template_box, "Das vorhandene MSU-Produkt, das bearbeitet oder "
                              "kopiert wird.")
-    ttk.Label(rahmen, text="Produkt-ID:").grid(row=2, column=0, sticky="w", pady=4)
-    produkt_eingabe = ttk.Entry(rahmen, textvariable=produkt_var, width=42)
-    produkt_eingabe.grid(row=2, column=1, sticky="we", pady=4)
-    umgebung.mit_hinweis(produkt_eingabe, "Die Produkt-ID des Ergebnisses. Beim Bearbeiten "
+    ttk.Label(frame, text="Produkt-ID:").grid(row=2, column=0, sticky="w", pady=4)
+    product_input = ttk.Entry(frame, textvariable=product_var, width=42)
+    product_input.grid(row=2, column=1, sticky="we", pady=4)
+    env.with_note(product_input, "Die Produkt-ID des Ergebnisses. Beim Bearbeiten "
                                  "ist es die der Vorlage.")
-    ttk.Label(rahmen, foreground="#555555",
+    ttk.Label(frame, foreground="#555555",
               text="Bearbeiten aktualisiert das gewaehlte Produkt. Kopieren "
                    "uebernimmt es als Vorlage; Neu anlegen beginnt leer.").grid(
                        row=3, column=1, sticky="w")
 
     # --- Dateien --------------------------------------------------
-    ttk.Separator(rahmen, orient="horizontal").grid(
+    ttk.Separator(frame, orient="horizontal").grid(
         row=4, column=0, columnspan=2, sticky="we", pady=(12, 8))
-    ttk.Label(rahmen, text="Dateien in diesem Paket:").grid(
+    ttk.Label(frame, text="Dateien in diesem Paket:").grid(
         row=5, column=0, columnspan=2, sticky="w")
-    ttk.Label(rahmen, foreground="#555555",
+    ttk.Label(frame, foreground="#555555",
               text="Genau eine Datei ist das Ziel. Weitere gelten als "
                    "Checkpoint-Updates; DISM sucht sich daraus aus, was "
                    "der Client noch braucht.").grid(
         row=6, column=0, columnspan=2, sticky="w", pady=(0, 4))
 
-    liste = ttk.Treeview(rahmen, columns=("ziel", "groesse", "herkunft"),
+    items = ttk.Treeview(frame, columns=("ziel", "groesse", "herkunft"),
                          selectmode="browse", height=6)
-    liste.heading("#0", text="Datei")
-    liste.heading("ziel", text="Ziel")
-    liste.heading("groesse", text="Größe")
-    liste.heading("herkunft", text="Herkunft")
-    liste.column("#0", width=290, anchor="w")
-    liste.column("ziel", width=45, anchor="center")
-    liste.column("groesse", width=90, anchor="e")
-    liste.column("herkunft", width=190, anchor="w")
-    liste.grid(row=7, column=0, columnspan=2, sticky="nsew")
-    rahmen.rowconfigure(7, weight=1)
+    items.heading("#0", text="Datei")
+    items.heading("ziel", text="Ziel")
+    items.heading("groesse", text="Größe")
+    items.heading("herkunft", text="Herkunft")
+    items.column("#0", width=290, anchor="w")
+    items.column("ziel", width=45, anchor="center")
+    items.column("groesse", width=90, anchor="e")
+    items.column("herkunft", width=190, anchor="w")
+    items.grid(row=7, column=0, columnspan=2, sticky="nsew")
+    frame.rowconfigure(7, weight=1)
 
     # name -> {"quelle", "sha256"}; "ziel" steht separat, weil es
     # immer genau einen gibt.
-    dateien = {}
-    ziel_name = {"wert": ""}
+    files = {}
+    target_name = {"value": ""}
 
-    def zeichne_liste():
-        for iid in liste.get_children():
-            liste.delete(iid)
-        for name in sorted(dateien):
-            eintrag = dateien[name]
-            quelle = eintrag["quelle"]
+    def draw_items():
+        for iid in items.get_children():
+            items.delete(iid)
+        for name in sorted(files):
+            entry = files[name]
+            source = entry["source"]
             try:
-                groesse = os.path.getsize(quelle) if quelle else 0
+                size = os.path.getsize(source) if source else 0
             except OSError:
-                groesse = 0
-            liste.insert(
+                size = 0
+            items.insert(
                 "", "end", iid=name, text=name,
-                values=("X" if name == ziel_name["wert"] else "",
-                        "{0:.2f} GB".format(groesse / 1073741824.0)
-                        if groesse else "-",
-                        eintrag["herkunft"]))
-        pruefe_eingaben()
+                values=("X" if name == target_name["value"] else "",
+                        "{0:.2f} GB".format(size / 1073741824.0)
+                        if size else "-",
+                        entry["origin"]))
+        check_inputs()
 
-    def aufnehmen(pfade):
-        neu_dazu = []
-        for pfad in pfade:
-            name = os.path.basename(pfad)
+    def take_in(paths):
+        newly_added = []
+        for path in paths:
+            name = os.path.basename(path)
             # Begleitdatei neben der .msu schlaegt das zentrale
             # Manifest - sie beschreibt genau diese Datei.
-            info = msuimport_mod.wissen_ueber(pfad, manifest)
-            dateien[name] = {
-                "quelle": pfad,
+            info = msuimport_mod.knowledge_about(path, manifest)
+            files[name] = {
+                "source": path,
                 "sha256": info.get("sha256", ""),
-                "groesse": info.get("groesse"),
-                "signatur": info.get("signatur", ""),
-                "herkunft": info.get("herkunft") or "von Hand gewählt",
+                "size": info.get("size"),
+                "signature": info.get("signature", ""),
+                "origin": info.get("origin") or "von Hand gewählt",
             }
-            signatur = str(info.get("signatur", ""))
-            if signatur and "valid" not in signatur.lower():
-                umgebung.emit("WARNUNG: " + name + " - die Begleitdatei nennt als "
-                     "Signaturstatus \"" + signatur + "\". Auf einem "
+            signature = str(info.get("signature", ""))
+            if signature and "valid" not in signature.lower():
+                env.emit("WARNUNG: " + name + " - die Begleitdatei nennt als "
+                     "Signaturstatus \"" + signature + "\". Auf einem "
                      "Rechner ohne Internet heisst das meist nur, dass die "
                      "Sperrliste nicht abgefragt werden konnte. Wenn Sie "
                      "sicher sein wollen, pruefen Sie die Datei einmal auf "
                      "einem angebundenen Rechner.")
-            dateien[name]["build"] = info.get("build", "")
-            neu_dazu.append(name)
-        if neu_dazu:
+            files[name]["build"] = info.get("build", "")
+            newly_added.append(name)
+        if newly_added:
             # Eine gerade hinzugefuegte Datei ist das, was ausgerollt
             # werden soll - auch dann, wenn im Produkt schon eine
             # aeltere als Ziel stand. Sonst beschrieben Version und
@@ -185,75 +185,75 @@ def zeige_msu(umgebung):
             # Unter mehreren neuen gewinnt die hoechste Buildnummer;
             # ist keine bekannt, die groesste Datei. Checkpoints sind
             # aelter und kleiner als ihr Ziel.
-            ziel_name["wert"] = max(neu_dazu, key=rang_als_ziel)
-        uebernehme_vorschlag()
-        zeichne_liste()
+            target_name["value"] = max(newly_added, key=rank_as_target)
+        apply_suggestion()
+        draw_items()
 
-    def rang_als_ziel(name):
-        eintrag = dateien[name]
-        teile = [int(t) for t in re.findall(r"\d+", eintrag.get("build", ""))]
+    def rank_as_target(name):
+        entry = files[name]
+        parts = [int(t) for t in re.findall(r"\d+", entry.get("build", ""))]
         try:
-            groesse = os.path.getsize(eintrag["quelle"]) if eintrag["quelle"] else 0
+            size = os.path.getsize(entry["source"]) if entry["source"] else 0
         except OSError:
-            groesse = 0
-        return (teile, groesse)
+            size = 0
+        return (parts, size)
 
-    def hinzufuegen():
-        pfade = filedialog.askopenfilenames(
+    def add():
+        paths = filedialog.askopenfilenames(
             parent=dialog, title="MSU-Update-Dateien wählen",
             filetypes=[("MSU-Update", "*.msu"), ("Alle Dateien", "*.*")])
-        if pfade:
-            aufnehmen(list(pfade))
+        if paths:
+            take_in(list(paths))
 
-    def entfernen():
-        auswahl = liste.selection()
-        if not auswahl:
+    def remove():
+        selection = items.selection()
+        if not selection:
             return
-        name = auswahl[0]
-        dateien.pop(name, None)
-        if ziel_name["wert"] == name:
-            ziel_name["wert"] = ""
-        zeichne_liste()
+        name = selection[0]
+        files.pop(name, None)
+        if target_name["value"] == name:
+            target_name["value"] = ""
+        draw_items()
 
-    def als_ziel():
-        auswahl = liste.selection()
-        if auswahl:
-            ziel_name["wert"] = auswahl[0]
-            uebernehme_vorschlag()
-            zeichne_liste()
+    def as_target():
+        selection = items.selection()
+        if selection:
+            target_name["value"] = selection[0]
+            apply_suggestion()
+            draw_items()
 
-    dateiknoepfe = ttk.Frame(rahmen)
-    dateiknoepfe.grid(row=8, column=0, columnspan=2, sticky="w", pady=(4, 0))
-    umgebung.mit_hinweis(ttk.Button(dateiknoepfe, text="Hinzufügen ...", command=hinzufuegen),
+    file_buttons = ttk.Frame(frame)
+    file_buttons.grid(row=8, column=0, columnspan=2, sticky="w", pady=(4, 0))
+    env.with_note(ttk.Button(file_buttons, text="Hinzufügen ...", command=add),
                 "Nimmt weitere MSU-Dateien in das Paket auf. Kopiert wird erst "
                 "beim Übernehmen.").pack(side="left", padx=(0, 4))
-    umgebung.mit_hinweis(ttk.Button(dateiknoepfe, text="Als Ziel markieren", command=als_ziel),
+    env.with_note(ttk.Button(file_buttons, text="Als Ziel markieren", command=as_target),
                 "Macht die markierte Datei zum eigentlichen Update des Produkts. "
                 "Alle anderen Dateien gelten als Checkpoint-Updates.").pack(
         side="left", padx=4)
-    umgebung.mit_hinweis(ttk.Button(dateiknoepfe, text="Entfernen", command=entfernen),
+    env.with_note(ttk.Button(file_buttons, text="Entfernen", command=remove),
                 "Nimmt die markierte Datei aus dem Paket. Beim Übernehmen wird "
                 "sie auch aus dem Produktverzeichnis gelöscht, damit DISM sie "
                 "nicht mehr heranzieht.").pack(side="left", padx=4)
 
     # --- Angaben ---------------------------------------------------
-    ttk.Separator(rahmen, orient="horizontal").grid(
+    ttk.Separator(frame, orient="horizontal").grid(
         row=9, column=0, columnspan=2, sticky="we", pady=(12, 8))
 
-    angaben = ttk.Frame(rahmen)
-    angaben.grid(row=10, column=0, columnspan=2, sticky="we")
-    angaben.columnconfigure(1, weight=1)
+    specs = ttk.Frame(frame)
+    specs.grid(row=10, column=0, columnspan=2, sticky="we")
+    specs.columnconfigure(1, weight=1)
 
     version_var = tk.StringVar()
     build_var = tk.StringVar()
     kb_var = tk.StringVar()
     name_var = tk.StringVar()
 
-    ttk.Label(angaben, text="Version (Erscheinungsdatum):").grid(
+    ttk.Label(specs, text="Version (Erscheinungsdatum):").grid(
         row=0, column=0, sticky="w", pady=3)
-    ttk.Entry(angaben, textvariable=version_var, width=20).grid(
+    ttk.Entry(specs, textvariable=version_var, width=20).grid(
         row=0, column=1, sticky="w", pady=3)
-    ttk.Label(angaben, foreground="#555555",
+    ttk.Label(specs, foreground="#555555",
               text="JJJJ.MM.TT, z. B. 2026.06.09").grid(
         row=0, column=2, sticky="w", padx=(8, 0))
 
@@ -262,156 +262,156 @@ def zeige_msu(umgebung):
     # Windows-Buildnummer; ein .NET-Rollup oder ein
     # Servicing-Stack-Update aendert sie nicht. Fuer die wird
     # gefragt, ob DISM das Paket als installiert fuehrt.
-    ttk.Label(angaben, text="Ziel-Buildnummer:").grid(
+    ttk.Label(specs, text="Ziel-Buildnummer:").grid(
         row=1, column=0, sticky="w", pady=3)
-    ttk.Entry(angaben, textvariable=build_var, width=20).grid(
+    ttk.Entry(specs, textvariable=build_var, width=20).grid(
         row=1, column=1, sticky="w", pady=3)
-    ttk.Label(angaben, foreground="#555555",
+    ttk.Label(specs, foreground="#555555",
               text="nur beim Kumulativupdate, z. B. 26200.9168 - steht "
                    "im Titel in Klammern").grid(
         row=1, column=2, sticky="w", padx=(8, 0))
 
-    ttk.Label(angaben, text="oder KB-Nummer:").grid(
+    ttk.Label(specs, text="oder KB-Nummer:").grid(
         row=2, column=0, sticky="w", pady=3)
-    ttk.Entry(angaben, textvariable=kb_var, width=20).grid(
+    ttk.Entry(specs, textvariable=kb_var, width=20).grid(
         row=2, column=1, sticky="w", pady=3)
-    ttk.Label(angaben, foreground="#555555",
+    ttk.Label(specs, foreground="#555555",
               text=".NET-Rollup, Servicing Stack, Defender-Plattform - "
                    "sie aendern den Windows-Build nicht").grid(
         row=2, column=2, sticky="w", padx=(8, 0))
 
-    ttk.Label(angaben, text="Anzeigename:").grid(
+    ttk.Label(specs, text="Anzeigename:").grid(
         row=3, column=0, sticky="w", pady=3)
-    ttk.Entry(angaben, textvariable=name_var, width=44).grid(
+    ttk.Entry(specs, textvariable=name_var, width=44).grid(
         row=3, column=1, columnspan=2, sticky="we", pady=3)
 
-    befund_var = tk.StringVar()
-    befund = ttk.Label(rahmen, textvariable=befund_var, foreground="#8a1f1f",
+    finding_var = tk.StringVar()
+    finding = ttk.Label(frame, textvariable=finding_var, foreground="#8a1f1f",
                        wraplength=700, justify="left")
-    befund.grid(row=11, column=0, columnspan=2, sticky="w", pady=(8, 0))
+    finding.grid(row=11, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
     # Woher der Wert im Feld gerade stammt. Gebraucht wird das fuer
     # genau eine Unterscheidung: eine Vorbelegung darf von einer
     # neu hinzugefuegten Datei ueberschrieben werden - schliesslich
     # bringt ein neues Update eine neue Version und Buildnummer mit -,
     # eine Eingabe von Hand dagegen nie.
-    feld_quelle = {"version": "", "build": "", "kb": "", "name": ""}
-    stille_setzung = {"aktiv": False}
-    nebenwerte = {"beschreibung": ""}
+    field_source = {"version": "", "build": "", "kb": "", "name": ""}
+    silent_substitution = {"active": False}
+    side_values = {"description": ""}
 
-    def setze(var, feld, wert, quelle):
-        stille_setzung["aktiv"] = True
+    def set_value(var, field, value, source):
+        silent_substitution["active"] = True
         try:
-            var.set(wert)
-            feld_quelle[feld] = quelle
+            var.set(value)
+            field_source[field] = source
         finally:
-            stille_setzung["aktiv"] = False
+            silent_substitution["active"] = False
 
-    def darf_ueberschreiben(feld):
-        return feld_quelle.get(feld) in ("", "produkt")
+    def may_overwrite(field):
+        return field_source.get(field) in ("", "produkt")
 
-    def uebernehme_vorschlag():
+    def apply_suggestion():
         """
         Aus den Begleitdateien ausfuellen. Leere Felder immer, aus dem
         Produkt vorbelegte auch - nur von Hand Eingetipptes bleibt.
         """
-        pfade = [e["quelle"] for e in dateien.values() if e["quelle"]]
-        vorgabe = msuimport_mod.vorschlag(pfade, manifest)
-        kb_vorschlag = ""
-        for pfad in pfade:
-            info = msuimport_mod.wissen_ueber(pfad, manifest)
-            if not nebenwerte["beschreibung"] and info.get("beschreibung"):
-                nebenwerte["beschreibung"] = info["beschreibung"]
-            if not kb_vorschlag and info.get("kb"):
-                kb_vorschlag = info["kb"]
-        for feld, var, wert in (
-                ("version", version_var, vorgabe["version"]),
-                ("build", build_var, vorgabe["build"]),
-                ("kb", kb_var, kb_vorschlag),
-                ("name", name_var, vorgabe["name"])):
-            if not wert:
+        paths = [e["source"] for e in files.values() if e["source"]]
+        default = msuimport_mod.suggestion(paths, manifest)
+        kb_suggestion = ""
+        for path in paths:
+            info = msuimport_mod.knowledge_about(path, manifest)
+            if not side_values["description"] and info.get("description"):
+                side_values["description"] = info["description"]
+            if not kb_suggestion and info.get("kb"):
+                kb_suggestion = info["kb"]
+        for field, var, value in (
+                ("version", version_var, default["version"]),
+                ("build", build_var, default["build"]),
+                ("kb", kb_var, kb_suggestion),
+                ("name", name_var, default["name"])):
+            if not value:
                 continue
-            if not var.get().strip() or darf_ueberschreiben(feld):
-                setze(var, feld, wert, vorgabe["quellen"].get(feld, "datei"))
-        if not produkt_var.get().strip() and vorgabe["produkt_id"]:
-            produkt_var.set(vorgabe["produkt_id"])
+            if not var.get().strip() or may_overwrite(field):
+                set_value(var, field, value, default["sources"].get(field, "datei"))
+        if not product_var.get().strip() and default["product_id"]:
+            product_var.set(default["product_id"])
 
-    def aktuelle_werte():
+    def current_values():
         # beschreibung hat kein Eingabefeld - sie wird nicht
         # bearbeitet, sondern nur weitergereicht. Ohne sie bliebe in
         # der version.json des Produkts ein Feld leer, das die Quelle
         # sehr wohl kennt.
         return {
-            "produkt_id": produkt_var.get().strip().lower(),
+            "product_id": product_var.get().strip().lower(),
             "version": version_var.get().strip(),
             "build": build_var.get().strip(),
             "kb": kb_var.get().strip().upper(),
             "name": name_var.get().strip(),
-            "beschreibung": nebenwerte["beschreibung"],
+            "description": side_values["description"],
         }
 
-    def pruefe_eingaben(*_e):
-        pfade = [e["quelle"] or n for n, e in dateien.items()]
-        fehler = msuimport_mod.pruefe(
-            aktuelle_werte(), pfade, ziel_name["wert"],
-            dateien.get(ziel_name["wert"], {}).get("build", ""))
-        befund_var.set("\n".join("• " + f for f in fehler))
-        uebernehmen_knopf.configure(
-            state="disabled" if fehler else "normal")
+    def check_inputs(*_e):
+        paths = [e["source"] or n for n, e in files.items()]
+        error = msuimport_mod.check(
+            current_values(), paths, target_name["value"],
+            files.get(target_name["value"], {}).get("build", ""))
+        finding_var.set("\n".join("• " + f for f in error))
+        apply_button.configure(
+            state="disabled" if error else "normal")
 
-    def bei_eingabe(feld):
-        if not stille_setzung["aktiv"] and feld:
-            feld_quelle[feld] = "benutzer"
-        pruefe_eingaben()
+    def on_input(field):
+        if not silent_substitution["active"] and field:
+            field_source[field] = "benutzer"
+        check_inputs()
 
-    for feld, var in (("version", version_var), ("build", build_var),
+    for field, var in (("version", version_var), ("build", build_var),
                       ("kb", kb_var), ("name", name_var),
-                      ("", produkt_var)):
+                      ("", product_var)):
         var.trace_add("write",
-                      lambda *_a, _f=feld: bei_eingabe(_f))
+                      lambda *_a, _f=field: on_input(_f))
 
     # --- Knopfleiste ----------------------------------------------
-    knopfleiste = ttk.Frame(rahmen)
-    knopfleiste.grid(row=12, column=0, columnspan=2, sticky="e", pady=(10, 0))
+    buttonbar = ttk.Frame(frame)
+    buttonbar.grid(row=12, column=0, columnspan=2, sticky="e", pady=(10, 0))
 
-    def uebernehmen():
-        werte = aktuelle_werte()
-        eintraege = [{"quelle": e["quelle"], "name": n,
-                      "ziel": n == ziel_name["wert"],
-                      "sha256": e["sha256"], "groesse": e.get("groesse"),
-                      "signatur": e.get("signatur", "")}
-                     for n, e in sorted(dateien.items())]
-        produkt = werte["produkt_id"]
+    def apply():
+        values = current_values()
+        entries = [{"source": e["source"], "name": n,
+                      "target": n == target_name["value"],
+                      "sha256": e["sha256"], "size": e.get("size"),
+                      "signature": e.get("signature", "")}
+                     for n, e in sorted(files.items())]
+        product = values["product_id"]
         dialog.destroy()
 
         def work():
-            umgebung.emit("")
-            umgebung.emit("--- MSU-Update verwalten: " + produkt)
+            env.emit("")
+            env.emit("--- MSU-Update verwalten: " + product)
             try:
-                msuimport_mod.uebernehmen(produkt, eintraege, werte, umgebung.emit)
-                daten = probe_mod.probe_product(produkt)[0]
-                umgebung.emit("Analysiert: " + str(daten.get("installer", "")))
+                msuimport_mod.apply(product, entries, values, env.emit)
+                data = probe_mod.probe_product(product)[0]
+                env.emit("Analysiert: " + str(data.get("installer", "")))
             except Exception as exc:  # noqa: BLE001
-                umgebung.emit("FEHLER: " + str(exc))
+                env.emit("FEHLER: " + str(exc))
             # "done" laesst die Produktliste ohnehin neu einlesen.
-            umgebung.messages.put(("done", "Bereit."))
+            env.messages.put(("done", "Bereit."))
 
-        umgebung.busy(True, "MSU-Update wird verwaltet ...")
+        env.busy(True, "MSU-Update wird verwaltet ...")
         threading.Thread(target=work, daemon=True).start()
 
-    uebernehmen_knopf = ttk.Button(knopfleiste, text="Übernehmen",
-                                   command=uebernehmen, state="disabled")
-    uebernehmen_knopf.pack(side="right", padx=3)
-    umgebung.mit_hinweis(uebernehmen_knopf,
+    apply_button = ttk.Button(buttonbar, text="Übernehmen",
+                                   command=apply, state="disabled")
+    apply_button.pack(side="right", padx=3)
+    env.with_note(apply_button,
                 "Schreibt Dateien und Angaben in das Produkt und analysiert es "
                 "neu. Die Schaltfläche wird erst aktiv, wenn alle nötigen "
                 "Angaben vorhanden sind.")
-    umgebung.mit_hinweis(ttk.Button(knopfleiste, text="Abbrechen", command=dialog.destroy),
+    env.with_note(ttk.Button(buttonbar, text="Abbrechen", command=dialog.destroy),
                 "Schließt das Fenster, ohne etwas zu verändern.").pack(
         side="right", padx=3)
 
     # Vorhandene Dateien der gewaehlten Vorlage als Ausgangszustand.
-    def lade_vorhandene():
+    def load_existing():
         """
         Ausgangszustand beim Wechsel des Produkts: seine Dateien und
         das, was es ueber sich weiss.
@@ -421,15 +421,15 @@ def zeige_msu(umgebung):
         und "Es fehlt die Ziel-Buildnummer" - obwohl beides in der
         product.toml des Produkts steht.
         """
-        produkt = vorlage_var.get().strip().lower()
-        produkt_dir = os.path.join(stand.ROOT, "products", produkt)
-        files_dir = os.path.join(produkt_dir, "files")
-        dateien.clear()
-        ziel_name["wert"] = ""
-        bekannt = (msuimport_mod.bekanntes_produkt(produkt)
-                   if produkt else {"dateien": {}})
+        product = template_var.get().strip().lower()
+        product_dir = os.path.join(status.ROOT, "products", product)
+        files_dir = os.path.join(product_dir, "files")
+        files.clear()
+        target_name["value"] = ""
+        known = (msuimport_mod.known_product(product)
+                   if product else {"files": {}})
 
-        if produkt and os.path.isdir(files_dir):
+        if product and os.path.isdir(files_dir):
             for name in sorted(os.listdir(files_dir)):
                 if not name.lower().endswith(".msu"):
                     continue
@@ -437,71 +437,71 @@ def zeige_msu(umgebung):
                 # Produkts, damit sie beim Neuschreiben nicht
                 # verlorengehen. Kopiert wird nichts - die Datei
                 # liegt ja schon am Platz.
-                gemerkt = bekannt["dateien"].get(name.lower(), {})
-                dateien[name] = {
-                    "quelle": os.path.join(files_dir, name),
-                    "sha256": gemerkt.get("sha256", ""),
+                remembered = known["files"].get(name.lower(), {})
+                files[name] = {
+                    "source": os.path.join(files_dir, name),
+                    "sha256": remembered.get("sha256", ""),
                     # Die gemerkte Groesse NICHT uebernehmen: sie
                     # wuerde gegen die Datei geprueft, die schon am
                     # Platz liegt, und ein Fehler daran waere ohnehin
                     # nicht mehr behebbar. Fehlt sie, traegt sie
                     # msuimport aus der Datei selbst nach.
-                    "groesse": None,
-                    "signatur": gemerkt.get("signature", ""),
-                    "herkunft": "liegt bereits im Produkt",
+                    "size": None,
+                    "signature": remembered.get("signature", ""),
+                    "origin": "liegt bereits im Produkt",
                 }
-            aktueller = stand.lade_installer_name(produkt)
-            if aktueller in dateien:
-                ziel_name["wert"] = aktueller
+            current = status.load_installer_name(product)
+            if current in files:
+                target_name["value"] = current
 
-        nebenwerte["beschreibung"] = bekannt.get("beschreibung", "") or ""
+        side_values["description"] = known.get("description", "") or ""
 
-        for feld, var, wert in (("version", version_var, bekannt.get("version")),
-                                ("build", build_var, bekannt.get("build")),
-                                ("kb", kb_var, bekannt.get("kb")),
-                                ("name", name_var, bekannt.get("name"))):
-            setze(var, feld, wert or "", "produkt" if wert else "")
-        zeichne_liste()
+        for field, var, value in (("version", version_var, known.get("version")),
+                                ("build", build_var, known.get("build")),
+                                ("kb", kb_var, known.get("kb")),
+                                ("name", name_var, known.get("name"))):
+            set_value(var, field, value or "", "produkt" if value else "")
+        draw_items()
 
-    def leere_form():
-        dateien.clear()
-        ziel_name["wert"] = ""
-        nebenwerte["beschreibung"] = ""
-        for feld, var in (("version", version_var), ("build", build_var),
+    def clear_form():
+        files.clear()
+        target_name["value"] = ""
+        side_values["description"] = ""
+        for field, var in (("version", version_var), ("build", build_var),
                           ("kb", kb_var), ("name", name_var)):
-            setze(var, feld, "", "")
-        zeichne_liste()
+            set_value(var, field, "", "")
+        draw_items()
 
-    def wechsle_modus(*_e):
-        zustand = msu_modus_zustand(
-            modus_var.get(), vorhandene, vorlage_var.get())
-        vorlage_var.set(zustand["vorlage"])
-        produkt_var.set(zustand["produkt"])
-        if modus_var.get() == "bearbeiten":
-            vorlage_box.configure(state="readonly")
-            produkt_eingabe.configure(state="disabled")
-        elif modus_var.get() == "kopieren":
-            vorlage_box.configure(state="readonly")
-            produkt_eingabe.configure(state="normal")
+    def switch_mode(*_e):
+        state = msu_mode_state(
+            mode_var.get(), existing, template_var.get())
+        template_var.set(state["template"])
+        product_var.set(state["product"])
+        if mode_var.get() == "bearbeiten":
+            template_box.configure(state="readonly")
+            product_input.configure(state="disabled")
+        elif mode_var.get() == "kopieren":
+            template_box.configure(state="readonly")
+            product_input.configure(state="normal")
         else:
-            vorlage_box.configure(state="disabled")
-            produkt_eingabe.configure(state="normal")
-        if zustand["laden"]:
-            lade_vorhandene()
+            template_box.configure(state="disabled")
+            product_input.configure(state="normal")
+        if state["load"]:
+            load_existing()
         else:
-            leere_form()
-        if modus_var.get() == "kopieren":
-            produkt_eingabe.focus_set()
+            clear_form()
+        if mode_var.get() == "kopieren":
+            product_input.focus_set()
 
-    def vorlage_gewaehlt(*_e):
-        if modus_var.get() == "neu":
+    def template_selected(*_e):
+        if mode_var.get() == "neu":
             return
-        zustand = msu_modus_zustand(
-            modus_var.get(), vorhandene, vorlage_var.get())
-        produkt_var.set(zustand["produkt"])
-        lade_vorhandene()
+        state = msu_mode_state(
+            mode_var.get(), existing, template_var.get())
+        product_var.set(state["product"])
+        load_existing()
 
-    modus_var.trace_add("write", wechsle_modus)
-    vorlage_box.bind("<<ComboboxSelected>>", vorlage_gewaehlt)
-    wechsle_modus()
+    mode_var.trace_add("write", switch_mode)
+    template_box.bind("<<ComboboxSelected>>", template_selected)
+    switch_mode()
     dialog.bind("<Escape>", lambda _e: dialog.destroy())

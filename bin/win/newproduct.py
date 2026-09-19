@@ -34,13 +34,13 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import ofwhttp                     # noqa: E402
-import probe as probe_mod          # noqa: E402
-from review import bekannte_typen  # noqa: E402
+import ofwhttp                            # noqa: E402
+import probe as probe_mod                 # noqa: E402
+from review import known_installer_types  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-ID_MUSTER = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 # Ein Token gilt als Versionsangabe, wenn es aus Ziffern mit mindestens
 # einem Punkt besteht - "25.01" ja, "7-Zip" nein. Genau diese
@@ -57,37 +57,37 @@ class NewProductError(Exception):
 # Ableitungen
 # ---------------------------------------------------------------------
 
-def basisname(anzeigename):
+def base_name(display_name):
     """
     Schneidet die Versionsangabe und alles danach ab.
     "7-Zip 25.01 (x64 edition)" -> "7-Zip"
     "KeePassXC"                 -> "KeePassXC"
     """
-    if not anzeigename:
+    if not display_name:
         return ""
-    teile = anzeigename.split()
-    behalten = []
-    for index, teil in enumerate(teile):
-        if index > 0 and VERSION_TOKEN.match(teil):
+    parts = display_name.split()
+    keep = []
+    for index, part in enumerate(parts):
+        if index > 0 and VERSION_TOKEN.match(part):
             break
-        if index > 0 and teil.startswith("(") :
+        if index > 0 and part.startswith("(") :
             break
-        behalten.append(teil)
-    return " ".join(behalten).strip(" -,")
+        keep.append(part)
+    return " ".join(keep).strip(" -,")
 
 
-def display_name_muster(daten):
+def display_name_pattern(data):
     """
     Das Suchmuster fuer die Uninstall-Registry. Nur aus einer MSI
     ableitbar - dort steht der Wert, den Windows spaeter selbst
     eintraegt.
     """
-    roh = (daten.get("arp_display_name") or daten.get("product_name") or "").strip()
-    basis = basisname(roh)
-    return (basis + "*") if basis else ""
+    raw = (data.get("arp_display_name") or data.get("product_name") or "").strip()
+    base = base_name(raw)
+    return (base + "*") if base else ""
 
 
-def aufloesen(url, cfg, log):
+def resolve(url, cfg, log):
     """
     Ermittelt zu einer Adresse die tatsaechlich zu ladende Adresse und
     die Dateiendung. Drei Faelle, in dieser Reihenfolge:
@@ -104,41 +104,41 @@ def aufloesen(url, cfg, log):
 
     Rueckgabe: (adresse, endung)
     """
-    endung = os.path.splitext(urllib.parse.urlparse(url).path)[1].lower()
-    if endung in (".msi", ".exe"):
-        return url, endung
+    extension = os.path.splitext(urllib.parse.urlparse(url).path)[1].lower()
+    if extension in (".msi", ".exe"):
+        return url, extension
 
     # 2. eingebettete Adresse in den Parametern
-    for werte in urllib.parse.parse_qs(urllib.parse.urlparse(url).query).values():
-        for wert in werte:
-            if not wert.lower().startswith(("http://", "https://")):
+    for values in urllib.parse.parse_qs(urllib.parse.urlparse(url).query).values():
+        for value in values:
+            if not value.lower().startswith(("http://", "https://")):
                 continue
-            innen = os.path.splitext(urllib.parse.urlparse(wert).path)[1].lower()
-            if innen in (".msi", ".exe"):
+            inner = os.path.splitext(urllib.parse.urlparse(value).path)[1].lower()
+            if inner in (".msi", ".exe"):
                 log("Die Adresse ist eine Downloadseite. Verwende die darin "
                     "enthaltene Adresse:")
-                log("  " + wert)
-                return wert, innen
+                log("  " + value)
+                return value, inner
 
     # 3. den Server nach dem Dateinamen fragen
     log("Der Adresse ist der Dateityp nicht anzusehen - frage den Server ...")
-    ziel, name = ofwhttp.probe_download(url, cfg=cfg)
-    innen = os.path.splitext(name)[1].lower()
-    if innen not in (".msi", ".exe"):
-        innen = os.path.splitext(urllib.parse.urlparse(ziel).path)[1].lower()
-    if innen in (".msi", ".exe"):
-        log("  Server nennt: " + (name or ziel))
-        return url, innen
-    return url, innen
+    target, name = ofwhttp.probe_download(url, cfg=cfg)
+    inner = os.path.splitext(name)[1].lower()
+    if inner not in (".msi", ".exe"):
+        inner = os.path.splitext(urllib.parse.urlparse(target).path)[1].lower()
+    if inner in (".msi", ".exe"):
+        log("  Server nennt: " + (name or target))
+        return url, inner
+    return url, inner
 
 
-def geschaetzter_platz(groesse_bytes):
+def estimated_space(size_bytes):
     """
     Grobe Schaetzung des Platzbedarfs: das Dreifache der Installerdatei,
     mindestens 200 MB, auf 50 aufgerundet. Bewusst grosszuegig - der Wert
     steht in product.toml und ist von Hand korrigierbar.
     """
-    mb = (groesse_bytes * 3) // 1048576
+    mb = (size_bytes * 3) // 1048576
     mb = max(mb, 200)
     return int((mb + 49) // 50 * 50)
 
@@ -152,16 +152,16 @@ def t(value):
     return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def render_toml(product_id, daten, installer_name, url, hinweise):
-    ist_msi = installer_name.lower().endswith(".msi")
-    name = basisname(daten.get("product_name", "")) or product_id
-    typ = daten.get("detected_type") or ""
-    version = "" if not daten.get("version_trusted", True) else ""
-    muster = display_name_muster(daten) if ist_msi else ""
-    features = [f["name"] for f in daten.get("features", [])]
-    platz = geschaetzter_platz(daten.get("size", 0))
+def render_toml(product_id, data, installer_name, url, notes):
+    is_msi = installer_name.lower().endswith(".msi")
+    name = base_name(data.get("product_name", "")) or product_id
+    installer_type = data.get("detected_type") or ""
+    version = "" if not data.get("version_trusted", True) else ""
+    pattern = display_name_pattern(data) if is_msi else ""
+    features = [f["name"] for f in data.get("features", [])]
+    space = estimated_space(data.get("size", 0))
 
-    zeilen = [
+    lines = [
         "# =====================================================================",
         "# {0} - erzeugt von bin/win/newproduct.py".format(product_id),
         "# ---------------------------------------------------------------------",
@@ -186,129 +186,129 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
         "installer = " + t("files/" + installer_name),
     ]
 
-    if typ:
-        zeilen.append("type      = " + t(typ) + "   # von probe.py erkannt")
+    if installer_type:
+        lines.append("type      = " + t(installer_type) + "   # von probe.py erkannt")
     else:
         # Die Liste kommt aus der Typtabelle, nicht von Hand: sie stand
         # hier einmal fest im Text und war nach dem naechsten neuen Typ
         # veraltet, ohne dass es jemandem auffiel.
-        zeilen.append('type      = ""   # TODO: probe.py konnte den Typ nicht')
-        zeilen.append("                 # erkennen. Zulaessig sind:")
-        zeile = "                 #"
-        for name in bekannte_typen():
-            if len(zeile) + len(name) + 2 > 74:
-                zeilen.append(zeile)
-                zeile = "                 #"
-            zeile += " " + name + ","
-        zeilen.append(zeile.rstrip(","))
+        lines.append('type      = ""   # TODO: probe.py konnte den Typ nicht')
+        lines.append("                 # erkennen. Zulaessig sind:")
+        line = "                 #"
+        for name in known_installer_types():
+            if len(line) + len(name) + 2 > 74:
+                lines.append(line)
+                line = "                 #"
+            line += " " + name + ","
+        lines.append(line.rstrip(","))
 
-    if typ == "delldup":
-        zeilen.append('version   = ""   # TODO: BIOS-Version von der Dell-')
-        zeilen.append("                 # Downloadseite, z. B. 1.28.0 - so, wie das")
-        zeilen.append("                 # BIOS-Setup sie anzeigt. Die Version in der")
-        zeilen.append("                 # EXE ist die des Update-Rahmens.")
-    elif typ == "msu":
-        zeilen.append('version   = ""   # TODO: Erscheinungsdatum des Updates als')
-        zeilen.append("                 # JJJJ.MM.TT, z. B. 2026.06.09. Ein")
-        zeilen.append("                 # Windows-Update traegt keine eigene Version.")
-    elif daten.get("version_trusted", True):
-        zeilen.append('version   = ""   # leer = Wert aus probe.json ('
-                      + str(daten.get("version", "?")) + ")")
+    if installer_type == "delldup":
+        lines.append('version   = ""   # TODO: BIOS-Version von der Dell-')
+        lines.append("                 # Downloadseite, z. B. 1.28.0 - so, wie das")
+        lines.append("                 # BIOS-Setup sie anzeigt. Die Version in der")
+        lines.append("                 # EXE ist die des Update-Rahmens.")
+    elif installer_type == "msu":
+        lines.append('version   = ""   # TODO: Erscheinungsdatum des Updates als')
+        lines.append("                 # JJJJ.MM.TT, z. B. 2026.06.09. Ein")
+        lines.append("                 # Windows-Update traegt keine eigene Version.")
+    elif data.get("version_trusted", True):
+        lines.append('version   = ""   # leer = Wert aus probe.json ('
+                      + str(data.get("version", "?")) + ")")
     else:
         # Die Datei gibt nichts Brauchbares her. Dann bleibt der Name,
         # unter dem der Hersteller sie ausliefert - probe.py legt die
         # Version daraus daneben. Sie steht als Vorschlag im Kommentar,
         # nicht im Wert: eingetragen wird sie erst nach dem Nachsehen
         # beim Hersteller.
-        zeilen.append('version   = ""   # TODO: die aus der Datei gelesene Version')
-        zeilen.append("                 # " + str(daten.get("version_note", "")))
-        zeilen.append("                 # ist unbrauchbar. Echte Version eintragen,")
-        zeilen.append("                 # sonst bricht der Build ab.")
-        if daten.get("version_im_namen"):
-            zeilen.append("                 # Vorschlag aus dem Namen beim Hersteller")
-            zeilen.append("                 # ({0}): {1}".format(
-                daten.get("version_im_namen_quelle", ""), daten["version_im_namen"]))
+        lines.append('version   = ""   # TODO: die aus der Datei gelesene Version')
+        lines.append("                 # " + str(data.get("version_note", "")))
+        lines.append("                 # ist unbrauchbar. Echte Version eintragen,")
+        lines.append("                 # sonst bricht der Build ab.")
+        if data.get("version_from_name"):
+            lines.append("                 # Vorschlag aus dem Namen beim Hersteller")
+            lines.append("                 # ({0}): {1}".format(
+                data.get("version_from_name_source", ""), data["version_from_name"]))
 
-    zeilen.append('transform = ""')
+    lines.append('transform = ""')
     if url:
         if VERSION_TOKEN.search(url) or re.search(r"\d+\.\d+", url):
-            zeilen.append("# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist")
-            zeilen.append("# beim naechsten Release des Herstellers tot. Dann entweder")
-            zeilen.append("# hier anpassen oder die Datei von Hand ablegen.")
-        zeilen.append("url       = " + t(url))
+            lines.append("# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist")
+            lines.append("# beim naechsten Release des Herstellers tot. Dann entweder")
+            lines.append("# hier anpassen oder die Datei von Hand ablegen.")
+        lines.append("url       = " + t(url))
     else:
-        zeilen.append('url       = ""   # optional: Adresse fuer "Von URL laden"')
+        lines.append('url       = ""   # optional: Adresse fuer "Von URL laden"')
 
-    zeilen += ["", "[detect]"]
-    if typ == "delldup":
+    lines += ["", "[detect]"]
+    if installer_type == "delldup":
         # Eine Firmware steht in keinem Uninstall-Schluessel. Erkannt wird
         # sie ueber Win32_BIOS, verglichen mit [source] version.
-        zeilen.append('displayName    = ""   # bei delldup nicht benutzt')
-    elif typ == "msu":
+        lines.append('displayName    = ""   # bei delldup nicht benutzt')
+    elif installer_type == "msu":
         # Ein Windows-Update steht in keinem Uninstall-Schluessel.
         # Erkannt wird es ueber die Buildnummer, die das Update
         # hinterlaesst - sie steht im Titel des Updates in Klammern.
-        zeilen.append('targetBuild    = ""   # TODO: Ziel-Buildnummer, z. B.')
-        zeilen.append("                      # 26200.8655. Steht im Titel des")
-        zeilen.append("                      # Updates und in dessen readme.md.")
-        zeilen.append('displayName    = ""   # bei msu nicht benutzt')
-    elif muster:
-        zeilen.append("displayName    = " + t(muster)
+        lines.append('targetBuild    = ""   # TODO: Ziel-Buildnummer, z. B.')
+        lines.append("                      # 26200.8655. Steht im Titel des")
+        lines.append("                      # Updates und in dessen readme.md.")
+        lines.append('displayName    = ""   # bei msu nicht benutzt')
+    elif pattern:
+        lines.append("displayName    = " + t(pattern)
                       + "   # aus der MSI abgeleitet")
     else:
-        zeilen.append('displayName    = ""   # TODO: so, wie das Programm in')
-        zeilen.append("                      # Apps & Features steht, mit * am Ende.")
-        zeilen.append("                      # Aus einer EXE nicht ableitbar - einmal")
-        zeilen.append("                      # von Hand installieren und nachsehen.")
-    if typ in ("msu", "delldup"):
-        zeilen.append('msiProductCode = ""   # bei ' + typ + ' nicht benutzt')
-        zeilen.append('exePath        = ""   # bei ' + typ + ' nicht benutzt')
+        lines.append('displayName    = ""   # TODO: so, wie das Programm in')
+        lines.append("                      # Apps & Features steht, mit * am Ende.")
+        lines.append("                      # Aus einer EXE nicht ableitbar - einmal")
+        lines.append("                      # von Hand installieren und nachsehen.")
+    if installer_type in ("msu", "delldup"):
+        lines.append('msiProductCode = ""   # bei ' + installer_type + ' nicht benutzt')
+        lines.append('exePath        = ""   # bei ' + installer_type + ' nicht benutzt')
     else:
-        zeilen.append('msiProductCode = ""   # leer = Wert aus probe.json')
-        zeilen.append('exePath        = ""   # optional: Rueckfallebene, z.B.')
-        zeilen.append('                      # "%ProgramFiles64Dir%\\\\Programm\\\\app.exe"')
+        lines.append('msiProductCode = ""   # leer = Wert aus probe.json')
+        lines.append('exePath        = ""   # optional: Rueckfallebene, z.B.')
+        lines.append('                      # "%ProgramFiles64Dir%\\\\Programm\\\\app.exe"')
 
-    zeilen += ["", "[install]"]
-    if ist_msi:
-        zeilen.append('msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]')
+    lines += ["", "[install]"]
+    if is_msi:
+        lines.append('msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]')
     else:
-        zeilen.append("msiProperties     = []")
+        lines.append("msiProperties     = []")
     if features:
-        zeilen.append("# In der MSI vorhandene Features: " + ", ".join(features))
-        zeilen.append("# Leere Liste bedeutet: der Standardumfang des Installers.")
-    zeilen.append("addLocal          = []")
-    if typ == "generic":
-        zeilen.append('command           = ""   # TODO: volle Kommandozeile, z.B.')
-        zeilen.append('                         # "\\"%ScriptPath%\\\\files\\\\setup.exe\\" /quiet /norestart"')
-    zeilen.append('args              = ""')
-    if typ == "delldup":
+        lines.append("# In der MSI vorhandene Features: " + ", ".join(features))
+        lines.append("# Leere Liste bedeutet: der Standardumfang des Installers.")
+    lines.append("addLocal          = []")
+    if installer_type == "generic":
+        lines.append('command           = ""   # TODO: volle Kommandozeile, z.B.')
+        lines.append('                         # "\\"%ScriptPath%\\\\files\\\\setup.exe\\" /quiet /norestart"')
+    lines.append('args              = ""')
+    if installer_type == "delldup":
         # 3010 und 1641 sind Windows-Installer-Codes, die ein DUP nie
         # zurueckgibt. Neustart- und Skip-Codes kommen aus der Typtabelle.
-        zeilen.append("exitCodesOk       = [0]")
+        lines.append("exitCodesOk       = [0]")
     else:
-        zeilen.append("exitCodesOk       = [0, 3010, 1641]")
-    zeilen.append('blockingProcesses = []   # TODO: Programme, die vorher nicht')
-    zeilen.append("                         # laufen duerfen, z.B. [\"app.exe\"]")
-    if typ in ("msu", "delldup"):
+        lines.append("exitCodesOk       = [0, 3010, 1641]")
+    lines.append('blockingProcesses = []   # TODO: Programme, die vorher nicht')
+    lines.append("                         # laufen duerfen, z.B. [\"app.exe\"]")
+    if installer_type in ("msu", "delldup"):
         # Zwei verschiedene Listen, absichtlich getrennt: die obere
         # verhindert die Installation, diese hier nur den Neustart.
-        zeilen.append("rebootBlockingProcesses = []   # TODO: Programme, bei denen")
-        zeilen.append('                               # NIE von allein neu gestartet')
-        zeilen.append('                               # wird, z.B. ["OUTLOOK"]')
-    if typ == "msu":
+        lines.append("rebootBlockingProcesses = []   # TODO: Programme, bei denen")
+        lines.append('                               # NIE von allein neu gestartet')
+        lines.append('                               # wird, z.B. ["OUTLOOK"]')
+    if installer_type == "msu":
         # Ein Windows-Update braucht neben der lokalen Kopie noch
         # Arbeitsraum fuer den Komponentenspeicher. Die uebliche
         # Schaetzung aus der Dateigroesse reicht dafuer nicht.
-        zeilen.append("minSpaceMB        = {0}   # Datei plus Arbeitsraum fuer".format(
-            max(platz * 3, 20000)))
-        zeilen.append("                         # den Komponentenspeicher")
+        lines.append("minSpaceMB        = {0}   # Datei plus Arbeitsraum fuer".format(
+            max(space * 3, 20000)))
+        lines.append("                         # den Komponentenspeicher")
     else:
-        zeilen.append("minSpaceMB        = {0}   # geschaetzt".format(platz))
+        lines.append("minSpaceMB        = {0}   # geschaetzt".format(space))
 
-    if typ == "delldup":
+    if installer_type == "delldup":
         # Den Neustart nach dem Bereitstellen loest das Framework aus, nicht
         # das DUP (kein /r) - siehe docs/dell-bios.md.
-        zeilen += [
+        lines += [
             "",
             "[property_defaults]",
             "# allow    : opsi startet nach dem Bereitstellen sofort neu und",
@@ -324,7 +324,7 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
     # gewoehnliche selbstentpackende EXE und trotzdem nicht entfernbar.
     # Ohne den Eintrag scheitert dort spaeter jede AKTUALISIERUNG, weil
     # das Framework zuerst die Vorversion entfernen will.
-    zeilen += [
+    lines += [
         "",
         "[uninstall]",
         'command  = ""   # optional: eigene Deinstallation statt der',
@@ -345,19 +345,19 @@ def render_toml(product_id, daten, installer_name, url, hinweise):
         "",
     ]
 
-    for hinweis in hinweise:
-        zeilen.insert(6, "# HINWEIS: " + hinweis)
+    for note in notes:
+        lines.insert(6, "# HINWEIS: " + note)
 
-    return "\n".join(zeilen) + "\n"
+    return "\n".join(lines) + "\n"
 
 
 # ---------------------------------------------------------------------
 # Ablauf
 # ---------------------------------------------------------------------
 
-def create(product_id, quelle_art, quelle_wert, cfg=None, log=print):
+def create(product_id, source_kind, source_value, cfg=None, log=print):
     product_id = (product_id or "").strip().lower()
-    if not ID_MUSTER.match(product_id):
+    if not ID_PATTERN.match(product_id):
         raise NewProductError(
             "Ungueltige Produkt-ID: " + (product_id or "(leer)") + "\n"
             "Erlaubt sind Kleinbuchstaben, Ziffern, Punkt, Bindestrich und "
@@ -372,71 +372,71 @@ def create(product_id, quelle_art, quelle_wert, cfg=None, log=print):
         )
 
     # Endung bestimmen
-    if quelle_art == "url":
-        quelle_wert, endung = aufloesen(quelle_wert, cfg, log)
+    if source_kind == "url":
+        source_value, extension = resolve(source_value, cfg, log)
     else:
-        endung = os.path.splitext(quelle_wert)[1].lower()
-    if endung not in (".msi", ".exe", ".msu"):
+        extension = os.path.splitext(source_value)[1].lower()
+    if extension not in (".msi", ".exe", ".msu"):
         raise NewProductError(
             "Es werden nur .msi-, .exe- und .msu-Dateien unterstuetzt, gefunden: "
-            + (endung or "keine Endung")
+            + (extension or "keine Endung")
         )
 
     # Stabiler Dateiname im Repository: die Version steckt in der Datei,
     # nicht im Namen. Dadurch aendert sich source.installer beim naechsten
     # Update nicht.
-    installer_name = product_id + "-x64" + endung
+    installer_name = product_id + "-x64" + extension
     files_dir = os.path.join(product_dir, "files")
-    ziel = os.path.join(files_dir, installer_name)
+    target = os.path.join(files_dir, installer_name)
 
     os.makedirs(files_dir)
-    hinweise = []
+    notes = []
     try:
-        if quelle_art == "url":
-            log("Lade herunter: " + quelle_wert)
-            _pfad, quellname = ofwhttp.download(quelle_wert, ziel, cfg=cfg, log=log)
+        if source_kind == "url":
+            log("Lade herunter: " + source_value)
+            _path, vendor_filename = ofwhttp.download(source_value, target, cfg=cfg, log=log)
         else:
-            if not os.path.isfile(quelle_wert):
-                raise NewProductError("Die Datei gibt es nicht: " + quelle_wert)
-            log("Kopiere " + quelle_wert)
-            shutil.copy2(quelle_wert, ziel)
-            quellname = os.path.basename(quelle_wert)
+            if not os.path.isfile(source_value):
+                raise NewProductError("Die Datei gibt es nicht: " + source_value)
+            log("Kopiere " + source_value)
+            shutil.copy2(source_value, target)
+            vendor_filename = os.path.basename(source_value)
         log("Abgelegt als files/" + installer_name)
         # Der Name beim Hersteller, bevor er verlorengeht - probe.py
         # liest daraus einen Versionsvorschlag, falls die Datei selbst
         # keinen brauchbaren Wert hergibt.
-        probe_mod.merke_quellname(product_id, quellname, os.path.getsize(ziel))
+        probe_mod.remember_vendor_filename(product_id, vendor_filename, os.path.getsize(target))
 
         # Vorlaeufige product.toml, damit probe.py sie lesen kann
-        vorlaeufig = "\n".join([
+        provisional = "\n".join([
             "[product]", "id = " + t(product_id),
             "", "[source]",
             "installer = " + t("files/" + installer_name),
-            'type = "msi"' if endung == ".msi" else 'type = "generic"',
+            'type = "msi"' if extension == ".msi" else 'type = "generic"',
             "",
         ])
         with open(os.path.join(product_dir, "product.toml"), "w",
                   encoding="utf-8", newline="\n") as handle:
-            handle.write(vorlaeufig)
+            handle.write(provisional)
 
         log("Analysiere ...")
-        daten, _pfad = probe_mod.probe_product(product_id)
-        log("  Version : " + (daten.get("version") or "nicht ermittelbar"))
-        log("  Typ     : " + (daten.get("detected_type") or "nicht erkannt"))
-        if daten.get("product_code"):
-            log("  Code    : " + daten["product_code"])
-        if daten.get("features"):
-            log("  Features: " + ", ".join(f["name"] for f in daten["features"]))
-        if not daten.get("version_trusted", True):
-            hinweise.append(daten.get("version_note", ""))
-        if not daten.get("detected_type"):
-            hinweise.append("Der Installertyp konnte nicht erkannt werden - "
+        data, _path = probe_mod.probe_product(product_id)
+        log("  Version : " + (data.get("version") or "nicht ermittelbar"))
+        log("  Typ     : " + (data.get("detected_type") or "nicht erkannt"))
+        if data.get("product_code"):
+            log("  Code    : " + data["product_code"])
+        if data.get("features"):
+            log("  Features: " + ", ".join(f["name"] for f in data["features"]))
+        if not data.get("version_trusted", True):
+            notes.append(data.get("version_note", ""))
+        if not data.get("detected_type"):
+            notes.append("Der Installertyp konnte nicht erkannt werden - "
                             "source.type von Hand setzen.")
 
-        url = quelle_wert if quelle_art == "url" else ""
+        url = source_value if source_kind == "url" else ""
         with open(os.path.join(product_dir, "product.toml"), "w",
                   encoding="utf-8", newline="\n") as handle:
-            handle.write(render_toml(product_id, daten, installer_name, url, hinweise))
+            handle.write(render_toml(product_id, data, installer_name, url, notes))
     except Exception:
         # Halb angelegte Produkte sind schlimmer als gar keine.
         shutil.rmtree(product_dir, ignore_errors=True)
@@ -445,14 +445,14 @@ def create(product_id, quelle_art, quelle_wert, cfg=None, log=print):
     return os.path.join(product_dir, "product.toml")
 
 
-def offene_punkte(toml_pfad):
+def open_points(toml_path):
     """Die TODO-Zeilen der erzeugten Datei, fuer die Ausgabe im Panel."""
-    treffer = []
-    with open(toml_pfad, encoding="utf-8") as handle:
-        for zeile in handle:
-            if "TODO" in zeile:
-                treffer.append(zeile.strip())
-    return treffer
+    match = []
+    with open(toml_path, encoding="utf-8") as handle:
+        for line in handle:
+            if "TODO" in line:
+                match.append(line.strip())
+    return match
 
 
 def main(argv):
@@ -460,18 +460,18 @@ def main(argv):
         sys.stderr.write(__doc__ + "\n")
         return 2
     try:
-        pfad = create(argv[1], "url" if argv[2] == "--url" else "file", argv[3])
+        path = create(argv[1], "url" if argv[2] == "--url" else "file", argv[3])
     except (NewProductError, ofwhttp.DownloadError, probe_mod.ProbeError) as exc:
         sys.stderr.write("\nFEHLER: " + str(exc) + "\n")
         return 1
     print("")
-    print("Angelegt: " + pfad)
-    offen = offene_punkte(pfad)
-    if offen:
+    print("Angelegt: " + path)
+    open_items = open_points(path)
+    if open_items:
         print("")
         print("Noch auszufuellen:")
-        for zeile in offen:
-            print("  " + zeile)
+        for line in open_items:
+            print("  " + line)
     return 0
 
 

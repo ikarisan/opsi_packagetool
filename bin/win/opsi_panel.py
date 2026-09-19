@@ -21,15 +21,15 @@ ohne Bildschirm automatisieren.
 Diese Datei baut das Fenster und sonst nichts. Was dahintersteht, liegt
 daneben:
 
-  panel_stand.py        was vorliegt - Projekt, Produkte, Versionen
-  panel_ablauf.py       was getan wird - Schritte, Runner, --cli
-  panel_bausteine.py    Widgets ohne Produktwissen
-  panel_tabelle.py      die Produktliste mit ihrem Zustand
+  panel_status.py        was vorliegt - Projekt, Produkte, Versionen
+  panel_runner.py       was getan wird - Schritte, Runner, --cli
+  panel_widgets.py    Widgets ohne Produktwissen
+  panel_table.py      die Produktliste mit ihrem Zustand
   panel_review.py       das Fenster nach dem Analysieren
-  panel_paket.py        neues Produkt anlegen
+  panel_package.py        neues Produkt anlegen
   panel_msu.py          Windows-Update-Produkte verwalten
-  panel_pruefadresse.py Pruefadresse suchen und eintragen
-  panel_loeschen.py     Produkt auf dem Server entfernen
+  panel_checkurl.py Pruefadresse suchen und eintragen
+  panel_remove.py     Produkt auf dem Server entfernen
 
 Die Dialoge bekommen ueber bausteine.Umgebung die Handvoll Dinge, die sie
 vom Fenster brauchen. Damit kennt das Fenster seine Dialoge, aber kein
@@ -44,15 +44,15 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ofwhttp                         # noqa: E402
-import panel_runner as ablauf          # noqa: E402
-import panel_widgets as bausteine    # noqa: E402
-import panel_remove                  # noqa: E402
+import panel_runner as runner_mod      # noqa: E402
+import panel_widgets as widgets_mod    # noqa: E402
+import panel_remove                    # noqa: E402
 import panel_msu                       # noqa: E402
-import panel_package                     # noqa: E402
-import panel_checkurl              # noqa: E402
+import panel_package                   # noqa: E402
+import panel_checkurl                  # noqa: E402
 import panel_review                    # noqa: E402
-import panel_status as stand            # noqa: E402
-import panel_table                   # noqa: E402
+import panel_status as status          # noqa: E402
+import panel_table                     # noqa: E402
 import transport                       # noqa: E402
 import versioncheck                    # noqa: E402
 
@@ -61,9 +61,9 @@ import versioncheck                    # noqa: E402
 # Betrieb nicht an der Kodierung der Windows-Konsole scheitern, wird die
 # Ausgabe auf UTF-8 gestellt; errors="replace" verhindert, dass ein
 # einzelnes Zeichen einen ganzen Lauf abbricht.
-for _strom in (sys.stdout, sys.stderr):
+for _stream in (sys.stdout, sys.stderr):
     try:
-        _strom.reconfigure(encoding="utf-8", errors="replace")
+        _stream.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, OSError):
         pass
 
@@ -81,7 +81,7 @@ def run_gui():
 
     messages = queue.Queue()
     root = tk.Tk()
-    root.title(stand.projekt_name())
+    root.title(status.project_name())
     root.geometry("1280x800")
     root.minsize(1280, 800)
 
@@ -115,63 +115,63 @@ def run_gui():
     # behaelt seine Hoehe - die Liste ist das, wovon man mehr sehen will.
     # tk.PanedWindow, weil ttk keines hat; die Hintergrundfarbe kommt aus
     # dem ttk-Thema, sonst stuende der Balken grau im Fenster.
-    hintergrund = ttk.Style().lookup("TFrame", "background") or "#f0f0f0"
-    teilung = tk.PanedWindow(root, orient="vertical", sashwidth=8, sashrelief="flat",
-                             showhandle=False, background=hintergrund,
+    background = ttk.Style().lookup("TFrame", "background") or "#f0f0f0"
+    split = tk.PanedWindow(root, orient="vertical", sashwidth=8, sashrelief="flat",
+                             showhandle=False, background=background,
                              borderwidth=0)
-    teilung.pack(fill="both", expand=True)
-    oben = ttk.Frame(teilung)
-    unten = ttk.Frame(teilung)
-    teilung.add(oben, stretch="always", minsize=220)
-    teilung.add(unten, stretch="never", minsize=120)
+    split.pack(fill="both", expand=True)
+    upper_pane = ttk.Frame(split)
+    bottom = ttk.Frame(split)
+    split.add(upper_pane, stretch="always", minsize=220)
+    split.add(bottom, stretch="never", minsize=120)
 
     # --- Produktliste ------------------------------------------------
-    middle = ttk.Frame(oben, padding=(10, 0))
+    middle = ttk.Frame(upper_pane, padding=(10, 0))
     middle.pack(fill="both", expand=True)
 
     # Die Liste haelt ihren Zustand selbst: Serverstand, Sortierung,
     # Pfeilbilder. Der Rueckruf steht weiter unten und kommt deshalb
     # als Lambda herein.
-    tabelle = panel_table.Produkttabelle(
-        middle, bei_auswahl=lambda: aktualisiere_schaltflaechen())
-    refresh_tree = tabelle.aktualisieren
-    selected_products = tabelle.auswahl
-    selection_nur_server = tabelle.nur_server_ausgewaehlt
+    table = panel_table.ProductTable(
+        middle, on_selection=lambda: refresh_buttons())
+    refresh_tree = table.refresh
+    selected_products = table.selection
+    selection_only_server = table.only_server_from_selected
 
     # --- Optionen ----------------------------------------------------
-    options = ttk.LabelFrame(oben, text="Optionen", padding=(10, 6))
+    options = ttk.LabelFrame(upper_pane, text="Optionen", padding=(10, 6))
     options.pack(fill="x", padx=10, pady=(8, 4))
 
     bump_var = tk.BooleanVar(value=False)
     stop_var = tk.BooleanVar(value=False)
     prop_var = tk.StringVar(value="keep")
 
-    bump_knopf = ttk.Checkbutton(options, text="Paketversion beim Hochladen erhöhen",
+    bump_button = ttk.Checkbutton(options, text="Paketversion beim Hochladen erhöhen",
                                  variable=bump_var)
-    bump_knopf.grid(row=0, column=0, sticky="w", padx=(0, 20))
-    stop_knopf = ttk.Checkbutton(options, text="bei Fehler ganz abbrechen",
+    bump_button.grid(row=0, column=0, sticky="w", padx=(0, 20))
+    stop_button = ttk.Checkbutton(options, text="bei Fehler ganz abbrechen",
                                  variable=stop_var)
-    stop_knopf.grid(row=0, column=1, sticky="w", padx=(0, 20))
+    stop_button.grid(row=0, column=1, sticky="w", padx=(0, 20))
     ttk.Label(options, text="Properties beim Einspielen:").grid(row=0, column=2, sticky="e")
-    prop_auswahl = ttk.Combobox(options, textvariable=prop_var, width=10, state="readonly",
-                                values=ablauf.PROPERTIES_MODI)
-    prop_auswahl.grid(row=0, column=3, sticky="w")
+    prop_selection = ttk.Combobox(options, textvariable=prop_var, width=10, state="readonly",
+                                values=runner_mod.PROPERTIES_MODES)
+    prop_selection.grid(row=0, column=3, sticky="w")
 
     # --- Aktionen ----------------------------------------------------
     # Zwei Gruppen, geordnet nach dem Ort: was auf diesem Rechner
     # passiert und was auf dem Server. Dadurch bleiben die
     # Beschriftungen kurz, ohne mehrdeutig zu werden.
-    schritte = ttk.LabelFrame(oben, text="Einzelschritte", padding=(10, 6))
-    schritte.pack(fill="x", padx=10, pady=(4, 4))
+    steps_frame = ttk.LabelFrame(upper_pane, text="Einzelschritte", padding=(10, 6))
+    steps_frame.pack(fill="x", padx=10, pady=(4, 4))
 
-    actions = ttk.Frame(oben, padding=(10, 4))
+    actions = ttk.Frame(upper_pane, padding=(10, 4))
     actions.pack(fill="x")
 
-    progress = ttk.Progressbar(oben, mode="indeterminate")
+    progress = ttk.Progressbar(upper_pane, mode="indeterminate")
     progress.pack(fill="x", padx=10, pady=(0, 4))
 
     # --- Protokoll ---------------------------------------------------
-    log_frame = ttk.LabelFrame(unten, text="Protokoll", padding=(6, 4))
+    log_frame = ttk.LabelFrame(bottom, text="Protokoll", padding=(6, 4))
     log_frame.pack(fill="both", expand=True, padx=10, pady=(0, 8))
     log_box = ttk.Frame(log_frame)
     log_box.pack(fill="both", expand=True)
@@ -189,10 +189,10 @@ def run_gui():
     log_x.pack(side="bottom", fill="x")
     log_widget.pack(side="left", fill="both", expand=True)
 
-    umbruch_var = tk.BooleanVar(value=False)
+    wrap_var = tk.BooleanVar(value=False)
 
-    def setze_log_umbruch():
-        if umbruch_var.get():
+    def set_log_wrap():
+        if wrap_var.get():
             log_widget.configure(wrap="word")
             if log_x.winfo_manager():
                 log_x.pack_forget()
@@ -201,13 +201,13 @@ def run_gui():
             if not log_x.winfo_manager():
                 log_x.pack(side="bottom", fill="x")
 
-    umbruch = ttk.Checkbutton(
+    wrap = ttk.Checkbutton(
         log_frame,
         text="Zeilen umbrechen",
-        variable=umbruch_var,
-        command=setze_log_umbruch,
+        variable=wrap_var,
+        command=set_log_wrap,
     )
-    umbruch.pack(anchor="e", pady=(4, 0))
+    wrap.pack(anchor="e", pady=(4, 0))
 
     log_widget.tag_configure("warn", foreground="#b06000")
     log_widget.tag_configure("error", foreground="#a00000")
@@ -219,49 +219,49 @@ def run_gui():
 
     # Der Text, zu dem die Statuszeile zurueckkehrt, wenn die Maus eine
     # Schaltflaeche wieder verlaesst.
-    state["ruhetext"] = "Bereit."
+    state["idle_text"] = "Bereit."
 
     # Hinweise stehen in der Statuszeile UND als kleines Fenster am
     # Mauszeiger - die Statuszeile ist einzeilig und schneidet lange
     # Erklaerungen ab.
-    status_paar = (status_var.set, lambda: status_var.set(state["ruhetext"]))
+    status_pair = (status_var.set, lambda: status_var.set(state["idle_text"]))
 
-    def mit_hinweis(widget, text):
+    def with_note(widget, text):
         """
         Laengere Erklaerung, solange die Maus auf dem Bedienelement steht.
         Damit koennen die Beschriftungen kurz bleiben, ohne dass jemand
         raten muss, was ein Knopf tut.
         """
-        bausteine.Blasenhilfe(widget, text, status_paar)
+        widgets_mod.Tooltip(widget, text, status_pair)
         return widget
 
-    mit_hinweis(umbruch,
+    with_note(wrap,
                 "Bricht lange Zeilen im Protokoll am Fensterrand um. Ohne Haken "
                 "bleibt jede Meldung in einer Zeile und lässt sich waagerecht rollen.")
-    tabelle.hinweise(status_paar)
+    table.notes(status_pair)
 
     def emit(line):
         messages.put(str(line))
 
-    def loesch_anfrage(befunde):
-        """Wie review_anfrage, nur fuer das Loeschfenster."""
-        ereignis = threading.Event()
-        kasten = {"wert": None}
-        messages.put(("loeschen", befunde, ereignis, kasten))
-        ereignis.wait()
-        return kasten["wert"]
+    def delete_request(findings):
+        """Wie review_request, nur fuer das Loeschfenster."""
+        event = threading.Event()
+        box = {"value": None}
+        messages.put(("loeschen", findings, event, box))
+        event.wait()
+        return box["value"]
 
-    def review_anfrage(pruefung):
+    def review_request(check_result):
         """
         Wird im Arbeitsthread aufgerufen und blockiert dort, bis der
         Benutzer das Fenster geschlossen hat. Das Fenster selbst baut
         drain() im Hauptthread - Tk ist nicht threadsicher.
         """
-        ereignis = threading.Event()
-        kasten = {"wert": None}
-        messages.put(("review", pruefung, ereignis, kasten))
-        ereignis.wait()
-        return kasten["wert"]
+        event = threading.Event()
+        box = {"value": None}
+        messages.put(("review", check_result, event, box))
+        event.wait()
+        return box["value"]
 
     def drain():
         """
@@ -279,20 +279,20 @@ def run_gui():
                     busy(False, line[1])
                     refresh_tree()
                 elif line[0] == "loeschen":
-                    _kennung, befunde, ereignis, kasten = line
+                    _tag, findings, event, box = line
                     try:
-                        kasten["wert"] = panel_remove.zeige_loeschen(root, befunde)
+                        box["value"] = panel_remove.show_delete(root, findings)
                     finally:
-                        ereignis.set()
+                        event.set()
                 elif line[0] == "review":
                     # Der Arbeitsthread wartet auf das Ereignis. Das
                     # Fenster darf nur hier entstehen, deshalb der Umweg
                     # ueber die Queue.
-                    _kennung, pruefung, ereignis, kasten = line
+                    _tag, check_result, event, box = line
                     try:
-                        kasten["wert"] = panel_review.zeige_review(root, pruefung)
+                        box["value"] = panel_review.show_review(root, check_result)
                     finally:
-                        ereignis.set()
+                        event.set()
                 continue
             lowered = line.lower()
             tag = ""
@@ -306,37 +306,37 @@ def run_gui():
             log_widget.see("end")
         root.after(120, drain)
 
-    def alle_schaltflaechen(container):
+    def all_buttons(container):
         """Alle Buttons unterhalb eines Containers, beliebig tief."""
-        gefunden = []
+        found = []
         for child in container.winfo_children():
             if isinstance(child, ttk.Button):
-                gefunden.append(child)
-            gefunden.extend(alle_schaltflaechen(child))
-        return gefunden
+                found.append(child)
+            found.extend(all_buttons(child))
+        return found
 
     def busy(flag, text=None):
         # Die Schritt-Schaltflaechen liegen in verschachtelten Rahmen,
         # deshalb rekursiv suchen. Separatoren und Beschriftungen kennen
         # kein -state und werden ausgelassen.
-        for knopf in (alle_schaltflaechen(schritte)
-                      + alle_schaltflaechen(actions)
-                      + alle_schaltflaechen(buttons)):
-            if knopf is cancel_button:
+        for button in (all_buttons(steps_frame)
+                      + all_buttons(actions)
+                      + all_buttons(buttons)):
+            if button is cancel_button:
                 continue
-            knopf.configure(state="disabled" if flag else "normal")
-        for menue, eintrag in state.get("menue_eintraege", []):
-            menue.entryconfigure(eintrag, state="disabled" if flag else "normal")
+            button.configure(state="disabled" if flag else "normal")
+        for menu, entry in state.get("menu_entries", []):
+            menu.entryconfigure(entry, state="disabled" if flag else "normal")
         cancel_button.configure(state="normal" if flag else "disabled")
         if flag:
             progress.start(12)
         else:
             progress.stop()
         if text:
-            state["ruhetext"] = text
+            state["idle_text"] = text
             status_var.set(text)
 
-    def aktualisiere_schaltflaechen(*_event):
+    def refresh_buttons(*_event):
         """
         Graut die Schritte aus, die ein lokales Produktverzeichnis
         brauchen, sobald ausschliesslich Server-Zeilen ausgewaehlt sind.
@@ -345,24 +345,24 @@ def run_gui():
         """
         if state["worker"] and state["worker"].is_alive():
             return
-        sperren = selection_nur_server()
-        for step in ablauf.BRAUCHT_LOKAL:
-            knopf = state["step_buttons"].get(step)
-            if knopf is not None:
-                knopf.configure(state="disabled" if sperren else "normal")
-        for knopf in state.get("ablauf_buttons", []):
-            knopf.configure(state="disabled" if sperren else "normal")
+        lock = selection_only_server()
+        for step in runner_mod.NEEDS_LOCAL:
+            button = state["step_buttons"].get(step)
+            if button is not None:
+                button.configure(state="disabled" if lock else "normal")
+        for button in state.get("runner_buttons", []):
+            button.configure(state="disabled" if lock else "normal")
 
     # Der Draht zu den Dialogen in den panel_*-Modulen. Erst hier zu
     # haben, weil alle Teile beisammen sein muessen - emit, busy und
     # die Rueckrufe stehen oben.
-    umgebung = bausteine.Umgebung(
+    env = widgets_mod.Env(
         root=root, emit=emit, busy=busy, messages=messages,
-        mit_hinweis=mit_hinweis, refresh_tree=refresh_tree,
+        with_note=with_note, refresh_tree=refresh_tree,
         selected_products=selected_products,
-        review_anfrage=review_anfrage)
+        review_request=review_request)
 
-    def start(steps, need_selection=True, produkte=None, nachher=None):
+    def start(steps, need_selection=True, products=None, after=None):
         """
         produkte: ausdrueckliche Liste statt der Auswahl im Baum - fuer
         Aktionen, die ohne Auswahl sinnvoll ueber alles laufen.
@@ -374,9 +374,9 @@ def run_gui():
                                 "Es läuft noch eine Aktion. Bitte abwarten "
                                 "oder abbrechen.")
             return
-        products = list(produkte) if produkte is not None else selected_products()
-        if need_selection and not products:
-            if selection_nur_server():
+        products_to_run = list(products_to_run) if products_to_run is not None else selected_products()
+        if need_selection and not products_to_run:
+            if selection_only_server():
                 # Ausgewaehlt wurde etwas, nur eben ausschliesslich
                 # Produkte ohne lokales Verzeichnis. "Keine Auswahl"
                 # waere hier schlicht falsch.
@@ -392,23 +392,23 @@ def run_gui():
                                     "Mehrfachauswahl mit Strg oder Umschalt.")
             return
 
-        runner = ablauf.Runner(log=emit, bump=bump_var.get(),
+        runner = runner_mod.Runner(log=emit, bump=bump_var.get(),
                         properties=prop_var.get(), stop_on_error=stop_var.get(),
-                        review_hook=review_anfrage)
+                        review_hook=review_request)
         state["runner"] = runner
-        busy(True, "Läuft: " + ", ".join(ablauf.display_step_label(s) for s in steps))
+        busy(True, "Läuft: " + ", ".join(runner_mod.display_step_label(s) for s in steps))
 
         def work():
             try:
-                ok, _failed = runner.run(products, list(steps))
+                ok, _failed = runner.run(products_to_run, list(steps))
                 # Im selben Arbeitsfaden und vor "done": das anschliessende
                 # Auffrischen der Liste zeigt dann schon den neuen Stand.
-                if ablauf.serverabgleich_noetig(steps, ok) and not runner.stop_flag.is_set():
-                    hole_serverstand("nach " + ", ".join(
-                        ablauf.display_step_label(s) for s in steps
-                        if s in ablauf.SCHRITTE_MIT_SERVERWIRKUNG))
-                if nachher is not None and not runner.stop_flag.is_set():
-                    nachher(products)
+                if runner_mod.server_sync_needed(steps, ok) and not runner.stop_flag.is_set():
+                    fetch_server_status("nach " + ", ".join(
+                        runner_mod.display_step_label(s) for s in steps
+                        if s in runner_mod.STEPS_TOUCHING_SERVER))
+                if after is not None and not runner.stop_flag.is_set():
+                    after(products_to_run)
             except Exception:  # noqa: BLE001 - nie stumm scheitern
                 emit("FEHLER: unerwarteter Abbruch")
                 for line in traceback.format_exc().splitlines():
@@ -435,7 +435,7 @@ def run_gui():
             emit("")
             emit("--- Verbindungstest")
             try:
-                server = ablauf.Runner(log=emit).server()
+                server = runner_mod.Runner(log=emit).server()
                 emit("[1/2] SSH nach " + server.target)
                 server.test(log=emit)
                 emit("      SSH: in Ordnung")
@@ -454,23 +454,23 @@ def run_gui():
         busy(True, "Verbindungstest läuft ...")
         threading.Thread(target=work, daemon=True).start()
 
-    def do_neues_paket():
-        panel_package.zeige_neues_paket(umgebung)
+    def do_new_package():
+        panel_package.show_new_package(env)
 
     def do_windows_update():
-        panel_msu.zeige_msu(umgebung)
+        panel_msu.show_msu(env)
 
-    def do_loeschen():
+    def do_delete():
         """
         Entfernt die ausgewaehlten Produkte vom Server.
 
         Zwei Gaenge: erst nachsehen, was da ist und wie viele Clients
         betroffen sind, dann vorlegen, dann loeschen. Das Nachsehen
         braucht den Server, das Fenster den Hauptthread - deshalb der
-        Umweg ueber loesch_anfrage().
+        Umweg ueber delete_request().
         """
-        auswahl = tabelle.auswahl_mit_server()
-        if not auswahl:
+        selection = table.selection_with_server()
+        if not selection:
             messagebox.showinfo(
                 "Nichts ausgewählt",
                 "Bitte in der Liste die Produkte auswählen, die auf dem "
@@ -479,27 +479,27 @@ def run_gui():
 
         def work():
             emit("")
-            emit("--- Auf dem Server löschen: " + ", ".join(auswahl))
+            emit("--- Auf dem Server löschen: " + ", ".join(selection))
             try:
-                server = ablauf.Runner(log=emit).server()
+                server = runner_mod.Runner(log=emit).server()
                 emit("Sehe nach, was auf dem Server liegt ...")
-                befunde = server.product_inventory(
-                    stand.depot_path(), stand.product_prefix(), auswahl, log=emit)
-                for befund in befunde:
+                findings = server.product_inventory(
+                    status.depot_path(), status.product_prefix(), selection, log=emit)
+                for finding in findings:
                     emit("  %s: %d Eintrag/Eintraege, %d Client(s)%s" % (
-                        befund["produkt"], len(befund["eintraege"]),
-                        befund.get("clients", 0),
-                        ", im Depot" if befund.get("im_depot") else ""))
+                        finding["product"], len(finding["entries"]),
+                        finding.get("clients", 0),
+                        ", im Depot" if finding.get("in_depot") else ""))
 
-                antwort = loesch_anfrage(befunde)
-                if antwort is None:
+                response = delete_request(findings)
+                if response is None:
                     emit("Abgebrochen - es wurde nichts entfernt.")
                     messages.put(("done", "Bereit."))
                     return
 
                 server.product_remove(
-                    stand.depot_path(), stand.product_prefix(), auswahl,
-                    antwort["teile"], force=antwort["force"], log=emit)
+                    status.depot_path(), status.product_prefix(), selection,
+                    response["parts"], force=response["force"], log=emit)
                 emit("Fertig.")
             except Exception as exc:  # noqa: BLE001
                 emit("FEHLER: " + str(exc))
@@ -508,7 +508,7 @@ def run_gui():
         busy(True, "Serverbestand wird ermittelt ...")
         threading.Thread(target=work, daemon=True).start()
 
-    def hole_serverstand(anlass=""):
+    def fetch_server_status(trigger=""):
         """
         Fragt Depot und Repository auf dem Server ab und legt beides in
         state ab. Laeuft im Arbeitsfaden; die Liste frischt das
@@ -519,37 +519,37 @@ def run_gui():
         Lauf davor nicht nachtraeglich wie einen Fehlschlag aussehen lassen.
         """
         emit("")
-        emit("--- Serverstand abrufen" + (" (" + anlass + ")" if anlass else ""))
+        emit("--- Serverstand abrufen" + (" (" + trigger + ")" if trigger else ""))
         try:
-            server = ablauf.Runner(log=emit).server()
-            prefix = stand.product_prefix()
-            pfad = stand.depot_path()
+            server = runner_mod.Runner(log=emit).server()
+            prefix = status.product_prefix()
+            path = status.depot_path()
             emit("Depot {0} auf {1}, Filter '{2}'".format(
-                pfad, server.target, prefix or "(keiner)"))
-            produkte, hochgeladen = server.serverstand(pfad, prefix, log=emit)
-            tabelle.setze_serverstand(produkte, hochgeladen)
+                path, server.target, prefix or "(keiner)"))
+            products, uploaded = server.server_status(path, prefix, log=emit)
+            table.set_server_status(products, uploaded)
             emit("{0} Produkt(e) auf dem Depot gefunden, {1} im Repository "
-                 "auf dem Server.".format(len(produkte), len(hochgeladen)))
-            for h in hochgeladen:
+                 "auf dem Server.".format(len(products), len(uploaded)))
+            for h in uploaded:
                 if h.get("problem"):
                     emit("  Repository auf dem Server, " + h["id"] + ": "
                          + h["problem"])
-            ohne_version = 0
-            for p in produkte:
+            without_version = 0
+            for p in products:
                 version = p.get("version") or ""
-                paket = p.get("package_version") or ""
-                anzeige = stand.versionsanzeige(version, paket) or "?"
+                package = p.get("package_version") or ""
+                display = status.version_display(version, package) or "?"
                 emit("  {0:<32} {1:<16} {2}".format(
-                    p["id"], anzeige, stand.format_zeit(p.get("mtime", 0))))
+                    p["id"], display, status.format_time(p.get("mtime", 0))))
                 if p.get("problem"):
-                    ohne_version += 1
+                    without_version += 1
                     emit("      ^ " + p["problem"])
-            if ohne_version:
+            if without_version:
                 emit("")
                 emit("WARNUNG: Bei {0} Produkt(en) konnte die Version auf dem "
                      "Depot nicht gelesen werden - in 'Version Depot' steht "
                      "deshalb '?'. Der Grund steht jeweils darunter."
-                     .format(ohne_version))
+                     .format(without_version))
                 emit("Bei 'Zugriff verweigert': das Depot gehoert opsiconfd "
                      "bzw. pcpatch. Der SSH-Benutzer darf das Verzeichnis "
                      "meist auflisten, die control.toml darin aber nicht "
@@ -561,7 +561,7 @@ def run_gui():
         except Exception as exc:  # noqa: BLE001
             emit("FEHLER: " + str(exc))
 
-    def do_serverstand():
+    def do_server_status():
         """
         Fragt ab, was auf dem Server liegt. Bewusst ein eigener Knopf und
         nicht Teil von "Liste neu lesen": der Abruf braucht eine
@@ -570,26 +570,26 @@ def run_gui():
         start() dasselbe von selbst auf.
         """
         def work():
-            hole_serverstand()
+            fetch_server_status()
             messages.put(("done", "Bereit."))
 
         busy(True, "Serverstand wird abgerufen ...")
         threading.Thread(target=work, daemon=True).start()
 
-    def do_versionen_pruefen():
+    def do_versions_check():
         """
         Fragt bei den Herstellern nach. Ohne Auswahl laeuft es ueber alle
         Produkte, fuer die eine [source] checkUrl hinterlegt ist - genau
         das ist der uebliche Fall: einmal am Tag wissen wollen, was
         ansteht.
         """
-        produkte = [p for p in selected_products()
-                    if versioncheck.hat_pruefadresse(p)]
-        ohne_adresse = [p for p in selected_products() if p not in produkte]
+        products = [p for p in selected_products()
+                    if versioncheck.has_check_url(p)]
+        without_url = [p for p in selected_products() if p not in products]
         if not selected_products():
-            produkte = [p for p in stand.list_products() if versioncheck.hat_pruefadresse(p)]
-            ohne_adresse = []
-        if not produkte:
+            products = [p for p in status.list_products() if versioncheck.has_check_url(p)]
+            without_url = []
+        if not products:
             messagebox.showinfo(
                 "Keine Prüfadresse",
                 "Für die Auswahl ist keine Prüfung eingerichtet.\n\n"
@@ -597,36 +597,36 @@ def run_gui():
                 "Der Menüpunkt „Produkt → Prüfadresse suchen …“ hilft beim "
                 "Eintragen.")
             return
-        if ohne_adresse:
+        if without_url:
             emit("Ohne [source] checkUrl, deshalb übersprungen: "
-                 + ", ".join(ohne_adresse))
+                 + ", ".join(without_url))
 
-        def zusammenfassung(geprueft):
-            veraltet = []
-            for product_id in geprueft:
-                info = stand.product_status(product_id)
-                zeichen, _tag = stand.vergleich_hersteller(
-                    info.get("hersteller", ""), info.get("version", ""))
-                if zeichen == stand.V_NEUER[0]:
-                    veraltet.append("{0} ({1} -> {2})".format(
+        def summary(checked):
+            stale = []
+            for product_id in checked:
+                info = status.product_status(product_id)
+                char, _tag = status.comparison_vendor(
+                    info.get("vendor", ""), info.get("version", ""))
+                if char == status.V_NEWER[0]:
+                    stale.append("{0} ({1} -> {2})".format(
                         product_id, info.get("version", "?"),
-                        info.get("hersteller", "?")))
+                        info.get("vendor", "?")))
             emit("")
-            if veraltet:
-                emit("{0} Produkt(e) veraltet:".format(len(veraltet)))
-                for zeile in veraltet:
-                    emit("  " + zeile)
+            if stale:
+                emit("{0} Produkt(e) veraltet:".format(len(stale)))
+                for line in stale:
+                    emit("  " + line)
             else:
                 emit("Alle geprüften Produkte sind auf dem Stand des Herstellers.")
 
-        start(["check"], produkte=produkte, nachher=zusammenfassung)
+        start(["check"], products=products, after=summary)
 
-    def do_pruefadresse():
-        panel_checkurl.zeige_pruefadresse(umgebung)
+    def do_check_url():
+        panel_checkurl.show_check_url(env)
 
     def do_pubkey():
         try:
-            text = ablauf.Runner(log=emit).server().public_key_text()
+            text = runner_mod.Runner(log=emit).server().public_key_text()
         except Exception as exc:  # noqa: BLE001
             text = str(exc)
         window = tk.Toplevel(root)
@@ -641,129 +641,129 @@ def run_gui():
             root.clipboard_append(text.split("\n\n")[1] if "\n\n" in text else text)
             status_var.set("Public Key in die Zwischenablage kopiert.")
 
-        mit_hinweis(ttk.Button(window, text="Schlüssel kopieren", command=copy),
+        with_note(ttk.Button(window, text="Schlüssel kopieren", command=copy),
                     "Kopiert den öffentlichen SSH-Schlüssel in die Zwischenablage, "
                     "damit er auf dem Server in authorized_keys eingetragen werden "
                     "kann.").pack(pady=(0, 8))
 
     def save_log():
-        path = os.path.join(stand.ROOT, "dist", "panel-log.txt")
+        path = os.path.join(status.ROOT, "dist", "panel-log.txt")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(log_widget.get("1.0", "end"))
         status_var.set("Protokoll gespeichert: " + path)
 
-    neues_paket = ttk.Button(buttons, text="Neues Paket anlegen",
-                             command=do_neues_paket)
-    neues_paket.pack(side="left", padx=3)
-    bearbeiten = ttk.Button(buttons, text=ablauf.STEP_LABELS["edit"],
+    new_package = ttk.Button(buttons, text="Neues Paket anlegen",
+                             command=do_new_package)
+    new_package.pack(side="left", padx=3)
+    edit = ttk.Button(buttons, text=runner_mod.STEP_LABELS["edit"],
                             command=lambda: start(["edit"]))
-    bearbeiten.pack(side="left", padx=3)
-    mit_hinweis(bearbeiten, ablauf.display_step_hint("edit"))
-    mit_hinweis(neues_paket,
+    edit.pack(side="left", padx=3)
+    with_note(edit, runner_mod.display_step_hint("edit"))
+    with_note(new_package,
                 "Legt ein neues Produkt an. Die Installerdatei wird von einer "
                 "Adresse geladen oder von diesem Rechner übernommen, analysiert, "
                 "und daraus entsteht eine vorbefüllte product.toml.")
     windows_update = ttk.Button(buttons, text="MSU-Update verwalten",
                                 command=do_windows_update)
     windows_update.pack(side="left", padx=3)
-    mit_hinweis(windows_update,
+    with_note(windows_update,
                 "Verwaltet die MSU-Dateien eines Windows-Update-Produkts. Du wählst "
                 "ein vorhandenes Produkt oder legst ein neues an und bestätigst "
                 "Dateien, Erscheinungsdatum und Ziel-Buildnummer. Mehrere Dateien "
                 "sind der Normalfall, weil DISM sich die nötigen "
                 "Checkpoint-Updates selbst heraussucht.")
-    versionen = ttk.Button(buttons, text=ablauf.STEP_LABELS["check"],
-                           command=do_versionen_pruefen)
-    versionen.pack(side="left", padx=3)
-    mit_hinweis(versionen,
+    versions = ttk.Button(buttons, text=runner_mod.STEP_LABELS["check"],
+                           command=do_versions_check)
+    versions.pack(side="left", padx=3)
+    with_note(versions,
                 "Fragt bei den Herstellern nach der aktuellen Version und füllt "
                 "die Spalte „Version Hersteller“. Ohne Auswahl laufen alle "
                 "Produkte mit hinterlegter [source] checkUrl. Braucht Internet; "
                 "das Ergebnis bleibt in check.json und ist danach auch ohne "
                 "Verbindung sichtbar.")
-    serverstand = ttk.Button(buttons, text="Serverstand abrufen",
-                             command=do_serverstand)
-    serverstand.pack(side="left", padx=3)
-    mit_hinweis(serverstand,
+    server_status = ttk.Button(buttons, text="Serverstand abrufen",
+                             command=do_server_status)
+    server_status.pack(side="left", padx=3)
+    with_note(server_status,
                 "Fragt über SSH ab, welche Produkte im Repository auf dem Server "
                 "und welche auf dem Depot liegen, jeweils mit Version. Danach "
                 "füllen sich die Spalten „Version Server“ und „Version Depot“. "
                 "Am Server wird dabei nichts verändert.")
-    liste_neu = ttk.Button(buttons, text="Liste neu lesen",
+    items_new = ttk.Button(buttons, text="Liste neu lesen",
                            command=lambda: refresh_tree())
-    liste_neu.pack(side="left", padx=3)
-    mit_hinweis(liste_neu, "Liest die lokalen Produktverzeichnisse unter products/ "
+    items_new.pack(side="left", padx=3)
+    with_note(items_new, "Liest die lokalen Produktverzeichnisse unter products/ "
                            "neu ein. Dafür wird keine Verbindung zum Server aufgebaut.")
 
     # Einzelschritte im festen Workflow-Raster:
     # sechs Spalten von links nach rechts (fetch -> ... -> retrieve),
     # zwei Zeilen nach Ort (Rechner/Server). Dadurch bleibt die
     # Reihenfolge lesbar, ohne dass zwei Schritte untereinander liegen.
-    state["step_buttons"] = {"edit": bearbeiten}
-    gruppen_zeile = {gruppe: index for index, (gruppe, _s) in enumerate(ablauf.STEP_GROUPS)}
-    schritt_zeile = {}
-    for gruppe, steps in ablauf.STEP_GROUPS:
+    state["step_buttons"] = {"edit": edit}
+    groups_line = {group: index for index, (group, _s) in enumerate(runner_mod.STEP_GROUPS)}
+    step_line = {}
+    for group, steps in runner_mod.STEP_GROUPS:
         for step in steps:
-            schritt_zeile[step] = gruppen_zeile[gruppe]
+            step_line[step] = groups_line[group]
 
-    for zeile, (gruppe, _steps) in enumerate(ablauf.STEP_GROUPS):
-        ttk.Label(schritte, text=gruppe).grid(
-            row=zeile, column=0, sticky="w", padx=(0, 10), pady=2)
+    for line, (group, _steps) in enumerate(runner_mod.STEP_GROUPS):
+        ttk.Label(steps_frame, text=group).grid(
+            row=line, column=0, sticky="w", padx=(0, 10), pady=2)
 
     # Die Gruppenbeschriftung bekommt eine feste Breite, damit die
     # sechs Workflow-Spalten in beiden Zeilen sauber deckungsgleich
     # beginnen.
-    schritte.columnconfigure(0, minsize=160)
+    steps_frame.columnconfigure(0, minsize=160)
 
-    for spalte in range(1, len(ablauf.ALL_STEPS) + 1):
+    for column in range(1, len(runner_mod.ALL_STEPS) + 1):
         # Gleiche Breite ueber alle Schrittspalten, auch wenn einzelne
         # Zellen absichtlich leer bleiben.
-        schritte.columnconfigure(spalte, weight=1, uniform="ablauf", minsize=145)
+        steps_frame.columnconfigure(column, weight=1, uniform="ablauf", minsize=145)
 
-    for spalte, step in enumerate(ablauf.ALL_STEPS, start=1):
-        zeile = schritt_zeile.get(step)
-        if zeile is None:
+    for column, step in enumerate(runner_mod.ALL_STEPS, start=1):
+        line = step_line.get(step)
+        if line is None:
             continue
-        knopf = ttk.Button(
-            schritte,
-            text=ablauf.STEP_LABELS[step],
+        button = ttk.Button(
+            steps_frame,
+            text=runner_mod.STEP_LABELS[step],
             command=lambda s=step: start([s]),
             width=18,
         )
-        knopf.grid(row=zeile, column=spalte, sticky="ew", padx=4, pady=3)
-        mit_hinweis(knopf, ablauf.display_step_hint(step))
-        state["step_buttons"][step] = knopf
+        button.grid(row=line, column=column, sticky="ew", padx=4, pady=3)
+        with_note(button, runner_mod.display_step_hint(step))
+        state["step_buttons"][step] = button
 
     # Ganzer Ablauf
-    alles = ttk.Button(actions, text="Alles ausführen",
-                       command=lambda: start(list(ablauf.DEFAULT_STEPS)))
-    alles.pack(side="left", padx=3)
-    mit_hinweis(alles, "Führt für alle ausgewählten Produkte nacheinander aus: "
-                + ", ".join(ablauf.STEP_LABELS[s] for s in ablauf.DEFAULT_STEPS)
+    everything = ttk.Button(actions, text="Alles ausführen",
+                       command=lambda: start(list(runner_mod.DEFAULT_STEPS)))
+    everything.pack(side="left", padx=3)
+    with_note(everything, "Führt für alle ausgewählten Produkte nacheinander aus: "
+                + ", ".join(runner_mod.STEP_LABELS[s] for s in runner_mod.DEFAULT_STEPS)
                 + ". Auf dem Depot eingespielt wird dabei nichts.")
 
-    alles_publish = ttk.Button(
+    everything_publish = ttk.Button(
         actions, text="Alles ausführen und einspielen",
-        command=lambda: start(list(ablauf.DEFAULT_STEPS) + ["publish"]))
-    alles_publish.pack(side="left", padx=3)
-    mit_hinweis(alles_publish,
+        command=lambda: start(list(runner_mod.DEFAULT_STEPS) + ["publish"]))
+    everything_publish.pack(side="left", padx=3)
+    with_note(everything_publish,
                 "Wie „Alles ausführen“, zusätzlich wird das fertige Paket auf dem "
                 "Depot eingespielt. Danach steht es den Clients zur Verfügung.")
-    state["ablauf_buttons"] = [alles, alles_publish]
-    mit_hinweis(prop_auswahl,
+    state["runner_buttons"] = [everything, everything_publish]
+    with_note(prop_selection,
                 "Legt fest, welche Vorgabewerte der Properties beim Einspielen auf "
                 "dem Depot gelten. Mit keep bleiben die bisherigen Vorgaben des "
                 "Depots, nur neue Properties bekommen die aus dem Paket. Mit package "
                 "gelten die Vorgaben aus dem Paket, also auch geänderte Vorgaben aus "
                 "product.toml. Werte, die einzelnen Clients oder Gruppen gegeben "
                 "wurden, bleiben in beiden Fällen erhalten.")
-    mit_hinweis(bump_knopf,
+    with_note(bump_button,
                 "Erhöht [package] version in der lokalen product.toml jedes "
                 "ausgewählten Produkts um 1, unmittelbar bevor hochgeladen wird. "
                 "„Paket bauen“ allein erhöht nichts. Hat sich die Produktversion "
                 "geändert, beginnt die Paketversion stattdessen wieder bei 1.")
-    mit_hinweis(stop_knopf,
+    with_note(stop_button,
                 "Bricht den ganzen Lauf nach dem ersten Produkt ab, bei dem ein "
                 "Schritt fehlschlägt. Ohne Haken werden die übrigen ausgewählten "
                 "Produkte trotzdem bearbeitet.")
@@ -771,7 +771,7 @@ def run_gui():
     cancel_button = ttk.Button(actions, text="Abbrechen", command=do_cancel,
                                state="disabled")
     cancel_button.pack(side="right", padx=3)
-    mit_hinweis(cancel_button, "Beendet den laufenden Schritt und bricht den restlichen "
+    with_note(cancel_button, "Beendet den laufenden Schritt und bricht den restlichen "
                                "Ablauf ab. Bereits erledigte Schritte werden nicht "
                                "rückgängig gemacht.")
 
@@ -782,47 +782,47 @@ def run_gui():
     # dem Einrichten kaum noch braucht.
     menubar = tk.Menu(root)
 
-    menue_datei = tk.Menu(menubar, tearoff=0)
-    menue_datei.add_command(label="Protokoll speichern", command=save_log)
-    menue_datei.add_separator()
-    menue_datei.add_command(label="Beenden", command=root.destroy)
-    menubar.add_cascade(label="Datei", menu=menue_datei)
+    menu_file = tk.Menu(menubar, tearoff=0)
+    menu_file.add_command(label="Protokoll speichern", command=save_log)
+    menu_file.add_separator()
+    menu_file.add_command(label="Beenden", command=root.destroy)
+    menubar.add_cascade(label="Datei", menu=menu_file)
 
-    menue_produkt = tk.Menu(menubar, tearoff=0)
-    menue_produkt.add_command(label="Neues Paket anlegen ...",
-                              command=do_neues_paket)
-    menue_produkt.add_command(label="MSU-Update verwalten ...",
+    menu_product = tk.Menu(menubar, tearoff=0)
+    menu_product.add_command(label="Neues Paket anlegen ...",
+                              command=do_new_package)
+    menu_product.add_command(label="MSU-Update verwalten ...",
                               command=do_windows_update)
-    menue_produkt.add_separator()
-    menue_produkt.add_command(label=ablauf.STEP_LABELS["check"],
-                              command=do_versionen_pruefen)
-    menue_produkt.add_command(label="Prüfadresse suchen ...",
-                              command=do_pruefadresse)
-    menue_produkt.add_separator()
-    menue_produkt.add_command(label="Liste neu lesen",
+    menu_product.add_separator()
+    menu_product.add_command(label=runner_mod.STEP_LABELS["check"],
+                              command=do_versions_check)
+    menu_product.add_command(label="Prüfadresse suchen ...",
+                              command=do_check_url)
+    menu_product.add_separator()
+    menu_product.add_command(label="Liste neu lesen",
                               command=lambda: refresh_tree())
-    menubar.add_cascade(label="Produkt", menu=menue_produkt)
+    menubar.add_cascade(label="Produkt", menu=menu_product)
 
-    menue_server = tk.Menu(menubar, tearoff=0)
-    menue_server.add_command(label="Verbindung testen", command=do_test)
-    menue_server.add_command(label="Public Key anzeigen", command=do_pubkey)
-    menue_server.add_command(label="Serverstand abrufen", command=do_serverstand)
-    menue_server.add_separator()
-    menue_server.add_command(label="Server-Ordner bereinigen",
+    menu_server = tk.Menu(menubar, tearoff=0)
+    menu_server.add_command(label="Verbindung testen", command=do_test)
+    menu_server.add_command(label="Public Key anzeigen", command=do_pubkey)
+    menu_server.add_command(label="Serverstand abrufen", command=do_server_status)
+    menu_server.add_separator()
+    menu_server.add_command(label="Server-Ordner bereinigen",
                              command=lambda: start(["cleanup"]))
     # Bewusst ins Menue und nicht in die Knopfleiste: das Einzige im
     # Panel, das etwas unwiederbringlich entfernt. Ein Knopf neben
     # "Liste neu lesen" waere zu leicht zu treffen.
-    menue_server.add_command(label="Produkt auf dem Server löschen ...",
-                             command=do_loeschen)
-    menubar.add_cascade(label="Server", menu=menue_server)
+    menu_server.add_command(label="Produkt auf dem Server löschen ...",
+                             command=do_delete)
+    menubar.add_cascade(label="Server", menu=menu_server)
 
-    menue_info = tk.Menu(menubar, tearoff=0)
-    menue_info.add_command(
+    menu_info = tk.Menu(menubar, tearoff=0)
+    menu_info.add_command(
         label="Version anzeigen",
-        command=lambda: messagebox.showinfo("Info", stand.projekt_versionsinfo(),
+        command=lambda: messagebox.showinfo("Info", status.project_version_info(),
                                             parent=root))
-    menubar.add_cascade(label="Info", menu=menue_info)
+    menubar.add_cascade(label="Info", menu=menu_info)
 
     root.config(menu=menubar)
 
@@ -830,15 +830,15 @@ def run_gui():
     # haengen nicht darin und muessen einzeln genannt werden. Ohne das
     # liesse sich waehrend eines laufenden Vorgangs ein zweiter starten.
     # "Beenden" und "Protokoll speichern" bleiben bedienbar.
-    state["menue_eintraege"] = [
-        (menue_produkt, "Neues Paket anlegen ..."),
-        (menue_produkt, "MSU-Update verwalten ..."),
-        (menue_produkt, "Liste neu lesen"),
-        (menue_server, "Verbindung testen"),
-        (menue_server, "Public Key anzeigen"),
-        (menue_server, "Serverstand abrufen"),
-        (menue_server, "Server-Ordner bereinigen"),
-        (menue_server, "Produkt auf dem Server löschen ..."),
+    state["menu_entries"] = [
+        (menu_product, "Neues Paket anlegen ..."),
+        (menu_product, "MSU-Update verwalten ..."),
+        (menu_product, "Liste neu lesen"),
+        (menu_server, "Verbindung testen"),
+        (menu_server, "Public Key anzeigen"),
+        (menu_server, "Serverstand abrufen"),
+        (menu_server, "Server-Ordner bereinigen"),
+        (menu_server, "Produkt auf dem Server löschen ..."),
     ]
 
     # --- Startzustand ------------------------------------------------
@@ -862,7 +862,7 @@ def run_gui():
         except Exception as exc:  # noqa: BLE001
             proxy_var.set("Proxy: nicht ermittelbar (" + str(exc) + ")")
 
-    def gleiche_werkzeuge_ab():
+    def sync_tools():
         """
         Bringt die Skripte auf dem Server beim Start auf den aktuellen
         Stand - bin/, common/, framework.toml, aber keine Produkte.
@@ -880,39 +880,39 @@ def run_gui():
         """
         def work():
             try:
-                runner = ablauf.Runner(log=lambda _zeile: None)
+                runner = runner_mod.Runner(log=lambda _line: None)
                 server = runner.server()
-                lokal = transport.tool_manifest()
-                entfernt = server.read_tool_manifest()
-                neu, geaendert, entfallen = transport.manifest_unterschied(
-                    lokal, entfernt)
-                if not (neu or geaendert or entfallen):
+                local = transport.tool_manifest()
+                removed = server.read_tool_manifest()
+                new, changed, dropped = transport.manifest_difference(
+                    local, removed)
+                if not (new or changed or dropped):
                     return
 
                 # Erst uebertragen, dann melden. Andernfalls stuende bei
                 # einem Abbruch eine Meldung im Protokoll ueber etwas,
                 # das gar nicht stattgefunden hat.
-                server.sync_tools(log=lambda _zeile: None, manifest=lokal)
+                server.sync_tools(log=lambda _line: None, manifest=local)
 
                 emit("")
-                if not entfernt:
+                if not removed:
                     emit("--- Server-Werkzeuge erstmalig uebertragen "
-                         "({0} Dateien)".format(len(lokal)))
+                         "({0} Dateien)".format(len(local)))
                 else:
                     emit("--- Server-Werkzeuge aktualisiert")
-                    for pfad in geaendert:
-                        emit("    geaendert: " + pfad)
-                    for pfad in neu:
-                        emit("    neu      : " + pfad)
-                    for pfad in entfallen:
-                        emit("    entfaellt: " + pfad)
+                    for path in changed:
+                        emit("    geaendert: " + path)
+                    for path in new:
+                        emit("    neu      : " + path)
+                    for path in dropped:
+                        emit("    entfaellt: " + path)
                 emit("")
             except Exception:  # noqa: BLE001 - ohne Server bleibt es still
                 return
 
         threading.Thread(target=work, daemon=True).start()
 
-    def stelle_startgeometrie_sicher():
+    def ensure_start_geometry():
         """
         Stellt sicher, dass beim ersten Anzeigen genug Hoehe fuer die
         Statuszeile vorhanden ist. Auf manchen Systemen liegt die
@@ -920,18 +920,18 @@ def run_gui():
         ueber der festen Startgeometrie.
         """
         root.update_idletasks()
-        req_breite = root.winfo_reqwidth()
-        req_hoehe = root.winfo_reqheight()
-        breite = max(root.winfo_width(), req_breite, 900)
-        hoehe = max(root.winfo_height(), req_hoehe, 600)
-        root.geometry("{0}x{1}".format(breite, hoehe))
-        root.minsize(max(1024, req_breite), max(800, req_hoehe))
+        req_width = root.winfo_reqwidth()
+        req_height = root.winfo_reqheight()
+        width = max(root.winfo_width(), req_width, 900)
+        height = max(root.winfo_height(), req_height, 600)
+        root.geometry("{0}x{1}".format(width, height))
+        root.minsize(max(1024, req_width), max(800, req_height))
 
-    stelle_startgeometrie_sicher()
+    ensure_start_geometry()
     refresh_tree()
     probe_environment()
-    gleiche_werkzeuge_ab()
-    emit(stand.projekt_name() + " bereit.")
+    sync_tools()
+    emit(status.project_name() + " bereit.")
     emit("Produkte oben auswählen (Mehrfachauswahl mit Strg), dann einen "
          "Schritt oder 'Alles ausführen'.")
     emit("")
@@ -944,9 +944,9 @@ def main(argv):
     if "--cli" in argv or "--help" in argv or "-h" in argv:
         if "--help" in argv or "-h" in argv:
             print(__doc__)
-            print("Schritte: " + ", ".join(ablauf.ALL_STEPS))
+            print("Schritte: " + ", ".join(runner_mod.ALL_STEPS))
             return 0
-        return ablauf.run_cli(argv[1:])
+        return runner_mod.run_cli(argv[1:])
     return run_gui()
 
 

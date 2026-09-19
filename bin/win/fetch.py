@@ -48,7 +48,7 @@ def product_config(product_id):
         raise FetchError("product.toml ist fehlerhaft: " + str(exc))
 
 
-def fetch_product(product_id, cfg=None, log=print, erinnern=True):
+def fetch_product(product_id, cfg=None, log=print, remember=True):
     """
     Laedt die Installerdatei von [source] url.
 
@@ -73,17 +73,17 @@ def fetch_product(product_id, cfg=None, log=print, erinnern=True):
 
     previous = os.path.getsize(dest) if os.path.isfile(dest) else 0
     try:
-        _pfad, quellname = ofwhttp.download(url, dest, cfg=cfg, log=log)
+        _path, vendor_filename = ofwhttp.download(url, dest, cfg=cfg, log=log)
     except ofwhttp.DownloadError as exc:
         raise FetchError(str(exc))
 
     now = os.path.getsize(dest)
-    probe.merke_quellname(product_id, quellname, now)
+    probe.remember_vendor_filename(product_id, vendor_filename, now)
     if previous and previous == now:
         log("  Die Datei ist unveraendert geblieben (gleiche Groesse).")
     elif previous:
         log("  Die Datei wurde ersetzt ({0} -> {1} Byte).".format(previous, now))
-    if erinnern:
+    if remember:
         log("  Nicht vergessen: probe.py ausfuehren, sonst bricht der Build ab.")
     return dest
 

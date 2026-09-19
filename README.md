@@ -34,11 +34,11 @@ framework.toml     Projektname, Version, Produkt-Praefix, Depot-Pfad
 bin/win/           Windows: fetch, probe, inno, review, newproduct, msuimport,
                    transport, ofwhttp, versioncheck
                    Panel in Schichten: opsi_panel.py baut das Fenster,
-                   panel_stand (was vorliegt), panel_ablauf (was getan
-                   wird, auch --cli), panel_bausteine (Widgets),
-                   panel_tabelle (die Produktliste), panel_review,
-                   panel_paket, panel_msu, panel_pruefadresse,
-                   panel_loeschen (die Fenster); Starter sync.ps1
+                   panel_status (was vorliegt), panel_runner (was getan
+                   wird, auch --cli), panel_widgets (Widgets),
+                   panel_table (die Produktliste), panel_review,
+                   panel_package, panel_msu, panel_checkurl,
+                   panel_remove (die Fenster); Starter sync.ps1
 bin/build/         Ubuntu:  generate.py, opsi-build.sh, depot-list.py,
                    product-remove.py
 docs/              Vertiefung zu den schwierigen Typen
@@ -364,7 +364,7 @@ prüft zusätzlich `generate.py` und **bricht den Bau ab**. Damit hängt die Abs
 nicht daran, ob jemand das Fenster gelesen hat.
 
 **Typabhängige Felder stehen immer in der Feldliste, nur nicht immer im Fenster.** Die
-Liste entsteht in `sammle()`, also *bevor* das Fenster aufgeht. Richtete sie sich nach dem
+Liste entsteht in `collect()`, also *bevor* das Fenster aufgeht. Richtete sie sich nach dem
 gerade eingetragenen Typ, bekäme niemand das Feld für den Installationsbefehl zu sehen,
 der den Typ erst im Fenster auf `generic` setzt — und der Bau bräche danach ab. Die Felder
 tragen deshalb ein `nur_bei_typ`, und die Oberfläche blendet sie beim Wechsel ein und aus.
@@ -389,20 +389,20 @@ die eine Zeile, samt Einrückung, Spaltenausrichtung und Kommentar am Zeilenende
 `# TODO`-Merkposten verschwindet dabei vollständig, sobald das Feld gefüllt ist — auch
 seine Fortsetzungszeilen, die sonst unter einem gesetzten Wert etwas Falsches behaupteten.
 
-**Was im Bestätigungsfenster steht, beschreibt der Feldkatalog `FELDER` in `review.py` —
+**Was im Bestätigungsfenster steht, beschreibt der Feldkatalog `FIELDS` in `review.py` —
 einmal.** Er nennt je Feld die Sektion, die Art (`text`, `auswahl`, `zahl`, `liste`,
 `zeilen`, `features`, `ja_nein_leer`, `datei`), die Registerkarte im Fenster und bei Bedarf die Installertypen, zu
-denen es gehört. Daraus baut `sammle()` die Liste, die Oberfläche wählt danach ihr Bedienelement,
-und `uebernehmen()` schlägt darin nach, wie der Wert zu schreiben ist. Anzeigen und
+denen es gehört. Daraus baut `collect()` die Liste, die Oberfläche wählt danach ihr Bedienelement,
+und `apply()` schlägt darin nach, wie der Wert zu schreiben ist. Anzeigen und
 Speichern können dadurch nicht auseinanderlaufen. Die Kennung eines Feldes ist
-`sektion.schluessel` und nicht der Schlüssel allein: `[install] command` und
+`section.key` und nicht der Schlüssel allein: `[install] command` und
 `[uninstall] command` heißen beide `command`.
 
-**Die Array-Tabellen beschreibt der Katalog `BLOECKE` in `review.py`.** `[[pre.registry]]`,
+**Die Array-Tabellen beschreibt der Katalog `BLOCKS` in `review.py`.** `[[pre.registry]]`,
 `[[pre.command]]`, `[[post.registry]]`, `[[post.command]]`, `[[payload]]` und
 `[[property]]` stehen dort mit ihren Angaben, der Registerkarte und den Spalten der Tabelle.
 Geprüft wird ein Block mit denselben Funktionen aus `generate.py`, die auch der Bau benutzt
-(`registry_entries`, `command_entries`, `own_property_entries`). `setze_bloecke()` ändert
+(`registry_entries`, `command_entries`, `own_property_entries`). `set_blocks()` ändert
 unveränderte Blöcke nicht, bei geänderten nur die geänderten Zeilen, und liest das Ergebnis
 vor dem Schreiben mit `tomllib` zur Probe.
 
@@ -499,11 +499,11 @@ python -m unittest discover -s tests
 | `test_review.py` | Befunde, Feldkatalog, Zurückschreiben einzelner Zeilen und ganzer Blöcke, Merkposten, Vorschau des Aufrufs, Bildgröße; dazu Stellen der opsi-Skripte (Installer-Log, Erkennungswege, Dell-BIOS) |
 | `test_msuimport.py` | Begleitdateien, Quellenreihenfolge, Prüfsummen |
 | `test_ofwhttp.py` | Der Dateiname, den ein Server beim Ausliefern nennt: Content-Disposition, Zieladresse, Prozentkodierung |
-| `test_transport.py`, `test_transport_buendel.py` | Aufruf zum Entfernen, Merkzettel als letzter Archiveintrag, rsync-Befehl, Auspacken der zurückgeholten Pakete |
+| `test_transport.py`, `test_transport_bundle.py` | Aufruf zum Entfernen, Merkzettel als letzter Archiveintrag, rsync-Befehl, Auspacken der zurückgeholten Pakete |
 | `test_depot_list.py` | Serverstand, gebaute Pakete, Versionsvergleich und Sortierung der Vergleichszeichen; aus dem Panel Ablauf eines Laufs, Paketversion, Serverabgleich und Werkzeugabgleich |
 | `test_product_remove.py` | Sperren beim Löschen, Aufruf von `opsi-package-manager` |
 | `test_opsi_build.py` | `opsi-build.sh` mit `--no-package` in einem Wegwerf-Repository, sofern `bash` und `python3` vorhanden sind |
-| `test_panel_tabelle.py` | Die Produktliste an einem echten Tk-Baum im versteckten Fenster: Zeilen aus `products/`, Vergleichszeichen, Sortierung, Zeilen nur vom Server, Auswahl |
+| `test_panel_table.py` | Die Produktliste an einem echten Tk-Baum im versteckten Fenster: Zeilen aus `products/`, Vergleichszeichen, Sortierung, Zeilen nur vom Server, Auswahl |
 | `test_panel_module.py` | Die Aufteilung selbst: kein Modul holt `tkinter` beim Import, der kopflose Kern kennt es gar nicht, kein Dialog importiert das Fenster, keine Funktion vergibt einen Modulnamen |
 
 Dazu rendert `python bin/build/generate.py --selftest` jeden Installertyp und prüft die

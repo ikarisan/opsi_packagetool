@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-panel_bausteine.py - Bausteine fuer die Oberflaeche.
+panel_widgets.py - Bausteine fuer die Oberflaeche.
 
 Widgets ohne Produktwissen: eine Blasenhilfe, ein mehrzeiliges Eingabe-
 feld, ein Gitternetz ueber einer Tabelle, eine Liste zum Bearbeiten von
@@ -21,58 +21,58 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import review as review_mod      # noqa: E402
 
 
-def bei_aenderung(variable, rueckruf):
-    """Ruft rueckruf() bei jeder Aenderung - an einer StringVar wie an
+def on_change(variable, callback):
+    """Ruft callback() bei jeder Aenderung - an einer StringVar wie an
     den Feldern unten, die nur so tun, als waeren sie eine."""
-    if hasattr(variable, "beobachte"):
-        variable.beobachte(rueckruf)
+    if hasattr(variable, "watch"):
+        variable.watch(callback)
     else:
-        variable.trace_add("write", lambda *_a: rueckruf())
+        variable.trace_add("write", lambda *_a: callback())
 
 
-class ZeilenFeld:
+class LinesField:
     """
     Ein mehrzeiliges Eingabefeld mit der Schnittstelle einer StringVar:
-    get(), set() und beobachte(). Das Bestaetigungsfenster behandelt
+    get(), set() und watch(). Das Bestaetigungsfenster behandelt
     damit alle Felder gleich, egal welches Bedienelement dahintersteht.
 
     Fuer msiProperties: ein Eintrag je Zeile. Als Komma-Liste wie bei den
     Prozessen zerfiele INSTALLDIR="C:\\A,B" in zwei Teile.
     """
 
-    def __init__(self, eltern, wert, hoehe=2, umbrechen=False):
+    def __init__(self, parent, value, height=2, wrap=False):
         import tkinter as tk
-        self._rueckrufe = []
+        self._callbacks = []
         # Zwei Zeilen reichen fuer den Alltag (ALLUSERS, REBOOT); mehr
         # rollt. Hoeher hiesse: das ganze Fenster waechst mit.
-        self.widget = tk.Text(eltern, height=hoehe, width=40,
-                              wrap="word" if umbrechen else "none",
+        self.widget = tk.Text(parent, height=height, width=40,
+                              wrap="word" if wrap else "none",
                               undo=True, font="TkDefaultFont")
-        self.set(wert)
-        self.widget.bind("<<Modified>>", self._geaendert)
+        self.set(value)
+        self.widget.bind("<<Modified>>", self._changed)
 
     def get(self):
         return self.widget.get("1.0", "end-1c")
 
-    def set(self, wert):
+    def set(self, value):
         self.widget.delete("1.0", "end")
-        self.widget.insert("1.0", wert or "")
+        self.widget.insert("1.0", value or "")
         self.widget.edit_modified(False)
 
-    def beobachte(self, rueckruf):
-        self._rueckrufe.append(rueckruf)
+    def watch(self, callback):
+        self._callbacks.append(callback)
 
-    def _geaendert(self, _ereignis=None):
+    def _changed(self, _event=None):
         # <<Modified>> kommt nur, wenn der Merker umschlaegt. Ohne das
         # Zuruecksetzen gaebe es genau ein Ereignis und danach keines mehr.
         if not self.widget.edit_modified():
             return
         self.widget.edit_modified(False)
-        for rueckruf in self._rueckrufe:
-            rueckruf()
+        for callback in self._callbacks:
+            callback()
 
 
-class Blasenhilfe:
+class Tooltip:
     """
     Ein Hinweis als kleines Fenster neben dem Mauszeiger ("Tooltip").
 
@@ -81,92 +81,92 @@ class Blasenhilfe:
     einer kurzen Verzoegerung, bricht lange Texte um, bleibt auf dem
     Bildschirm und verschwindet beim Verlassen, Klicken oder Tippen.
 
-    "status" ist optional ein Paar (setzen(text), zuruecksetzen()) - dann
+    "status" ist optional ein Paar (set_value(text), zuruecksetzen()) - dann
     steht der Text zusaetzlich in der Statuszeile des Hauptfensters.
     """
 
-    VERZOEGERUNG_MS = 500
-    BREITE = 420            # Umbruchbreite bei 96 dpi, wird skaliert
-    HINTERGRUND = "#ffffe1"
+    DELAY_MS = 500
+    WIDTH = 420            # Umbruchbreite bei 96 dpi, wird skaliert
+    BACKGROUND = "#ffffe1"
 
-    def __init__(self, widget, text="", status=None, binden=True):
+    def __init__(self, widget, text="", status=None, bind=True):
         self.widget = widget
         self.text = text
         self.status = status
-        self.fenster = None
+        self.window = None
         self.plan = None
-        if binden:
-            widget.bind("<Enter>", lambda _e: self.zeige_spaeter(), add="+")
-            for ereignis in ("<Leave>", "<ButtonPress>", "<KeyPress>"):
-                widget.bind(ereignis, lambda _e: self.verstecke(), add="+")
-            widget.bind("<Destroy>", lambda _e: self.verstecke(), add="+")
+        if bind:
+            widget.bind("<Enter>", lambda _e: self.show_later(), add="+")
+            for event in ("<Leave>", "<ButtonPress>", "<KeyPress>"):
+                widget.bind(event, lambda _e: self.hide(), add="+")
+            widget.bind("<Destroy>", lambda _e: self.hide(), add="+")
 
-    def zeige_spaeter(self, text=None):
+    def show_later(self, text=None):
         if text is not None:
             self.text = text
-        self.verstecke()
+        self.hide()
         if not self.text:
             return
         if self.status:
             self.status[0](self.text)
-        self.plan = self.widget.after(self.VERZOEGERUNG_MS, self._zeige)
+        self.plan = self.widget.after(self.DELAY_MS, self._show)
 
-    def verstecke(self):
+    def hide(self):
         if self.plan is not None:
             try:
                 self.widget.after_cancel(self.plan)
             except Exception:  # noqa: BLE001 - Widget schon weg
                 pass
             self.plan = None
-        if self.fenster is not None:
+        if self.window is not None:
             try:
-                self.fenster.destroy()
+                self.window.destroy()
             except Exception:  # noqa: BLE001
                 pass
-            self.fenster = None
+            self.window = None
             if self.status:
                 self.status[1]()
         elif self.status and self.text:
             self.status[1]()
 
-    def _zeige(self):
+    def _show(self):
         import tkinter as tk
         self.plan = None
         try:
             if not self.widget.winfo_viewable():
                 return
-            faktor = self.widget.winfo_fpixels("1i") / 96.0
-            fenster = tk.Toplevel(self.widget)
+            factor = self.widget.winfo_fpixels("1i") / 96.0
+            window = tk.Toplevel(self.widget)
         except tk.TclError:
             return
-        fenster.wm_overrideredirect(True)
+        window.wm_overrideredirect(True)
         try:
-            fenster.attributes("-topmost", True)
+            window.attributes("-topmost", True)
         except tk.TclError:
             pass
-        tk.Label(fenster, text=self.text, justify="left", background=self.HINTERGRUND,
+        tk.Label(window, text=self.text, justify="left", background=self.BACKGROUND,
                  foreground="#000000", relief="solid", borderwidth=1,
-                 wraplength=int(self.BREITE * faktor), padx=6, pady=4).pack()
-        fenster.update_idletasks()
-        breite, hoehe = fenster.winfo_reqwidth(), fenster.winfo_reqheight()
-        x = self.widget.winfo_pointerx() + int(12 * faktor)
-        y = self.widget.winfo_pointery() + int(20 * faktor)
-        schirm_b, schirm_h = fenster.winfo_screenwidth(), fenster.winfo_screenheight()
-        if x + breite > schirm_b - 4:
-            x = max(4, schirm_b - breite - 4)
-        if y + hoehe > schirm_h - 4:
-            y = max(4, self.widget.winfo_pointery() - hoehe - int(8 * faktor))
-        fenster.wm_geometry("+{0}+{1}".format(x, y))
-        self.fenster = fenster
+                 wraplength=int(self.WIDTH * factor), padx=6, pady=4).pack()
+        window.update_idletasks()
+        width, height = window.winfo_reqwidth(), window.winfo_reqheight()
+        x = self.widget.winfo_pointerx() + int(12 * factor)
+        y = self.widget.winfo_pointery() + int(20 * factor)
+        screen_b, screen_h = window.winfo_screenwidth(), window.winfo_screenheight()
+        if x + width > screen_b - 4:
+            x = max(4, screen_b - width - 4)
+        if y + height > screen_h - 4:
+            y = max(4, self.widget.winfo_pointery() - height - int(8 * factor))
+        window.wm_geometry("+{0}+{1}".format(x, y))
+        self.window = window
 
 
-def hinweis(widget, text, status=None):
+def note(widget, text, status=None):
     """Haengt einen Hinweis an ein Bedienelement - siehe Blasenhilfe."""
-    Blasenhilfe(widget, text, status)
+    Tooltip(widget, text, status)
     return widget
 
 
-class UeberschriftHinweise:
+class HeadingNotes:
     """
     Hinweise fuer die Spaltenueberschriften eines Treeview und, wo
     angegeben, fuer einzelne Zellen. Weder eine Ueberschrift noch eine
@@ -177,54 +177,54 @@ class UeberschriftHinweise:
     die Vergleichsspalten: das Zeichen allein erklaert sich nicht.
     """
 
-    def __init__(self, tree, texte, status=None, zellen=None):
+    def __init__(self, tree, texts, status=None, cells=None):
         self.tree = tree
-        self.texte = texte
-        self.zellen = zellen or {}
-        self.aktuell = None
-        self.blase = Blasenhilfe(tree, status=status, binden=False)
-        tree.bind("<Motion>", self._bewegt, add="+")
-        for ereignis in ("<Leave>", "<ButtonPress>"):
-            tree.bind(ereignis, lambda _e: self._weg(), add="+")
+        self.texts = texts
+        self.cells = cells or {}
+        self.current = None
+        self.tooltip = Tooltip(tree, status=status, bind=False)
+        tree.bind("<Motion>", self._moved, add="+")
+        for event in ("<Leave>", "<ButtonPress>"):
+            tree.bind(event, lambda _e: self._route(), add="+")
 
-    def _spalte(self, x, y, bereich="heading"):
-        if self.tree.identify_region(x, y) != bereich:
+    def _column(self, x, y, area="heading"):
+        if self.tree.identify_region(x, y) != area:
             return None
-        kennung = self.tree.identify_column(x)
-        if kennung == "#0":
+        tag = self.tree.identify_column(x)
+        if tag == "#0":
             return "#0"
-        anzeige = self.tree.cget("displaycolumns")
-        if not anzeige or anzeige in ("#all", ("#all",)):
-            anzeige = self.tree.cget("columns")
+        display = self.tree.cget("displaycolumns")
+        if not display or display in ("#all", ("#all",)):
+            display = self.tree.cget("columns")
         try:
-            return anzeige[int(kennung[1:]) - 1]
+            return display[int(tag[1:]) - 1]
         except (ValueError, IndexError):
             return None
 
-    def _bewegt(self, ereignis):
-        spalte = self._spalte(ereignis.x, ereignis.y)
-        text = self.texte.get(spalte) if spalte else None
-        stelle = ("kopf", spalte)
-        if spalte is None and self.zellen:
-            spalte = self._spalte(ereignis.x, ereignis.y, "cell")
-            zeile = self.tree.identify_row(ereignis.y)
-            if spalte in self.zellen and zeile:
-                inhalt = str(self.tree.set(zeile, spalte)).strip()
-                text = self.zellen[spalte].get(inhalt)
-                stelle = ("zelle", spalte, zeile, inhalt)
-        if stelle == self.aktuell:
+    def _moved(self, event):
+        column = self._column(event.x, event.y)
+        text = self.texts.get(column) if column else None
+        position = ("kopf", column)
+        if column is None and self.cells:
+            column = self._column(event.x, event.y, "cell")
+            line = self.tree.identify_row(event.y)
+            if column in self.cells and line:
+                content = str(self.tree.set(line, column)).strip()
+                text = self.cells[column].get(content)
+                position = ("zelle", column, line, content)
+        if position == self.current:
             return
-        self._weg()
-        self.aktuell = stelle
+        self._route()
+        self.current = position
         if text:
-            self.blase.zeige_spaeter(text)
+            self.tooltip.show_later(text)
 
-    def _weg(self):
-        self.aktuell = None
-        self.blase.verstecke()
+    def _route(self):
+        self.current = None
+        self.tooltip.hide()
 
 
-class Gitternetz:
+class Grid:
     """
     Duenne Linien zwischen den Zeilen und Spalten eines ttk.Treeview.
 
@@ -234,64 +234,64 @@ class Gitternetz:
     naechsten Leerlauf, nicht bei jedem Ereignis einzeln.
     """
 
-    FARBE = "#dcdcdc"
+    COLOR = "#dcdcdc"
 
     def __init__(self, tree):
         self.tree = tree
-        self.linien = []
-        self.geplant = False
-        for ereignis in ("<Configure>", "<B1-Motion>", "<ButtonRelease-1>", "<MouseWheel>",
+        self.strokes = []
+        self.planned = False
+        for event in ("<Configure>", "<B1-Motion>", "<ButtonRelease-1>", "<MouseWheel>",
                          "<KeyRelease>", "<<TreeviewSelect>>"):
-            tree.bind(ereignis, self.planen, add="+")
+            tree.bind(event, self.plan, add="+")
 
-    def planen(self, *_argumente):
-        if not self.geplant:
-            self.geplant = True
-            self.tree.after_idle(self.zeichne)
+    def plan(self, *_arguments):
+        if not self.planned:
+            self.planned = True
+            self.tree.after_idle(self.draw)
 
-    def _linie(self, nummer):
+    def _stroke(self, number):
         import tkinter as tk
-        while nummer >= len(self.linien):
-            linie = tk.Frame(self.tree, background=self.FARBE, borderwidth=0,
+        while number >= len(self.strokes):
+            stroke = tk.Frame(self.tree, background=self.COLOR, borderwidth=0,
                              highlightthickness=0)
             # Ein Klick genau auf die Linie geht an die Tabelle weiter,
             # samt Strg/Umschalt fuer die Mehrfachauswahl.
-            for ereignis in ("<ButtonPress-1>", "<ButtonRelease-1>"):
-                linie.bind(ereignis, lambda e, art=ereignis: self.tree.event_generate(
-                    art, x=e.x_root - self.tree.winfo_rootx(),
+            for event in ("<ButtonPress-1>", "<ButtonRelease-1>"):
+                stroke.bind(event, lambda e, kind=event: self.tree.event_generate(
+                    kind, x=e.x_root - self.tree.winfo_rootx(),
                     y=e.y_root - self.tree.winfo_rooty(), state=e.state))
-            self.linien.append(linie)
-        return self.linien[nummer]
+            self.strokes.append(stroke)
+        return self.strokes[number]
 
-    def zeichne(self):
-        self.geplant = False
+    def draw(self):
+        self.planned = False
         tree = self.tree
-        sichtbar = []
+        visible = []
         for iid in tree.get_children(""):
-            kasten = tree.bbox(iid)
-            if kasten:
-                sichtbar.append(kasten)
-        nummer = 0
-        if sichtbar:
-            oben = sichtbar[0][1]
-            breite = tree.winfo_width()
-            hoehe = tree.winfo_height() - oben
+            box = tree.bbox(iid)
+            if box:
+                visible.append(box)
+        number = 0
+        if visible:
+            top = visible[0][1]
+            width = tree.winfo_width()
+            height = tree.winfo_height() - top
             x = 0
-            spalten = ["#0"] if "tree" in str(tree.cget("show")) else []
-            spalten += list(tree.cget("displaycolumns") if tree.cget("displaycolumns")
+            columns = ["#0"] if "tree" in str(tree.cget("show")) else []
+            columns += list(tree.cget("displaycolumns") if tree.cget("displaycolumns")
                             not in ("#all", ("#all",)) else tree.cget("columns"))
-            for spalte in spalten[:-1]:
-                x += int(tree.column(spalte, "width"))
-                self._linie(nummer).place(x=x - 1, y=oben, width=1, height=hoehe)
-                nummer += 1
-            for _x, y, _b, h in sichtbar:
-                self._linie(nummer).place(x=0, y=y + h - 1, width=breite, height=1)
-                nummer += 1
-        for linie in self.linien[nummer:]:
-            linie.place_forget()
+            for column in columns[:-1]:
+                x += int(tree.column(column, "width"))
+                self._stroke(number).place(x=x - 1, y=top, width=1, height=height)
+                number += 1
+            for _x, y, _b, h in visible:
+                self._stroke(number).place(x=0, y=y + h - 1, width=width, height=1)
+                number += 1
+        for stroke in self.strokes[number:]:
+            stroke.place_forget()
 
 
-class BlockTabelle:
+class BlockTable:
     """
     Die Bloecke einer Art ([[pre.registry]] ...) als Tabelle mit
     Hinzufuegen, Bearbeiten, Entfernen und Verschieben. Was eine Angabe
@@ -299,187 +299,187 @@ class BlockTabelle:
     die Oberflaeche.
 
     Jeder Block traegt review.HERKUNFT, seinen Platz in der Datei. Daran
-    erkennt setze_bloecke(), was unveraendert stehen bleiben kann.
+    erkennt set_blocks(), was unveraendert stehen bleiben kann.
     """
 
-    def __init__(self, eltern, name, eintraege, fenster):
+    def __init__(self, parent, name, entries, window):
         from tkinter import ttk
         self.name = name
-        self.fenster = fenster
+        self.window = window
         self.definition = review_mod.block_def(name)
-        self.original = [dict(e) for e in eintraege]
-        self.eintraege = [dict(e, **{review_mod.HERKUNFT: i})
-                          for i, e in enumerate(eintraege)]
-        self.widget = ttk.LabelFrame(eltern, text=self.definition["titel"], padding=6)
-        spalten = self.definition["spalten"]
-        titel = {a["schluessel"]: a["beschriftung"] for a in self.definition["angaben"]}
-        kasten = ttk.Frame(self.widget)
-        kasten.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(kasten, columns=spalten, show="headings", height=5,
+        self.original = [dict(e) for e in entries]
+        self.entries = [dict(e, **{review_mod.ORIGIN: i})
+                          for i, e in enumerate(entries)]
+        self.widget = ttk.LabelFrame(parent, text=self.definition["title"], padding=6)
+        columns = self.definition["columns"]
+        title = {a["key"]: a["label"] for a in self.definition["specs"]}
+        box = ttk.Frame(self.widget)
+        box.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(box, columns=columns, show="headings", height=5,
                                  selectmode="browse")
-        for spalte in spalten:
-            self.tree.heading(spalte, text=titel[spalte], anchor="w")
-            self.tree.column(spalte, width=140 if spalte != spalten[-1] else 320,
+        for column in columns:
+            self.tree.heading(column, text=title[column], anchor="w")
+            self.tree.column(column, width=140 if column != columns[-1] else 320,
                              anchor="w")
-        leiste = ttk.Scrollbar(kasten, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=leiste.set)
+        bar = ttk.Scrollbar(box, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=bar.set)
         self.tree.pack(side="left", fill="both", expand=True)
-        leiste.pack(side="right", fill="y")
-        knoepfe = ttk.Frame(self.widget)
-        knoepfe.pack(fill="x", pady=(4, 0))
-        for text, befehl, erklaerung in (
-                ("Hinzufügen …", self.hinzufuegen,
+        bar.pack(side="right", fill="y")
+        buttons = ttk.Frame(self.widget)
+        buttons.pack(fill="x", pady=(4, 0))
+        for text, command, explanation in (
+                ("Hinzufügen …", self.add,
                  "Legt einen neuen Block an. Er wird in einem eigenen Fenster "
                  "ausgefüllt und beim Bestätigen sofort geprüft."),
-                ("Bearbeiten …", self.bearbeiten,
+                ("Bearbeiten …", self.edit,
                  "Öffnet den markierten Block zum Bearbeiten. Ein Doppelklick auf "
                  "die Zeile tut dasselbe."),
-                ("Entfernen", self.entfernen,
+                ("Entfernen", self.remove,
                  "Entfernt den markierten Block. In product.toml geschrieben wird "
                  "erst mit „Übernehmen und weiter“."),
-                ("Nach oben", lambda: self.verschieben(-1),
+                ("Nach oben", lambda: self.move(-1),
                  "Schiebt den markierten Block eine Zeile nach oben. Die Reihenfolge "
                  "ist die, in der das Paket die Blöcke abarbeitet."),
-                ("Nach unten", lambda: self.verschieben(1),
+                ("Nach unten", lambda: self.move(1),
                  "Schiebt den markierten Block eine Zeile nach unten. Die Reihenfolge "
                  "ist die, in der das Paket die Blöcke abarbeitet.")):
-            hinweis(ttk.Button(knoepfe, text=text, command=befehl), erklaerung).pack(
+            note(ttk.Button(buttons, text=text, command=command), explanation).pack(
                 side="left", padx=(0, 4))
-        self.tree.bind("<Double-1>", lambda _e: self.bearbeiten())
-        self.fuelle()
+        self.tree.bind("<Double-1>", lambda _e: self.edit())
+        self.fill()
 
-    def fuelle(self, auswahl=None):
+    def fill(self, selection=None):
         self.tree.delete(*self.tree.get_children())
-        for index, eintrag in enumerate(self.eintraege):
+        for index, entry in enumerate(self.entries):
             self.tree.insert("", "end", iid=str(index),
-                             values=review_mod.block_zeile(self.name, eintrag))
-        if auswahl is not None and 0 <= auswahl < len(self.eintraege):
-            self.tree.selection_set(str(auswahl))
-            self.tree.see(str(auswahl))
+                             values=review_mod.block_line(self.name, entry))
+        if selection is not None and 0 <= selection < len(self.entries):
+            self.tree.selection_set(str(selection))
+            self.tree.see(str(selection))
 
-    def gewaehlt(self):
-        auswahl = self.tree.selection()
-        return int(auswahl[0]) if auswahl else None
+    def selected(self):
+        selection = self.tree.selection()
+        return int(selection[0]) if selection else None
 
-    def werte(self):
-        return [dict(e) for e in self.eintraege]
+    def values(self):
+        return [dict(e) for e in self.entries]
 
-    def geaendert(self):
-        sauber = [{k: v for k, v in e.items() if k != review_mod.HERKUNFT}
-                  for e in self.eintraege]
-        return sauber != self.original
+    def changed(self):
+        clean = [{k: v for k, v in e.items() if k != review_mod.ORIGIN}
+                  for e in self.entries]
+        return clean != self.original
 
-    def pruefe_mit(self, index, eintrag):
+    def check_with(self, index, entry):
         """Die Meldung fuer die ganze Liste, wenn eintrag an index stuende."""
-        liste = self.werte()
+        items = self.values()
         if index is None:
-            liste.append(eintrag)
+            items.append(entry)
         else:
-            liste[index] = eintrag
-        return review_mod.pruefe_block(self.name, liste)
+            items[index] = entry
+        return review_mod.check_block(self.name, items)
 
-    def hinzufuegen(self):
-        eintrag = block_dialog(self.fenster, self.name, None,
-                               lambda e: self.pruefe_mit(None, e))
-        if eintrag is not None:
-            self.eintraege.append(eintrag)
-            self.fuelle(len(self.eintraege) - 1)
+    def add(self):
+        entry = block_dialog(self.window, self.name, None,
+                               lambda e: self.check_with(None, e))
+        if entry is not None:
+            self.entries.append(entry)
+            self.fill(len(self.entries) - 1)
 
-    def bearbeiten(self):
-        index = self.gewaehlt()
+    def edit(self):
+        index = self.selected()
         if index is None:
             return
-        alt = self.eintraege[index]
-        eintrag = block_dialog(self.fenster, self.name, alt,
-                               lambda e: self.pruefe_mit(index, e))
-        if eintrag is not None:
-            if review_mod.HERKUNFT in alt:
-                eintrag[review_mod.HERKUNFT] = alt[review_mod.HERKUNFT]
-            self.eintraege[index] = eintrag
-            self.fuelle(index)
+        old = self.entries[index]
+        entry = block_dialog(self.window, self.name, old,
+                               lambda e: self.check_with(index, e))
+        if entry is not None:
+            if review_mod.ORIGIN in old:
+                entry[review_mod.ORIGIN] = old[review_mod.ORIGIN]
+            self.entries[index] = entry
+            self.fill(index)
 
-    def entfernen(self):
-        index = self.gewaehlt()
+    def remove(self):
+        index = self.selected()
         if index is None:
             return
-        del self.eintraege[index]
-        self.fuelle(min(index, len(self.eintraege) - 1))
+        del self.entries[index]
+        self.fill(min(index, len(self.entries) - 1))
 
-    def verschieben(self, richtung):
-        index = self.gewaehlt()
-        if index is None or not 0 <= index + richtung < len(self.eintraege):
+    def move(self, direction):
+        index = self.selected()
+        if index is None or not 0 <= index + direction < len(self.entries):
             return
-        liste = self.eintraege
-        liste[index], liste[index + richtung] = liste[index + richtung], liste[index]
-        self.fuelle(index + richtung)
+        items = self.entries
+        items[index], items[index + direction] = items[index + direction], items[index]
+        self.fill(index + direction)
 
 
-def block_dialog(fenster, name, eintrag, pruefen):
+def block_dialog(window, name, entry, check):
     """
     Bearbeitet einen Block in einem eigenen Fenster. Rueckgabe: der
-    Block oder None bei Abbruch. "pruefen(block)" liefert eine
+    Block oder None bei Abbruch. "check(block)" liefert eine
     Klartextmeldung oder "" - bei einer Meldung bleibt das Fenster offen.
     """
     import tkinter as tk
     from tkinter import ttk
 
     definition = review_mod.block_def(name)
-    texte = review_mod.block_texte(name, eintrag or {})
-    dialog = tk.Toplevel(fenster)
-    dialog.title(("Bearbeiten: " if eintrag else "Neu: ") + "[[" + name + "]]")
-    rahmen = ttk.Frame(dialog, padding=12)
-    rahmen.pack(fill="both", expand=True)
-    rahmen.columnconfigure(1, weight=1)
-    felder = {}
-    for zeile, angabe in enumerate(definition["angaben"]):
-        art = angabe["art"]
-        oben = art in ("code", "zeilen", "wert")
-        ttk.Label(rahmen, text=angabe["beschriftung"] + ":").grid(
-            row=zeile * 2, column=0, sticky="nw" if oben else "w", padx=(0, 10), pady=(6, 0))
-        wert = texte.get(angabe["schluessel"], "")
-        if art in ("code", "zeilen", "wert"):
-            variable = ZeilenFeld(rahmen, wert, hoehe=angabe.get("hoehe", 3 if art == "zeilen" else 2))
+    texts = review_mod.block_texts(name, entry or {})
+    dialog = tk.Toplevel(window)
+    dialog.title(("Bearbeiten: " if entry else "Neu: ") + "[[" + name + "]]")
+    frame = ttk.Frame(dialog, padding=12)
+    frame.pack(fill="both", expand=True)
+    frame.columnconfigure(1, weight=1)
+    fields = {}
+    for line, spec in enumerate(definition["specs"]):
+        kind = spec["kind"]
+        top = kind in ("code", "zeilen", "wert")
+        ttk.Label(frame, text=spec["label"] + ":").grid(
+            row=line * 2, column=0, sticky="nw" if top else "w", padx=(0, 10), pady=(6, 0))
+        value = texts.get(spec["key"], "")
+        if kind in ("code", "zeilen", "wert"):
+            variable = LinesField(frame, value, height=spec.get("height", 3 if kind == "zeilen" else 2))
             widget = variable.widget
-            if art == "code" and angabe.get("zeilenende"):
+            if kind == "code" and spec.get("line_end"):
                 widget.configure(font="TkFixedFont", width=80)
-        elif art in ("auswahl", "ja_nein"):
-            variable = tk.StringVar(value=wert)
-            werte = angabe["werte"] if art == "auswahl" else review_mod.JA_NEIN_LEER
-            widget = ttk.Combobox(rahmen, textvariable=variable, values=list(werte),
+        elif kind in ("auswahl", "ja_nein"):
+            variable = tk.StringVar(value=value)
+            values = spec["values"] if kind == "auswahl" else review_mod.YES_NO_EMPTY
+            widget = ttk.Combobox(frame, textvariable=variable, values=list(values),
                                   state="readonly", width=20)
         else:
-            variable = tk.StringVar(value=wert)
-            widget = ttk.Entry(rahmen, textvariable=variable, width=60)
-        widget.grid(row=zeile * 2, column=1, sticky="ew" if art not in ("auswahl", "ja_nein")
+            variable = tk.StringVar(value=value)
+            widget = ttk.Entry(frame, textvariable=variable, width=60)
+        widget.grid(row=line * 2, column=1, sticky="ew" if kind not in ("auswahl", "ja_nein")
                     else "w", pady=(6, 0))
-        if angabe.get("hinweis"):
-            ttk.Label(rahmen, text=angabe["hinweis"], foreground="#555").grid(
-                row=zeile * 2 + 1, column=1, sticky="w")
-        felder[angabe["schluessel"]] = variable
+        if spec.get("note"):
+            ttk.Label(frame, text=spec["note"], foreground="#555").grid(
+                row=line * 2 + 1, column=1, sticky="w")
+        fields[spec["key"]] = variable
 
-    meldung = tk.StringVar()
-    ttk.Label(rahmen, textvariable=meldung, foreground="#b00000", wraplength=700,
+    message = tk.StringVar()
+    ttk.Label(frame, textvariable=message, foreground="#b00000", wraplength=700,
               justify="left").grid(row=98, column=0, columnspan=2, sticky="w", pady=(10, 0))
-    ergebnis = {"wert": None}
+    result = {"value": None}
 
     def ok():
-        neu = review_mod.block_aus_texten(
-            name, {k: v.get() for k, v in felder.items()},
-            {k: v for k, v in (eintrag or {}).items() if k != review_mod.HERKUNFT})
-        fehler = pruefen(neu)
-        if fehler:
-            meldung.set(fehler)
+        new = review_mod.block_from_texts(
+            name, {k: v.get() for k, v in fields.items()},
+            {k: v for k, v in (entry or {}).items() if k != review_mod.ORIGIN})
+        error = check(new)
+        if error:
+            message.set(error)
             return
-        ergebnis["wert"] = neu
+        result["value"] = new
         dialog.destroy()
 
-    knoepfe = ttk.Frame(rahmen)
-    knoepfe.grid(row=99, column=0, columnspan=2, sticky="e", pady=(10, 0))
-    hinweis(ttk.Button(knoepfe, text="OK", command=ok),
+    buttons = ttk.Frame(frame)
+    buttons.grid(row=99, column=0, columnspan=2, sticky="e", pady=(10, 0))
+    note(ttk.Button(buttons, text="OK", command=ok),
             "Prüft den Block mit denselben Regeln wie beim Bauen und übernimmt ihn "
             "in die Tabelle. Bei einem Fehler bleibt das Fenster offen und nennt "
             "den Grund.").pack(side="left", padx=(0, 6))
-    hinweis(ttk.Button(knoepfe, text="Abbrechen", command=dialog.destroy),
+    note(ttk.Button(buttons, text="Abbrechen", command=dialog.destroy),
             "Schließt das Fenster, ohne den Block zu ändern.").pack(side="left")
     dialog.bind("<Escape>", lambda _e: dialog.destroy())
     dialog.lift()
@@ -488,13 +488,13 @@ def block_dialog(fenster, name, eintrag, pruefen):
     dialog.wait_window()
     # Das Bestaetigungsfenster ist selbst modal - den Griff zurueckgeben.
     try:
-        fenster.grab_set()
+        window.grab_set()
     except tk.TclError:
         pass
-    return ergebnis["wert"]
+    return result["value"]
 
 
-class FeatureAuswahl:
+class FeatureSelection:
     """
     Die Features aus probe.json als Mehrfachauswahl, ebenfalls mit der
     Schnittstelle einer StringVar - get() liefert "A, B" wie ein
@@ -510,147 +510,147 @@ class FeatureAuswahl:
     nicht - abwaehlen ist eine Entscheidung.
     """
 
-    def __init__(self, eltern, namen, titel, vorwahl):
+    def __init__(self, parent, names, title, preset):
         import tkinter as tk
         from tkinter import ttk
-        self._rueckrufe = []
-        self._titel = titel or {}
-        self._unbekannt = [n for n in vorwahl if n not in namen]
-        self._namen = list(namen) + self._unbekannt
+        self._callbacks = []
+        self._title = title or {}
+        self._unknown = [n for n in preset if n not in names]
+        self._names = list(names) + self._unknown
         # Das Eingetragene in seiner Reihenfolge. Sortiert nach der
         # Datei saehe jedes Oeffnen nach einer Aenderung aus.
-        self._gewaehlt = list(vorwahl)
-        self._sichtbar = []
+        self._selected = list(preset)
+        self._visible = []
 
-        self.widget = ttk.Frame(eltern)
-        kopf = ttk.Frame(self.widget)
-        kopf.pack(fill="x")
-        ttk.Label(kopf, text="Suchen:").pack(side="left")
-        self._suche = tk.StringVar()
-        ttk.Entry(kopf, textvariable=self._suche, width=24).pack(
+        self.widget = ttk.Frame(parent)
+        header = ttk.Frame(self.widget)
+        header.pack(fill="x")
+        ttk.Label(header, text="Suchen:").pack(side="left")
+        self._search = tk.StringVar()
+        ttk.Entry(header, textvariable=self._search, width=24).pack(
             side="left", padx=(4, 8))
-        ttk.Button(kopf, text="Auswahl leeren",
-                   command=self._leeren).pack(side="left")
-        self._zaehler = ttk.Label(kopf, foreground="#555")
-        self._zaehler.pack(side="left", padx=(10, 0))
+        ttk.Button(header, text="Auswahl leeren",
+                   command=self._clear).pack(side="left")
+        self._counter = ttk.Label(header, foreground="#555")
+        self._counter.pack(side="left", padx=(10, 0))
 
-        kasten = ttk.Frame(self.widget)
-        kasten.pack(fill="both", expand=True, pady=(4, 0))
-        self._liste = tk.Listbox(kasten, selectmode="multiple", height=4,
+        box = ttk.Frame(self.widget)
+        box.pack(fill="both", expand=True, pady=(4, 0))
+        self._items = tk.Listbox(box, selectmode="multiple", height=4,
                                  exportselection=False, activestyle="none")
-        leiste = ttk.Scrollbar(kasten, orient="vertical",
-                               command=self._liste.yview)
-        self._liste.configure(yscrollcommand=leiste.set)
-        self._liste.pack(side="left", fill="both", expand=True)
-        leiste.pack(side="right", fill="y")
+        bar = ttk.Scrollbar(box, orient="vertical",
+                               command=self._items.yview)
+        self._items.configure(yscrollcommand=bar.set)
+        self._items.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
 
-        self._liste.bind("<<ListboxSelect>>", self._auswahl_geaendert)
-        self._suche.trace_add("write", lambda *_a: self._fuelle())
-        self._fuelle()
+        self._items.bind("<<ListboxSelect>>", self._selection_changed)
+        self._search.trace_add("write", lambda *_a: self._fill())
+        self._fill()
 
     def get(self):
-        return ", ".join(self._gewaehlt)
+        return ", ".join(self._selected)
 
-    def beobachte(self, rueckruf):
-        self._rueckrufe.append(rueckruf)
+    def watch(self, callback):
+        self._callbacks.append(callback)
 
-    def _anzeige(self, name):
-        titel = self._titel.get(name, "")
-        text = name if not titel or titel == name else name + "  –  " + titel
-        if name in self._unbekannt:
+    def _display(self, name):
+        title = self._title.get(name, "")
+        text = name if not title or title == name else name + "  –  " + title
+        if name in self._unknown:
             text += "   (nicht in dieser Datei)"
         return text
 
-    def _fuelle(self):
-        muster = self._suche.get().strip().lower()
-        self._sichtbar = [n for n in self._namen
-                          if not muster or muster in self._anzeige(n).lower()]
-        self._liste.delete(0, "end")
-        for index, name in enumerate(self._sichtbar):
-            self._liste.insert("end", self._anzeige(name))
-            if name in self._unbekannt:
-                self._liste.itemconfigure(index, foreground="#b00000")
-            if name in self._gewaehlt:
-                self._liste.selection_set(index)
-        self._zaehle()
+    def _fill(self):
+        pattern = self._search.get().strip().lower()
+        self._visible = [n for n in self._names
+                          if not pattern or pattern in self._display(n).lower()]
+        self._items.delete(0, "end")
+        for index, name in enumerate(self._visible):
+            self._items.insert("end", self._display(name))
+            if name in self._unknown:
+                self._items.itemconfigure(index, foreground="#b00000")
+            if name in self._selected:
+                self._items.selection_set(index)
+        self._count()
 
-    def _auswahl_geaendert(self, _ereignis=None):
-        markiert = set(self._liste.curselection())
-        for index, name in enumerate(self._sichtbar):
-            if index in markiert and name not in self._gewaehlt:
-                self._gewaehlt.append(name)
-            elif index not in markiert and name in self._gewaehlt:
-                self._gewaehlt.remove(name)
-        self._melde()
+    def _selection_changed(self, _event=None):
+        marked = set(self._items.curselection())
+        for index, name in enumerate(self._visible):
+            if index in marked and name not in self._selected:
+                self._selected.append(name)
+            elif index not in marked and name in self._selected:
+                self._selected.remove(name)
+        self._report()
 
-    def _leeren(self):
-        self._gewaehlt = []
-        self._liste.selection_clear(0, "end")
-        self._melde()
+    def _clear(self):
+        self._selected = []
+        self._items.selection_clear(0, "end")
+        self._report()
 
-    def _melde(self):
-        self._zaehle()
-        for rueckruf in self._rueckrufe:
-            rueckruf()
+    def _report(self):
+        self._count()
+        for callback in self._callbacks:
+            callback()
 
-    def _zaehle(self):
-        anzahl = len(self._gewaehlt)
-        text = "{0} von {1} ausgewählt".format(anzahl, len(self._namen))
-        if not anzahl:
+    def _count(self):
+        count = len(self._selected)
+        text = "{0} von {1} ausgewählt".format(count, len(self._names))
+        if not count:
             text += " – der Installer nimmt seinen Standardumfang"
-        self._zaehler.configure(text=text)
+        self._counter.configure(text=text)
 
 
-class SetupTypAuswahl:
+class SetupInstallerTypeSelection:
     """
     Der Setup-Typ eines Inno-Setups als Auswahlliste, mit der
     Schnittstelle einer StringVar. Angezeigt wird "name – Titel", get()
-    liefert nur den Namen - oder AUFGABEN_VORGABE.
+    liefert nur den Namen - oder TASKS_DEFAULT.
     """
 
-    TRENNER = "  –  "
+    SEPARATOR = "  –  "
 
-    def __init__(self, eltern, typen, vorwahl):
+    def __init__(self, parent, installer_types, preset):
         import tkinter as tk
         from tkinter import ttk
-        self._rueckrufe = []
-        self._namen = [t["name"] for t in typen]
-        werte = [review_mod.AUFGABEN_VORGABE] + [
-            t["name"] + (self.TRENNER + t["title"] if t.get("title")
+        self._callbacks = []
+        self._names = [t["name"] for t in installer_types]
+        values = [review_mod.TASKS_DEFAULT] + [
+            t["name"] + (self.SEPARATOR + t["title"] if t.get("title")
                          and t["title"] != t["name"] else "")
-            for t in typen]
+            for t in installer_types]
         self._var = tk.StringVar()
-        self.widget = ttk.Combobox(eltern, textvariable=self._var, values=werte,
+        self.widget = ttk.Combobox(parent, textvariable=self._var, values=values,
                                    state="readonly")
-        name = review_mod.aus_text("setuptyp", vorwahl)
-        if name and name not in self._namen:
-            werte.append(name + self.TRENNER + "(nicht in dieser Datei)")
-            self.widget.configure(values=werte)
-        self._var.set(next((w for w in werte if name and w.split(self.TRENNER)[0] == name),
-                           review_mod.AUFGABEN_VORGABE))
-        self._var.trace_add("write", lambda *_a: self._melde())
+        name = review_mod.from_text("setuptyp", preset)
+        if name and name not in self._names:
+            values.append(name + self.SEPARATOR + "(nicht in dieser Datei)")
+            self.widget.configure(values=values)
+        self._var.set(next((w for w in values if name and w.split(self.SEPARATOR)[0] == name),
+                           review_mod.TASKS_DEFAULT))
+        self._var.trace_add("write", lambda *_a: self._report())
 
     def get(self):
         text = self._var.get()
-        if text == review_mod.AUFGABEN_VORGABE:
+        if text == review_mod.TASKS_DEFAULT:
             return text
-        return text.split(self.TRENNER)[0]
+        return text.split(self.SEPARATOR)[0]
 
-    def set(self, wert):
-        self._var.set(wert)
+    def set(self, value):
+        self._var.set(value)
 
-    def beobachte(self, rueckruf):
-        self._rueckrufe.append(rueckruf)
+    def watch(self, callback):
+        self._callbacks.append(callback)
 
-    def _melde(self):
-        for rueckruf in self._rueckrufe:
-            rueckruf()
+    def _report(self):
+        for callback in self._callbacks:
+            callback()
 
 
-class InnoAuswahl:
+class InnoSelection:
     """
     Komponenten oder Aufgaben eines Inno-Setups als Haekchen, mit der
-    Schnittstelle einer StringVar wie FeatureAuswahl.
+    Schnittstelle einer StringVar wie FeatureSelection.
 
     Haekchen statt Liste mit Suche: ein Inno-Setup hat eine Handvoll
     Eintraege, und die Einschraenkungen
@@ -662,7 +662,7 @@ class InnoAuswahl:
     "ausdruecklich diese Auswahl":
       Komponenten  an -> get() == ""; die Haekchen zeigen, was der im Feld
                         Setup-Typ gewaehlte Typ installiert
-      Aufgaben     an -> get() == AUFGABEN_VORGABE; aus und nichts
+      Aufgaben     an -> get() == TASKS_DEFAULT; aus und nichts
                         angehakt -> "" = ausdruecklich keine
     Beim Ausschalten wird mit dem vorbelegt, was der Installer selbst
     anhaken wuerde - wer nur ein Haekchen aendern will, soll nicht erst
@@ -670,205 +670,205 @@ class InnoAuswahl:
     """
 
     # Sechs Zeilen, mehr rollt. Das Fenster richtet sich nach seinem
-    # Inhalt und laesst sich maximieren - siehe zeige_review().
-    SICHTBARE_ZEILEN = 6
+    # Inhalt und laesst sich maximieren - siehe show_review().
+    VISIBLE_LINES = 6
 
-    def __init__(self, eltern, eintraege, vorwahl_text, aufgaben=False, typen=()):
+    def __init__(self, parent, entries, preset_text, tasks=False, installer_types=()):
         import tkinter as tk
         from tkinter import ttk
         self._tk = tk
-        self._rueckrufe = []
-        self._aufgaben = aufgaben
-        self._eintraege = list(eintraege)
-        self._typen = list(typen)
-        self._komponenten_quelle = None
+        self._callbacks = []
+        self._tasks = tasks
+        self._entries = list(entries)
+        self._installer_types = list(installer_types)
+        self._components_source = None
 
-        if aufgaben:
-            gewaehlt = review_mod.aus_text("aufgaben", vorwahl_text)
-            vorgabe = gewaehlt is None
+        if tasks:
+            selected = review_mod.from_text("aufgaben", preset_text)
+            default = selected is None
         else:
-            gewaehlt = review_mod.aus_text("features", vorwahl_text)
-            vorgabe = not gewaehlt
-        gewaehlt = gewaehlt or []
-        bekannt = {e["name"].lower() for e in self._eintraege}
-        for name in gewaehlt:
-            if name.lower() not in bekannt:
-                self._eintraege.append({"name": name, "title": "", "unbekannt": True})
+            selected = review_mod.from_text("features", preset_text)
+            default = not selected
+        selected = selected or []
+        known = {e["name"].lower() for e in self._entries}
+        for name in selected:
+            if name.lower() not in known:
+                self._entries.append({"name": name, "title": "", "unknown": True})
 
         # Schalter und Typauswahl rechts NEBEN der Liste, nicht darueber:
         # zwei Kopfzeilen hoben die Karte Installeraufruf ueber die
         # Fensterhoehe, und das Fenster ist so hoch wie seine hoechste Karte.
-        self.widget = ttk.Frame(eltern)
-        seite = ttk.Frame(self.widget)
-        seite.pack(side="right", fill="y", padx=(10, 0))
-        self._vorgabe = tk.BooleanVar(value=vorgabe)
-        ttk.Checkbutton(seite, text=("Vorgabe des Installers" if aufgaben
+        self.widget = ttk.Frame(parent)
+        side = ttk.Frame(self.widget)
+        side.pack(side="right", fill="y", padx=(10, 0))
+        self._default = tk.BooleanVar(value=default)
+        ttk.Checkbutton(side, text=("Vorgabe des Installers" if tasks
                                      else "Wie der Setup-Typ"),
-                        variable=self._vorgabe,
-                        command=self._vorgabe_umgeschaltet).pack(anchor="w")
-        self._typ_quelle = None
+                        variable=self._default,
+                        command=self._default_toggled).pack(anchor="w")
+        self._installer_type_source = None
 
-        hintergrund = ttk.Style().lookup("TFrame", "background") or "#f0f0f0"
-        kasten = ttk.Frame(self.widget)
-        kasten.pack(side="left", fill="both", expand=True)
+        background = ttk.Style().lookup("TFrame", "background") or "#f0f0f0"
+        box = ttk.Frame(self.widget)
+        box.pack(side="left", fill="both", expand=True)
         # Die Hoehe wird unten an den tatsaechlichen Zeilen gemessen. Eine
         # feste Pixelzahl je Zeile stimmte nur bei 100 % Skalierung; bei
         # 150 % waren von drei Zeilen noch anderthalb zu sehen.
-        self._leinwand = tk.Canvas(kasten, height=1, highlightthickness=0,
-                                   background=hintergrund)
-        leiste = ttk.Scrollbar(kasten, orient="vertical", command=self._leinwand.yview)
-        self._leinwand.configure(yscrollcommand=leiste.set)
-        self._leinwand.pack(side="left", fill="both", expand=True)
-        if self._zeilenzahl() > self.SICHTBARE_ZEILEN:
-            leiste.pack(side="right", fill="y")
-        innen = tk.Frame(self._leinwand, background=hintergrund)
-        self._leinwand.create_window((0, 0), window=innen, anchor="nw")
-        innen.bind("<Configure>", lambda _e: self._leinwand.configure(
-            scrollregion=self._leinwand.bbox("all")))
+        self._canvas = tk.Canvas(box, height=1, highlightthickness=0,
+                                   background=background)
+        bar = ttk.Scrollbar(box, orient="vertical", command=self._canvas.yview)
+        self._canvas.configure(yscrollcommand=bar.set)
+        self._canvas.pack(side="left", fill="both", expand=True)
+        if self._line_count() > self.VISIBLE_LINES:
+            bar.pack(side="right", fill="y")
+        inner = tk.Frame(self._canvas, background=background)
+        self._canvas.create_window((0, 0), window=inner, anchor="nw")
+        inner.bind("<Configure>", lambda _e: self._canvas.configure(
+            scrollregion=self._canvas.bbox("all")))
 
-        self._haken = {}
-        self._knoepfe = {}
-        gruppe = None
-        klein = ("TkDefaultFont", 8)
-        for eintrag in self._eintraege:
-            if self._mit_gruppen() and eintrag.get("group", "") != gruppe \
-                    and eintrag.get("group"):
-                gruppe = eintrag["group"]
-                tk.Label(innen, text=gruppe, background=hintergrund, foreground="#555",
-                         font=klein).pack(anchor="w", pady=(2, 0))
-            name = eintrag["name"]
-            var = tk.BooleanVar(value=name.lower() in {g.lower() for g in gewaehlt}
-                                or bool(eintrag.get("fixed")))
-            knopf = tk.Checkbutton(innen, variable=var, anchor="w",
-                                   background=hintergrund, activebackground=hintergrund,
-                                   command=self._melde)
-            knopf.pack(anchor="w", padx=(4 + 16 * int(eintrag.get("depth", 0) or 0), 0))
-            self._haken[name] = var
-            self._knoepfe[name] = knopf
-        self._beschrifte()
-        self._sperre()
+        self._check_vars = {}
+        self._buttons = {}
+        group = None
+        small = ("TkDefaultFont", 8)
+        for entry in self._entries:
+            if self._with_groups() and entry.get("group", "") != group \
+                    and entry.get("group"):
+                group = entry["group"]
+                tk.Label(inner, text=group, background=background, foreground="#555",
+                         font=small).pack(anchor="w", pady=(2, 0))
+            name = entry["name"]
+            var = tk.BooleanVar(value=name.lower() in {g.lower() for g in selected}
+                                or bool(entry.get("fixed")))
+            button = tk.Checkbutton(inner, variable=var, anchor="w",
+                                   background=background, activebackground=background,
+                                   command=self._report)
+            button.pack(anchor="w", padx=(4 + 16 * int(entry.get("depth", 0) or 0), 0))
+            self._check_vars[name] = var
+            self._buttons[name] = button
+        self._label()
+        self._lock()
 
         # Hoehe und Breite aus den gezeichneten Zeilen. Das Mausrad an
         # jedem Element einzeln: ein <Enter>/<Leave> am Rahmen schaltete
         # es ab, sobald der Zeiger auf ein Haekchen kam.
-        innen.update_idletasks()
-        zeilen = innen.pack_slaves()
-        sichtbar = zeilen[:self.SICHTBARE_ZEILEN]
-        hoehe = sum(z.winfo_reqheight() + 2 for z in sichtbar) if sichtbar else 20
-        self._leinwand.configure(height=hoehe, width=innen.winfo_reqwidth())
-        for widget in [self._leinwand, innen] + zeilen:
-            widget.bind("<MouseWheel>", self._rad)
+        inner.update_idletasks()
+        lines = inner.pack_slaves()
+        visible = lines[:self.VISIBLE_LINES]
+        height = sum(z.winfo_reqheight() + 2 for z in visible) if visible else 20
+        self._canvas.configure(height=height, width=inner.winfo_reqwidth())
+        for widget in [self._canvas, inner] + lines:
+            widget.bind("<MouseWheel>", self._wheel)
 
-    def _mit_gruppen(self):
+    def _with_groups(self):
         """Gruppenueberschriften nur, wenn es mehr als eine Gruppe gibt -
         eine einzige ("Zusaetzliche Symbole") kostet nur eine Zeile."""
-        return self._aufgaben and len(
-            {e.get("group") for e in self._eintraege if e.get("group")}) > 1
+        return self._tasks and len(
+            {e.get("group") for e in self._entries if e.get("group")}) > 1
 
-    def _zeilenzahl(self):
-        gruppen = {e.get("group") for e in self._eintraege if e.get("group")} \
-            if self._mit_gruppen() else set()
-        return len(self._eintraege) + len(gruppen)
+    def _line_count(self):
+        groups = {e.get("group") for e in self._entries if e.get("group")} \
+            if self._with_groups() else set()
+        return len(self._entries) + len(groups)
 
-    def _rad(self, ereignis):
-        if self._zeilenzahl() > self.SICHTBARE_ZEILEN:
-            self._leinwand.yview_scroll(int(-ereignis.delta / 120), "units")
+    def _wheel(self, event):
+        if self._line_count() > self.VISIBLE_LINES:
+            self._canvas.yview_scroll(int(-event.delta / 120), "units")
         return "break"
 
-    def verbinde_komponenten(self, quelle):
+    def join_components(self, source):
         """Aufgaben: zeigen, wenn ihre Komponente abgewaehlt ist."""
-        self._komponenten_quelle = quelle
-        quelle.beobachte(self._beschrifte)
-        self._beschrifte()
+        self._components_source = source
+        source.watch(self._label)
+        self._label()
 
-    def _beschrifte(self):
-        komponenten = None
-        if self._komponenten_quelle is not None:
-            text = self._komponenten_quelle.get()
-            komponenten = {n.strip().lower() for n in text.split(",") if n.strip()} \
+    def _label(self):
+        components = None
+        if self._components_source is not None:
+            text = self._components_source.get()
+            components = {n.strip().lower() for n in text.split(",") if n.strip()} \
                 if text.strip() else None
-        for eintrag in self._eintraege:
-            name = eintrag["name"]
-            titel = eintrag.get("title", "")
-            text = name if not titel or titel == name else name + "  –  " + titel
-            farbe = "#000000"
-            if eintrag.get("unbekannt"):
+        for entry in self._entries:
+            name = entry["name"]
+            title = entry.get("title", "")
+            text = name if not title or title == name else name + "  –  " + title
+            color = "#000000"
+            if entry.get("unknown"):
                 text += "   (nicht in dieser Datei)"
-                farbe = "#b00000"
-            elif eintrag.get("fixed"):
+                color = "#b00000"
+            elif entry.get("fixed"):
                 text += "   (fest)"
-            if not eintrag.get("unbekannt") and not eintrag.get("applies_win11", True):
+            if not entry.get("unknown") and not entry.get("applies_win11", True):
                 text += "   (nicht unter Windows 11)"
-                farbe = "#888888"
-            noetig = review_mod.inno_komponenten_im_ausdruck(eintrag.get("components", ""))
-            if noetig and komponenten is not None and not any(
-                    n.lower() in komponenten for n in noetig):
-                text += "   ⚠ braucht " + " / ".join(noetig)
-                farbe = "#b06000"
-            self._knoepfe[name].configure(text=text, foreground=farbe)
+                color = "#888888"
+            needed = review_mod.inno_components_in_expression(entry.get("components", ""))
+            if needed and components is not None and not any(
+                    n.lower() in components for n in needed):
+                text += "   ⚠ braucht " + " / ".join(needed)
+                color = "#b06000"
+            self._buttons[name].configure(text=text, foreground=color)
 
-    def _sperre(self):
-        vorgabe = self._vorgabe.get()
-        for eintrag in self._eintraege:
-            gesperrt = vorgabe or bool(eintrag.get("fixed"))
-            self._knoepfe[eintrag["name"]].configure(
-                state="disabled" if gesperrt else "normal")
+    def _lock(self):
+        default = self._default.get()
+        for entry in self._entries:
+            locked = default or bool(entry.get("fixed"))
+            self._buttons[entry["name"]].configure(
+                state="disabled" if locked else "normal")
 
-    def _vorbelegung(self):
-        if self._aufgaben:
-            return {e["name"] for e in self._eintraege
+    def _prefill(self):
+        if self._tasks:
+            return {e["name"] for e in self._entries
                     if not e.get("unchecked") and e.get("applies_win11", True)
-                    and not e.get("unbekannt")}
-        return set(self._aktueller_typ().get("components", []))
+                    and not e.get("unknown")}
+        return set(self._current_installer_type().get("components", []))
 
-    def _aktueller_typ(self):
+    def _current_installer_type(self):
         """Der im Feld Setup-Typ gewaehlte Typ; bei der Vorgabe der erste -
         so macht es auch Inno."""
-        name = self._typ_quelle.get() if self._typ_quelle is not None else ""
-        for typ in self._typen:
-            if typ["name"] == name:
-                return typ
-        return self._typen[0] if self._typen else {"components": []}
+        name = self._installer_type_source.get() if self._installer_type_source is not None else ""
+        for installer_type in self._installer_types:
+            if installer_type["name"] == name:
+                return installer_type
+        return self._installer_types[0] if self._installer_types else {"components": []}
 
-    def verbinde_typ(self, quelle):
+    def join_installer_type(self, source):
         """Komponenten: bei 'Wie der Setup-Typ' zeigen, was der Typ installiert."""
-        self._typ_quelle = quelle
-        quelle.beobachte(self._typ_geaendert)
-        self._typ_geaendert()
+        self._installer_type_source = source
+        source.watch(self._installer_type_changed)
+        self._installer_type_changed()
 
-    def _typ_geaendert(self):
-        if self._vorgabe.get():
-            enthalten = {n.lower() for n in self._aktueller_typ().get("components", [])}
-            for eintrag in self._eintraege:
-                self._haken[eintrag["name"]].set(
-                    eintrag["name"].lower() in enthalten or bool(eintrag.get("fixed")))
+    def _installer_type_changed(self):
+        if self._default.get():
+            contained = {n.lower() for n in self._current_installer_type().get("components", [])}
+            for entry in self._entries:
+                self._check_vars[entry["name"]].set(
+                    entry["name"].lower() in contained or bool(entry.get("fixed")))
 
-    def _vorgabe_umgeschaltet(self):
-        if not self._vorgabe.get():
-            vorbelegt = self._vorbelegung()
-            for eintrag in self._eintraege:
-                self._haken[eintrag["name"]].set(
-                    eintrag["name"] in vorbelegt or bool(eintrag.get("fixed")))
-        elif not self._aufgaben:
-            self._typ_geaendert()
-        self._sperre()
-        self._melde()
+    def _default_toggled(self):
+        if not self._default.get():
+            prefilled = self._prefill()
+            for entry in self._entries:
+                self._check_vars[entry["name"]].set(
+                    entry["name"] in prefilled or bool(entry.get("fixed")))
+        elif not self._tasks:
+            self._installer_type_changed()
+        self._lock()
+        self._report()
 
     def get(self):
-        if self._vorgabe.get():
-            return review_mod.AUFGABEN_VORGABE if self._aufgaben else ""
-        return ", ".join(e["name"] for e in self._eintraege
-                         if self._haken[e["name"]].get())
+        if self._default.get():
+            return review_mod.TASKS_DEFAULT if self._tasks else ""
+        return ", ".join(e["name"] for e in self._entries
+                         if self._check_vars[e["name"]].get())
 
-    def beobachte(self, rueckruf):
-        self._rueckrufe.append(rueckruf)
+    def watch(self, callback):
+        self._callbacks.append(callback)
 
-    def _melde(self):
-        for rueckruf in self._rueckrufe:
-            rueckruf()
+    def _report(self):
+        for callback in self._callbacks:
+            callback()
 
 
-def bild_verkleinern(tk, foto, faktor):
+def image_shrink(tk, photo, factor):
     """
     Verkleinert ein PhotoImage exakt auf das Verhaeltnis "faktor".
 
@@ -883,16 +883,16 @@ def bild_verkleinern(tk, foto, faktor):
     Glaettung. Mehr ist ohne Fremdbibliothek nicht zu haben, und fuer
     ein flaechiges Symbol reicht es.
     """
-    mittel = tk.PhotoImage()
-    mittel.tk.call(mittel, "copy", foto,
-                   "-zoom", faktor.numerator, faktor.numerator)
-    klein = tk.PhotoImage()
-    klein.tk.call(klein, "copy", mittel,
-                  "-subsample", faktor.denominator, faktor.denominator)
-    return klein
+    middle = tk.PhotoImage()
+    middle.tk.call(middle, "copy", photo,
+                   "-zoom", factor.numerator, factor.numerator)
+    small = tk.PhotoImage()
+    small.tk.call(small, "copy", middle,
+                  "-subsample", factor.denominator, factor.denominator)
+    return small
 
 
-def bild_fuer_produkt(tk, pfad):
+def image_for_product(tk, path):
     """
     Laedt das Bild und bringt es auf die Groesse, die opsi verlangt.
 
@@ -901,53 +901,53 @@ def bild_fuer_produkt(tk, pfad):
     Erfolg gefuellt: sie nennt die Masse und, falls verkleinert wurde,
     dass verkleinert wurde.
     """
-    ziel = review_mod.icon_kante()
-    breite, hoehe = review_mod.bildmasse(pfad)
-    masse = "{0}x{1}".format(breite, hoehe) if breite else ""
+    target = review_mod.icon_edge()
+    width, height = review_mod.image_dimensions(path)
+    dimensions = "{0}x{1}".format(width, height) if width else ""
 
-    if not pfad.lower().endswith(".png"):
+    if not path.lower().endswith(".png"):
         # Tk laedt nur PNG (und GIF/PPM). BMP und JPG bleiben erlaubt,
         # wandern aber unveraendert ins Produkt.
-        teile = [t for t in (masse, "Vorschau nur fuer PNG.") if t]
-        if breite and (breite, hoehe) != (ziel, ziel):
-            teile.append("opsi verlangt {0}x{0}.".format(ziel))
-        return None, "  ".join(teile)
+        parts = [t for t in (dimensions, "Vorschau nur fuer PNG.") if t]
+        if width and (width, height) != (target, target):
+            parts.append("opsi verlangt {0}x{0}.".format(target))
+        return None, "  ".join(parts)
 
     try:
-        foto = tk.PhotoImage(file=pfad)
-    except tk.TclError as fehler:
-        return None, "Das Bild laesst sich nicht anzeigen: " + str(fehler)
+        photo = tk.PhotoImage(file=path)
+    except tk.TclError as error:
+        return None, "Das Bild laesst sich nicht anzeigen: " + str(error)
 
-    breite, hoehe = foto.width(), foto.height()
-    if (breite, hoehe) == (ziel, ziel):
-        return foto, "{0}x{0} - genau richtig.".format(ziel)
+    width, height = photo.width(), photo.height()
+    if (width, height) == (target, target):
+        return photo, "{0}x{0} - genau richtig.".format(target)
 
-    if breite != hoehe:
-        return foto, ("{0}x{1} und nicht quadratisch. opsi verlangt {2}x{2}; "
+    if width != height:
+        return photo, ("{0}x{1} und nicht quadratisch. opsi verlangt {2}x{2}; "
                       "was zu tun ist, entscheidest besser du - das Bild "
                       "wandert unveraendert ins Produkt."
-                      .format(breite, hoehe, ziel))
+                      .format(width, height, target))
 
-    faktor = review_mod.skalierungsfaktor(breite)
-    if faktor is None:
-        if breite < ziel:
-            return foto, ("{0}x{0} - kleiner als die von opsi verlangten "
+    factor = review_mod.scale_factor(width)
+    if factor is None:
+        if width < target:
+            return photo, ("{0}x{0} - kleiner als die von opsi verlangten "
                           "{1}x{1}. Es wandert unveraendert ins Produkt."
-                          .format(breite, ziel))
-        return foto, ("{0}x{0} - laesst sich nicht sauber auf {1}x{1} "
+                          .format(width, target))
+        return photo, ("{0}x{0} - laesst sich nicht sauber auf {1}x{1} "
                       "bringen. Bitte vorher anpassen; unveraendert wuerde "
-                      "es am Client nicht passen.".format(breite, ziel))
+                      "es am Client nicht passen.".format(width, target))
 
-    klein = bild_verkleinern(tk, foto, faktor)
-    return klein, ("{0}x{0} - wird beim Uebernehmen auf {1}x{1} verkleinert. "
+    small = image_shrink(tk, photo, factor)
+    return small, ("{0}x{0} - wird beim Uebernehmen auf {1}x{1} verkleinert. "
                    "Punktabtastung, keine Glaettung: bei feinen Details "
                    "sieht ein Bildbearbeitungsprogramm besser aus."
-                   .format(breite, ziel))
+                   .format(width, target))
 # =====================================================================
 # Was ein Dialog vom Hauptfenster braucht
 # =====================================================================
 
-class Umgebung:
+class Env:
     """
     Der schmale Draht vom Hauptfenster zu einem Dialog.
 
@@ -967,20 +967,20 @@ class Umgebung:
     busy(flag, text)    Knoepfe sperren oder freigeben
     messages            Queue zum Hauptthread; Arbeitsthreads fassen
                         kein Widget an
-    mit_hinweis(w, t)   Widget mit Blasenhilfe versehen, gibt w zurueck
+    with_note(w, t)   Widget mit Blasenhilfe versehen, gibt w zurueck
     refresh_tree()      Produktliste neu einlesen
     selected_products() die ausgewaehlten Produkt-IDs
-    review_anfrage(p)   Bestaetigungsfenster zeigen, blockiert bis zum
+    review_request(p)   Bestaetigungsfenster zeigen, blockiert bis zum
                         Schliessen
     """
 
-    def __init__(self, root, emit, busy, messages, mit_hinweis,
-                 refresh_tree, selected_products, review_anfrage):
+    def __init__(self, root, emit, busy, messages, with_note,
+                 refresh_tree, selected_products, review_request):
         self.root = root
         self.emit = emit
         self.busy = busy
         self.messages = messages
-        self.mit_hinweis = mit_hinweis
+        self.with_note = with_note
         self.refresh_tree = refresh_tree
         self.selected_products = selected_products
-        self.review_anfrage = review_anfrage
+        self.review_request = review_request
