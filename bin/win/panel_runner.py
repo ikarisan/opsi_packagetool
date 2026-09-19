@@ -24,6 +24,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import fetch as fetch_mod        # noqa: E402
+import logfile                   # noqa: E402
 import ofwhttp                   # noqa: E402
 import panel_status as status    # noqa: E402
 import probe as probe_mod        # noqa: E402
@@ -557,10 +558,11 @@ class Runner:
 
         self._synced = False
         started = time.time()
-        self.log("=" * 67)
-        self.log("Schritte: " + ", ".join(display_step_label(s) for s in steps))
-        self.log("Produkte: " + ", ".join(products))
-        self.log("=" * 67)
+        with logfile.block():
+            self.log("=" * 67)
+            self.log("Schritte: " + ", ".join(display_step_label(s) for s in steps))
+            self.log("Produkte: " + ", ".join(products))
+            self.log("=" * 67)
         if self.bump and not bump:
             self.log("Hinweis: 'Paketversion beim Hochladen erhoehen' wirkt beim "
                      + STEP_LABELS["sync"] + ". Ohne diesen Schritt bleibt die "
@@ -605,7 +607,8 @@ class Runner:
         # Gilt fuer das ganze Repository, deshalb nicht je Produkt.
         if "sync" in steps and any(is_local(p) for p in remaining):
             try:
-                self.step_sync([p for p in remaining if is_local(p)])
+                with logfile.action("sync"):
+                    self.step_sync([p for p in remaining if is_local(p)])
             except Stopped:
                 self.log("Abgebrochen.")
                 return self._finish(started, ok, failed + remaining)
@@ -641,8 +644,10 @@ class Runner:
                          "damit auch nicht eingespielt: " + ", ".join(without))
                 record(without, [])
             if target:
-                successful, cancelled = self._phase(
-                    target, lambda products: self.step_server(products, build, deploy))
+                with logfile.action("publish" if deploy else "build"):
+                    successful, cancelled = self._phase(
+                        target,
+                        lambda products: self.step_server(products, build, deploy))
                 record(target, successful)
 
         for step, task in (("retrieve", self.step_retrieve),
@@ -654,7 +659,8 @@ class Runner:
                 record(still_included(), [])
                 continue
             target = still_included()
-            successful, cancelled = self._phase(target, task)
+            with logfile.action(step):
+                successful, cancelled = self._phase(target, task)
             record(target, successful)
 
         ok = [p for p in involved if success[p]]
@@ -663,9 +669,12 @@ class Runner:
 
     def _header(self, product_id, where):
         self.log("")
-        self.log("#" * 67)
-        self.log("# " + product_id + "   (" + where + ")")
-        self.log("#" * 67)
+        # Der Rahmen ist EINE Meldung - im Protokoll steht er als ein
+        # Satz mit Folgezeilen, statt dreimal mit demselben Kopf.
+        with logfile.block():
+            self.log("#" * 67)
+            self.log("# " + product_id + "   (" + where + ")")
+            self.log("#" * 67)
 
     def _execute(self, product_id, steps, bump=False):
         """
@@ -674,16 +683,21 @@ class Runner:
         """
         try:
             for step in steps:
-                result = getattr(self, "step_" + step)(product_id)
+                # Der Schrittname ist zugleich die Kennung im Protokoll:
+                # dieselben Namen wie bei --steps, keine zweite Liste, die
+                # gepflegt werden will.
+                with logfile.action(step):
+                    result = getattr(self, "step_" + step)(product_id)
                 # Eine frisch geladene Datei ist ohne Analysieren nicht zu
                 # bauen - probe.json passte nicht mehr, und der Build bricht
                 # ab. Deshalb gleich hinterher, wenn wirklich eine Datei
                 # kam (ohne [source] url liefert "Von URL laden" nichts) und
                 # "Analysieren" nicht ohnehin schon zu den Schritten gehoert.
                 if step == "fetch" and result and "probe" not in steps:
-                    self.log("  Datei geladen - " + STEP_LABELS["probe"]
-                             + " laeuft automatisch.")
-                    self.step_probe(product_id)
+                    with logfile.action("probe"):
+                        self.log("  Datei geladen - " + STEP_LABELS["probe"]
+                                 + " laeuft automatisch.")
+                        self.step_probe(product_id)
             # Erst nach Laden und Analysieren: wer im Bestaetigungsfenster
             # verwirft, bekommt auch keine neue Paketversion.
             if bump and product_id in self._newly_begun:
@@ -713,11 +727,14 @@ class Runner:
         """Schlusszeile ins Protokoll; Rueckgabe wie run()."""
         seconds = int(time.time() - started)
         self.log("")
-        self.log("=" * 67)
-        self.log("Fertig nach {0} s: {1} erfolgreich{2}, {3} fehlgeschlagen{4}".format(
-            seconds, len(ok), " (" + ", ".join(ok) + ")" if ok else "",
-            len(failed), " (" + ", ".join(failed) + ")" if failed else ""))
-        self.log("=" * 67)
+        with logfile.block():
+            self.log("=" * 67)
+            self.log("Fertig nach {0} s: {1} erfolgreich{2}, {3} fehlgeschlagen{4}"
+                     .format(
+                         seconds, len(ok), " (" + ", ".join(ok) + ")" if ok else "",
+                         len(failed),
+                         " (" + ", ".join(failed) + ")" if failed else ""))
+            self.log("=" * 67)
         return ok, failed
 
 
@@ -795,7 +812,16 @@ def run_cli(args):
         sys.stderr.write("Zulaessig: " + ", ".join(sorted(allowed)) + "\n")
         return 2
 
-    runner = Runner(log=lambda line: print(line, flush=True), bump=bump,
-                    properties=properties, stop_on_error=stop_on_error)
-    _ok, failed = runner.run(products, steps)
+    # Die Ausgabe geht weiter auf die Konsole UND ins Protokoll. Beim
+    # Start ueber opsi_panel.pyw liegt stdout auf os.devnull, und eine
+    # geplante Aufgabe hat ohnehin niemanden, der zusieht - ohne die
+    # Datei bliebe von einem naechtlichen Lauf nichts uebrig.
+    def report(line):
+        print(line, flush=True)
+        logfile.write(line)
+
+    with logfile.action("cli"):
+        runner = Runner(log=report, bump=bump,
+                        properties=properties, stop_on_error=stop_on_error)
+        _ok, failed = runner.run(products, steps)
     return 1 if failed else 0

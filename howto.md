@@ -1380,11 +1380,51 @@ Rückfrage.
 | Installer | `c:\opsi.org\log\<produkt>.installer.log` (Client) | Rohausgabe von msiexec bzw. dem Setup |
 | Windows-Servicing | `c:\windows\logs\cbs\cbs.log` (Client) | nur bei `msu`: warum ein Update nicht angewendet wurde |
 | Serverausgabe | Panel-Protokoll, Menü *Datei* → *Protokoll speichern* | Build und Publish |
+| Panel selbst | `logs/panel-<zeitpunkt>.log`, eine Datei je Sitzung | alles, was im Protokollfenster stand — mit Zeitstempel |
+| Geplante Aufgabe | `logs/cli-<zeitpunkt>.log` | was ein `--cli`-Lauf getan hat |
 
 Bei einem Fehlschlag hängt das Paket die letzten 60 Zeilen des Installer-Logs von selbst
 ins opsi-Log. Du musst dich in aller Regel **nicht** auf den Client verbinden.
 
 Für mehr Details: Property `debug_logging` auf `true` setzen und erneut ausführen.
+
+Die Dateien unter `logs/` entstehen von selbst, eine je Sitzung — auch dann, wenn das
+Panel ohne Konsolenfenster oder als geplante Aufgabe läuft. Das Format ist Syslog nach
+RFC 5424:
+
+```
+<133>1 2026-09-19T21:47:00.123+02:00 WS-SHINJI opsi-panel 4712 serverstatus - --- Serverstand abrufen
+```
+
+Vorn die Priorität (`<131>` Fehler, `<132>` Warnung, `<133>` Abschnitt, `<134>` normal),
+dann Zeitpunkt, Rechner, Anwendung und Prozess-ID, danach die **Aktion** — dieselben
+Namen wie bei `--steps`. Die jüngsten 30 Dateien bleiben liegen, ältere räumt das Panel
+beim Start weg. Zu finden über Menü *Datei* → *Protokollordner öffnen*.
+
+**Mehrzeilige Meldungen.** Was zusammengehört, steht als ein Satz mit Folgezeilen da —
+eine Produktliste wiederholt nicht 26-mal denselben Kopf:
+
+```
+<134>1 2026-09-19T21:47:00.124+02:00 WS-SHINJI opsi-panel 4712 serverstatus - 26 Produkt(e) auf dem Depot gefunden, 32 im Repository auf dem Server.
+  intern_7zip                        26.03.00.0-4     17.09.2026 16:46
+  intern_adoptium-jre21              21.0.12.101-4    17.09.2026 16:46
+```
+
+RFC 5424 lässt das zu (`MSG-ANY = *OCTET`), regelt die Abgrenzung mehrerer Nachrichten
+aber nicht selbst — für eine Datei gibt es dafür ohnehin keine Norm. Die Regel hier
+lautet: **ein neuer Satz beginnt mit `<Zahl>1 `, alles andere ist Fortsetzung.** Eine
+Folgezeile, die mit `<` anfinge, bekommt deshalb ein Leerzeichen davor. Für einen
+Sammler ist das eine Zeile Konfiguration, etwa in rsyslogs `imfile`:
+
+```
+startmsg.regex="^<[0-9]{1,3}>1 "
+```
+
+Ohne diese Regel liest ein Sammler die Folgezeilen als einzelne, einfache Meldungen —
+unschön, aber nichts geht verloren. Wer die Zeilen lieber einzeln vollständig hätte,
+muss beim Weiterreichen über TCP eines beachten: mit dem älteren
+*non-transparent-framing* (RFC 6587, Abschnitt 3.4.2) beendet ein Zeilenumbruch die
+Nachricht. Über TLS (RFC 5425) oder TCP mit *octet counting* ist das kein Thema.
 
 ---
 

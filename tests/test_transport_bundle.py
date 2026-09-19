@@ -45,7 +45,8 @@ class StagingLastTest(unittest.TestCase):
                         'common/CLIENT_DATA/setup.opsiscript', 'framework.toml',
                         'products/a/product.toml', 'products/a/files/setup.msi',
                         'products/b/product.toml', 'products/b/files/setup.msi',
-                        'build/a/alt.opsi', 'dist/a.opsi'):
+                        'build/a/alt.opsi', 'dist/a.opsi',
+                        'logs/panel-2026-09-19_214700.log'):
             _write(self.root, rel_path)
         self.archive = os.path.join(self._folder.name, 'archiv.tar.gz')
 
@@ -67,7 +68,8 @@ class StagingLastTest(unittest.TestCase):
         self.assertIn('products/a/files/setup.msi', names)
         self.assertNotIn('products/b/files/setup.msi', names)
         self.assertIn('products/b/product.toml', names)
-        for excluded in ('bin/win/config.toml', 'build/a/alt.opsi', 'dist/a.opsi'):
+        for excluded in ('bin/win/config.toml', 'build/a/alt.opsi', 'dist/a.opsi',
+                         'logs/panel-2026-09-19_214700.log'):
             self.assertNotIn(excluded, names)
 
     def test_werkzeuge(self):

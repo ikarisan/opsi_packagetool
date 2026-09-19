@@ -43,6 +43,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import logfile                         # noqa: E402
 import ofwhttp                         # noqa: E402
 import panel_runner as runner_mod      # noqa: E402
 import panel_widgets as widgets_mod    # noqa: E402
@@ -88,6 +89,13 @@ def run_gui():
     import queue
     import tkinter as tk
     from tkinter import filedialog, messagebox, scrolledtext, ttk
+
+    # Als Erstes, noch vor dem Fenster: alles, was danach ins Protokoll
+    # geht, soll auch in der Datei stehen. main() hat die Sitzung in aller
+    # Regel schon geoeffnet, das Oeffnen ist mehrfach aufrufbar und
+    # liefert dann dieselbe Datei - wer run_gui() unmittelbar aufruft,
+    # steht damit trotzdem nicht ohne Protokoll da.
+    logfile.open_session()
 
     messages = queue.Queue()
     root = tk.Tk()
@@ -251,7 +259,17 @@ def run_gui():
     table.notes(status_pair)
 
     def emit(line):
-        messages.put(str(line))
+        # Datei und Fenster unter demselben Schloss: sonst koennten beide
+        # Protokolle derselben Sitzung verschiedene Reihenfolgen zeigen,
+        # sobald zwei Arbeitsfaeden gleichzeitig melden. Geschrieben wird
+        # hier und nicht in drain(), weil der Zeitstempel dann der
+        # Entstehungszeit entspricht und die Zeile einen Absturz ueberlebt
+        # - drain() laeuft erst 120 ms spaeter, und waehrend eines
+        # Bestaetigungsfensters minutenlang gar nicht.
+        line = str(line)
+        with logfile.LOCK:
+            logfile.write(line)
+            messages.put(line)
 
     def delete_request(findings):
         """Wie review_request, nur fuer das Loeschfenster."""
@@ -308,14 +326,9 @@ def run_gui():
                     finally:
                         event.set()
                 continue
-            lowered = line.lower()
-            tag = ""
-            if lowered.startswith("fehler") or "FEHLER" in line or "Traceback" in line:
-                tag = "error"
-            elif lowered.startswith("warnung") or "WARNUNG" in line:
-                tag = "warn"
-            elif line.startswith("---") or line.startswith("#") or line.startswith("="):
-                tag = "head"
+            # Dieselbe Einstufung, die in der Logdatei den Schweregrad
+            # bestimmt - eine Regel, zwei Verbraucher.
+            tag = logfile.classify(line)
             log_widget.insert("end", line + "\n", tag)
             log_widget.see("end")
         root.after(120, drain)
@@ -414,6 +427,9 @@ def run_gui():
         busy(True, "Läuft: " + ", ".join(runner_mod.display_step_label(s) for s in steps))
 
         def work():
+            # Die grobe Kennung fuers Protokoll; die einzelnen Schritte
+            # setzen darunter ihre eigene (panel_runner._execute).
+            logfile.set_action(steps[0] if len(steps) == 1 else "run")
             try:
                 ok, _failed = runner.run(products_to_run, list(steps))
                 # Im selben Arbeitsfaden und vor "done": das anschliessende
@@ -447,6 +463,7 @@ def run_gui():
 
     def do_test():
         def work():
+            logfile.set_action("conntest")
             emit("")
             emit("--- Verbindungstest")
             try:
@@ -493,6 +510,7 @@ def run_gui():
             return
 
         def work():
+            logfile.set_action("remove")
             emit("")
             emit("--- Auf dem Server löschen: " + ", ".join(selection))
             try:
@@ -543,22 +561,27 @@ def run_gui():
                 path, server.target, prefix or "(keiner)"))
             products, uploaded = server.server_status(path, prefix, log=emit)
             table.set_server_status(products, uploaded)
-            emit("{0} Produkt(e) auf dem Depot gefunden, {1} im Repository "
-                 "auf dem Server.".format(len(products), len(uploaded)))
-            for h in uploaded:
-                if h.get("problem"):
-                    emit("  Repository auf dem Server, " + h["id"] + ": "
-                         + h["problem"])
+            # Die Liste gehoert zusammen und entsteht in einem Zug: im
+            # Protokoll wird daraus ein einziger Satz mit Folgezeilen,
+            # statt 27 Wiederholungen desselben Kopfes. Im Fenster
+            # aendert sich nichts.
             without_version = 0
-            for p in products:
-                version = p.get("version") or ""
-                package = p.get("package_version") or ""
-                display = status.version_display(version, package) or "?"
-                emit("  {0:<32} {1:<16} {2}".format(
-                    p["id"], display, status.format_time(p.get("mtime", 0))))
-                if p.get("problem"):
-                    without_version += 1
-                    emit("      ^ " + p["problem"])
+            with logfile.block():
+                emit("{0} Produkt(e) auf dem Depot gefunden, {1} im Repository "
+                     "auf dem Server.".format(len(products), len(uploaded)))
+                for h in uploaded:
+                    if h.get("problem"):
+                        emit("  Repository auf dem Server, " + h["id"] + ": "
+                             + h["problem"])
+                for p in products:
+                    version = p.get("version") or ""
+                    package = p.get("package_version") or ""
+                    display = status.version_display(version, package) or "?"
+                    emit("  {0:<32} {1:<16} {2}".format(
+                        p["id"], display, status.format_time(p.get("mtime", 0))))
+                    if p.get("problem"):
+                        without_version += 1
+                        emit("      ^ " + p["problem"])
             if without_version:
                 emit("")
                 emit("WARNUNG: Bei {0} Produkt(en) konnte die Version auf dem "
@@ -585,6 +608,7 @@ def run_gui():
         start() dasselbe von selbst auf.
         """
         def work():
+            logfile.set_action("serverstatus")
             fetch_server_status()
             messages.put(("done", "Bereit."))
 
@@ -627,12 +651,14 @@ def run_gui():
                         product_id, info.get("version", "?"),
                         info.get("vendor", "?")))
             emit("")
-            if stale:
-                emit("{0} Produkt(e) veraltet:".format(len(stale)))
-                for line in stale:
-                    emit("  " + line)
-            else:
-                emit("Alle geprüften Produkte sind auf dem Stand des Herstellers.")
+            with logfile.block():
+                if stale:
+                    emit("{0} Produkt(e) veraltet:".format(len(stale)))
+                    for line in stale:
+                        emit("  " + line)
+                else:
+                    emit("Alle geprüften Produkte sind auf dem Stand des "
+                         "Herstellers.")
 
         start(["check"], products=products, after=summary)
 
@@ -662,11 +688,28 @@ def run_gui():
                     "kann.").pack(pady=(0, 8))
 
     def save_log():
-        path = os.path.join(status.ROOT, "dist", "panel-log.txt")
+        # Die Abschrift dessen, was im Fenster steht - zum Weitergeben.
+        # Daneben liegt die Sitzungsdatei im Syslog-Format, die ohnehin
+        # laufend mitschreibt; beides im selben Ordner.
+        path = os.path.join(logfile.logs_dir(), "panel-log.txt")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(log_widget.get("1.0", "end"))
         status_var.set("Protokoll gespeichert: " + path)
+
+    def open_logs_dir():
+        """
+        Zeigt den Protokollordner im Explorer. Ohne das sucht die
+        Sitzungsdatei niemand - sie entsteht unsichtbar im Hintergrund.
+        """
+        path = logfile.logs_dir()
+        try:
+            os.makedirs(path, exist_ok=True)
+            os.startfile(path)  # noqa: S606 - Windows-Oberflaeche
+        except (OSError, AttributeError) as exc:
+            messagebox.showerror("Protokollordner",
+                                 "Der Ordner lässt sich nicht öffnen:\n"
+                                 + path + "\n\n" + str(exc), parent=root)
 
     new_package = ttk.Button(buttons, text="Neues Paket anlegen",
                              command=do_new_package)
@@ -799,6 +842,7 @@ def run_gui():
 
     menu_file = tk.Menu(menubar, tearoff=0)
     menu_file.add_command(label="Protokoll speichern", command=save_log)
+    menu_file.add_command(label="Protokollordner öffnen", command=open_logs_dir)
     menu_file.add_separator()
     menu_file.add_command(label="Beenden", command=root.destroy)
     menubar.add_cascade(label="Datei", menu=menu_file)
@@ -920,6 +964,7 @@ def run_gui():
         ist ein eigener Knopf.
         """
         def work():
+            logfile.set_action("toolsync")
             try:
                 runner = runner_mod.Runner(log=lambda _line: None)
                 server = runner.server()
@@ -936,17 +981,18 @@ def run_gui():
                 server.sync_tools(log=lambda _line: None, manifest=local)
 
                 emit("")
-                if not removed:
-                    emit("--- Server-Werkzeuge erstmalig uebertragen "
-                         "({0} Dateien)".format(len(local)))
-                else:
-                    emit("--- Server-Werkzeuge aktualisiert")
-                    for path in changed:
-                        emit("    geaendert: " + path)
-                    for path in new:
-                        emit("    neu      : " + path)
-                    for path in dropped:
-                        emit("    entfaellt: " + path)
+                with logfile.block():
+                    if not removed:
+                        emit("--- Server-Werkzeuge erstmalig uebertragen "
+                             "({0} Dateien)".format(len(local)))
+                    else:
+                        emit("--- Server-Werkzeuge aktualisiert")
+                        for path in changed:
+                            emit("    geaendert: " + path)
+                        for path in new:
+                            emit("    neu      : " + path)
+                        for path in dropped:
+                            emit("    entfaellt: " + path)
                 emit("")
             except Exception:  # noqa: BLE001 - ohne Server bleibt es still
                 return
@@ -975,6 +1021,12 @@ def run_gui():
     emit(status.project_name() + " bereit.")
     emit("Produkte oben auswählen (Mehrfachauswahl mit Strg), dann einen "
          "Schritt oder 'Alles ausführen'.")
+    session = logfile.session()
+    if session is not None:
+        emit("Protokoll dieser Sitzung: " + session.path)
+    else:
+        emit("WARNUNG: Das Protokoll lässt sich nicht mitschreiben - "
+             + logfile.logs_dir() + " ist nicht beschreibbar.")
     emit("")
     drain()
     root.mainloop()
@@ -982,13 +1034,23 @@ def run_gui():
 
 
 def main(argv):
-    if "--cli" in argv or "--help" in argv or "-h" in argv:
-        if "--help" in argv or "-h" in argv:
-            print(__doc__)
-            print("Schritte: " + ", ".join(runner_mod.ALL_STEPS))
-            return 0
-        return runner_mod.run_cli(argv[1:])
-    return run_gui()
+    if "--help" in argv or "-h" in argv:
+        # Die Hilfe legt bewusst keine Logdatei an.
+        print(__doc__)
+        print("Schritte: " + ", ".join(runner_mod.ALL_STEPS))
+        return 0
+
+    # Die eine Stelle, an der beide Betriebsarten zusammenlaufen. Der
+    # Name der Datei unterscheidet sie: panel-* kam aus dem Fenster,
+    # cli-* aus einer geplanten Aufgabe.
+    headless = "--cli" in argv
+    logfile.open_session(prefix="cli" if headless else "panel")
+    try:
+        if headless:
+            return runner_mod.run_cli(argv[1:])
+        return run_gui()
+    finally:
+        logfile.close()
 
 
 if __name__ == "__main__":

@@ -30,6 +30,19 @@ except BaseException:  # noqa: BLE001 - hier endet sonst alles stumm
     import traceback
 
     report = traceback.format_exc()
+
+    # Zuerst schreiben, dann melden: die Messagebox bleibt stehen, bis
+    # jemand klickt. logfile kommt ohne die uebrigen Module aus - genau
+    # deren Import kann ja gescheitert sein.
+    try:
+        import logfile
+
+        session = logfile.open_session()
+        if session is not None:
+            session.write(report, msgid="startup")
+    except Exception:  # noqa: BLE001 - hier darf nichts mehr scheitern
+        pass
+
     try:
         import tkinter
         from tkinter import messagebox
@@ -39,9 +52,10 @@ except BaseException:  # noqa: BLE001 - hier endet sonst alles stumm
         messagebox.showerror("opsi-Panel konnte nicht starten", report)
     except Exception:  # noqa: BLE001 - ohne Tk bleibt nur die Datei
         pass
-    # Zweite Ebene, falls nicht einmal Tk hochkommt: eine Datei im
-    # Temp-Verzeichnis. Nicht neben das Skript - bin/win/ wird auf den
-    # Server abgeglichen, dort hat ein Absturzbericht nichts zu suchen.
+    # Letzte Ebene, falls weder logs/ beschreibbar ist noch Tk hochkommt:
+    # eine Datei im Temp-Verzeichnis. Nicht neben das Skript - bin/win/
+    # wird auf den Server abgeglichen, dort hat ein Absturzbericht nichts
+    # zu suchen.
     try:
         import tempfile
 

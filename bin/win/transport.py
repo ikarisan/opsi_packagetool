@@ -33,7 +33,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # oberster Ebene ausgeschlossen werden. Ein unverankertes --exclude build
 # wuerde auch bin/build/ treffen - und damit ausgerechnet das
 # Build-Skript nicht auf den Server uebertragen.
-ROOT_EXCLUDES = ("build", "dist")
+#
+# "logs" steht aus einem anderen Grund hier: die Protokolle des Panels
+# sind rechnerbezogen und gehen den Server nichts an. Ohne den Eintrag
+# wanderten sie bei jedem vollstaendigen Hochladen mit.
+ROOT_EXCLUDES = ("build", "dist", "logs")
 ANY_EXCLUDES = (".git", "__pycache__", ".vscode", ".pytest_cache")
 EXCLUDES = ROOT_EXCLUDES + ANY_EXCLUDES
 

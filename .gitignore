@@ -9,6 +9,13 @@
 /dist/*
 !/dist/.gitkeep
 
+# Die Protokolle des Panels, eine Datei je Sitzung. Rechnerbezogen und
+# jederzeit neu entstehend - sie gehoeren so wenig ins Repository wie ein
+# Build. Ausgenommen wird auch hier nur der Inhalt, damit die .gitkeep
+# bleiben kann.
+/logs/*
+!/logs/.gitkeep
+
 # Lokale Konfiguration (enthaelt ggf. Proxy-Passwort und Serverdaten)
 bin/win/config.toml
 

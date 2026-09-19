@@ -45,6 +45,8 @@ docs/              Vertiefung zu den schwierigen Typen
 tests/             ausfuehrbare Pruefungen der Windows- und Build-Seite
 build/             erzeugt, nicht versioniert
 dist/              zurueckgeholte Pakete, nicht versioniert
+logs/              Protokoll des Panels, eine Datei je Sitzung,
+                   Syslog nach RFC 5424; nicht versioniert
 ```
 
 ### Zwei Umgebungen, klar getrennt

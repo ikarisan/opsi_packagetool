@@ -25,6 +25,7 @@ BIN = os.path.join(os.path.dirname(__file__), '..', 'bin', 'win')
 # Das Fenster und alles, was daran haengt.
 PANEL_MODULE = (
     'opsi_panel',
+    'logfile',
     'panel_runner',
     'panel_widgets',
     'panel_remove',
@@ -36,8 +37,11 @@ PANEL_MODULE = (
     'panel_table',
 )
 
-# Die beiden, die von der Oberflaeche gar nichts wissen duerfen.
-HEADLESS = ('panel_status', 'panel_runner')
+# Die drei, die von der Oberflaeche gar nichts wissen duerfen.
+# logfile gehoert dazu, weil auch der kopflose Lauf mitschreibt - und
+# weil opsi_panel.pyw es noch importieren koennen muss, wenn der Import
+# des Fensters gerade gescheitert ist.
+HEADLESS = ('panel_status', 'panel_runner', 'logfile')
 
 
 def _source(name):
