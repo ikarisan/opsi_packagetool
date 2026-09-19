@@ -24,6 +24,7 @@ import os
 import re
 import sys
 import tomllib
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -224,6 +225,78 @@ def bereinige_version(roh):
             "Die Versionsangabe wurde aus einem laengeren Text herausgeloest: "
             + repr(text.strip())
         )
+    return "", ""
+
+
+# =====================================================================
+# Versionsangabe im Namen, unter dem der Hersteller die Datei ausliefert
+# =====================================================================
+#
+# Im Repository heisst die Datei ueber alle Versionen gleich - darauf
+# beruht die ganze Werkzeugkette. Der Name beim Hersteller traegt die
+# Version dagegen fast immer, und wenn die Datei selbst keine brauchbare
+# Angabe hergibt, ist er das Einzige, was noch da ist. Was hier
+# herauskommt, ist ein VORSCHLAG und wird nie stillschweigend zur
+# Paketversion: bei einem falsch benannten Installer wuerde das Produkt
+# einmal installiert und danach fuer immer als "bereits neuer
+# installiert" uebersprungen.
+
+# Eine Versionsangabe in einem Dateinamen: Ziffern mit mindestens einem
+# Punkt, und davor weder Buchstabe noch Ziffer. Das Letzte ist der Kern -
+# ohne diese Bedingung liest sich "windows11.0-kb5121003-x64.msu" als
+# Version 11.0, und "7z2603-x64.msi" ist richtigerweise gar keine.
+IM_NAMEN = re.compile(r"(?<![A-Za-z0-9])(\d{1,4}(?:\.\d{1,5}){1,3})(?![0-9])")
+
+# Ein Pfadsegment zaehlt nur, wenn es NICHTS als eine Version ist. Ein
+# gesuchtes Muster darin faende in "v2.55.0.windows.5" die Version
+# "55.0"; als Ganzes gelesen faellt das Segment durch.
+NUR_VERSION = re.compile(r"^v?(\d{1,4}(?:\.\d{1,5}){1,3})$")
+
+INSTALLER_ENDUNGEN = (".msi", ".exe", ".msu")
+
+
+def version_aus_dateiname(name):
+    """
+    Die Versionsangabe aus einem Dateinamen, "" wenn keine darin steht.
+
+    "python-3.14.7-amd64.exe" -> "3.14.7"
+    "vc_redist.x64.exe"       -> ""
+    """
+    if not name:
+        return ""
+    kern, endung = os.path.splitext(name)
+    # Nur eine bekannte Endung abschneiden. Sonst wuerde aus dem
+    # Pfadsegment "26.03" der Rest "26" - splitext sieht darin eine
+    # Endung ".03".
+    if endung.lower() not in INSTALLER_ENDUNGEN:
+        kern = name
+    treffer = IM_NAMEN.search(kern)
+    return treffer.group(1) if treffer else ""
+
+
+def version_aus_adresse(url):
+    """
+    Dasselbe fuer eine Downloadadresse, mit Begruendung.
+
+    Zuerst der Dateiname, denn er gehoert zur Datei. Erst danach die
+    Pfadsegmente: bei TortoiseGit liegt die 2.19.1.0 unter /tgit/2.19.0.0/,
+    das Verzeichnis ist also nicht massgeblich.
+
+    Rueckgabe: (version, quelle). Die Quelle ist Klartext fuer die
+    Anzeige, etwa "Dateiname python-3.14.7-amd64.exe".
+    """
+    if not url:
+        return "", ""
+    pfad = urllib.parse.urlparse(url).path
+    name = os.path.basename(pfad)
+    if os.path.splitext(name)[1].lower() in INSTALLER_ENDUNGEN:
+        version = version_aus_dateiname(name)
+        if version:
+            return version, "Dateiname " + name
+    for segment in reversed(pfad.split("/")[:-1]):
+        treffer = NUR_VERSION.match(segment)
+        if treffer:
+            return treffer.group(1), "Pfad /" + segment + "/"
     return "", ""
 
 
@@ -551,6 +624,11 @@ def probe_product(product_id):
     data["size"] = os.path.getsize(path)
     data["declared_type"] = declared
     data["version_override"] = source.get("version", "")
+    # Was der Hersteller in den Namen seiner Datei geschrieben hat. Im
+    # Repository heisst sie anders, die Adresse steht aber weiter in der
+    # product.toml. Nur ein Vorschlag - siehe den Abschnitt weiter oben.
+    data["version_im_namen"], data["version_im_namen_quelle"] = version_aus_adresse(
+        source.get("url", ""))
     data["probed_at"] = datetime.datetime.now().replace(microsecond=0).isoformat()
 
     out_path = os.path.join(product_dir, "probe.json")
@@ -587,6 +665,9 @@ def main(argv):
         print("  Datei          : {0} ({1} Byte)".format(data["installer"], data["size"]))
         print("  Version        : {0}   [{1}]".format(
             data.get("version") or "NICHT ERMITTELBAR", data.get("version_source", "")))
+        if data.get("version_im_namen"):
+            print("  Im Dateinamen  : {0}   [{1}]".format(
+                data["version_im_namen"], data["version_im_namen_quelle"]))
         if data.get("product_code"):
             print("  MSI-ProductCode: " + data["product_code"])
         if data.get("features"):
@@ -625,7 +706,14 @@ def main(argv):
                 print("           Diese Version darf NICHT als Paketversion benutzt werden.")
                 print("           Die echte Programmversion in product.toml eintragen:")
                 print("               [source]")
-                print('               version = "140.3.0"')
+                vorschlag = data.get("version_im_namen", "")
+                if vorschlag:
+                    print('               version = "{0}"'.format(vorschlag))
+                    print("           Dieser Wert stammt aus dem Namen beim Hersteller")
+                    print("           ({0}) und ist zu pruefen.".format(
+                        data.get("version_im_namen_quelle", "")))
+                else:
+                    print('               version = "140.3.0"')
                 print("           Ohne das bricht der Build ab - mit einer falschen")
                 print("           Paketversion wuerden spaetere Updates nie ausgerollt.")
 

@@ -217,6 +217,95 @@ class BuildMetadatenTest(unittest.TestCase):
 
 
 
+class VersionImNamenTest(unittest.TestCase):
+    """
+    Die Version aus dem Namen, unter dem der Hersteller die Datei
+    ausliefert. Im Repository heisst sie ueber alle Versionen gleich -
+    gibt die Datei selbst nichts her, ist der Herstellername das Einzige,
+    was noch da ist.
+
+    Geprueft wird an echten Namen, und zwar in beide Richtungen: was eine
+    Version ist, und was keine ist. Das Zweite ist das Wichtigere. Ein
+    falsch geratener Wert waere schlimmer als gar keiner - er wuerde als
+    Paketversion vorgeschlagen, und mit einer falschen Paketversion kaeme
+    kein spaeteres Update mehr auf den Clients an.
+    """
+
+    ECHTE_NAMEN = (
+        ('FileZilla_3.71.1_win64-setup.exe', '3.71.1'),
+        ('Git-2.55.0.5-64-bit.exe', '2.55.0.5'),
+        ('Greenshot-INSTALLER-1.3.315-RELEASE.exe', '1.3.315'),
+        ('KeePassXC-2.7.12-Win64.msi', '2.7.12'),
+        ('npp.8.9.8.Installer.x64.msi', '8.9.8'),
+        ('putty-64bit-0.85-installer.msi', '0.85'),
+        ('python-3.14.7-amd64.exe', '3.14.7'),
+        ('TortoiseGit-2.19.1.0-64bit.msi', '2.19.1.0'),
+        ('zabbix_agent2-7.4.14-windows-amd64-openssl.msi', '7.4.14'),
+        ('LibreOffice_26.8.0.3_Win_x86-64.msi', '26.8.0.3'),
+        ('OpenJDK21U-jre_x64_windows_hotspot_21.0.12.1_1.msi', '21.0.12.1'),
+        ('Firefox Setup 156.0.msi', '156.0'),
+        ('VSCodeSetup-x64-1.138.0.exe', '1.138.0'),
+    )
+
+    KEINE_VERSION = (
+        # Die Version steckt drin, aber ohne Punkt: 26.03 als "2603".
+        # Raten verbietet sich - 2603 waere eine falsche Paketversion.
+        '7z2603-x64.msi',
+        # Eine Architekturangabe ist keine Version.
+        'vc_redist.x64.exe',
+        'googlechromestandaloneenterprise64.msi',
+        # Gar nichts drin.
+        'usb_network_gate.exe',
+        # Der gefaehrlichste Fall: "windows11.0" ist das Betriebssystem,
+        # nicht das Update. Ein Windows-Update hat ueberhaupt keine
+        # Version - dort wird das Erscheinungsdatum eingetragen.
+        'windows11.0-kb5121003-x64.msu',
+    )
+
+    def test_echte_namen(self):
+        for name, erwartet in self.ECHTE_NAMEN:
+            with self.subTest(name=name):
+                self.assertEqual(PROBE.version_aus_dateiname(name), erwartet)
+
+    def test_was_keine_version_ist(self):
+        for name in self.KEINE_VERSION:
+            with self.subTest(name=name):
+                self.assertEqual(PROBE.version_aus_dateiname(name), '')
+
+    def test_adresse_nimmt_den_dateinamen(self):
+        version, quelle = PROBE.version_aus_adresse(
+            'https://download.tortoisegit.org/tgit/2.19.0.0/'
+            'TortoiseGit-2.19.1.0-64bit.msi')
+        # Das Verzeichnis sagt 2.19.0.0, die Datei 2.19.1.0. Die Datei
+        # zaehlt - das Verzeichnis ist nur der Ablageort beim Hersteller.
+        self.assertEqual(version, '2.19.1.0')
+        self.assertIn('TortoiseGit-2.19.1.0-64bit.msi', quelle)
+
+    def test_adresse_faellt_auf_das_verzeichnis_zurueck(self):
+        version, quelle = PROBE.version_aus_adresse(
+            'https://github.com/ip7z/7zip/releases/download/26.03/7z2603-x64.msi')
+        self.assertEqual(version, '26.03')
+        self.assertEqual(quelle, 'Pfad /26.03/')
+
+    def test_verzeichnis_muss_ganz_eine_version_sein(self):
+        """
+        "v2.55.0.windows.5" enthaelt zwar Ziffern mit Punkten, ist aber
+        keine Version. Gesucht darin faende man "55.0".
+        """
+        version, _quelle = PROBE.version_aus_adresse(
+            'https://example.invalid/releases/v2.55.0.windows.5/setup')
+        self.assertEqual(version, '')
+
+    def test_adresse_ohne_dateinamen(self):
+        """Weiterleitungsadressen sagen gar nichts - dann eben nichts."""
+        self.assertEqual(
+            PROBE.version_aus_adresse(
+                'https://download.mozilla.org/?product=firefox-msi-latest-ssl'),
+            ('', ''))
+        self.assertEqual(PROBE.version_aus_adresse(''), ('', ''))
+
+
+
 class MsiHuelleTest(unittest.TestCase):
     """
     Eine MSI, die selbst keine Dateien installiert, sondern einen
