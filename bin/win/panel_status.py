@@ -336,7 +336,7 @@ def comparison_local_server(local, server, built=None):
     hochgeladene Stand auf dem Server auch gebaut ist. Sonst ⛭ - es fehlt
     "Paket bauen".
 
-    "gebaut" ist die Version des Pakets unter build/ auf dem Server
+    "built" ist die Version des Pakets unter build/ auf dem Server
     ("<version>-<paket>", "" wenn keines). None heisst: der Server hat
     dazu nichts gesagt (alte Fassung von depot-list.py) - dann bleibt es
     beim blossen Vergleich.

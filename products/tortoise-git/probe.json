@@ -67,7 +67,7 @@
   "installer": "tortoise-git-x64.msi",
   "manufacturer": "TortoiseGit",
   "msi_wrapper": false,
-  "probed_at": "2026-09-19T12:30:10",
+  "probed_at": "2026-09-19T14:52:01",
   "product_code": "{8707B9CA-B2A7-4320-A26E-113278F773EC}",
   "product_name": "TortoiseGit 2.19.1.0 (64 bit)",
   "size": 19222528,

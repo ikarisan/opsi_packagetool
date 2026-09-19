@@ -780,12 +780,12 @@ def scale_factor(edge):
     Aus 512 wuerden damit erst 32 Punkte und daraus wieder 160 - ein
     Bild, das nur noch aus Kloetzen besteht. Deshalb erst zoomen, dann
     in einem zweiten Aufruf unterabtasten. Das Zwischenbild ist dabei
-    kante * zaehler Punkte breit, und genau darauf zielt die Deckelung
+    edge * counter Punkte breit, und genau darauf zielt die Deckelung
     unten.
 
     None bedeutet: Finger weg. Zwei Gruende dafuer.
 
-      * kante <= der Zielkante. Vergroessern durch Punktabtastung sieht
+      * edge <= der Zielkante. Vergroessern durch Punktabtastung sieht
         klobig aus, und ein zu kleines Bild ist am Client harmlos.
       * Zaehler groesser als MAX_ZOOM oder ein zu grosses
         Zwischenbild. Bei 161 waere der Bruch 160/161, das Zwischenbild
@@ -815,8 +815,8 @@ def check_fields(values):
     "Laesst sich deinstallieren = nein" neben einem funktionierenden
     msiexec-Aufruf liess sich bestaetigen und danach nicht mehr bauen.
 
-    "werte" ist dasselbe Dictionary wie fuer apply():
-    "sektion.schluessel" -> Text aus dem Fenster.
+    "values" ist dasselbe Dictionary wie fuer apply():
+    "section.key" -> Text aus dem Fenster.
     """
     error = []
 
@@ -852,7 +852,7 @@ def preview_call(installer_type, installer, product_id, values, transform="", ta
     Rueckgabe (zeile, meldung). Laesst sich kein Aufruf bilden, ist zeile
     leer und meldung sagt warum; sonst ist meldung ein Hinweis oder "".
 
-    "werte" ist dasselbe Dictionary wie fuer apply().
+    "values" ist dasselbe Dictionary wie fuer apply().
 
     Der feste Teil kommt aus generate.render_install_command() - also
     genau das, was beim Bauen entsteht, samt dessen Abbruechen. Die
@@ -864,7 +864,7 @@ def preview_call(installer_type, installer, product_id, values, transform="", ta
     ADDLOCAL bzw. /COMPONENTS stehen hier mit der Vorgabe aus dem Feld
     Features. Ist die Property "features" an einem Client anders gesetzt,
     gewinnt dort die Property. Fuer /TASKS und die Property "tasks" gilt
-    dasselbe; "aufgaben" sind alle Aufgaben des Installers, gebraucht fuer
+    dasselbe; "tasks" sind alle Aufgaben des Installers, gebraucht fuer
     "ausdruecklich keine".
     """
     spec = type_spec(installer_type)
@@ -1055,8 +1055,8 @@ def collect(product_id, new, old=None, new_created=None):
     """
     Stellt die Angaben zusammen, die der Benutzer bestaetigen soll.
 
-    neu  - Ergebnis der frischen Analyse (probe.json)
-    alt  - die vorherige probe.json, falls es eine gab
+    new  - Ergebnis der frischen Analyse (probe.json)
+    old  - die vorherige probe.json, falls es eine gab
 
     Rueckgabe:
       {
@@ -1738,7 +1738,7 @@ DEP_MARKER = "# Voraussetzung fuer dieses Paket."
 def _remove_a_dependency_block(lines):
     """
     Entfernt den ersten [[dependency]]-Block aus der Zeilenliste.
-    Rueckgabe: (zeilen, gefunden)
+    Rueckgabe: (lines, gefunden)
     """
     start = None
     for index, line in enumerate(lines):
@@ -2120,7 +2120,7 @@ def check_block(name, entries, cfg=None):
 def check_blocks(blocks, values):
     """
     Widersprueche zwischen den Bloecken und den Feldern des Fensters,
-    als Liste von Klartextfehlern. "werte" wie bei check_fields().
+    als Liste von Klartextfehlern. "values" wie bei check_fields().
     """
     error = []
     cfg = {"post": {"payload_target": str(values.get("post.payload_target", "")).strip()}}
@@ -2195,7 +2195,7 @@ def _comment_start(text):
 
 def _block_adjust(lines, name, old, new):
     """
-    Aendert in einem vorhandenen Block (zeilen[0] ist der Kopf) nur die
+    Aendert in einem vorhandenen Block (lines[0] ist der Kopf) nur die
     Angaben, die sich geaendert haben: Reihenfolge, Ausrichtung und
     Kommentare am Zeilenende bleiben. None, wenn der Block dafuer zu
     ungewoehnlich aufgebaut ist - dann wird er neu geschrieben.
@@ -2321,7 +2321,7 @@ def _without_blocks(cfg, name):
 
 def set_blocks(product_id, name, entries, log=print):
     """
-    Schreibt die Bloecke einer Art. "eintraege" sind Dictionaries wie aus
+    Schreibt die Bloecke einer Art. "entries" sind Dictionaries wie aus
     load_blocks(); HERKUNFT nennt den Platz des Blocks in der Datei (oder
     fehlt bei einem neuen).
 
@@ -2447,8 +2447,8 @@ def _installer_type_has(spec, key, value):
     """
     Ob ein Eintrag der Typtabelle eine Eigenschaft hat.
 
-      * ein Tupel wie runtime_args: wert ist darin enthalten
-      * "platzhalter": die Installationsvorlage enthaelt {wert} - so
+      * ein Tupel wie runtime_args: value ist darin enthalten
+      * "platzhalter": die Installationsvorlage enthaelt {value} - so
         steht nirgends eine Liste der Typen, die msiProperties verstehen,
         die mit der Vorlage auseinanderlaufen koennte
       * sonst: Gleichheit, etwa detect_mode == "osbuild"
@@ -2567,7 +2567,7 @@ def _remove_commented_out_note(lines, target, key):
 
 def _end_multiline(lines, index):
     """
-    Die letzte Zeile des Werts, der in zeilen[index] beginnt: index selbst
+    Die letzte Zeile des Werts, der in lines[index] beginnt: index selbst
     fuer einen einzeiligen Wert, die Zeile mit den schliessenden
     Anfuehrungszeichen fuer \"\"\"...\"\"\" bzw. '''...''', None, wenn
     der Text nie endet.
@@ -2594,7 +2594,7 @@ def set_value(path, section, key, value, kind="text"):
     geben. Deshalb wird genau die eine Zeile ersetzt, alles andere
     bleibt Zeichen fuer Zeichen erhalten.
 
-    "art" bestimmt, wie der Wert dasteht - siehe toml_value(). Liefert
+    "kind" bestimmt, wie der Wert dasteht - siehe toml_value(). Liefert
     die None, gehoert der Eintrag entfernt: so laesst sich ein einmal
     gesetztes possible = false ueber das Fenster wieder auf die Vorgabe
     des Installertyps zuruecknehmen.
@@ -2748,9 +2748,9 @@ def write_changes(product_id, changed, log=print):
 
 def apply(product_id, values, log=print):
     """
-    Schreibt die bestaetigten Felder zurueck. werte ist ein Dictionary
-    "sektion.schluessel" -> Text aus dem Fenster, wie ihn collect() in
-    "felder" beschreibt.
+    Schreibt die bestaetigten Felder zurueck. values ist ein Dictionary
+    "section.key" -> Text aus dem Fenster, wie ihn collect() in
+    "fields" beschreibt.
 
     Verglichen wird im selben Textraum, in dem auch angezeigt wird:
     blockingProcesses ist in der product.toml eine Liste, im Fenster

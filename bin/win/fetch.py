@@ -53,7 +53,7 @@ def fetch_product(product_id, cfg=None, log=print, remember=True):
     Laedt die Installerdatei von [source] url.
 
     Rueckgabe: Pfad der Datei, None ohne hinterlegte Adresse.
-    erinnern: am Ende auf probe.py hinweisen. Das Panel schaltet das ab,
+    remember: am Ende auf probe.py hinweisen. Das Panel schaltet das ab,
     weil es danach selbst analysiert.
     """
     product = product_config(product_id)

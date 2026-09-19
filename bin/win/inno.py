@@ -83,7 +83,7 @@ SEARCH_AREA = 8 << 20
 
 def setup_data(file):
     """
-    Liefert (Kennung, entpackte Setup-Daten). datei ist eine binaer
+    Liefert (Kennung, entpackte Setup-Daten). file ist eine binaer
     geoeffnete Datei oder ein io.BytesIO.
     """
     def read(position, length):
@@ -267,7 +267,7 @@ def resolve(text, messages, replacement=""):
     """
     {cm:Name,Arg1,...} ueber die Meldungen aufloesen, %1.. ersetzen.
     Bleibt ein {code:...} stehen - der Text entsteht erst zur Laufzeit
-    im Setup -, gilt ersatz.
+    im Setup -, gilt replacement.
     """
     def replace(match):
         parts = match.group(1).split(",")

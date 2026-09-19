@@ -27,7 +27,7 @@
   "installer": "zabbix-agent2-lts-7-x64.msi",
   "manufacturer": "Zabbix SIA",
   "msi_wrapper": false,
-  "probed_at": "2026-09-19T12:38:46",
+  "probed_at": "2026-09-19T14:52:36",
   "product_code": "{1A1412C9-9C16-47AE-8091-E7F53599A48A}",
   "product_name": "Zabbix Agent 2 (64-bit)",
   "size": 18305024,

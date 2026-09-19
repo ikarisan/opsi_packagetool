@@ -2023,7 +2023,7 @@ class _RegistryError(Exception):
 
 def registry_entries(cfg, section):
     """
-    Die geprueften Eintraege aus [[<abschnitt>.registry]] - jeder als
+    Die geprueften Eintraege aus [[<section>.registry]] - jeder als
     Dictionary mit key, name, typ, wert (fertig fuer die Sektion), ansicht,
     rueckbau. Wirft BuildError mit Klartext.
 
@@ -2262,7 +2262,7 @@ COMMAND_PREAMBLE = '$ErrorActionPreference = "Stop"\n'
 
 def command_entries(cfg, section):
     """
-    Die geprueften Befehle aus [[<abschnitt>.command]] - jeder als
+    Die geprueften Befehle aus [[<section>.command]] - jeder als
     Dictionary mit name, on_error, when und aufruf (die fertige Zeile fuer
     $OfwCmdCall$). Wirft BuildError mit Klartext.
     """
@@ -2318,7 +2318,7 @@ def command_call(run):
 
 def _command_section(part, commands, conditional_on_success):
     """
-    Sub_ofw_product_<teil>_commands. conditional_on_success(befehl) sagt, ob der
+    Sub_ofw_product_<part>_commands. conditional_on_success(command) sagt, ob der
     Befehl nur ohne vorherigen Fehler laufen darf.
     """
     out = ["", "[Sub_ofw_product_{0}_commands]".format(part)]

@@ -370,7 +370,7 @@ class BlockTable:
         return clean != self.original
 
     def check_with(self, index, entry):
-        """Die Meldung fuer die ganze Liste, wenn eintrag an index stuende."""
+        """Die Meldung fuer die ganze Liste, wenn entry an index stuende."""
         items = self.values()
         if index is None:
             items.append(entry)
@@ -870,7 +870,7 @@ class InnoSelection:
 
 def image_shrink(tk, photo, factor):
     """
-    Verkleinert ein PhotoImage exakt auf das Verhaeltnis "faktor".
+    Verkleinert ein PhotoImage exakt auf das Verhaeltnis "factor".
 
     In ZWEI Schritten, und das ist keine Umstaendlichkeit: Tk wendet in
     einem einzigen copy-Aufruf zuerst das Unterabtasten an. Aus einem

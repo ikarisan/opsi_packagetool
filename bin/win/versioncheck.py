@@ -741,7 +741,7 @@ def chocolatey_au_url(package, cfg=None):
     """
     Die Adresse, an der das AU-Skript eines Chocolatey-Pakets nachsieht.
 
-    Die Gemeinschaftspakete pflegen unter automatic/<paket>/update.ps1
+    Die Gemeinschaftspakete pflegen unter automatic/<package>/update.ps1
     genau die Logik, die hier gesucht wird. Brauchbar ist sie aber nur,
     wenn dort eine maschinenlesbare Adresse steht - bei KeePassXC etwa
     die GitHub-API. Oft ist es eine Downloadseite in HTML, und dann

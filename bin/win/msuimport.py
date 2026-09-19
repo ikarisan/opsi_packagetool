@@ -461,8 +461,8 @@ def suggestion(files, index):
     """
     Fuellt aus, was sich ohne Raten ausfuellen laesst.
 
-    dateien: Liste absoluter Pfade. Rueckgabe enthaelt zusaetzlich
-    "quellen": je Feld, woher der Wert stammt - damit die Oberflaeche
+    files: Liste absoluter Pfade. Rueckgabe enthaelt zusaetzlich
+    "sources": je Feld, woher der Wert stammt - damit die Oberflaeche
     anzeigen kann, was gesichert ist und was jemand eingetippt hat.
     """
     values = {"version": "", "build": "", "name": "", "product_id": ""}
@@ -766,12 +766,12 @@ def refresh_toml(path, values, log):
 
 def apply(product_id, entries, values, log=print):
     """
-    Bringt products/<id>/files/ auf genau den Stand, den "eintraege"
+    Bringt products/<id>/files/ auf genau den Stand, den "entries"
     beschreibt, und schreibt product.toml.
 
-    eintraege: Liste von {"quelle": pfad oder "", "name": zieldateiname,
-                          "ziel": bool, "sha256": str, "groesse": int oder None}
-    Ein leeres "quelle" heisst: die Datei liegt bereits am Platz.
+    entries: Liste von {"source": pfad oder "", "name": zieldateiname,
+                        "target": bool, "sha256": str, "size": int oder None}
+    Ein leeres "source" heisst: die Datei liegt bereits am Platz.
 
     Dass die Liste den Zielzustand beschreibt und nicht nur Zugaenge,
     ist wichtig: eine uebriggebliebene .msu vom Vormonat wuerde DISM als

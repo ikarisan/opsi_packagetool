@@ -364,9 +364,9 @@ def run_gui():
 
     def start(steps, need_selection=True, products=None, after=None):
         """
-        produkte: ausdrueckliche Liste statt der Auswahl im Baum - fuer
+        products: ausdrueckliche Liste statt der Auswahl im Baum - fuer
         Aktionen, die ohne Auswahl sinnvoll ueber alles laufen.
-        nachher: laeuft im Arbeitsfaden nach dem Durchgang, fuer eine
+        after: laeuft im Arbeitsfaden nach dem Durchgang, fuer eine
         abschliessende Zeile im Protokoll.
         """
         if state["worker"] and state["worker"].is_alive():
@@ -374,7 +374,8 @@ def run_gui():
                                 "Es läuft noch eine Aktion. Bitte abwarten "
                                 "oder abbrechen.")
             return
-        products_to_run = list(products_to_run) if products_to_run is not None else selected_products()
+        products_to_run = (list(products) if products is not None
+                           else selected_products())
         if need_selection and not products_to_run:
             if selection_only_server():
                 # Ausgewaehlt wurde etwas, nur eben ausschliesslich

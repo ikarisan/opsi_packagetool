@@ -47,9 +47,9 @@ NONE_CHOSEN = b'\0' * 10
 def setup_file(installer_types=(), components=(), tasks=(), tag='6.1.0) (u',
                 code=b'IFPS', header_fixed=103, corrupt_crc=False):
     """
-    typen:        (name, beschreibung, custom)
-    komponenten:  (name, beschreibung, typen, ebene, fixed, min, unter)
-    aufgaben:     (name, beschreibung, gruppe, komponenten, unchecked, min, unter)
+    installer_types: (name, beschreibung, custom)
+    components:      (name, beschreibung, typen, ebene, fixed, min, unter)
+    tasks:           (name, beschreibung, gruppe, komponenten, unchecked, min, unter)
     """
     texts = [''] * 30
     texts[0], texts[1], texts[2] = 'Beispiel', 'Beispiel 1.0', '{{ABC}'

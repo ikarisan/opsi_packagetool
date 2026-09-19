@@ -98,7 +98,7 @@ def tool_manifest(root=None):
 def manifest_difference(local, removed):
     """
     Rueckgabe: (neu, geaendert, entfallen) - jeweils sortierte Pfadlisten.
-    Ein leeres entfernt-Manifest bedeutet "dort ist noch nichts".
+    Ein leeres removed-Manifest bedeutet "dort ist noch nichts".
     """
     new = sorted(p for p in local if p not in removed)
     changed = sorted(p for p in local
@@ -885,7 +885,7 @@ class Server:
     def product_remove(self, depot_path, prefix, products, parts,
                        force=False, log=print):
         """
-        Entfernt die Produkte. "teile" waehlt aus: "depot", "files".
+        Entfernt die Produkte. "parts" waehlt aus: "depot", "files".
 
         Ohne force verweigert der Server den Dienst, solange Clients das
         Produkt installiert haben - das ist dort begruendet, nicht hier.
