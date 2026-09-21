@@ -5,7 +5,7 @@
   "installer": "win11-webview2-runtime-x64.exe",
   "internal_name": "Microsoft Edge Update Setup",
   "original_filename": "MicrosoftEdgeUpdateSetup.exe",
-  "probed_at": "2026-09-19T21:32:54",
+  "probed_at": "2026-09-21T07:20:38",
   "product_code": "",
   "product_name": "Microsoft Edge Update",
   "size": 213053648,
@@ -15,7 +15,7 @@
   "version_from_name": "",
   "version_from_name_source": "",
   "version_note": "",
-  "version_override": "",
+  "version_override": "153.0.4234.46",
   "version_source": "ProductVersion",
   "version_trusted": true
 }

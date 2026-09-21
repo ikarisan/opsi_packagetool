@@ -12,7 +12,7 @@
   "installer": "win11-ms-edge-enterprise-x64.msi",
   "manufacturer": "Microsoft Corporation",
   "msi_wrapper": true,
-  "probed_at": "2026-09-19T21:29:47",
+  "probed_at": "2026-09-21T07:20:06",
   "product_code": "{082B8013-CC87-3366-AF31-365CB245F5F8}",
   "product_name": "Microsoft Edge",
   "size": 213483520,
