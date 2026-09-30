@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-09-22T10:14:04",
-  "error": "Der Name konnte nicht aufgeloest werden.\n  URL: https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'putty.install')%20and%20IsLatestVersion\n  Proxy: Direktverbindung ohne Proxy\n  Wenn im Browser ein automatisches Konfigurationsskript (PAC) hinterlegt ist,\n  findet dieses Werkzeug den Proxy nicht von allein. Dann in config.toml\n  unter [proxy] https den Proxy einmalig fest eintragen.",
+  "checked_at": "2026-09-30T19:05:38",
+  "error": "",
   "url": "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'putty.install')%20and%20IsLatestVersion",
   "version": "0.85.0"
 }

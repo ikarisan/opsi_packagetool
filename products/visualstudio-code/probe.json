@@ -1,7 +1,7 @@
 {
   "app_id": "{EA457B21-F73E-494C-ACAB-524FDE069978}",
   "app_mutex": "{code:GetAppMutex}",
-  "app_version": "1.138.0",
+  "app_version": "1.140.0",
   "declared_type": "inno",
   "detected_type": "inno",
   "features": [],
@@ -11,11 +11,11 @@
   "installer": "visualstudio-code-x64.exe",
   "internal_name": "",
   "original_filename": "",
-  "probed_at": "2026-09-19T14:52:06",
+  "probed_at": "2026-09-30T19:11:52",
   "product_code": "",
   "product_name": "Visual Studio Code",
   "setup_types": [],
-  "size": 236054120,
+  "size": 244372864,
   "tasks": [
     {
       "applies_win11": true,
@@ -96,9 +96,11 @@
     }
   ],
   "uninstall_display_name": "Microsoft Visual Studio Code",
-  "version": "1.138.0",
-  "version_from_name": "",
-  "version_from_name_source": "",
+  "vendor_filename": "VSCodeSetup-x64-1.140.0.exe",
+  "vendor_filename_size": 244372864,
+  "version": "1.140.0",
+  "version_from_name": "1.140.0",
+  "version_from_name_source": "Dateiname VSCodeSetup-x64-1.140.0.exe",
   "version_note": "",
   "version_override": "",
   "version_source": "ProductVersion",

@@ -7,6 +7,10 @@ Fehlt sie, ist der Schritt schlicht nicht zustaendig - die Datei wird
 dann von Hand in products/<id>/files/ abgelegt und nur probe.py
 ausgefuehrt.
 
+Steht dort eine Versionsnummer, veraltet die Adresse mit jedem Release.
+Dann wird sie besser ermittelt statt hinterlegt: [source] urlRegex liest
+sie aus einer Seite des Herstellers ab, siehe versioncheck.py.
+
 Der Zieldateiname kommt aus [source] installer und ist damit stabil,
 auch wenn der Hersteller die Versionsnummer in seinen Dateinamen
 schreibt. Genau darauf beruht die ganze Werkzeugkette: der Dateiname
@@ -29,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ofwhttp  # noqa: E402
 import probe  # noqa: E402
+import versioncheck  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -60,12 +65,29 @@ def fetch_product(product_id, cfg=None, log=print, remember=True):
     source = product.get("source", {})
     url = (source.get("url") or "").strip()
     rel = source.get("installer")
+    resolve = versioncheck.has_download_rule(source)
 
+    # Zuerst die Frage, ob es ueberhaupt etwas zu laden gibt: ein
+    # Dateipaket (files) hat weder Adresse noch Installer, und das ist
+    # kein Fehler, sondern die Bauart.
+    if not url and not resolve:
+        log("  Keine Download-Adresse hinterlegt - uebersprungen. Die Datei "
+            "wird von Hand abgelegt.")
+        return None
     if not rel:
         raise FetchError("In product.toml fehlt [source] installer.")
-    if not url:
-        log("  Keine [source] url hinterlegt - die Datei wird von Hand abgelegt.")
-        return None
+
+    if resolve:
+        # Die Adresse wird jedes Mal neu ermittelt, unabhaengig davon, ob
+        # vorher geprueft wurde. Scheitert das, wird NICHT auf [source] url
+        # ausgewichen - das luede still die alte Version.
+        log("  Adresse wird ermittelt (urlRegex) ...")
+        url, error = versioncheck.resolve_download(source, cfg=cfg)
+        if error:
+            raise FetchError("Die Download-Adresse liess sich nicht ermitteln.\n"
+                             + error + "\n\nPruefen ohne zu laden:  python "
+                             "bin\\win\\versioncheck.py --download " + product_id)
+        log("  ermittelt: " + url)
 
     dest = os.path.join(ROOT, "products", product_id, rel.replace("/", os.sep))
     log("  Quelle: " + url)

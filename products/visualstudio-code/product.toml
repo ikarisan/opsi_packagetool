@@ -16,7 +16,7 @@ licenseRequired = false
 min_os_build    = "19045"
 
 [package]
-version = 6
+version = 1
 
 [source]
 installer = "files/visualstudio-code-x64.exe"

@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-09-22T10:14:05",
-  "error": "Der Name konnte nicht aufgeloest werden.\n  URL: https://edgeupdates.microsoft.com/api/products?view=enterprise\n  Proxy: Direktverbindung ohne Proxy\n  Wenn im Browser ein automatisches Konfigurationsskript (PAC) hinterlegt ist,\n  findet dieses Werkzeug den Proxy nicht von allein. Dann in config.toml\n  unter [proxy] https den Proxy einmalig fest eintragen.",
+  "checked_at": "2026-09-30T19:07:11",
+  "error": "",
   "url": "https://edgeupdates.microsoft.com/api/products?view=enterprise",
-  "version": "153.0.4234.48"
+  "version": "154.0.4258.48"
 }

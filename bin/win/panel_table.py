@@ -88,20 +88,25 @@ def centered_headings_layout(style):
 # Depot aus dem Stand auf dem Server. Das Zeichen steht deshalb in der
 # Zelle selbst, vor der Version - eine Vergleichsspalte zwischen Depot
 # und dist/ laese sich als Vergleich dieser beiden.
-COLUMNS = ("type", "vendor", "vendor_local", "version",
+#
+# "download" steht vor dem Hersteller: ob sich dessen Datei ueberhaupt
+# holen laesst, ist die Frage vor allen Versionen - siehe
+# status.download_state().
+COLUMNS = ("type", "download", "vendor", "vendor_local", "version",
            "local_server", "server", "server_depot",
            "depot", "server_dist", "dist", "installer", "probe")
 # Die schmalen Vergleichsspalten zeigen in der Ueberschrift einen
 # Doppelpfeil wie U+21D4 - siehe PFEIL_SVG. server_dist vergleicht dabei
 # Server gegen dist/, nicht Depot gegen dist/ - siehe V_COLUMNS.
 HEADINGS = {
-    "type": "Typ", "vendor": "Version Hersteller", "vendor_local": "",
+    "type": "Typ", "download": "Download",
+    "vendor": "Version Hersteller", "vendor_local": "",
     "version": "Version lokal", "local_server": "",
     "server": "Version Server", "server_depot": "", "depot": "Version Depot",
     "server_dist": "",
     "dist": "Version dist/", "installer": "Installer", "probe": "probe.json",
 }
-WIDTHS = {"type": 85, "vendor": 120, "vendor_local": 34,
+WIDTHS = {"type": 85, "download": 70, "vendor": 120, "vendor_local": 34,
           "version": 120, "local_server": 34, "server": 120,
           "server_depot": 34, "depot": 120, "server_dist": 34, "dist": 120,
           "installer": 85,
@@ -155,8 +160,13 @@ class ProductTable:
         self.tree.tag_configure("stale", foreground="#b06000")
         self.tree.tag_configure("missing", foreground="#a00000")
         self.tree.tag_configure("nur_server", foreground="#606060")
-        for _column in status.V_COLUMNS:
+        for _column in status.V_COLUMNS + ("download",):
             self.tree.column(_column, anchor="center")
+        # Je Zeile, was "Von URL laden" dort vorfindet: die Erklaerung
+        # zum Zeichen in der Spalte Download (Mouse-Over) und ob es
+        # ueberhaupt etwas zu laden gibt (Ausgrauen des Knopfes).
+        self.download_notes = {}
+        self.fetchable = set()
         for _column in status.V_COLUMNS:
             if self.arrows is not None:
                 self.tree.heading(_column, image=self.arrows[None])
@@ -205,6 +215,8 @@ class ProductTable:
         home = self.home
         queried = self.queried
         seen = set()
+        self.download_notes = {}
+        self.fetchable = set()
         try:
             dist_dir = status.dist_directory(ofwhttp.load_config())
         except Exception:  # noqa: BLE001 - ohne config.toml gilt dist/
@@ -250,6 +262,10 @@ class ProductTable:
                 uploaded.get("built") if uploaded else None)
             values["vendor_local"], cells["vendor_local"] = (
                 status.comparison_vendor(values["vendor"], values["version"]))
+            cells["download"] = info["download_tag"]
+            self.download_notes[product_id] = info["download_note"]
+            if info["can_fetch"]:
+                self.fetchable.add(product_id)
             tag = status.lines_marker(info)
 
             self.tree.insert("", "end", iid=product_id, text=product_id,

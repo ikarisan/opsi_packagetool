@@ -354,10 +354,27 @@ def probe_download(url, cfg=None):
     Rueckgabe: (endgueltige_url, dateiname). Der Dateiname kann leer
     sein, wenn der Server keinen nennt.
     """
+    details = probe_details(url, cfg)
+    return details["url"], details["name"]
+
+
+def probe_details(url, cfg=None):
+    """
+    Wie probe_download(), dazu Inhaltstyp und Groesse - fuer das Pruefen
+    einer ermittelten Download-Adresse: liefert sie text/html, ist es eine
+    Webseite und keine Datei.
+
+    Rueckgabe: {"url", "name", "type", "size"}; size 0, wenn unbekannt.
+    Gelesen werden nur die Kopfzeilen.
+    """
     opener, proxy = build_opener(cfg)
     try:
         with opener.open(url, timeout=TIMEOUT) as response:
-            return response.geturl(), delivered_name(response)
+            size = response.headers.get("Content-Length") or ""
+            return {"url": response.geturl(),
+                    "name": delivered_name(response),
+                    "type": response.headers.get("Content-Type", "").lower(),
+                    "size": int(size) if size.isdigit() else 0}
     except Exception as exc:  # noqa: BLE001
         raise DownloadError(explain(exc, url, proxy))
 

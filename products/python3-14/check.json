@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-09-22T10:14:04",
-  "error": "Der Name konnte nicht aufgeloest werden.\n  URL: https://endoflife.date/api/python/3.14.json\n  Proxy: Direktverbindung ohne Proxy\n  Wenn im Browser ein automatisches Konfigurationsskript (PAC) hinterlegt ist,\n  findet dieses Werkzeug den Proxy nicht von allein. Dann in config.toml\n  unter [proxy] https den Proxy einmalig fest eintragen.",
+  "checked_at": "2026-09-30T19:05:44",
+  "error": "",
   "url": "https://endoflife.date/api/python/3.14.json",
   "version": "3.14.7150"
 }

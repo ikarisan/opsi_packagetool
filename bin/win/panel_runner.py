@@ -295,6 +295,12 @@ class Runner:
         """Rueckgabe: Pfad der geladenen Datei, None ohne [source] url."""
         self.check_stop()
         self.log("--- " + STEP_LABELS["fetch"] + ": " + product_id)
+        # Eine feste Adresse mit Versionsnummer laedt still die alte Datei,
+        # sobald der Hersteller weiter ist. Das soll vorher dastehen, nicht
+        # erst beim Vergleich der Versionen danach auffallen.
+        warning = status.product_status(product_id).get("url_warning")
+        if warning:
+            self.log("  " + warning)
         return fetch_mod.fetch_product(product_id, cfg=self.config, log=self.log,
                                        remember=False)
 

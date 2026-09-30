@@ -279,6 +279,10 @@ def sort_key(column, value):
         # Nach Zustand: zuerst, was fehlt, zuletzt, was stimmt.
         return V_ORDER.get(value, len(V_ORDER))
 
+    if column == "download":
+        # Dasselbe fuer die Adresse: zuerst, was jetzt schon Arbeit macht.
+        return D_ORDER.get(value, len(D_ORDER))
+
     if column in ("version", "server", "depot", "dist", "vendor"):
         # (Produktversion, Paketversion): bei gleicher Produktversion
         # entscheidet die Paketversion, und zwar als Zahl - sonst kaeme
@@ -406,6 +410,111 @@ def comparison_vendor(vendor, local):
     return V_SAME
 
 
+# Die Spalte "Download": woran man bei der Adresse eines Produkts ist.
+# Dieselben Farben wie in den Vergleichsspalten - gruen heisst "laeuft",
+# orange "wird Arbeit machen", rot "macht jetzt schon Arbeit".
+D_FIXED = ("✓", "v_gleich")       # feste Adresse ohne Versionsnummer
+D_RESOLVED = ("↻", "v_gleich")    # wird beim Laden ermittelt (urlRegex)
+D_VERSIONED = ("!", "v_neuer")    # feste Adresse mit Versionsnummer
+# Zwei Ausrufezeichen statt nur einer anderen Farbe: einzelne Zellen
+# faerbt erst Tk 9, mit aelterem Tk waeren die beiden sonst gleich.
+D_STALE = ("‼", "v_fehlt")        # ... und der Hersteller ist schon weiter
+D_BROKEN = ("✗", "v_fehlt")       # urlRegex gesetzt, Ermitteln gescheitert
+D_NONE = ("–", "")                # keine Adresse, von Hand
+D_ORDER = {"‼": 0, "✗": 1, "!": 2, "–": 3, "↻": 4, "✓": 5, "": 6}
+
+# Wo ein Download zu holen ist - fuer das Ausgrauen von "Von URL laden".
+D_LOADABLE = (D_FIXED[0], D_RESOLVED[0], D_VERSIONED[0], D_STALE[0], D_BROKEN[0])
+
+HOW_TO_RESOLVE = ("Abhilfe: Produkt → Download-Adresse einrichten … - dort lässt "
+                  "sich die Adresse aus einer Seite des Herstellers ablesen, "
+                  "statt sie fest einzutragen.")
+
+
+def url_version(url):
+    """
+    Die Versionsnummer in einer Download-Adresse, "" wenn keine drinsteht.
+
+    Gesucht wird eine Punktzahl in Pfad oder Abfrage, nicht im Rechnernamen.
+    Am Bestand gemessen trifft das genau die elf Adressen, die mit dem
+    naechsten Release veralten ("/v8.9.8/npp.8.9.8.Installer.x64.msi"),
+    und keine der zehn versionslosen ("aka.ms/vc14/...", "?linkid=2124701").
+    """
+    import urllib.parse
+    parts = urllib.parse.urlparse(str(url or "").strip())
+    match = re.search(r"\d+(?:\.\d+)+", parts.path + "?" + parts.query)
+    return match.group(0) if match else ""
+
+
+def download_state(source, check, vendor_char, needs_installer=True):
+    """
+    Die Spalte "Download": (zeichen, tag, erklaerung).
+
+    source ist [source] aus product.toml, check der Inhalt von check.json,
+    vendor_char das Zeichen aus comparison_vendor(). Die Erklaerung ist der
+    Mouse-Over-Text der Zelle und sagt, was zu tun ist - das Zeichen allein
+    erklaert sich nicht.
+    """
+    if not needs_installer:
+        return "", "", ""
+    url = str(source.get("url") or "").strip()
+    if versioncheck.has_download_rule(source):
+        problem = str(check.get("download_error") or "").strip()
+        found = str(check.get("download_url") or "").strip()
+        if problem:
+            return D_BROKEN + (
+                "Die Download-Adresse wird ermittelt (urlRegex), das ist beim "
+                "letzten „Versionen prüfen“ aber gescheitert:\n" + problem
+                + "\n\nPrüfen ohne zu laden: Produkt → Download-Adresse "
+                "einrichten … → „Seite holen“.",)
+        return D_RESOLVED + (
+            "Die Download-Adresse wird bei jedem „Von URL laden“ neu von der "
+            "Seite des Herstellers abgelesen (urlRegex) und veraltet deshalb "
+            "nicht.\n\n"
+            + ("Zuletzt ermittelt: " + found if found else
+               "Noch nicht ermittelt - „Versionen prüfen“ zeigt sie hier an."),)
+    if not url:
+        return D_NONE + (
+            "Keine Download-Adresse. Die Installerdatei wird von Hand unter "
+            "files/ abgelegt, „Von URL laden“ überspringt dieses Produkt.\n\n"
+            "Gibt es beim Hersteller eine feste Adresse, gehört sie nach "
+            "[source] url; enthält sie eine Versionsnummer: " + HOW_TO_RESOLVE,)
+    in_url = url_version(url)
+    if not in_url:
+        return D_FIXED + (
+            "Feste Download-Adresse ohne Versionsnummer - der Hersteller "
+            "liefert dort immer die aktuelle Datei.\n\n" + url,)
+    if vendor_char == V_NEWER[0]:
+        return D_STALE + (
+            "Die Adresse enthält die feste Versionsnummer " + in_url + ", beim "
+            "Hersteller gibt es aber schon eine neuere Version ("
+            + str(check.get("version") or "?") + "). „Von URL laden“ lädt "
+            "deshalb wieder die alte Datei.\n\n" + HOW_TO_RESOLVE
+            + " Oder [source] url von Hand anpassen.",)
+    return D_VERSIONED + (
+        "Die Adresse enthält die feste Versionsnummer " + in_url + " und "
+        "veraltet mit dem nächsten Release des Herstellers.\n\n" + HOW_TO_RESOLVE,)
+
+
+def stale_url_warning(source, check, vendor_char, local):
+    """
+    Die Warnung vor "Von URL laden", wenn eine feste Adresse mit
+    Versionsnummer auf eine Version zeigt, die der Hersteller schon
+    ueberholt hat. "" sonst. Geladen wird trotzdem - die Datei koennte neu
+    signiert sein -, aber niemand soll sich ueber die alte Version wundern.
+    """
+    if versioncheck.has_download_rule(source) or vendor_char != V_NEWER[0]:
+        return ""
+    in_url = url_version(source.get("url"))
+    if not in_url:
+        return ""
+    return ("WARNUNG: Beim Hersteller gibt es {0}, lokal liegt {1}. Die "
+            "Download-Adresse enthaelt die feste Versionsnummer {2} - geladen "
+            "wird vermutlich wieder die alte Datei. Abhilfe: Produkt -> "
+            "Download-Adresse einrichten ... oder [source] url anpassen."
+            .format(check.get("version") or "?", local or "?", in_url))
+
+
 def dist_version(product_id, dist_dir):
     """
     Produkt- und Paketversion des neuesten Pakets dieses Produkts in dist/,
@@ -445,6 +554,8 @@ def product_status(product_id, dist_dir=None):
         "id": product_id, "type": "?", "version": "-", "package": "-",
         "installer": "fehlt", "probe": "fehlt", "dist": "-",
         "needs_installer": True,
+        "download": "", "download_tag": "", "download_note": "",
+        "can_fetch": False, "url_warning": "",
     }
 
     try:
@@ -494,6 +605,16 @@ def product_status(product_id, dist_dir=None):
     info["vendor"] = check_result.get("version", "")
     info["vendor_checked"] = check_result.get("checked_at", "")
     info["vendor_error"] = check_result.get("error", "")
+
+    # Die Download-Adresse: woran man bei ihr ist, und ob "Von URL laden"
+    # fuer dieses Produkt ueberhaupt etwas zu tun hat.
+    vendor_char = comparison_vendor(info["vendor"], info["version"])[0]
+    (info["download"], info["download_tag"],
+     info["download_note"]) = download_state(
+        source, check_result, vendor_char, info["needs_installer"])
+    info["can_fetch"] = info["download"] in D_LOADABLE
+    info["url_warning"] = stale_url_warning(
+        source, check_result, vendor_char, info["version"])
     return info
 
 
