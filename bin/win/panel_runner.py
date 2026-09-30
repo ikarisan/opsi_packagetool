@@ -68,8 +68,11 @@ STEP_LABELS = {
 # Laengere Erklaerung, erscheint beim Ueberfahren in der Statuszeile.
 STEP_HINTS = {
     "fetch": "Lädt die Installerdatei von der in product.toml hinterlegten "
-             "Adresse ([source] url) herunter. Danach läuft 'Analysieren' "
-             "automatisch.",
+             "Adresse ([source] url) herunter - oder liest die aktuelle Adresse "
+             "vorher von der Seite des Herstellers ab ([source] urlRegex). "
+             "Danach läuft 'Analysieren' automatisch.\n\n"
+             "Ausgegraut, wenn keines der gewählten Produkte eine "
+             "Download-Adresse hat (Spalte URL: –).",
     "edit": "Öffnet das Bestätigungsfenster mit allen Angaben aus "
             "product.toml, ohne die Installerdatei neu zu analysieren.",
     "probe": "Liest Version, MSI-ProductCode und Features aus der "
@@ -394,6 +397,18 @@ class Runner:
             review_mod.load_toml(product_id), before)
         check_result = review_mod.collect(product_id, data, before)
         check_result["mode"] = mode
+        # Eine neue Datei unter einer festgehaltenen Produktversion - siehe
+        # status.fixed_version_hint(). Hier und nicht in review.collect():
+        # die Herstellerversion und ihr Vergleich gehoeren zum Panel.
+        source = status.load_source(product_id)
+        installer = os.path.join(status.ROOT, "products", product_id,
+                                 str(source.get("installer") or "").replace("/", os.sep))
+        hint, suggestion = status.fixed_version_hint(
+            source, before, data, versioncheck.read(product_id),
+            os.path.getmtime(installer) if os.path.isfile(installer) else None)
+        if hint:
+            check_result["findings"].append({"level": review_mod.WARNING, "text": hint})
+            review_mod.version_suggestion_set_value(check_result["fields"], suggestion)
         review_mod.log_report(check_result, self.log)
         if not check_result["findings"]:
             self.log("  Abgleich mit product.toml: nichts zu bemerken.")

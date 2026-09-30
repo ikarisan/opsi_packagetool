@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
 try:
     import tomllib
@@ -415,10 +416,24 @@ def get_text(url, cfg=None, max_bytes=1048576, accept=ACCEPT_INFO):
             # "gerade noch passend" unterscheiden laesst.
             raw_data = response.read(max_bytes + 1)
             charset = response.headers.get_content_charset() or "utf-8"
+            encoding = (response.headers.get("Content-Encoding") or "").strip().lower()
     except Exception as exc:  # noqa: BLE001 - wird sofort uebersetzt
         raise DownloadError(explain(exc, url, proxy))
     finally:
         opener.addheaders = header_lines
+
+    # Manche Server komprimieren, obwohl die Anfrage das nicht anbietet -
+    # gemessen an python.org/downloads/windows/: gzip ohne Accept-Encoding.
+    # urllib packt nichts aus, der Text waere sonst Datenmuell, und ein
+    # Ausdruck faende darin nichts.
+    if encoding in ("gzip", "x-gzip", "deflate"):
+        try:
+            unpacker = zlib.decompressobj(16 + zlib.MAX_WBITS if "gzip" in encoding
+                                          else zlib.MAX_WBITS)
+            raw_data = unpacker.decompress(raw_data, max_bytes + 1)
+        except zlib.error as exc:
+            raise ContentError("Die komprimierte Antwort ist nicht lesbar ({0}).\n"
+                               "  URL: {1}".format(exc, url))
 
     if len(raw_data) > max_bytes:
         raise ContentError(

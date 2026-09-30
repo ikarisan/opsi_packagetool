@@ -174,7 +174,9 @@ class HeadingNotes:
     Mausposition.
 
     "zellen" ordnet einer Spalte {Zellinhalt: Text} zu. Gebraucht fuer
-    die Vergleichsspalten: das Zeichen allein erklaert sich nicht.
+    die Vergleichsspalten: das Zeichen allein erklaert sich nicht. Statt
+    der Tabelle geht auch ein Rueckruf (zeile, zellinhalt) -> Text, wenn
+    derselbe Inhalt je Zeile Verschiedenes bedeutet.
     """
 
     def __init__(self, tree, texts, status=None, cells=None):
@@ -210,7 +212,11 @@ class HeadingNotes:
             line = self.tree.identify_row(event.y)
             if column in self.cells and line:
                 content = str(self.tree.set(line, column)).strip()
-                text = self.cells[column].get(content)
+                texts = self.cells[column]
+                # Ein Rueckruf statt einer Tabelle, wo der Text je Zeile
+                # verschieden ist - die Spalte URL nennt etwa die
+                # Versionsnummer, die in genau dieser Adresse steckt.
+                text = texts(line, content) if callable(texts) else texts.get(content)
                 position = ("zelle", column, line, content)
         if position == self.current:
             return

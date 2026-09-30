@@ -22,7 +22,7 @@ installer = "files/sizer4-x64.msi"
 type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (4.0.673)
 transform = ""
-url       = ""   # optional: Adresse fuer "Von URL laden"
+url       = "https://www.brianapps.net/sizer4/sizer4_dev673.msi"   # optional: Adresse fuer "Von URL laden"
 
 [detect]
 displayName    = "Sizer*"   # aus der MSI abgeleitet

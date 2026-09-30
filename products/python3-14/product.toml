@@ -23,9 +23,9 @@ installer = "files/python3-14-x64.exe"
 type      = "generic"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (3.14.7150.0)
 transform = ""
-# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist
-# beim naechsten Release des Herstellers tot. Dann entweder
-# hier anpassen oder die Datei von Hand ablegen.
+# Diese Adresse enthaelt eine Versionsnummer und wird deshalb nicht
+# mehr benutzt: urlRegex liest die aktuelle bei jedem "Von URL
+# laden" von der Seite des Herstellers ab.
 url       = "https://www.python.org/ftp/python/3.14.7/python-3.14.7-amd64.exe"
 # Wie bei python3-13: dritte Stelle des Installers ist micro*1000 + 150,
 # aus 3.14.7 wird 3.14.7150.
@@ -34,6 +34,9 @@ checkJson = "latest"
 checkXml = ""
 checkRegex = "(\\d+)\\.(\\d+)\\.(\\d+)"
 checkReplace = "\\1.\\2.\\g<3>150"
+urlPage = "https://www.python.org/downloads/windows/"
+urlRegex = "href=\"([^\"]*/python-3\\.14\\.\\d+-amd64\\.exe)\""
+urlPick = "highest"
 
 [detect]
 displayName    = "Python 3.14.*"

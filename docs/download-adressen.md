@@ -4,16 +4,18 @@ Notiz zu der Frage, wie `[source] url` so gewählt wird, dass *Von URL laden* au
 nächsten Release des Herstellers noch funktioniert. Die Datei hält fest, was gemessen
 wurde, damit die Untersuchung nicht zweimal gemacht werden muss.
 
-Stand: 21. September 2026. Die Adresstabellen sind an diesem Tag gemessen; die Bewertung
+Stand: 30. September 2026. Die Produkttabellen sind an diesem Tag gemessen; die Bewertung
 der Werkzeuge (BeautifulSoup, Selenium, winget) stammt aus der ersten Fassung und gilt
 unverändert.
 
-> **Was seither gebaut wurde — und was nicht.** Die *Versionsprüfung* gibt es inzwischen
-> ([versioncheck.py](../bin/win/versioncheck.py), `checkUrl` in `product.toml`,
-> *Prüfadresse suchen* im Panel). Sie beantwortet die Frage, **welche Version** der
-> Hersteller heute anbietet. Die Frage, **unter welcher Adresse** sie liegt, beantwortet
-> sie nicht — dafür ist bis heute nichts umgesetzt. Wie nah die beiden inzwischen
-> beieinanderliegen, steht weiter unten.
+> **Umgesetzt am 30.09.2026.** Die Adresse lässt sich jetzt **ablesen statt eintragen**:
+> `urlPage`, `urlRegex` und `urlPick` in `[source]` (siehe howto.md, *Download-Adressen,
+> die nicht veralten*). Ein regulärer Ausdruck liest sie bei jedem *Von URL laden* aus der
+> Antwort der GitHub-API, einer Downloadseite oder einer Verzeichnisliste — ohne HTML-Parser,
+> ohne Abhängigkeit. Anlass war Notepad++: geprüft 8.9.8.1, geladen still 8.9.8. Die Spalte
+> **URL** im Panel zeigt je Produkt, ob die Adresse veralten kann; Ausprobieren geht unter
+> *Produkt → Download-Adresse einrichten …* oder mit `versioncheck.py --download <id>`.
+> Die Abschnitte bis *Empfehlung* sind die Untersuchung, die dahin geführt hat.
 
 ---
 
@@ -252,31 +254,29 @@ winget trotzdem die beste Quelle; das Abwägen oben gilt unverändert.
 
 ---
 
-## Empfehlung
+## Empfehlung — und was daraus wurde
 
-**Vorerst nichts davon bauen.** Die tatsächlichen Kosten sind heute: bei einem Dutzend
-Produkten alle paar Monate eine Adresse austauschen — wenige Minuten. Der Anlass dazu kommt
-inzwischen von selbst, weil die Versionsprüfung das Veralten meldet. Dem stünde dauerhafte
-Pflege von Fremdabhängigkeiten gegenüber.
+Die erste Fassung riet: vorerst nichts bauen, und wenn doch, dann (1) stabile Adressen
+eintragen, (2) die GitHub-Assets aus der Antwort der Versionsprüfung nehmen, (3) winget.
+Gebaut wurde am 30.09.2026 eine Verallgemeinerung von (2): **ein Ausdruck über eine
+Antwort**, der für GitHub-JSON, Downloadseiten und Verzeichnislisten gleich funktioniert.
+Den Ausschlag gab, dass das Veralten nicht nur Arbeit machte, sondern **still** blieb —
+*Von URL laden* lud fehlerfrei die alte Datei.
 
-Wenn der Aufwand spürbar wird, in dieser Reihenfolge:
-
-1. **Stabile Adressen suchen und eintragen** (Klasse 1) — kostet nichts, hilft sofort.
-   Offen: PuTTY, siehe unten.
-2. **Die GitHub-Assets aus der Antwort nehmen, die die Versionsprüfung ohnehin holt** —
-   reines JSON, keine Abhängigkeit, keine zusätzliche Anfrage. Betrifft fünf Produkte.
-3. **winget-Manifeste**, falls das nicht reicht.
-
-Selenium in keinem Fall. Und kein `{version}` in der Adresse — die Tabelle oben zeigt,
-warum.
+Weiter gilt: stabile Adressen zuerst (PuTTY ist inzwischen umgestellt), Selenium in keinem
+Fall, und kein `{version}` in `url` — die Tabelle oben zeigt, warum. `{version}` gibt es
+nur in `urlPage`, also im Ort der **Seite**, nicht der Datei: bei einer Verzeichnisliste wie
+`…/stable/7.4/{version}/` stimmt die geprüfte Version mit dem Verzeichnisnamen überein, und
+den Dateinamen liest danach der Ausdruck ab. winget bleibt Reserve für Hersteller, deren
+Seiten sich nicht lesen lassen.
 
 ---
 
 ## Stand der Produkte in diesem Repository
 
-32 Produkte, Stand 21.09.2026.
+32 Produkte, Stand 30.09.2026. Dieselbe Einteilung zeigt die Spalte **URL** im Panel.
 
-### Versionslose Adresse eingetragen — bleibt gültig
+### Versionslose Adresse eingetragen — bleibt gültig (✓)
 
 | Produkt | Adresse |
 |---|---|
@@ -290,41 +290,41 @@ warum.
 | `win11-defender-signatures` | `go.microsoft.com/fwlink/?LinkID=121721&arch=x64` |
 | `win11-ms-edge-enterprise` | `go.microsoft.com/fwlink/?LinkID=2093437` |
 | `win11-webview2-runtime` | `go.microsoft.com/fwlink/?linkid=2124701` |
+| `putty` | `the.earth.li/~sgtatham/putty/latest/w64/putty-64bit-installer.msi` — seit 30.09.2026, vorher mit `0.85` im Namen |
 
-### Adresse enthält die Version — bricht beim nächsten Release
+### Adresse wird abgelesen — bleibt gültig (↻)
+
+Alle am 30.09.2026 live geprüft: Seite geholt, Ausdruck ausgewertet, gefundene Adresse per
+Kopfzeilen angefragt (Typ und Größe passen, kein Download).
+
+| Produkt | urlPage | trifft am 30.09.2026 |
+|---|---|---|
+| `7zip`, `git-scm`, `greenshot`, `keepassxc`, `notepadplusplus` | leer — die GitHub-API aus `checkUrl` | u. a. `npp.8.9.8.1.Installer.x64.msi`, `Git-2.56.0-64-bit.exe` |
+| `python3-13`, `python3-14` | `python.org/downloads/windows/`, `urlPick = "highest"` | `python-3.13.15-amd64.exe` (aus 16 Treffern), `python-3.14.7-amd64.exe` |
+| `tortoise-git` | `tortoisegit.org/download/` | `TortoiseGit-2.19.1.0-64bit.msi` — Links dort ohne Anführungszeichen und ohne Schema (`href=//download…`) |
+| `zabbix-agent2` | `cdn.zabbix.com/…/stable/7.4/{version}/` | `zabbix_agent2-7.4.15-windows-amd64-openssl.msi` |
+| `libreoffice` | `download.documentfoundation.org/libreoffice/stable/{version}/win/x86_64/` | `LibreOffice_26.8.0_Win_x86-64.msi` |
+
+Bei python.org fiel dabei ein Fehler im Werkzeug auf: der Server liefert gzip, auch wenn die
+Anfrage das nicht anbietet, und `ofwhttp.get_text()` packte es nicht aus. Behoben.
+
+### Adresse enthält die Version — bricht beim nächsten Release (!)
 
 | Produkt | Adresse | Anmerkung |
 |---|---|---|
-| `7zip` | `github.com/ip7z/7zip/releases/download/26.03/7z2603-x64.msi` | Kandidat für Klasse 2 |
-| `git-scm` | `github.com/git-for-windows/git/releases/download/v2.55.0.windows.5/…` | Kandidat für Klasse 2 |
-| `greenshot` | `github.com/greenshot/greenshot/releases/download/v1.3.315/…` | Kandidat für Klasse 2 |
-| `keepassxc` | `github.com/keepassxreboot/keepassxc/releases/download/2.7.12/…` | Kandidat für Klasse 2 |
-| `notepadplusplus` | `github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.8/…` | Kandidat für Klasse 2 |
-| `putty` | `the.earth.li/~sgtatham/putty/latest/w64/putty-64bit-0.85-installer.msi` | **versionslose Fassung gemessen**, siehe unten |
-| `python3-13` | `python.org/ftp/python/3.13.15/python-3.13.15-amd64.exe` | python.org hat keine `latest`-Adresse |
-| `python3-14` | `python.org/ftp/python/3.14.7/python-3.14.7-amd64.exe` | dito |
-| `tortoise-git` | `download.tortoisegit.org/tgit/2.19.0.0/TortoiseGit-2.19.1.0-64bit.msi` | Pfad und Datei nennen verschiedene Nummern |
-| `zabbix-agent2` | `cdn.zabbix.com/zabbix/binaries/stable/7.4/7.4.14/…` | |
-| `zabbix-agent2-lts-7` | `cdn.zabbix.com/zabbix/binaries/stable/7.0/7.0.30/…` | |
+| `zabbix-agent2-lts-7` | `cdn.zabbix.com/zabbix/binaries/stable/7.0/7.0.30/…` | ohne `checkUrl`, also ohne `{version}`. Mit einer Versionsprüfung für die 7.0-Linie ginge es wie bei `zabbix-agent2` |
 
-> **Neu gemessen am 21.09.2026 — PuTTY gehört in Klasse 1.**
-> `https://the.earth.li/~sgtatham/putty/latest/w64/putty-64bit-installer.msi` — derselbe
-> Pfad, nur ohne die Nummer im Dateinamen — antwortet mit `200`, `application/x-msi`,
-> 3,7 MB und liefert dieselbe Datei wie die eingetragene Adresse
-> (`putty-64bit-0.85-installer.msi`). Eintragen kostet eine Zeile.
+### Ohne Adresse — Datei von Hand in `files/` (–)
 
-### Ohne Adresse — Datei von Hand in `files/`
-
-`brother-ptouch-editor6`, `dell-latitude5501-bios`, `filezilla`, `libreoffice`,
+`brother-ptouch-editor6`, `dell-latitude5501-bios`, `filezilla`,
 `pdfxchange-v11`, `sizer4`, `win11-25h2-cumulative`, `win11-defender-platform`,
 `win11-dotnet-framework-4`.
 
 Dazu `notepadplusplus-extensions`: `source.type = "files"` — das Paket rollt eigene Dateien
 aus und braucht gar keine Adresse.
 
-Dass hier keine Adresse steht, heißt nicht, dass die Version unbekannt bliebe: FileZilla,
-LibreOffice und PDF-XChange werden über Chocolatey beziehungsweise `endoflife.date`
-geprüft. Ohne Prüfung bleiben nur die Fälle, in denen es nichts Maschinenlesbares gibt —
+Dass hier keine Adresse steht, heißt nicht, dass die Version unbekannt bliebe: FileZilla
+und PDF-XChange werden über Chocolatey geprüft. Ohne Prüfung bleiben nur die Fälle, in denen es nichts Maschinenlesbares gibt —
 das Dell-BIOS, die Defender-Plattform, Sizer, der Brother-Editor — und die MSU-Pakete, die
 statt einer Version das Erscheinungsdatum tragen.
 
@@ -350,6 +350,9 @@ soll — sonst würde eine Landeseite klaglos als Installer gespeichert und erst
 später unverständlich scheitern.
 
 Wie der Hersteller seine Datei genannt hat, hält `fetch.py` in `probe.json` unter
-`quellname` fest. Im Repository ist das Feld derzeit überall leer: Es füllt sich erst beim
-nächsten *Herunterladen*, denn alle vorhandenen Dateien lagen schon da, bevor es das Feld
-gab.
+`vendor_filename` fest.
+
+Seit 30.09.2026 dazu: `versioncheck.resolve_download()` liest die Adresse ab,
+`evaluate_download()` wertet einen Ausdruck ohne Netz aus (davon lebt das Ausprobieren im
+Dialog), `ofwhttp.probe_details()` nennt zur gefundenen Adresse Typ und Größe, und
+`versioncheck.py --download <id>` zeigt alles zusammen auf der Kommandozeile.

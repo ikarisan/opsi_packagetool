@@ -135,6 +135,11 @@
     },
     {
       "level": "1",
+      "name": "F_NPPlugin",
+      "title": "Mozilla FireFox Plugin"
+    },
+    {
+      "level": "1",
       "name": "F_IEPlugin",
       "title": "IE Plugin"
     },
@@ -187,12 +192,14 @@
   "installer": "pdfxchange-v11-x64.msi",
   "manufacturer": "PDF-XChange Co Ltd.",
   "msi_wrapper": false,
-  "probed_at": "2026-09-19T14:51:56",
-  "product_code": "{340F4AED-0783-456F-9866-15D423184B3D}",
+  "probed_at": "2026-09-30T20:09:21",
+  "product_code": "{CE7DA6BF-FD30-40C1-8EC7-33675F51DE85}",
   "product_name": "PDF-XChange Editor",
-  "size": 394338304,
+  "size": 402075648,
   "upgrade_code": "{793A5AF1-EB05-4381-A503-31ACE7C6B9C4}",
-  "version": "11.0.1.0",
+  "vendor_filename": "EditorV11.x64.msi",
+  "vendor_filename_size": 402075648,
+  "version": "11.1.0.0",
   "version_from_name": "",
   "version_from_name_source": "",
   "version_note": "",

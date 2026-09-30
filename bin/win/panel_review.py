@@ -386,6 +386,11 @@ def show_review(parent, check_result):
             else:
                 widget = ttk.Entry(sheet, textvariable=variable)
             widget.grid(row=line, column=2, sticky="ew", pady=4)
+            # Felder, deren Beschriftung allein nicht sagt, was hineingehoert
+            # - etwa urlRegex -, erklaeren sich beim Darueberfahren.
+            if field.get("tip"):
+                widgets_mod.note(label, field["tip"])
+                widgets_mod.note(widget, field["tip"])
             inputs[field["key"]] = variable
             widgets = [w for w in (label, previous_label, widget) if w]
             card_fields.append((field, widgets))

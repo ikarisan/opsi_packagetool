@@ -101,5 +101,60 @@ class DeliveredNameTest(unittest.TestCase):
         self.assertEqual(self.names('https://download.beispiel.invalid/'), '')
 
 
+class TextResponse:
+    """Eine Antwort fuer get_text(): Rumpf und Kopfzeilen."""
+
+    def __init__(self, body, headers):
+        import email.message
+        self.body = body
+        self.headers = email.message.Message()
+        for name, value in headers.items():
+            self.headers[name] = value
+
+    def read(self, size=-1):
+        return self.body if size < 0 else self.body[:size]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
+
+class GetTextTest(unittest.TestCase):
+    """
+    Gemessen an python.org/downloads/windows/: der Server schickt gzip, auch
+    wenn die Anfrage das nicht anbietet. Unausgepackt fand urlRegex darin
+    nichts - die Seite sah aus wie Datenmuell.
+    """
+
+    def answer(self, body, headers):
+        class Opener:
+            addheaders = []
+
+            def open(self, *_a, **_k):
+                return TextResponse(body, headers)
+        self.old = HTTP.build_opener
+        HTTP.build_opener = lambda cfg=None: (Opener(), HTTP.Proxy([], "", "keine"))
+        self.addCleanup(lambda: setattr(HTTP, 'build_opener', self.old))
+
+    def test_gzip_wird_ausgepackt(self):
+        import gzip
+        page = '<a href="/ftp/python/3.13.15/python-3.13.15-amd64.exe">x</a>'
+        self.answer(gzip.compress(page.encode('utf-8')),
+                    {'Content-Encoding': 'gzip',
+                     'Content-Type': 'text/html; charset=utf-8'})
+        self.assertEqual(HTTP.get_text('https://example.invalid/', cfg={}), page)
+
+    def test_ungepackt_bleibt_es(self):
+        self.answer(b'{"v": "1.2"}', {'Content-Type': 'application/json'})
+        self.assertEqual(HTTP.get_text('https://example.invalid/', cfg={}), '{"v": "1.2"}')
+
+    def test_kaputtes_gzip_ist_ein_inhaltsfehler(self):
+        self.answer(b'kein gzip', {'Content-Encoding': 'gzip'})
+        with self.assertRaises(HTTP.ContentError):
+            HTTP.get_text('https://example.invalid/', cfg={})
+
+
 if __name__ == '__main__':
     unittest.main()

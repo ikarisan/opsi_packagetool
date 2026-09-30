@@ -23,9 +23,9 @@ installer = "files/tortoise-git-x64.msi"
 type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (2.19.1.0)
 transform = ""
-# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist
-# beim naechsten Release des Herstellers tot. Dann entweder
-# hier anpassen oder die Datei von Hand ablegen.
+# Diese Adresse enthaelt eine Versionsnummer und wird deshalb nicht
+# mehr benutzt: urlRegex liest die aktuelle bei jedem "Von URL
+# laden" von der Seite des Herstellers ab.
 url       = "https://download.tortoisegit.org/tgit/2.19.0.0/TortoiseGit-2.19.1.0-64bit.msi"
 # Versionspruefung ueber Chocolatey. TortoiseGit fehlt im
 # Evergreen-Katalog, und das GitHub-Repository spiegelt nur den Quelltext -
@@ -33,6 +33,8 @@ url       = "https://download.tortoisegit.org/tgit/2.19.0.0/TortoiseGit-2.19.1.0
 # Chocolatey-Pakets; sie folgt der des Herstellers.
 checkUrl = "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'tortoisegit')%20and%20IsLatestVersion"
 checkXml = "entry/properties/Version"
+urlPage = "https://tortoisegit.org/download/"
+urlRegex = "href=[\"\\']?([^\"\\' >]*/TortoiseGit-[\\d.]+-64bit\\.msi)"
 
 [detect]
 displayName    = "TortoiseGit*"   # aus der MSI abgeleitet

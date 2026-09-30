@@ -925,14 +925,70 @@ Dort füllt sich die Spalte trotzdem, mit dem Stand vom letzten Mal.
 
 Drei Dinge, die die Prüfung **nicht** tut:
 
-* Sie durchsucht keine Downloadseiten. Wo es keine maschinenlesbare Auskunft gibt, bleibt
-  die Spalte leer — warum das so ist, steht in [docs/download-adressen.md](docs/download-adressen.md).
+* Sie sucht die Version nicht auf Downloadseiten. Wo es keine maschinenlesbare Auskunft
+  gibt, bleibt die Spalte leer — warum das so ist, steht in
+  [docs/download-adressen.md](docs/download-adressen.md). (Die Download-*Adresse* dagegen
+  lässt sich von einer Seite ablesen, siehe den nächsten Abschnitt.)
 * Sie lädt nichts. Das bleibt *Von URL laden*, und ob die neue Version taugt, entscheidest du.
 * Sie läuft nicht von selbst. Weder beim Start noch bei *Alles ausführen* — am opsi-Server
   gäbe es dafür kein Internet, und jeder Start liefe in Zeitüberschreitungen.
 
 Scheitert ein Abruf, bleibt die zuletzt bekannte Version stehen und der Grund steht im
 Protokoll. Eine Störung im Netz soll nicht löschen, was gestern noch galt.
+
+### Download-Adressen, die nicht veralten
+
+Enthält `[source] url` eine Versionsnummer (`…/v8.9.8/npp.8.9.8.Installer.x64.msi`), lädt
+*Von URL laden* auch dann noch die alte Datei, wenn der Hersteller längst weiter ist —
+fehlerfrei und deshalb unbemerkt. Die Spalte **URL** zeigt, woran du bei jedem Produkt bist
+(Maus auf ein Zeichen halten, dort steht, was zu tun ist):
+
+| Zeichen | Bedeutung |
+|---|---|
+| ✓ | feste Adresse ohne Versionsnummer — bleibt gültig |
+| ↻ | Adresse wird bei jedem Laden von einer Seite des Herstellers abgelesen — bleibt gültig |
+| ! | feste Adresse mit Versionsnummer — veraltet beim nächsten Release |
+| ‼ | wie !, und der Hersteller ist schon weiter: es würde wieder die alte Version geladen. *Von URL laden* warnt dann auch im Protokoll |
+| ✗ | das Ablesen der Adresse ist beim letzten *Versionen prüfen* gescheitert |
+| – | keine Adresse; *Von URL laden* ist ausgegraut, wenn nur solche Produkte gewählt sind |
+
+**Abhilfe für ! und ‼:** die Adresse ablesen statt fest eintragen. Drei Schlüssel in
+`[source]`; eingerichtet und ausprobiert wird das unter *Produkt → Download-Adresse
+einrichten …*:
+
+```toml
+# GitHub: die Releases-API aus checkUrl nennt die Adressen gleich mit - urlPage bleibt leer
+urlRegex = '"browser_download_url":\s*"([^"]*/npp\.[\d.]+\.Installer\.x64\.msi)"'
+
+# Downloadseite, die alle Versionen auflistet: die höchste gewinnt
+urlPage  = "https://www.python.org/downloads/windows/"
+urlRegex = 'href="([^"]*/python-3\.13\.\d+-amd64\.exe)"'
+urlPick  = "highest"
+
+# Verzeichnisliste, {version} kommt aus der Versionsprüfung
+urlPage  = "https://cdn.zabbix.com/zabbix/binaries/stable/7.4/{version}/"
+urlRegex = 'href="([^"]*zabbix_agent2-[\d.]+-windows-amd64-openssl\.msi)"'
+```
+
+Gruppe 1 des Ausdrucks ist die Adresse; relative Adressen und `&amp;` werden aufgelöst.
+Bei einer GitHub-Adresse schlägt der Dialog den Ausdruck selbst vor.
+
+**Einen Ausdruck testen**, ohne etwas herunterzuladen:
+
+1. Im Dialog *Seite holen* — die Seite wird einmal geholt, danach wird der Ausdruck bei
+   jedem Tastendruck dagegen ausgewertet: Treffer, gewählter Treffer, fertige Adresse. Passt
+   er auf nichts, zeigt der Dialog die Stelle, an der in der Seite die erste `.msi`/`.exe`
+   steht.
+2. *Adresse ermitteln* fragt die gefundene Adresse an, liest aber nur die Kopfzeilen:
+   Ziel, Dateiname, Typ, Größe. Liefert sie eine Webseite statt einer Datei, steht dort
+   eine Warnung.
+3. Auf der Kommandozeile dasselbe: `python bin\win\versioncheck.py --download notepadplusplus`
+
+*Versionen prüfen* liest die Adresse gleich mit ab und legt sie in `check.json` ab; *Von
+URL laden* liest sie trotzdem jedes Mal neu. Scheitert das Ablesen, bricht der Schritt mit
+Fehler ab — **ohne** auf die alte feste Adresse auszuweichen. Seiten, die ihre Links erst
+per JavaScript erzeugen (FileZilla), lassen sich so nicht lesen; dort bleibt es beim
+Ablegen von Hand.
 
 ---
 
@@ -1442,7 +1498,10 @@ Nachricht. Über TLS (RFC 5425) oder TCP mit *octet counting* ist das kein Thema
 | `source.type` | siehe die Tabelle unter 11.2 |
 | `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json` |
 | `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
-| `source.url` | Download-Adresse für *Von URL laden*. Wurde eine Datei geladen, läuft *Analysieren* danach automatisch. Leer = Datei wird von Hand abgelegt |
+| `source.url` | feste Download-Adresse für *Von URL laden*. Wurde eine Datei geladen, läuft *Analysieren* danach automatisch. Leer = Datei wird von Hand abgelegt. Wird nicht benutzt, sobald `source.urlRegex` gesetzt ist |
+| `source.urlPage` | Seite, auf der die aktuelle Download-Adresse steht. Leer = dieselbe Antwort wie `checkUrl` (keine zusätzliche Anfrage). `{version}` = Herstellerversion aus der Prüfung. Siehe *Download-Adressen, die nicht veralten* in Abschnitt 4 |
+| `source.urlRegex` | Ausdruck, dessen Gruppe 1 die Download-Adresse ist. Ist er gesetzt, wird die Adresse bei jedem *Von URL laden* neu abgelesen; scheitert das, bricht der Schritt ab, statt auf `url` auszuweichen |
+| `source.urlPick` | `first` (Vorgabe) oder `highest`: bei mehreren Treffern der mit der höchsten Versionsnummer |
 | `source.checkUrl` | Adresse, die die aktuelle Version des Herstellers als maschinenlesbare Auskunft liefert — **nicht** die Download-Adresse. Füllt die Spalte *Version Hersteller*. Leer = keine Prüfung. Siehe *Veraltete Pakete finden* in Abschnitt 4 |
 | `source.checkJson` | Feld in der JSON-Antwort, in Punktschreibweise: `LATEST_FIREFOX_VERSION`, `tag_name`, `assets.0.name`. Eine eckige Klammer wählt aus einer Liste nach Inhalt statt nach Position: `[Product=Stable].Releases[Platform=Windows,Architecture=x64].ProductVersion`. Leer = die ganze Antwort gilt als Text |
 | `source.checkXml` | dasselbe für XML, mit Schrägstrichen und **ohne Namensräume**: `entry/properties/Version`. Ein abschließendes `@name` liest ein Attribut, eine eckige Klammer wählt nach Attribut aus: `bundle[id=Editor.x64]/update@version`. Schließt `checkJson` aus. Für YAML gibt es keinen eigenen Schlüssel — dort hilft `checkRegex` auf dem Rohtext |

@@ -21,16 +21,16 @@ licenseRequired = false
 min_os_build    = "19045"
 
 [package]
-version = 7
+version = 1
 
 [source]
 installer = "files/zabbix-agent2-x64.msi"
 type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (7.4.14.2400)
 transform = ""
-# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist
-# beim naechsten Release des Herstellers tot. Dann entweder
-# hier anpassen oder die Datei von Hand ablegen.
+# Diese Adresse enthaelt eine Versionsnummer und wird deshalb nicht
+# mehr benutzt: urlRegex liest die aktuelle bei jedem "Von URL
+# laden" von der Seite des Herstellers ab.
 url       = "https://cdn.zabbix.com/zabbix/binaries/stable/7.4/7.4.14/zabbix_agent2-7.4.14-windows-amd64-openssl.msi"
 # Versionspruefung ueber die publiccode.yml im Quelltext von Zabbix.
 # YAML hat keinen eigenen Schluessel; der Ausdruck laeuft ueber den
@@ -40,6 +40,8 @@ checkJson = ""
 checkXml = ""
 checkRegex = "softwareVersion:[^0-9]*([0-9.]+)"
 checkReplace = ""
+urlPage = "https://cdn.zabbix.com/zabbix/binaries/stable/7.4/{version}/"
+urlRegex = "href=\"([^\"]*zabbix_agent2-[\\d.]+-windows-amd64-openssl\\.msi)\""
 
 [detect]
 displayName    = "Zabbix Agent 2*"   # aus der MSI abgeleitet

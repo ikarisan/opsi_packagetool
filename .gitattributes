@@ -1,0 +1,7 @@
+# git-stand.txt enthaelt im Repository nur einen Platzhalter. Beim
+# "git archive" (und beim "Download ZIP" von GitHub/GitLab) setzt git
+# dort Hash und Datum des archivierten Commits ein - so zeigt
+# "Info -> Version anzeigen" auch in einem entpackten Archiv, ohne .git,
+# welcher Stand laeuft. Siehe project_version_info() in
+# bin/win/panel_status.py.
+git-stand.txt export-subst

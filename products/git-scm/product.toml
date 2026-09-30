@@ -16,24 +16,28 @@ licenseRequired = false
 min_os_build    = "19045"
 
 [package]
-version = 2
+version = 1
 
 [source]
 installer = "files/git-scm-x64.exe"
 type      = "inno"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (2.55.0.5)
 transform = ""
-# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist
-# beim naechsten Release des Herstellers tot. Dann entweder
-# hier anpassen oder die Datei von Hand ablegen.
+# Diese Adresse enthaelt eine Versionsnummer und wird deshalb nicht
+# mehr benutzt: urlRegex liest die aktuelle bei jedem "Von URL
+# laden" von der Seite des Herstellers ab.
 url       = "https://github.com/git-for-windows/git/releases/download/v2.55.0.windows.5/Git-2.55.0.5-64-bit.exe"
 # Der Tag heisst "v2.55.0.windows.5", die installierte Fassung "2.55.0.5".
 # Das "windows" steht mitten in der Nummer - deshalb faengt der Ausdruck
 # zwei Gruppen ein und checkReplace setzt sie wieder zusammen.
+# Ausnahme ".windows.1": dann heisst die Datei nur "Git-2.56.0-64-bit.exe",
+# Version 2.56.0. Deshalb ist die zweite Gruppe bei 1 leer - der Punkt,
+# der dabei uebrig bliebe, faellt in versioncheck.py weg.
 checkUrl = "https://api.github.com/repos/git-for-windows/git/releases/latest"
 checkJson = "tag_name"
-checkRegex = "(\\d+(?:\\.\\d+)*)\\.windows\\.(\\d+)"
+checkRegex = "(\\d+(?:\\.\\d+)*)\\.windows\\.(?:1$|(\\d+))"
 checkReplace = "\\1.\\2"
+urlRegex = "\"browser_download_url\":\\s*\"([^\"]*/Git\\-[\\d.]+\\-64\\-bit\\.exe)\""
 
 [detect]
 displayName    = ""   # TODO: so, wie das Programm in

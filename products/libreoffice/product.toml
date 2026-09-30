@@ -32,6 +32,8 @@ checkJson = "0.latest"
 checkXml = ""
 checkRegex = ""
 checkReplace = ""
+urlPage = "https://download.documentfoundation.org/libreoffice/stable/{version}/win/x86_64/"
+urlRegex = "href=\"([^\"]*LibreOffice_[\\d.]+_Win_x86-64\\.msi)\""
 
 [detect]
 displayName    = "LibreOffice*"   # aus der MSI abgeleitet

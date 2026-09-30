@@ -32,6 +32,7 @@ PANEL_MODULE = (
     'panel_msu',
     'panel_package',
     'panel_checkurl',
+    'panel_downloadurl',
     'panel_review',
     'panel_status',
     'panel_table',

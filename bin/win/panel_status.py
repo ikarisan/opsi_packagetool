@@ -70,26 +70,162 @@ def project_name(root=None):
         "name", "opsi-Paketbau")).strip() or "opsi-Paketbau"
 
 
+# Ohne diesen Schalter oeffnet Windows fuer jedes Konsolenprogramm, das
+# ein Programm ohne eigene Konsole startet, ein eigenes Fenster - beim
+# Panel ueber opsi_panel.pyw flackerten bei "Info -> Version anzeigen" so
+# die beiden git-Aufrufe auf. transport.py setzt denselben Schalter.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+
+
+# Die Datei, die git beim "git archive" mit dem Stand des Commits fuellt.
+# Im Repository steht darin woertlich "$Format:%H %cs$"; das Attribut
+# export-subst in .gitattributes laesst git den Platzhalter beim Packen
+# durch Hash und Datum ersetzen - ohne Hook, fuer jeden Klon gleich, und
+# auch beim "Download ZIP" von GitHub oder GitLab.
+ARCHIVE_STAMP = "git-stand.txt"
+
+# So lang wie "git rev-parse --short=9" - in jeder Stufe dieselbe Form.
+SHORT_HASH = 9
+
+
+def _archive_stamp(project_root):
+    """
+    (hash, datum) aus git-stand.txt, wenn das Projekt aus einem
+    "git archive" stammt - sonst None. Im Arbeitsbaum steht dort der
+    unersetzte Platzhalter, dann ist es kein Archiv.
+    """
+    try:
+        with open(os.path.join(project_root, ARCHIVE_STAMP), encoding="utf-8") as handle:
+            text = handle.read().strip()
+    except OSError:
+        return None
+    match = re.fullmatch(r"([0-9a-f]{7,64})\s+(\d{4})-(\d{2})-(\d{2})", text)
+    if not match:
+        return None
+    year, month, day = match.group(2, 3, 4)
+    return match.group(1)[:SHORT_HASH], "{0}.{1}.{2}".format(day, month, year)
+
+
+def _git_dir(project_root):
+    """
+    Der .git-Ordner, auch wenn .git eine Datei ist ("gitdir: ...") - so
+    sieht es in einem Worktree aus. None ohne .git.
+    """
+    path = os.path.join(project_root, ".git")
+    if os.path.isdir(path):
+        return path
+    try:
+        with open(path, encoding="utf-8") as handle:
+            line = handle.read().strip()
+    except OSError:
+        return None
+    if not line.startswith("gitdir:"):
+        return None
+    target = line[len("gitdir:"):].strip()
+    return os.path.normpath(os.path.join(project_root, target))
+
+
+def _read_head(project_root):
+    """
+    Der Hash von HEAD, gelesen aus den Dateien unter .git - fuer einen
+    Rechner, auf dem das Projekt geklont, git selbst aber nicht
+    installiert ist. None, wenn es sich so nicht bestimmen laesst.
+
+    Drei Orte, in dieser Reihenfolge: HEAD selbst (losgeloest, dann steht
+    der Hash direkt darin), die Datei des Zweigs unter refs/, und
+    packed-refs, wohin "git gc" die Zweige verschiebt. In einem Worktree
+    liegen die Zweige im gemeinsamen Verzeichnis (commondir).
+    """
+    git_dir = _git_dir(project_root)
+    if not git_dir:
+        return None
+
+    def read(path):
+        try:
+            with open(path, encoding="utf-8") as handle:
+                return handle.read().strip()
+        except OSError:
+            return ""
+
+    head = read(os.path.join(git_dir, "HEAD"))
+    if re.fullmatch(r"[0-9a-f]{40,64}", head):
+        return head[:SHORT_HASH]
+    if not head.startswith("ref:"):
+        return None
+    ref = head[len("ref:"):].strip()
+    common = read(os.path.join(git_dir, "commondir"))
+    places = [git_dir]
+    if common:
+        places.append(os.path.normpath(os.path.join(git_dir, common)))
+    for place in places:
+        value = read(os.path.join(place, *ref.split("/")))
+        if re.fullmatch(r"[0-9a-f]{40,64}", value):
+            return value[:SHORT_HASH]
+        for line in read(os.path.join(place, "packed-refs")).splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[1] == ref and re.fullmatch(r"[0-9a-f]{40,64}", parts[0]):
+                return parts[0][:SHORT_HASH]
+    return None
+
+
 def project_version_info(root=None, execute=subprocess.run):
-    """Offizielle Framework-Version mit dem Git-Stand der Arbeitskopie."""
+    """
+    Offizielle Framework-Version mit dem Git-Stand der Arbeitskopie.
+
+    Der Stand kommt aus der ersten Quelle, die etwas hergibt:
+
+      1. git-stand.txt, von "git archive" gefuellt - ein entpacktes
+         Archiv hat kein .git. Zuerst, weil ein Archiv, das innerhalb
+         eines anderen Repositorys entpackt wurde, sonst dessen Stand
+         bekaeme.
+      2. git selbst - als einzige Quelle auch mit dem Hinweis auf lokale
+         Aenderungen.
+      3. die Dateien unter .git, wenn git nicht installiert ist.
+      4. nichts davon: nur die Version aus framework.toml.
+
+    Ein fehlendes git ist kein Fehler: Python meldet dann
+    FileNotFoundError, und es geht mit der naechsten Quelle weiter.
+    """
     project_root = root or ROOT
     framework = load_framework(project_root).get("framework", {})
     name = project_name(project_root)
     version = str(framework.get(
         "version", "unbekannt")).strip() or "unbekannt"
+    head = "{0} v{1}".format(name, version)
+
+    stamp = _archive_stamp(project_root)
+    if stamp:
+        return "{0}-{1}\nStand aus einem git-Archiv vom {2}.".format(head, *stamp)
+
+    quiet = {"capture_output": True, "text": True, "check": False,
+             "stdin": subprocess.DEVNULL, "creationflags": NO_WINDOW}
+    git_missing = False
     try:
         revision = execute(
-            ["git", "-C", project_root, "rev-parse", "--short=9", "HEAD"],
-            capture_output=True, text=True, check=False).stdout.strip()
-        if not revision:
-            return name + " v" + version + "\nGit-Stand nicht verfuegbar."
+            ["git", "-C", project_root, "rev-parse", "--short=" + str(SHORT_HASH), "HEAD"],
+            **quiet).stdout.strip()
         dirty = execute(
             ["git", "-C", project_root, "status", "--porcelain"],
-            capture_output=True, text=True, check=False).stdout.strip()
+            **quiet).stdout.strip() if revision else ""
+    except FileNotFoundError:
+        revision, dirty, git_missing = "", "", True
     except (OSError, subprocess.SubprocessError):
-        return name + " v" + version + "\nGit-Stand nicht verfuegbar."
-    text = "{0} v{1}-{2}".format(name, version, revision)
-    return text + ("\nArbeitsbaum enthaelt lokale Aenderungen." if dirty else "")
+        revision, dirty = "", ""
+    if revision:
+        return "{0}-{1}".format(head, revision) + (
+            "\nArbeitsbaum enthaelt lokale Aenderungen." if dirty else "")
+
+    revision = _read_head(project_root)
+    if revision:
+        # Zwei Gruende, beide mit derselben Folge: ohne git selbst ist
+        # nicht festzustellen, ob etwas geaendert wurde. Genannt wird der
+        # wirkliche - "nicht installiert" waere bei einem Netzlaufwerk,
+        # dem git wegen des Eigentuemers misstraut, schlicht falsch.
+        reason = ("git ist nicht installiert" if git_missing
+                  else "git lieferte keinen Stand")
+        return ("{0}-{1}\n{2} - ob der Arbeitsbaum lokale Aenderungen enthaelt, "
+                "laesst sich nicht sagen.".format(head, revision, reason))
+    return head + "\nGit-Stand nicht verfuegbar."
 
 
 def format_time(timestamp):
@@ -279,7 +415,7 @@ def sort_key(column, value):
         # Nach Zustand: zuerst, was fehlt, zuletzt, was stimmt.
         return V_ORDER.get(value, len(V_ORDER))
 
-    if column == "download":
+    if column == "url":
         # Dasselbe fuer die Adresse: zuerst, was jetzt schon Arbeit macht.
         return D_ORDER.get(value, len(D_ORDER))
 
@@ -410,7 +546,7 @@ def comparison_vendor(vendor, local):
     return V_SAME
 
 
-# Die Spalte "Download": woran man bei der Adresse eines Produkts ist.
+# Die Spalte "URL": woran man bei der Adresse eines Produkts ist.
 # Dieselben Farben wie in den Vergleichsspalten - gruen heisst "laeuft",
 # orange "wird Arbeit machen", rot "macht jetzt schon Arbeit".
 D_FIXED = ("✓", "v_gleich")       # feste Adresse ohne Versionsnummer
@@ -448,7 +584,7 @@ def url_version(url):
 
 def download_state(source, check, vendor_char, needs_installer=True):
     """
-    Die Spalte "Download": (zeichen, tag, erklaerung).
+    Die Spalte "URL": (zeichen, tag, erklaerung).
 
     source ist [source] aus product.toml, check der Inhalt von check.json,
     vendor_char das Zeichen aus comparison_vendor(). Die Erklaerung ist der
@@ -463,11 +599,13 @@ def download_state(source, check, vendor_char, needs_installer=True):
         found = str(check.get("download_url") or "").strip()
         if problem:
             return D_BROKEN + (
+                "✗  Adresse ließ sich nicht ablesen\n\n"
                 "Die Download-Adresse wird ermittelt (urlRegex), das ist beim "
                 "letzten „Versionen prüfen“ aber gescheitert:\n" + problem
                 + "\n\nPrüfen ohne zu laden: Produkt → Download-Adresse "
                 "einrichten … → „Seite holen“.",)
         return D_RESOLVED + (
+            "↻  Adresse wird bei jedem Laden abgelesen - alles in Ordnung\n\n"
             "Die Download-Adresse wird bei jedem „Von URL laden“ neu von der "
             "Seite des Herstellers abgelesen (urlRegex) und veraltet deshalb "
             "nicht.\n\n"
@@ -475,25 +613,89 @@ def download_state(source, check, vendor_char, needs_installer=True):
                "Noch nicht ermittelt - „Versionen prüfen“ zeigt sie hier an."),)
     if not url:
         return D_NONE + (
-            "Keine Download-Adresse. Die Installerdatei wird von Hand unter "
-            "files/ abgelegt, „Von URL laden“ überspringt dieses Produkt.\n\n"
-            "Gibt es beim Hersteller eine feste Adresse, gehört sie nach "
-            "[source] url; enthält sie eine Versionsnummer: " + HOW_TO_RESOLVE,)
+            "–  Keine Download-Adresse\n\n"
+            "Die Installerdatei wird von Hand unter files/ abgelegt; „Von URL "
+            "laden“ überspringt dieses Produkt.\n\n"
+            "Gibt es beim Hersteller eine feste Adresse ohne Versionsnummer, "
+            "gehört sie nach [source] url. Enthält sie eine Versionsnummer, "
+            "besser Produkt → Download-Adresse einrichten … - dort wird sie "
+            "von einer Seite des Herstellers abgelesen.",)
     in_url = url_version(url)
     if not in_url:
         return D_FIXED + (
+            "✓  Feste Adresse ohne Versionsnummer - alles in Ordnung\n\n"
             "Feste Download-Adresse ohne Versionsnummer - der Hersteller "
             "liefert dort immer die aktuelle Datei.\n\n" + url,)
     if vendor_char == V_NEWER[0]:
         return D_STALE + (
+            "‼  Adresse ist veraltet - es würde die alte Version geladen\n\n"
             "Die Adresse enthält die feste Versionsnummer " + in_url + ", beim "
             "Hersteller gibt es aber schon eine neuere Version ("
             + str(check.get("version") or "?") + "). „Von URL laden“ lädt "
             "deshalb wieder die alte Datei.\n\n" + HOW_TO_RESOLVE
             + " Oder [source] url von Hand anpassen.",)
     return D_VERSIONED + (
+        "!  Adresse enthält eine Versionsnummer - noch aktuell, "
+        "veraltet aber beim nächsten Release\n\n"
         "Die Adresse enthält die feste Versionsnummer " + in_url + " und "
         "veraltet mit dem nächsten Release des Herstellers.\n\n" + HOW_TO_RESOLVE,)
+
+
+def fixed_version_hint(source, before, after, check, file_mtime=None):
+    """
+    (text, vorschlag), wenn eine neue Datei unter einer von Hand
+    festgehaltenen Produktversion haengen bliebe - sonst ("", "").
+
+    Der Fall: [source] version steht fest, weil die Datei ihre
+    Produktversion nicht verraet (WebView2 meldet 1.3.271.7, die Version
+    seines Installers). "Von URL laden" holt eine neue Datei - von einer
+    versionslosen Adresse also die jeweils aktuelle -, die Produktversion
+    bleibt aber stehen. Das Paket traegt dann 153, installiert 154, und
+    beim naechsten Update haelt der Client seine 154 fuer neuer als das
+    Paket und ueberspringt es.
+
+    Vorgeschlagen wird die Herstellerversion aus check.json, wenn der
+    Hersteller weiter ist als der feste Wert und die Datei ihn
+    wahrscheinlich enthaelt. Das ist der Fall, wenn
+      * sie in diesem Lauf neu gekommen ist, oder
+      * sie NACH der letzten Versionspruefung von einer Adresse geladen
+        wurde, die immer die neueste Fassung liefert - versionslos (✓)
+        oder ermittelt (↻).
+    Nur das erste reichte nicht: wer die Datei schon geladen und
+    analysiert hatte, bekam beim naechsten "Analysieren" keinen Hinweis
+    mehr, weil sich die Datei da ja nicht mehr aenderte.
+
+    file_mtime ist der Zeitstempel der Installerdatei (Sekunden). Vorschlag
+    heisst: das Feld im Bestaetigungsfenster ist vorbelegt, geschrieben
+    wird erst mit "Uebernehmen".
+    """
+    import datetime
+    fixed = str(source.get("version") or "").strip()
+    vendor = str((check or {}).get("version") or "").strip()
+    if not fixed or not vendor or not after:
+        return "", ""
+    if comparison_vendor(vendor, fixed)[0] != V_NEWER[0]:
+        return "", ""
+    changed = bool(before) and (
+        (before.get("size"), before.get("vendor_filename"))
+        != (after.get("size"), after.get("vendor_filename")))
+    url = str(source.get("url") or "").strip()
+    from_latest = versioncheck.has_download_rule(source) or (url and not url_version(url))
+    fresh = False
+    try:
+        checked = datetime.datetime.fromisoformat(str(check.get("checked_at") or ""))
+        fresh = bool(file_mtime) and file_mtime >= checked.timestamp()
+    except ValueError:
+        pass
+    if not (changed or (from_latest and fresh)):
+        return "", ""
+    return ("Die Datei ist neuer als die Produktversion: die steht fest in [source] "
+            "version ({0}) und bewegt sich nicht mit - die Datei selbst meldet "
+            "nur {1}. Beim Hersteller ist {2} aktuell; vermutlich ist das die "
+            "Version in der neuen Datei. Das Feld Version ist damit vorbelegt - "
+            "bitte pruefen. Bliebe es bei {0}, hielte der Client die installierte "
+            "Version spaeter fuer neuer als das Paket und uebersprunge Updates."
+            .format(fixed, after.get("version") or "nichts", vendor), vendor)
 
 
 def stale_url_warning(source, check, vendor_char, local):

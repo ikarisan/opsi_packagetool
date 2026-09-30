@@ -394,6 +394,13 @@ def values_from(text, checkJson="", checkRegex="", checkReplace="", checkXml="")
                     "checkReplace '{0}' laesst sich nicht anwenden ({1}).\n"
                     "  Der Ausdruck hat {2} Klammergruppe(n); \\1 ist die "
                     "erste.".format(checkReplace, exc, len(match.groups())))
+            # Eine Gruppe, die nicht mitgespielt hat, setzt re.expand leer
+            # ein - "\1.\2" wird dann zu "2.56.0.". Das ist gewollt nutzbar:
+            # Git for Windows schreibt "v2.56.0.windows.1" fuer die Datei
+            # 2.56.0, haengt die Zahl also erst ab .windows.2 an. Mit einer
+            # optionalen Gruppe laesst sich das ausdruecken; die Punkte, die
+            # dabei uebrig bleiben, fallen hier weg.
+            raw = re.sub(r"\.{2,}", ".", raw.strip()).strip(".")
         else:
             raw = match.group(1) if match.groups() else match.group(0)
     elif checkReplace:
@@ -564,7 +571,9 @@ def evaluate_download(text, source, page=""):
     expression = (source.get("urlRegex") or "").strip()
     pick = (source.get("urlPick") or "").strip().lower() or "first"
     if not expression:
-        result["error"] = "urlRegex ist leer."
+        # Auch ohne Ausdruck zeigen, wo in der Antwort eine Datei steht -
+        # das ist der Ausgangspunkt fuer den ersten Ausdruck.
+        result["error"] = "urlRegex ist leer." + near_download(text)
         return result
     if pick not in PICK_MODES:
         result["error"] = ('urlPick = "{0}" gibt es nicht. Moeglich sind: {1}.'
@@ -609,6 +618,47 @@ def near_download(text, width=160):
     start = max(0, match.start() - width)
     return ("\n  Die erste Datei-Endung in der Antwort steht hier:\n  ..."
             + " ".join(text[start:match.end() + 20].split()) + "...")
+
+
+def github_download_regex(url):
+    """
+    Ein Vorschlag fuer urlRegex aus einer GitHub-Release-Adresse, "" wenn
+    es keine ist.
+
+    Aus ".../releases/download/v8.9.8/npp.8.9.8.Installer.x64.msi" wird
+    ein Ausdruck, der in der Antwort der Releases-API das gleichnamige
+    Asset der jeweils neuesten Version findet: Punktzahlen im Dateinamen
+    werden zu [\\d.]+, die Tag-Nummer ohne Punkte (7-Zip: "26.03" im Tag,
+    "2603" im Namen) zu \\d+. Alles andere bleibt woertlich - "x64" bleibt
+    "x64", sonst fiele die 32-Bit-Datei mit darunter.
+
+    Nur ein Vorschlag: er wird im Dialog angezeigt und erst mit
+    "Uebernehmen" eingetragen.
+    """
+    parts = urllib.parse.urlparse(str(url or "").strip())
+    if not parts.netloc.lower().endswith("github.com"):
+        return ""
+    pieces = [t for t in parts.path.split("/") if t]
+    if len(pieces) < 6 or pieces[2:4] != ["releases", "download"]:
+        return ""
+    tag, name = pieces[4], urllib.parse.unquote(pieces[-1])
+    number = re.search(r"\d+(?:\.\d+)*", tag)
+    compact = number.group(0).replace(".", "") if number else ""
+
+    out = []
+    position = 0
+    for match in re.finditer(r"\d+(?:\.\d+)+|\d+", name):
+        value = match.group(0)
+        if "." in value:
+            replacement = r"[\d.]+"
+        elif compact and len(compact) >= 3 and value == compact:
+            replacement = r"\d+"
+        else:
+            continue
+        out.append(re.escape(name[position:match.start()]) + replacement)
+        position = match.end()
+    out.append(re.escape(name[position:]))
+    return '"browser_download_url":\\s*"([^"]*/' + "".join(out) + ')"'
 
 
 def resolve_download(source, cfg=None, text=None, version=""):
@@ -1122,7 +1172,12 @@ def download_report(product_id, cfg=None):
 
 def describe_probe(details):
     """Die Kopfprobe einer Download-Adresse als Zeilen - fuer Dialog und --download."""
-    lines = ["Ziel     : " + details["url"],
+    # Ohne Abfrageteil: GitHub leitet auf eine signierte Adresse mit
+    # mehreren hundert Zeichen Schluesselmaterial weiter, das niemandem
+    # etwas sagt. Den Namen der Datei nennt die Zeile darunter.
+    target = urllib.parse.urlsplit(details["url"])
+    lines = ["Ziel     : " + urllib.parse.urlunsplit(target[:3] + ("", ""))
+             + (" (?…)" if target.query else ""),
              "Dateiname: " + (details["name"] or "(nennt der Server nicht)"),
              "Typ      : " + (details["type"] or "?")
              + ("   Groesse: {0:.1f} MB".format(details["size"] / 1048576)

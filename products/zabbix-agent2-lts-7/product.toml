@@ -31,7 +31,7 @@ transform = ""
 # ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist
 # beim naechsten Release des Herstellers tot. Dann entweder
 # hier anpassen oder die Datei von Hand ablegen.
-url       = "https://cdn.zabbix.com/zabbix/binaries/stable/7.0/7.0.30/zabbix_agent2-7.0.30-windows-amd64-openssl.msi"
+url       = "https://cdn.zabbix.com/zabbix/binaries/stable/7.0/7.0.31/zabbix_agent2-7.0.31-windows-amd64-openssl.msi"
 checkUrl = ""
 
 [detect]

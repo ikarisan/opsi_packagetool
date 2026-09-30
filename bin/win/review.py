@@ -189,19 +189,57 @@ TASKS_DEFAULT = "(Vorgabe des Installers)"
 # zusammen "Deinstallation" (Aufraeumen heisst hier: was der Deinstaller
 # stehen laesst).
 #
+# "Herkunft" ist davon abgetrennt: woher die Datei kommt (url, urlPage,
+# urlRegex, urlPick) und woher die Herstellerversion (check*). Zusammen
+# mit den uebrigen Produktfeldern und der Bildvorschau wuerde die Karte
+# Produkt sonst hoeher als ein 800 Punkte hoher Bildschirm.
+#
 # [install] ist dagegen geteilt. Was den Installeraufruf bildet, hat eine
 # eigene Karte samt Vorschau der fertigen Zeile. Zusammen mit den
 # uebrigen Installationsfeldern haette diese eine Karte das ganze Fenster
 # ueber die Bildschirmhoehe gehoben - es ist so hoch wie seine hoechste
 # Karte. Sie ist auch die einzige, die ganz verschwinden darf: bei einem
 # Typ ohne Installeraufruf (files) steht darauf nichts.
-GROUPS = ("Produkt", "Erkennung", "Installeraufruf", "Properties", "Installation",
+GROUPS = ("Produkt", "Herkunft", "Erkennung", "Installeraufruf", "Properties", "Installation",
            "Vorbereitung", "Nach der Installation", "Nachbereitung", "Deinstallation")
 
 # Die Erkennungswege - dieselben wie DETECT_MODES in generate.py; ein Test
 # haelt beide gleich. Hier als Abschrift, weil der Katalog beim Laden des
 # Moduls feststehen muss und generate.py nur bei Bedarf geladen wird.
 DETECT_ROUTES = ("", "osbuild", "kb", "bios")
+
+# Die Mouse-Over-Texte der Download-Felder - im Bestaetigungsfenster und
+# im Dialog "Download-Adresse einrichten". Ohne sie weiss niemand, was in
+# urlRegex gehoert; deshalb je ein Beispiel fuer jede der drei Bauarten.
+URL_TIPS = {
+    "url": ("Die feste Adresse der Installerdatei für „Von URL laden“.\n\n"
+            "Enthält sie eine Versionsnummer (…/v8.9.8/npp.8.9.8.Installer.x64.msi), "
+            "veraltet sie mit dem nächsten Release, und es wird still die alte "
+            "Datei geladen. Dann besser urlRegex setzen - ist er gesetzt, wird "
+            "diese Adresse nicht mehr benutzt."),
+    "urlPage": ("Die Seite, auf der die aktuelle Download-Adresse steht.\n\n"
+                "Leer = dieselbe Antwort wie checkUrl, also keine zusätzliche "
+                "Anfrage - richtig bei GitHub, wo die Releases-API die Adressen "
+                "gleich mitliefert.\n\n"
+                "Sonst eine Downloadseite, z. B. https://www.python.org/downloads/windows/\n"
+                "{version} steht für die Herstellerversion aus der Prüfung, z. B. "
+                "https://cdn.zabbix.com/zabbix/binaries/stable/7.4/{version}/"),
+    "urlRegex": ("Ein regulärer Ausdruck, der die Adresse aus der Seite liest. "
+                 "Die erste Klammergruppe ist die Adresse.\n\n"
+                 "GitHub (urlPage leer):\n"
+                 r'  "browser_download_url":\s*"([^"]*/npp\.[\d.]+\.Installer\.x64\.msi)"'
+                 "\n"
+                 "Downloadseite:\n"
+                 r'  href="([^"]*python-3\.13\.\d+-amd64\.exe)"'
+                 "\n\n"
+                 "Relative Adressen und &amp; werden aufgelöst. Ausprobieren: "
+                 "Produkt → Download-Adresse einrichten … → „Seite holen“ - "
+                 "das Ergebnis erscheint beim Tippen."),
+    "urlPick": ("Welcher Treffer gilt, wenn der Ausdruck mehrere findet.\n\n"
+                "first (Vorgabe): der erste auf der Seite.\n"
+                "highest: der mit der höchsten Versionsnummer - für Seiten, die "
+                "alle Versionen auflisten, wie python.org/downloads/windows."),
+}
 
 FIELDS = (
     {"key": "name", "section": "product", "kind": "text",
@@ -227,26 +265,41 @@ FIELDS = (
     {"key": "version", "section": "source", "kind": "text",
      "group": "Produkt", "label": "Version (leer = aus der Datei)"},
     {"key": "url", "section": "source", "kind": "text",
-     "group": "Produkt", "label": "Download-Adresse",
-     "form": "url", "only_on_rule": ("needs_installer", True)},
+     "group": "Herkunft", "label": "Download-Adresse (fest)",
+     "form": "url", "only_on_rule": ("needs_installer", True),
+     "tip": URL_TIPS["url"]},
+    # Die Adresse ermitteln statt fest hinterlegen - fuer Adressen mit
+    # Versionsnummer. Ausprobieren laesst sich das im Dialog "Download-
+    # Adresse einrichten"; hier stehen die Felder, damit man sieht, was
+    # gilt.
+    {"key": "urlPage", "section": "source", "kind": "text",
+     "group": "Herkunft", "label": "Download: Seite (leer = Antwort von checkUrl)",
+     "only_on_rule": ("needs_installer", True), "tip": URL_TIPS["urlPage"]},
+    {"key": "urlRegex", "section": "source", "kind": "text",
+     "group": "Herkunft", "label": "Download: Ausdruck, Gruppe 1 = Adresse",
+     "only_on_rule": ("needs_installer", True), "tip": URL_TIPS["urlRegex"]},
+    {"key": "urlPick", "section": "source", "kind": "auswahl",
+     "values": ("", "first", "highest"),
+     "group": "Herkunft", "label": "Download: bei mehreren Treffern (leer = first)",
+     "only_on_rule": ("needs_installer", True), "tip": URL_TIPS["urlPick"]},
     # Die Versionspruefung. Getrennt von der Download-Adresse, weil beide
     # selten dieselbe sind: geladen wird die Datei, gefragt wird eine
     # Auskunft. Wo die Adresse herkommt, steht in howto.md; der Menuepunkt
     # "Pruefadresse suchen" traegt sie ein.
     {"key": "checkUrl", "section": "source", "kind": "text",
-     "group": "Produkt", "label": "Versionspruefung: Adresse",
+     "group": "Herkunft", "label": "Versionspruefung: Adresse",
      "form": "url"},
     {"key": "checkJson", "section": "source", "kind": "text",
-     "group": "Produkt",
+     "group": "Herkunft",
      "label": "Versionspruefung: Feld im JSON (leer = Rohtext)"},
     {"key": "checkXml", "section": "source", "kind": "text",
-     "group": "Produkt",
+     "group": "Herkunft",
      "label": "Versionspruefung: Pfad im XML (statt checkJson)"},
     {"key": "checkRegex", "section": "source", "kind": "text",
-     "group": "Produkt",
+     "group": "Herkunft",
      "label": "Versionspruefung: Ausdruck, Gruppe 1 zaehlt"},
     {"key": "checkReplace", "section": "source", "kind": "text",
-     "group": "Produkt",
+     "group": "Herkunft",
      "label": "Versionspruefung: Ersatz, \\1 und \\2 wie bei re.sub"},
     {"key": "version", "section": "package", "kind": "zahl",
      "group": "Produkt", "label": "Paketversion"},
@@ -569,6 +622,13 @@ def check_field_value(field, text):
                 return ("{0}: '{1}' ist keine ganze Zahl. Erwartet werden "
                         "Zahlen mit Komma, z. B. 0, 3010.".format(
                             field["label"], part.strip()))
+    if field.get("key") == "source.urlRegex" and text:
+        # Ein kaputter Ausdruck fiele sonst erst beim naechsten "Von URL
+        # laden" auf - als Fehler mitten im Lauf.
+        try:
+            re.compile(text)
+        except re.error as exc:
+            return "{0}: kein gueltiger Ausdruck ({1}).".format(field["label"], exc)
     if kind == "auswahl" and field.get("values") is not None \
             and text not in field["values"]:
         return "{0}: '{1}' ist keine der Moeglichkeiten {2}.".format(
@@ -1109,7 +1169,7 @@ def collect(product_id, new, old=None, new_created=None):
             "previous": previous,
             "suggestion": suggestion,
         }
-        for extra in ("form", "values", "area", "height"):
+        for extra in ("form", "values", "area", "height", "tip"):
             if extra in pattern:
                 field[extra] = pattern[extra]
         if "only_on_installer_type" in pattern:
@@ -1147,7 +1207,23 @@ def collect(product_id, new, old=None, new_created=None):
     # Die Version aus dem Namen, unter dem der Hersteller die Datei
     # ausliefert - probe.py legt sie ab, siehe dort den Abschnitt dazu.
     in_names = new.get("version_from_name", "")
-    if old_version and new_version and old_version != new_version:
+    # Steht die Produktversion fest in [source] version, sagt die Version
+    # der Datei nichts ueber das Produkt - bei WebView2 etwa meldet die
+    # Datei 1.3.271.7, die Version ihres eigenen Installers. "Version
+    # unveraendert (1.3.271.7)" war dort eine falsche Beruhigung: die
+    # Datei war neu, nur ihr Installer nicht.
+    fixed = str(source.get("version") or "").strip()
+    if fixed and not type_spec(installer_type_effective).get("version_required"):
+        if old_version and new_version and old_version != new_version:
+            report(NOTE, "Die Datei meldet jetzt {0} (vorher {1}). Die Produktversion "
+                         "steht aber fest in [source] version ({2}) und aendert sich "
+                         "nicht mit der Datei.".format(new_version, old_version, fixed))
+        elif old_version:
+            report(NOTE, "Die Datei meldet {0}. Die Produktversion kommt nicht aus der "
+                         "Datei, sondern steht fest in [source] version ({1}) - ob die "
+                         "neue Datei eine neue Version enthaelt, laesst sich daran "
+                         "nicht ablesen.".format(new_version or "nichts", fixed))
+    elif old_version and new_version and old_version != new_version:
         report(NOTE, "Version: {0}  ->  {1}".format(old_version, new_version))
     elif old_version and old_version == new_version:
         report(NOTE, "Version unveraendert ({0}). Wenn sich der Inhalt "

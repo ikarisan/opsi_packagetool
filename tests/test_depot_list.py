@@ -2,6 +2,7 @@ import datetime as dt
 import importlib.util
 import os
 import shlex
+import shutil
 import sys
 import tempfile
 import unittest
@@ -472,6 +473,99 @@ class ProjectVersionInfoTest(unittest.TestCase):
                 handle.write('[framework]\nversion = "1.0.0"\n')
 
             self.assertEqual(STATUS.project_name(tmpdir), 'opsi-Paketbau')
+
+
+class ProjectVersionWithoutGitTest(unittest.TestCase):
+    """
+    "Info -> Version anzeigen" dort, wo git fehlt: auf einem Rechner ohne
+    git, und in einem entpackten "git archive" ohne .git.
+    """
+
+    HASH = 'a1522acd8f3e4b5c6d7e8f9a0b1c2d3e4f5a6b7c'
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.write('framework.toml', '[framework]\nversion = "1.2.0"\n')
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write(self, rel, text):
+        path = os.path.join(self.tmp, *rel.split('/'))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8', newline='\n') as handle:
+            handle.write(text)
+
+    @staticmethod
+    def no_git(*_a, **_k):
+        raise FileNotFoundError(2, 'nicht gefunden', 'git')
+
+    @staticmethod
+    def git_says_nothing(*_a, **_k):
+        class Result:
+            stdout = ''
+        return Result()
+
+    def info(self, execute=None):
+        return STATUS.project_version_info(self.tmp, execute or self.no_git)
+
+    def test_ohne_git_und_ohne_alles_kein_absturz(self):
+        self.assertEqual(self.info(), 'opsi-Paketbau v1.2.0\nGit-Stand nicht verfuegbar.')
+
+    def test_archiv(self):
+        self.write('git-stand.txt', self.HASH + ' 2026-09-30\n')
+        text = self.info()
+        self.assertIn('v1.2.0-a1522acd8\n', text)
+        self.assertIn('Archiv vom 30.09.2026', text)
+
+    def test_archiv_geht_vor_einem_umgebenden_repository(self):
+        # Innerhalb eines fremden Repositorys entpackt, faende git dessen
+        # Stand - die Archivdatei ist eindeutiger.
+        self.write('git-stand.txt', self.HASH + ' 2026-09-30\n')
+
+        def foreign_git(command, **_k):
+            class Result:
+                stdout = 'fffffffff\n'
+            return Result()
+        self.assertIn('-a1522acd8', self.info(foreign_git))
+
+    def test_platzhalter_im_arbeitsbaum_zaehlt_nicht(self):
+        self.write('git-stand.txt', '$Format:%H %cs$\n')
+        self.assertIn('Git-Stand nicht verfuegbar', self.info())
+
+    def test_zweig_als_datei(self):
+        self.write('.git/HEAD', 'ref: refs/heads/main\n')
+        self.write('.git/refs/heads/main', self.HASH + '\n')
+        text = self.info()
+        self.assertIn('v1.2.0-a1522acd8\n', text)
+        self.assertIn('git ist nicht installiert', text)
+
+    def test_zweig_in_packed_refs(self):
+        self.write('.git/HEAD', 'ref: refs/heads/main\n')
+        self.write('.git/packed-refs', '# pack-refs with: peeled fully-peeled sorted\n'
+                   'ffffffffffffffffffffffffffffffffffffffff refs/heads/anderer\n'
+                   + self.HASH + ' refs/heads/main\n')
+        self.assertIn('-a1522acd8', self.info())
+
+    def test_losgeloester_head(self):
+        self.write('.git/HEAD', self.HASH + '\n')
+        self.assertIn('-a1522acd8', self.info())
+
+    def test_worktree(self):
+        # .git ist dort eine Datei, die Zweige liegen im gemeinsamen Ordner.
+        self.write('.git', 'gitdir: haupt/.git/worktrees/wt\n')
+        self.write('haupt/.git/worktrees/wt/HEAD', 'ref: refs/heads/main\n')
+        self.write('haupt/.git/worktrees/wt/commondir', '../..\n')
+        self.write('haupt/.git/refs/heads/main', self.HASH + '\n')
+        self.assertIn('-a1522acd8', self.info())
+
+    def test_git_da_aber_stumm(self):
+        # git installiert, liefert aber nichts - etwa ein Netzlaufwerk, dem
+        # es misstraut. "nicht installiert" waere dann falsch.
+        self.write('.git/HEAD', self.HASH + '\n')
+        text = self.info(self.git_says_nothing)
+        self.assertIn('git lieferte keinen Stand', text)
+        self.assertNotIn('nicht installiert', text)
 
 
 class MsuModeTest(unittest.TestCase):

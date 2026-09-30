@@ -23,9 +23,9 @@ installer = "files/python3-13-x64.exe"
 type      = "generic"   # von probe.py erkannt
 version   = ""   
 transform = ""
-# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist
-# beim naechsten Release des Herstellers tot. Dann entweder
-# hier anpassen oder die Datei von Hand ablegen.
+# Diese Adresse enthaelt eine Versionsnummer und wird deshalb nicht
+# mehr benutzt: urlRegex liest die aktuelle bei jedem "Von URL
+# laden" von der Seite des Herstellers ab.
 url       = "https://www.python.org/ftp/python/3.13.15/python-3.13.15-amd64.exe"
 # Versionspruefung ueber endoflife.date, je Zyklus eine eigene Adresse.
 # Die Umrechnung: Der Installer fuehrt als dritte Stelle
@@ -37,6 +37,9 @@ checkJson = "latest"
 checkXml = ""
 checkRegex = "(\\d+)\\.(\\d+)\\.(\\d+)"
 checkReplace = "\\1.\\2.\\g<3>150"
+urlPage = "https://www.python.org/downloads/windows/"
+urlRegex = "href=\"([^\"]*/python-3\\.13\\.\\d+-amd64\\.exe)\""
+urlPick = "highest"
 
 [detect]
 displayName    = "Python 3.13.*"

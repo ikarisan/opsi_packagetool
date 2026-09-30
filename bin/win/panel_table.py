@@ -89,24 +89,24 @@ def centered_headings_layout(style):
 # Zelle selbst, vor der Version - eine Vergleichsspalte zwischen Depot
 # und dist/ laese sich als Vergleich dieser beiden.
 #
-# "download" steht vor dem Hersteller: ob sich dessen Datei ueberhaupt
-# holen laesst, ist die Frage vor allen Versionen - siehe
+# "url" steht vor dem Hersteller: ob sich dessen Datei ueberhaupt holen
+# laesst, ist die Frage vor allen Versionen - siehe
 # status.download_state().
-COLUMNS = ("type", "download", "vendor", "vendor_local", "version",
+COLUMNS = ("type", "url", "vendor", "vendor_local", "version",
            "local_server", "server", "server_depot",
            "depot", "server_dist", "dist", "installer", "probe")
 # Die schmalen Vergleichsspalten zeigen in der Ueberschrift einen
 # Doppelpfeil wie U+21D4 - siehe PFEIL_SVG. server_dist vergleicht dabei
 # Server gegen dist/, nicht Depot gegen dist/ - siehe V_COLUMNS.
 HEADINGS = {
-    "type": "Typ", "download": "Download",
+    "type": "Typ", "url": "URL",
     "vendor": "Version Hersteller", "vendor_local": "",
     "version": "Version lokal", "local_server": "",
     "server": "Version Server", "server_depot": "", "depot": "Version Depot",
     "server_dist": "",
     "dist": "Version dist/", "installer": "Installer", "probe": "probe.json",
 }
-WIDTHS = {"type": 85, "download": 70, "vendor": 120, "vendor_local": 34,
+WIDTHS = {"type": 85, "url": 50, "vendor": 120, "vendor_local": 34,
           "version": 120, "local_server": 34, "server": 120,
           "server_depot": 34, "depot": 120, "server_dist": 34, "dist": 120,
           "installer": 85,
@@ -160,7 +160,7 @@ class ProductTable:
         self.tree.tag_configure("stale", foreground="#b06000")
         self.tree.tag_configure("missing", foreground="#a00000")
         self.tree.tag_configure("nur_server", foreground="#606060")
-        for _column in status.V_COLUMNS + ("download",):
+        for _column in status.V_COLUMNS + ("url",):
             self.tree.column(_column, anchor="center")
         # Je Zeile, was "Von URL laden" dort vorfindet: die Erklaerung
         # zum Zeichen in der Spalte Download (Mouse-Over) und ob es
@@ -262,7 +262,8 @@ class ProductTable:
                 uploaded.get("built") if uploaded else None)
             values["vendor_local"], cells["vendor_local"] = (
                 status.comparison_vendor(values["vendor"], values["version"]))
-            cells["download"] = info["download_tag"]
+            values["url"] = info["download"]
+            cells["url"] = info["download_tag"]
             self.download_notes[product_id] = info["download_note"]
             if info["can_fetch"]:
                 self.fetchable.add(product_id)
@@ -348,6 +349,18 @@ class ProductTable:
                   "eine Überschrift sortiert die Liste, ein zweiter kehrt die Reihenfolge um.",
             "type": "Der Installertyp aus product.toml, zum Beispiel msi, inno oder msu. "
                     "„nur Server“ steht bei Produkten, die es nur auf dem Server gibt.",
+            "url": "Woher „Von URL laden“ die Installerdatei holt:\n\n"
+                   "✓   feste Adresse ohne Versionsnummer - bleibt gültig\n"
+                   "↻   Adresse wird bei jedem Laden von der Seite des "
+                   "Herstellers abgelesen - bleibt gültig\n"
+                   "!    feste Adresse mit Versionsnummer - veraltet beim "
+                   "nächsten Release\n"
+                   "‼   wie !, und der Hersteller ist schon weiter: geladen "
+                   "würde wieder die alte Version\n"
+                   "✗   das Ablesen der Adresse ist gescheitert\n"
+                   "–   keine Adresse, die Datei wird von Hand abgelegt\n\n"
+                   "Über einer einzelnen Zelle steht, was bei diesem Produkt "
+                   "zu tun ist.",
             "vendor": "Die Version, die beim Hersteller aktuell ist - zuletzt "
                           "abgefragt von „Versionen prüfen“. Die Spalte bleibt leer, "
                           "solange in product.toml keine [source] checkUrl steht.",
@@ -380,6 +393,9 @@ class ProductTable:
             "probe": "Ob probe.json zur Installerdatei passt. „veraltet“ heißt, dass sich "
                      "die Datei seit dem letzten Analysieren geändert hat.",
         }, status_pair, cells={
+            # Je Zeile ein eigener Text: er nennt die Versionsnummer in
+            # genau dieser Adresse bzw. die zuletzt ermittelte Adresse.
+            "url": lambda line, _content: self.download_notes.get(line, ""),
             "vendor_local": {
                 status.V_SAME[0]: "Das Paket ist auf dem Stand des Herstellers.",
                 status.V_NEWER[0]: "Beim Hersteller gibt es eine neuere Version. „Von URL "
@@ -438,6 +454,14 @@ class ProductTable:
         """
         return [iid.replace(status.ONLY_SERVER, "")
                 for iid in self.tree.selection()]
+
+    def can_fetch(self):
+        """
+        True, wenn mindestens ein gewaehltes Produkt eine Download-Adresse
+        hat. Bei gemischter Auswahl bleibt "Von URL laden" also bedienbar;
+        die Produkte ohne Adresse werden dann mit einem Hinweis uebersprungen.
+        """
+        return any(iid in self.fetchable for iid in self.tree.selection())
 
     def only_server_from_selected(self):
         """True, wenn ausgewaehlt wurde, aber ausschliesslich Server-Zeilen."""

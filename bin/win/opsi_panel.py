@@ -29,6 +29,7 @@ daneben:
   panel_package.py        neues Produkt anlegen
   panel_msu.py          Windows-Update-Produkte verwalten
   panel_checkurl.py Pruefadresse suchen und eintragen
+  panel_downloadurl.py  Download-Adresse ermitteln statt fest eintragen
   panel_remove.py     Produkt auf dem Server entfernen
 
 Die Dialoge bekommen ueber bausteine.Umgebung die Handvoll Dinge, die sie
@@ -51,6 +52,7 @@ import panel_remove                    # noqa: E402
 import panel_msu                       # noqa: E402
 import panel_package                   # noqa: E402
 import panel_checkurl                  # noqa: E402
+import panel_downloadurl               # noqa: E402
 import panel_review                    # noqa: E402
 import panel_status as status          # noqa: E402
 import panel_table                     # noqa: E402
@@ -377,6 +379,14 @@ def run_gui():
             button = state["step_buttons"].get(step)
             if button is not None:
                 button.configure(state="disabled" if lock else "normal")
+        # "Von URL laden" braucht eine Adresse. Hat keines der gewaehlten
+        # Produkte eine (Spalte URL: –), gaebe der Klick nur eine Meldung.
+        # Ohne Auswahl bleibt der Knopf bedienbar - dann erklaert start(),
+        # dass etwas auszuwaehlen ist.
+        fetch_button = state["step_buttons"].get("fetch")
+        if fetch_button is not None and not lock and table.selection():
+            fetch_button.configure(
+                state="normal" if table.can_fetch() else "disabled")
         for button in state.get("runner_buttons", []):
             button.configure(state="disabled" if lock else "normal")
 
@@ -665,6 +675,9 @@ def run_gui():
     def do_check_url():
         panel_checkurl.show_check_url(env)
 
+    def do_download_url():
+        panel_downloadurl.show_download_url(env)
+
     def do_pubkey():
         try:
             text = runner_mod.Runner(log=emit).server().public_key_text()
@@ -857,6 +870,8 @@ def run_gui():
                               command=do_versions_check)
     menu_product.add_command(label="Prüfadresse suchen ...",
                               command=do_check_url)
+    menu_product.add_command(label="Download-Adresse einrichten ...",
+                              command=do_download_url)
     menu_product.add_separator()
     menu_product.add_command(label="Liste neu lesen",
                               command=lambda: refresh_tree())

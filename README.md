@@ -49,6 +49,8 @@ common/            Framework - die Quelle der Wahrheit
 products/<id>/     product.toml, probe.json, version.json, check.json,
                    files/, payload/
 framework.toml     Projektname, Version, Produkt-Praefix, Depot-Pfad
+git-stand.txt      Platzhalter; "git archive" setzt Hash und Datum ein
+                   (export-subst in .gitattributes)
 bin/win/           Windows: fetch, probe, inno, review, newproduct, msuimport,
                    transport, ofwhttp, versioncheck
                    Panel in Schichten: opsi_panel.py baut das Fenster,
@@ -56,7 +58,8 @@ bin/win/           Windows: fetch, probe, inno, review, newproduct, msuimport,
                    wird, auch --cli), panel_widgets (Widgets),
                    panel_table (die Produktliste), panel_review,
                    panel_package, panel_msu, panel_checkurl,
-                   panel_remove (die Fenster); Starter sync.ps1
+                   panel_downloadurl, panel_remove (die Fenster);
+                   Starter sync.ps1
 bin/build/         Ubuntu:  generate.py, opsi-build.sh, depot-list.py,
                    product-remove.py
 docs/              Vertiefung zu den schwierigen Typen
@@ -360,6 +363,14 @@ gehen auf den Server, sobald sie sich vom dortigen Merkzettel unterscheiden — 
 nicht. *Paket bauen* und *Serverstand abrufen* führen Skripte aus diesem Repository auf dem
 Server aus; eine ältere Fassung dort liefe still mit falschem Ergebnis. Ohne
 Serververbindung bleibt der Abgleich stumm.
+
+**„Info → Version anzeigen“ braucht kein git.** Die Version kommt aus `framework.toml`,
+der Stand dahinter aus der ersten Quelle, die etwas hergibt: `git-stand.txt` in einem
+entpackten `git archive` (git setzt dort beim Packen Hash und Datum ein, im Repository steht
+nur der Platzhalter), sonst `git` selbst — als einzige Quelle mit dem Hinweis auf lokale
+Änderungen —, sonst die Dateien unter `.git` (`HEAD`, `refs/`, `packed-refs`) auf einem
+Rechner ohne git. Fehlt alles, steht nur die Version da. Die git-Aufrufe laufen mit
+`CREATE_NO_WINDOW`, sonst blitzten unter `pythonw` Konsolenfenster auf.
 
 **Die Oberfläche fasst kein Widget aus einem Arbeitsthread an.** Arbeitsthreads schieben
 ausschließlich Nachrichten in eine `queue.Queue`; ein `after`-Ticker im Hauptthread leert

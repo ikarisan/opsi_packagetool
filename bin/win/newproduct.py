@@ -233,8 +233,8 @@ def render_toml(product_id, data, installer_name, url, notes):
     if url:
         if VERSION_TOKEN.search(url) or re.search(r"\d+\.\d+", url):
             lines.append("# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist")
-            lines.append("# beim naechsten Release des Herstellers tot. Dann entweder")
-            lines.append("# hier anpassen oder die Datei von Hand ablegen.")
+            lines.append("# beim naechsten Release des Herstellers tot. Abhilfe im Panel:")
+            lines.append("# Produkt -> Download-Adresse einrichten (urlRegex).")
         lines.append("url       = " + t(url))
     else:
         lines.append('url       = ""   # optional: Adresse fuer "Von URL laden"')

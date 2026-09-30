@@ -16,16 +16,16 @@ min_os_build    = "19045"
 icon = "files/icon.png"
 
 [package]
-version = 7
+version = 1
 
 [source]
 installer = "files/notepadplusplus-x64.msi"
 type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (8.9.8)
 transform = ""
-# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist
-# beim naechsten Release des Herstellers tot. Dann entweder
-# hier anpassen oder die Datei von Hand ablegen.
+# Diese Adresse enthaelt eine Versionsnummer und wird deshalb nicht
+# mehr benutzt: urlRegex liest die aktuelle bei jedem "Von URL
+# laden" von der Seite des Herstellers ab.
 url       = "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.8/npp.8.9.8.Installer.x64.msi"
 # Versionspruefung ueber die GitHub-Releases-API. Der Tag heisst "v8.9.8",
 # deshalb holt checkRegex die Nummer heraus. Genau daran sieht man auch,
@@ -33,6 +33,7 @@ url       = "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/dow
 checkUrl   = "https://api.github.com/repos/notepad-plus-plus/notepad-plus-plus/releases/latest"
 checkJson  = "tag_name"
 checkRegex = "v?([0-9.]+)"
+urlRegex = "\"browser_download_url\":\\s*\"([^\"]*/npp\\.[\\d.]+\\.Installer\\.x64\\.msi)\""
 
 [detect]
 displayName    = "Notepad++*"   # aus der MSI abgeleitet

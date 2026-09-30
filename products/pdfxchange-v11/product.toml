@@ -15,14 +15,14 @@ licenseRequired = false
 min_os_build    = "19045"
 
 [package]
-version = 4
+version = 1
 
 [source]
 installer = "files/pdfxchange-v11-x64.msi"
 type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (11.0.1.0)
 transform = ""
-url       = ""   # optional: Adresse fuer "Von URL laden"
+url       = "https://www.pdf-xchange.com/downloads/EditorV11.x64.msi?version=11.1.0.0"   # optional: Adresse fuer "Von URL laden"
 # Versionspruefung ueber Chocolatey. Tracker Software hat zwar eine
 # eigene UpdaterData.xml, und mit bundle[id=Editor.x64]/update@version
 # laesst sie sich auch auslesen - sie fuehrt dort aber weiterhin die

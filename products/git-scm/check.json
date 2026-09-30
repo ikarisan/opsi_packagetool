@@ -1,6 +1,8 @@
 {
-  "checked_at": "2026-09-30T19:05:16",
+  "checked_at": "2026-09-30T20:04:23",
+  "download_error": "",
+  "download_url": "https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.1/Git-2.56.0-64-bit.exe",
   "error": "",
   "url": "https://api.github.com/repos/git-for-windows/git/releases/latest",
-  "version": "2.56.0.1"
+  "version": "2.56.0"
 }

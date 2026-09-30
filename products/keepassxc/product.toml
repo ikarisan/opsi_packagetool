@@ -33,6 +33,7 @@ transform = ""
 checkUrl = "https://api.github.com/repos/keepassxreboot/keepassxc/releases/latest"
 checkJson = "tag_name"
 checkRegex = "(\\d+(\\.\\d+){1,3})"
+urlRegex = "\"browser_download_url\":\\s*\"([^\"]*/KeePassXC\\-[\\d.]+\\-Win64\\.msi)\""
 
 [detect]
 displayName    = "KeePassXC*"
