@@ -8,6 +8,13 @@ Recherche nicht zweimal gemacht werden muss.
 Geltungsbereich: Dell-Notebooks mit Windows 11 x64. Die Clients haben kein Internet;
 Windows Update, das Treiber sonst nebenbei mitbringt, fällt damit als Quelle aus.
 
+> **Abgrenzung.** Hier geht es um die Treiber, die zur Hardware des Rechners gehören —
+> Chipsatz, Netzwerk, Grafik —, zugeordnet über Hersteller und Modell. Ein **einzelnes
+> Gerät**, das an beliebigen Rechnern hängen kann (ein Etikettendrucker, ein Scanner), ist
+> ein anderer Fall, und der ist seit Oktober 2026 gebaut: der Installertyp `treiberpaket`
+> spielt eine `.inf` samt Katalog über `pnputil` ein. Siehe
+> [treiberpakete.md](treiberpakete.md).
+
 ---
 
 ## 1. Was das Produkt tut — und was nicht

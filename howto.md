@@ -196,6 +196,17 @@ nachgebildet, die Versionsangabe abgeschnitten und ein `*` angehängt — aus
 **Bei einer EXE bleibt `detect.displayName` leer.** Dort gibt es keine verlässliche Quelle;
 das Feld musst du ausfüllen. Wie, steht in Schritt 3.3.
 
+**Ein Treiberpaket (.inf-Dateien)** legst du genauso an: *Diese Datei verwenden* und die
+`.inf` wählen. Übernommen wird dann nicht nur die eine Datei, sondern der ganze Ordner, in
+dem sie liegt — samt Katalog und Unterordnern; die `.inf` behält dabei ihren Namen. Version,
+Hersteller und Geräte stehen in der `.inf`. Einzelheiten in
+[docs/treiberpakete.md](docs/treiberpakete.md).
+
+**Ist die Datei gar kein Installer, sondern ein Archiv, das nur auspackt** (Hersteller
+liefern Treiber gern als „WinZip Self-Extractor“), sagt das Protokoll, was drinsteckt und
+wie es weitergeht — etwa „darin steckt ein Treiberpaket: …/bsp970v.inf (Klasse Printer,
+Version 1.3.0.0)“. Dann auspacken und mit dem Inhalt neu anlegen.
+
 **Adressen, denen man die Datei nicht ansieht**, werden trotzdem verarbeitet. Drei Fälle:
 
 | Adresse | Was passiert |
@@ -216,7 +227,9 @@ dann funktioniert *Von URL laden* auch beim nächsten Update noch.
 
 Zwei Dinge, die der Generator bewusst nicht verschweigt: Enthält die Adresse eine
 Versionsnummer — wie bei GitHub-Release-Links —, wird sie beim nächsten Release des
-Herstellers tot sein; das steht als Warnung in der erzeugten Datei. Und ist die
+Herstellers tot sein; das steht als Warnung in der erzeugten Datei, und in der Produktliste
+zeigt die Spalte *URL* ein oranges „!“. Abhilfe ist *Produkt → Download-Adresse einrichten …*,
+siehe *Download-Adressen, die nicht veralten* in Abschnitt 4. Und ist die
 Versionsangabe der Datei unbrauchbar (selbstentpackender Installer, siehe 3.4), wird das
 als TODO vermerkt statt stillschweigend übernommen.
 
@@ -238,6 +251,10 @@ Datei herunterladen und nach `products/notepadplusplus/files/` legen.
 **Wichtig: den Dateinamen von der Version befreien.** Aus `npp.8.6.9.Installer.x64.exe`
 wird `npp-x64.exe`. Der Name im Repository bleibt dann über alle Versionen gleich — die
 Version kommt aus der Datei selbst, nicht aus ihrem Namen.
+
+Die Ausnahme ist ein **Treiberpaket**: die `.inf` behält ihren Namen, und mit ihr kommt der
+ganze Ordner nach `files/`. Unter dem Namen der `.inf` führt Windows das Paket im
+Treiberspeicher, und daran erkennt der Client es wieder.
 
 Der ursprüngliche Name geht dabei nicht ganz verloren: was über `[source] url` oder über
 `newproduct.py` hereinkommt, wird in `probe.json` festgehalten. Gibt die Datei selbst
@@ -364,9 +381,11 @@ python bin\win\probe.py notepadplusplus
 Das schreibt `products/notepadplusplus/probe.json` mit Version, — bei MSI — ProductCode
 und Feature-Liste.
 
-**Danach erscheint ein Fenster mit den gelesenen Angaben.** Die Felder liegen auf neun
+**Danach erscheint ein Fenster mit den gelesenen Angaben.** Die Felder liegen auf zehn
 Registerkarten, weitgehend nach den Sektionen der `product.toml` — du findest ein Feld
-dort, wo es auch in der Datei steht.
+dort, wo es auch in der Datei steht. Felder, deren Beschriftung allein nicht sagt, was
+hineingehört, erklären sich beim Darüberfahren mit der Maus: am *Installertyp* steht, was
+die einzelnen Typen bedeuten, an den Download-Feldern je ein Beispiel.
 
 **Ohne neue Analyse** öffnet *Paket bearbeiten* dasselbe Fenster (Titel „Bearbeiten: …“
 statt „Analyse: …“): mit dem, was in `product.toml` steht, und der vorhandenen `probe.json`.
@@ -377,7 +396,8 @@ alle anderen Prüfungen laufen genauso.
 
 | Registerkarte | Felder |
 |---|---|
-| Produkt | Anzeigename, Beschreibung, Hinweis (mehrzeilig), Bild im Installationsfenster, Installertyp, Version, *Download-Adresse*, Paketversion, Priorität (−100 bis 100), Lizenz erforderlich, Mindest-Windows-Build |
+| Produkt | Anzeigename, Beschreibung, Hinweis (mehrzeilig), Bild im Installationsfenster, Installertyp, Version, Paketversion, Priorität (−100 bis 100), Lizenz erforderlich, Mindest-Windows-Build |
+| Herkunft | woher die Datei kommt: *Download-Adresse (fest)*, *Seite*, *Ausdruck* und *Auswahl bei mehreren Treffern* (`url`, `urlPage`, `urlRegex`, `urlPick` — nur bei Typen mit Installerdatei); woher die Herstellerversion kommt: die fünf Felder der Versionsprüfung (`checkUrl`, `checkJson`, `checkXml`, `checkRegex`, `checkReplace`). Ein ungültiger Ausdruck in `urlRegex` wird hier schon abgewiesen |
 | Erkennung | Erkennungsmuster, Programmdatei, *MSI-ProductCode* (`msi`, `advancedmsi`), Erkennungsweg, Versionsbefehl, *Ziel-Buildnummer* und *KB-Nummer* (nur `msu`) |
 | Installeraufruf | *Installationsbefehl* (nur `generic`), *MSI-Eigenschaften* (nur `msi`, `advancedmsi`), *Transform-Datei* (nur `msi`), *Setup-Typ* (nur `inno`), *Features* (`msi`, `advancedmsi`, `inno`), *Aufgaben* (nur `inno`), *zusätzliche Argumente* und *Argumente aus Properties* (jeder Typ mit Installeraufruf außer `generic`), *Umgebungsvariablen* — darunter die **Vorschau des Aufrufs** |
 | Properties | Tabelle der eigenen Properties (`[[property]]`) |
@@ -632,6 +652,9 @@ Darunter stehen die **Befunde**. Interessant sind nicht Versionssprünge, sonder
 | kein Erkennungsweg angegeben | weder Muster noch Versionsbefehl noch Programmdatei — **das Paket ginge auf jedem Client auf `failed`** |
 | `install.command` fehlt bei `generic` | ohne den Aufruf lässt sich nicht bauen — **der Bau bricht ab** |
 | Version nicht verwendbar | selbstentpackender Rahmen, siehe unten |
+| Die Datei ist neuer als die Produktversion | `[source] version` steht fest, der Hersteller ist weiter — das Feld *Version* ist mit der Herstellerversion vorbelegt, siehe unten |
+| Die Datei ist kein Installer, sondern ein ZIP-Archiv mit Entpacker | sie packt nur aus. Der Befund nennt, was drinsteckt (Treiberpaket, MSI, Setup) und wie es weitergeht |
+| Katalogdatei des Treiberpakets fehlt | nur die `.inf` liegt in `files/`, nicht ihr Ordner — ohne Katalog nimmt Windows den Treiber nicht still an |
 
 *Dieses Produkt überspringen* verwirft nur dieses eine Produkt; sind mehrere ausgewählt,
 läuft es mit dem nächsten weiter.
@@ -677,7 +700,29 @@ ofw: Abhilfe: in products/firefox/product.toml unter [source] version
      genau diesen Wert eintragen: 140.14.0
 ```
 
-**Wenn `probe.py` den Typ nicht erkennt**, hilft ein Blick in die Datei. Mit 7-Zip lässt
+**Eine von Hand eingetragene Version bewegt sich nicht mit.** Das ist der Preis dieser
+Abhilfe, und er wird beim nächsten Update fällig: *Von URL laden* holt die neue Datei, in
+`[source] version` steht aber weiter die alte Nummer. Gemessen an WebView2 — die Datei
+meldet `1.3.271.7` (ihren eigenen Installer), eingetragen war `153.0.4234.48`, geladen wurde
+schon die 154. Bliebe das so, installierte der Client die 154, das Paket behauptete 153, und
+beim übernächsten Update hielte der Client seine Version für neuer als das Paket und
+überspränge es.
+
+Deshalb schlägt *Analysieren* (und ebenso *Paket bearbeiten*) in diesem Fall die
+**Herstellerversion aus der letzten Versionsprüfung** vor — das Feld *Version* ist damit
+vorbelegt, und ein Befund sagt, warum. Der Vorschlag kommt, wenn der Hersteller weiter ist
+als der eingetragene Wert **und** die Datei ihn wahrscheinlich enthält: weil sie in diesem
+Lauf neu gekommen ist, oder weil sie nach der letzten Prüfung von einer Adresse geladen
+wurde, die immer das Neueste liefert (Spalte *URL*: ✓ oder ↻). Bei einer festen Adresse mit
+Versionsnummer kommt er nicht — die liefert ja gerade die alte Datei. Geschrieben wird wie
+immer erst mit *Übernehmen*; die Paketversion beginnt dann wieder bei 1.
+
+Die Reihenfolge, die daraus folgt: erst *Versionen prüfen*, dann *Von URL laden*.
+
+**Wenn `probe.py` den Typ nicht erkennt**, sagt es bei einem Archiv von selbst, was los ist:
+ein ZIP mit vorangestelltem Entpacker — Hersteller liefern Treiber gern als „WinZip
+Self-Extractor“ — ist kein Installer, und der Befund nennt, was darin steckt. In allen
+anderen Fällen hilft ein Blick in die Datei. Mit 7-Zip lässt
 sich ein Installer auflisten, ohne ihn auszuführen:
 
 ```bash
@@ -720,7 +765,9 @@ Ergebnis: FEHLGESCHLAGEN - <Grund>
 
 Das ist der Alltagsfall und geht in drei Schritten.
 
-1. Neue Datei nach `products/<id>/files/` legen — **mit demselben Namen wie bisher**
+1. Neue Datei nach `products/<id>/files/` legen — **mit demselben Namen wie bisher**. Oder
+   *Von URL laden*, wenn das Produkt eine Download-Adresse hat (Spalte *URL*); vorher
+   *Versionen prüfen*, dann stimmen auch die Vorschläge im Fenster
 2. *Analysieren* — liest die neue Version aus und aktualisiert `probe.json`. Das Fenster
    danach zeigt, was sich gegenüber der Vorversion geändert hat (siehe 3.4); hier siehst
    du unmittelbar, ob der Hersteller den Installertyp gewechselt oder Features umbenannt
@@ -799,9 +846,11 @@ dann lässt sich mit einem Ausdruck allein nichts ausrichten. Dafür gibt es `ch
 geschrieben wie der Ersatz bei `re.sub`, `\1` und `\2` stehen für die Klammergruppen:
 
 ```toml
-# Git for Windows meldet "v2.55.0.windows.5", installiert wird "2.55.0.5".
+# Git for Windows meldet "v2.55.0.windows.5", installiert wird "2.55.0.5" -
+# bei ".windows.1" aber schlicht "2.56.0". Deshalb bleibt die zweite Gruppe
+# bei 1 leer.
 checkJson    = "tag_name"
-checkRegex   = "(\\d+(?:\\.\\d+)*)\\.windows\\.(\\d+)"
+checkRegex   = "(\\d+(?:\\.\\d+)*)\\.windows\\.(?:1$|(\\d+))"
 checkReplace = "\\1.\\2"
 
 # Adoptium meldet semver "21.0.12+101.0.LTS", in der MSI steht "21.0.12.101".
@@ -811,7 +860,11 @@ checkReplace = "\\1.\\2"
 ```
 
 Ohne das stünde bei beiden dauerhaft ein ⯈, obwohl nichts zu tun ist — und ein Zeichen, das
-immer leuchtet, sieht bald niemand mehr an. Beim Adoptium-Beispiel lohnt sich beim nächsten
+immer leuchtet, sieht bald niemand mehr an.
+
+Eine Gruppe, die nicht mitgespielt hat, setzt der Ersatz leer ein; die Punkte, die dabei am
+Rand oder doppelt übrig bleiben, fallen weg. Aus `\1.\2` wird bei `v2.56.0.windows.1` also
+`2.56.0` und nicht `2.56.0.`. Damit lässt sich „hängt die Zahl nur manchmal an“ ausdrücken. Beim Adoptium-Beispiel lohnt sich beim nächsten
 Release ein Blick, ob die Zählweise geblieben ist; solche Zuordnungen sind Herstellerlaune,
 keine Norm.
 
@@ -1268,6 +1321,7 @@ das Protokoll behält seine Höhe, bis du den Balken ziehst.
 
 | Spalte | Stand |
 |---|---|
+| *URL* | woher *Von URL laden* die Datei holt und ob die Adresse veralten kann: ✓ ↻ ! ‼ ✗ – . Die Zeichen stehen in *Download-Adressen, die nicht veralten* in Abschnitt 4 und als Mouse-Over an Überschrift und Zelle. Gehört wie der Hersteller nicht zur Kette unten |
 | *Version Hersteller* | was beim Hersteller aktuell ist, zuletzt abgefragt von *Versionen prüfen*. Gehört nicht zur Kette unten — siehe *Veraltete Pakete finden* in Abschnitt 4 |
 | ⇔ *(Zeichen)* | Hersteller gegen lokal; verglichen wird nur die Produktversion |
 | *Version lokal* | deine `product.toml`; die Paketversion aus `[package] version` |
@@ -1313,6 +1367,8 @@ Außerdem:
 |---|---|
 | Version Server = `-` | lokal vorhanden, aber noch nie hochgeladen |
 | Version Depot = `-` | noch nie eingespielt — davor das rote ✗ |
+| *Installer* bei einem Treiberpaket | die Größe des ganzen Ordners `files/`, nicht die der `.inf` |
+| *Von URL laden* ausgegraut | keines der gewählten Produkte hat eine Download-Adresse (Spalte *URL*: –). Bei gemischter Auswahl bleibt der Knopf bedienbar, Produkte ohne Adresse werden übersprungen |
 | Zeile mit Typ *nur Server*, grau | auf dem Server vorhanden, in diesem Repository nicht — typischerweise von einem anderen Rechner veröffentlicht oder ein Überbleibsel |
 
 > **Nicht wundern:** Produkte, die es lokal *und* auf dem Server gibt, bekommen **keine**
@@ -1410,6 +1466,12 @@ Rückfrage.
 | `Es fehlt .../probe.json` | Produkt wurde noch nie analysiert | *Analysieren* drücken |
 | `WARNUNG: source.type ist 'x', erkannt wurde 'y'` | Hersteller hat den Installertyp gewechselt | `source.type` in `product.toml` |
 | Installertyp wird gar nicht erkannt | manche Installer tragen keine bekannte Signatur | mit 7-Zip hineinsehen, siehe 3.4 |
+| `Die Datei ist kein Installer, sondern ein ZIP-Archiv mit Entpacker` | der Hersteller liefert ein Archiv, das nur auspackt | auspacken; der Befund nennt, was drinsteckt. Bei einer `.inf`: Typ `treiberpaket`, siehe [docs/treiberpakete.md](docs/treiberpakete.md) |
+| `Die Katalogdatei des Treiberpakets fehlt` | nur die `.inf` liegt in `files/` | den ganzen Ordner der `.inf` nach `files/` legen |
+| *Von URL laden* ist ausgegraut | keines der gewählten Produkte hat eine Download-Adresse | Spalte *URL*; `[source] url` oder *Produkt → Download-Adresse einrichten …* |
+| `WARNUNG: Beim Hersteller gibt es …, lokal liegt …` vor dem Laden | feste Adresse mit Versionsnummer, der Hersteller ist weiter — geladen wird wieder die alte Datei | *Produkt → Download-Adresse einrichten …* oder `[source] url` anpassen |
+| `Die Download-Adresse liess sich nicht ermitteln` | `urlRegex` passt nicht mehr — der Hersteller hat Seite oder Dateinamen geändert | *Produkt → Download-Adresse einrichten …* → *Seite holen*; oder `python bin\win\versioncheck.py --download <id>` |
+| Spalte ⇔ zeigt ⯈, obwohl gerade geladen wurde | `[source] version` steht von Hand fest und bewegt sich nicht mit | *Analysieren*: das Feld *Version* ist mit der Herstellerversion vorbelegt, siehe 3.4 |
 | `Unbekannter source.type` | Tippfehler | erlaubte Werte stehen in der Meldung |
 | `Bei source.type = "generic" muss [install] command gesetzt sein` | Typ nachträglich auf `generic` gestellt, Aufruf fehlt | *Analysieren* — das Feld *Installationsbefehl* erscheint, sobald der Typ `generic` ist |
 | `install.addLocal nennt Features, die es in dieser Datei nicht gibt` | Hersteller hat Features umbenannt oder entfernt | die vorhandenen Namen stehen in der Meldung; `install.addLocal` in `product.toml` anpassen |
@@ -1426,6 +1488,8 @@ Rückfrage.
 | `opsi-build.sh hat keine Ergebniszeile geliefert` | auf dem Server liegt eine andere Fassung des Skripts, oder es ist vorher abgebrochen | Panel neu starten oder einmal *Hochladen*; sonst die Zeilen darüber im Protokoll |
 | Client meldet `failed`, Log zeigt „Produkt ist danach nicht auffindbar" | `detect.displayName` passt nicht | Uninstall-Registry auf dem Client |
 | Client meldet `failed` mit Exitcode 1603 | Vorversion nicht sauber entfernt, oder Programm lief noch | MSI-Log, siehe unten |
+| Treiberpaket: Log zeigt Exitcode 259 und „erfolgreich“ | kein Fehler: kein passendes Gerät angeschlossen, der Treiber liegt im Treiberspeicher bereit | die Zeile „Bedeutung des Exitcodes [259] …“ darunter |
+| Treiberpaket: Client meldet `failed` | Katalog fehlt oder ist nicht gültig signiert, oder `pnputil.exe` war nicht erreichbar | `C:\Windows\INF\setupapi.dev.log` am Client; [docs/treiberpakete.md](docs/treiberpakete.md), Abschnitt 6 |
 | Client bleibt auf `installed`, obwohl nichts passiert ist | kann nicht vorkommen — das Paket verifiziert nach der Installation | — |
 
 **Welches Log liegt wo:**
@@ -1494,9 +1558,9 @@ Nachricht. Über TLS (RFC 5425) oder TCP mit *octet counting* ist das kein Thema
 | `product.min_os_build` | kleinste Windows-Buildnummer, z. B. `19045`. Leer = keine Prüfung |
 | `product.icon` | Bild, das **während der Installation** im opsi-Fenster erscheint. PNG, BMP oder JPG, **160×160** (opsi verlangt das), relativ zum Produktverzeichnis. Leer = keines. Im Fenster auswählbar; größere PNG werden beim Übernehmen verkleinert. Nicht zu verwechseln mit `post.icon_name` — das ist die Desktop-Verknüpfung |
 | `package.version` | Paketversion. **Ändert sich die Produktversion** — neue Datei beim *Analysieren* oder geändertes `source.version` im Fenster —, beginnt sie wieder bei **1**; im selben Lauf erhöht der Haken sie dann nicht zusätzlich. Eine im Fenster ausdrücklich eingetragene Paketversion bleibt stehen. Der Haken *Paketversion beim Hochladen erhöhen* im Panel erhöht sie **lokal**, unmittelbar vor dem Hochladen. `opsi-build.sh --bump` direkt auf dem Server ändert dagegen nur die Server-Kopie — das nächste Hochladen aus dem Panel überschreibt sie wieder |
-| `source.installer` | Pfad zur Datei, relativ zum Produktverzeichnis |
+| `source.installer` | Pfad zur Datei, relativ zum Produktverzeichnis. Bei `treiberpaket` die `.inf`, direkt unter `files/`; der ganze Ordner kommt ins Paket |
 | `source.type` | siehe die Tabelle unter 11.2 |
-| `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json` |
+| `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json`. Ein eingetragener Wert bewegt sich bei einer neuen Datei nicht mit — *Analysieren* schlägt dann die Herstellerversion vor, siehe 3.4 |
 | `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
 | `source.url` | feste Download-Adresse für *Von URL laden*. Wurde eine Datei geladen, läuft *Analysieren* danach automatisch. Leer = Datei wird von Hand abgelegt. Wird nicht benutzt, sobald `source.urlRegex` gesetzt ist |
 | `source.urlPage` | Seite, auf der die aktuelle Download-Adresse steht. Leer = dieselbe Antwort wie `checkUrl` (keine zusätzliche Anfrage). `{version}` = Herstellerversion aus der Prüfung. Siehe *Download-Adressen, die nicht veralten* in Abschnitt 4 |
@@ -1510,7 +1574,7 @@ Nachricht. Über TLS (RFC 5425) oder TCP mit *octet counting* ist das kein Thema
 | `detect.displayName` | Suchmuster für die Uninstall-Registry, `*` am Anfang/Ende erlaubt |
 | `detect.msiProductCode` | übersteuert den Code aus `probe.json` |
 | `detect.exePath` | Rückfallebene, wenn kein Registry-Eintrag existiert |
-| `detect.versionCommand` | PowerShell-Zeile, die die installierte Version ausgibt. Für Programme **ohne** Uninstall-Eintrag — Defender-Updates etwa. Wird vor der Registry-Kaskade befragt. Darf nichts der Form `$Name$` enthalten, das läse opsi-script als eigene Variable |
+| `detect.versionCommand` | PowerShell-Zeile, die die installierte Version ausgibt. Für Programme **ohne** Uninstall-Eintrag — Defender-Updates etwa. Wird vor der Registry-Kaskade befragt. Darf nichts der Form `$Name$` enthalten, das läse opsi-script als eigene Variable. Bei `treiberpaket` bringt der Typ den Befehl mit (Nachsehen im Treiberspeicher); ein eigener geht vor |
 | `detect.targetBuild` | nur beim Kumulativupdate: Windows-Buildnummer, die das Update hinterlässt, z. B. `26200.9168` |
 | `detect.kb` | die Alternative dazu, für jede `.msu`, die den Windows-Build nicht ändert: `KB5120708`. Der Client fragt `Get-WindowsPackage -Online`, ob dieses Paket im Zustand `Installed` oder `Superseded` (durch ein neueres Update ersetzt) steht. Scheitert die Abfrage, wird eingespielt |
 | `detect.mode` | übersteuert den Erkennungsweg von Hand: `osbuild`, `kb`, `bios` oder leer. Normalerweise unnötig — er ergibt sich aus `targetBuild` bzw. `kb`, bei `delldup` ist es `bios` (Win32_BIOS gegen `source.version`) |
@@ -1521,13 +1585,13 @@ Nachricht. Über TLS (RFC 5425) oder TCP mit *octet counting* ist das kein Thema
 | `install.args` | am Client unverändert ans Ende des Aufrufs gehängt. Bei jedem Typ mit Installeraufruf außer `generic` — dort ist `command` schon die ganze Zeile. Gilt nur für die Installation; die Deinstallation übersteuert `uninstall.command` |
 | `install.environment` | Umgebungsvariablen nur für den Installer, z. B. `environment = { FOO = "bar" }`. Der Installer läuft dann über `cmd.exe`. Nicht bei `msi`, `advancedmsi`, `msu` — Näheres beim Reiter *Installeraufruf* |
 | `install.command` | vollständige Kommandozeile bei `type = "generic"` |
-| `install.exitCodesOk` | Exitcodes, die als Erfolg gelten |
+| `install.exitCodesOk` | Exitcodes, die als Erfolg gelten. Was der Installertyp selbst als Erfolg kennt, gilt zusätzlich — bei `treiberpaket` die 259 |
 | `install.blockingProcesses` | Programme, die vorher nicht laufen dürfen (`.exe` optional) — sie verhindern die **Installation**. Was daraus am Client wird, steht unter *Blockierende Programme* in 11.3 |
 | `install.rebootBlockingProcesses` | **Vorgabe** der Property `reboot_blocking_processes`: Programme, bei denen **nie** automatisch neu gestartet wird. Sticht jede `reboot_policy`. In configed je Client änderbar, ohne neu zu bauen. Nicht zu verwechseln mit der Zeile darüber: diese hier verhindert nur den **Neustart**, nicht die Installation |
 | `install.minSpaceMB` | geforderter freier Speicher |
-| `uninstall.command` | eigene Deinstallation statt der automatisch ermittelten |
+| `uninstall.command` | eigene Deinstallation statt der automatisch ermittelten. Bei `treiberpaket` bringt der Typ sie mit (`pnputil /delete-driver`) |
 | `uninstall.possible` | `false` für Produkte, bei denen die Aktion *Deinstallieren* nichts ausrichten kann — Windows-Updates, geflashte Firmware, die Defender-Plattform. Sie meldet dann einen Fehlschlag statt stillen Erfolg. Vorbelegt aus dem Installertyp (`msu` und `delldup` sind `false`) |
-| `install.overinstall` | `true`, wenn beim Aktualisieren **nicht** erst die Vorversion entfernt werden soll. Vorbelegt aus `uninstall.possible`: was sich nicht entfernen lässt, wird überinstalliert. Einzeln setzbar für Produkte wie Edge, die entfernbar sind, deren Installer ein Update aber selbst beherrscht |
+| `install.overinstall` | `true`, wenn beim Aktualisieren **nicht** erst die Vorversion entfernt werden soll. Vorbelegt aus `uninstall.possible`: was sich nicht entfernen lässt, wird überinstalliert; bei `treiberpaket` ist `true` die Vorgabe. Einzeln setzbar für Produkte wie Edge, die entfernbar sind, deren Installer ein Update aber selbst beherrscht |
 | `uninstall.note` | die Begründung, die dabei im Log steht. Ohne sie liest man nur, *dass* es nicht geht |
 | `[[dependency]]` | Abhängigkeit von einem anderen Produkt; Felder siehe Abschnitt 5. Beliebig oft |
 | `[[payload]]` `from` / `to` | Quell-Unterverzeichnis unter `payload/` und Zielpfad auf dem Client; beliebig oft |
@@ -1706,6 +1770,34 @@ python bin\win\probe.py [produkt ...]
 ```bash
 python bin\win\fetch.py [produkt ...]
 ```
+
+```bash
+python bin\win\versioncheck.py [produkt ...]
+```
+
+Fragt beim Hersteller nach und schreibt `check.json` — ohne Angabe für alle Produkte mit
+`checkUrl`.
+
+```bash
+python bin\win\versioncheck.py --download notepadplusplus
+```
+
+Zeigt, was *Von URL laden* täte, ohne zu laden und ohne etwas zu schreiben: die Seite, die
+Treffer von `urlRegex`, den gewählten, die fertige Adresse und deren Kopfzeilen (Ziel,
+Dateiname, Typ, Größe). Der Weg, einen Ausdruck zu prüfen.
+
+```bash
+python bin\win\versioncheck.py --suche firefox
+```
+
+Sucht im Evergreen-Katalog nach einer Prüfadresse.
+
+```bash
+python bin\win\newproduct.py brother-pt-9700pc-driver --file D:\treiber\bsp970v.inf
+```
+
+Legt ein Produkt an — hier ein Treiberpaket; der ganze Ordner der `.inf` wird übernommen.
+Mit `--url <adresse>` statt `--file` wird die Datei geladen.
 
 ```bash
 python bin\win\msuimport.py --list

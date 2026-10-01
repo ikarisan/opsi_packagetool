@@ -74,7 +74,8 @@ logs/              Protokoll des Panels, eine Datei je Sitzung,
 
 | Schritt | Wo | Werkzeug |
 |---|---|---|
-| Herunterladen | Windows | `bin/win/fetch.py` |
+| Herunterladen | Windows | `bin/win/fetch.py` — von einer festen Adresse, oder von einer, die es vorher abliest (`urlRegex`) |
+| Herstellerversion und Download-Adresse erfragen | Windows | `bin/win/versioncheck.py` → `check.json` |
 | Binäranalyse | Windows | `bin/win/probe.py` → `probe.json` |
 | Windows-Updates übernehmen | Windows | `bin/win/msuimport.py` |
 | Bauen, Paketieren | Ubuntu 24.04 | `bin/build/opsi-build.sh` → `generate.py` |
@@ -87,7 +88,9 @@ Die Analyse läuft unter Windows, weil dort die nativen Schnittstellen zur Verf�
 `msi.dll` für MSI-Datenbanken (ProductVersion, ProductCode, Feature-Tabelle) und
 `version.dll` für den Versionsblock einer EXE — beides über `ctypes`, ohne pywin32.
 Dadurch braucht der opsi-Server **keinerlei** Zusatzpakete; `tomllib` aus Python 3.12
-genügt.
+genügt. Zwei Fälle liest `probe.py` als gewöhnliche Dateien: die `.inf` eines Treiberpakets
+(Version aus `DriverVer`, Klasse, Geräte, Katalog) und ein ZIP-Archiv mit vorangestelltem
+Entpacker — das ist kein Installer, und statt „Typ nicht erkannt“ steht da, was drinsteckt.
 
 `probe.json` ist die Brücke zwischen beiden Seiten. Sie wird mitversioniert, und der Build
 bricht ab, wenn sie nicht zur vorliegenden Installerdatei passt (Abgleich von Name und
@@ -99,6 +102,10 @@ die Datei selbst keine brauchbare Versionsangabe her (ein selbstentpackender Rah
 die Version des Rahmens), ist das der letzte Anhaltspunkt; das Fenster nach *Analysieren*
 belegt das Feld *Version* damit vor. Ein Vorschlag bleibt es: geschrieben wird er erst mit
 *Übernehmen*, denn eine falsche Paketversion wäre schlimmer als gar keine.
+
+Dasselbe Feld wird ein zweites Mal vorbelegt, wenn eine von Hand eingetragene Version hinter
+einer neuen Datei zurückbleibt — siehe *Eine festgeschriebene Version bewegt sich nicht mit*
+unter den Entwurfsentscheidungen.
 
 ---
 
@@ -132,7 +139,8 @@ Sub_ofw_finish            Zusammenfassung, Reboot-Politik
    ist: Windows-Buildnummer (`osbuild`, Kumulativupdates), KB-Nummer (`kb`, sonstige
    `.msu`) oder BIOS-Version (`bios`, Dell-Firmware)
 2. **Versionsbefehl** aus `detect.versionCommand`, falls gesetzt — eine PowerShell-Zeile
-   für Programme ohne Uninstall-Eintrag, etwa Defender-Updates
+   für Programme ohne Uninstall-Eintrag, etwa Defender-Updates. Ein Typ kann ihn mitbringen
+   (`detect_command`): ein Treiberpaket wird im Treiberspeicher von Windows gesucht
 3. bekannter MSI-ProductCode → direkter Registry-Zugriff
 4. `DisplayName`-Muster in **beiden** Uninstall-Hives (64 Bit und WOW6432Node)
 5. Rückfallebene: Programmdatei auf der Platte (`getFileInfoMap`)
@@ -173,9 +181,11 @@ opsi-verwaltete von einer Fremdinstallation.
 - **Ein** Bewertungspunkt für Exitcodes: `Sub_ofw_check_exitcode` liefert
   `ok` / `reboot` / `fatal`. Welche Codes einen Neustart bedeuten und welche „es gab
   nichts zu tun", steht in der Typtabelle — für die meisten Typen 3010 und 1641, für den
-  Dell-DUP dagegen 2, 6 und 14.
+  Dell-DUP dagegen 2, 6 und 14. Dort stehen auch Codes, die bei einem Typ **immer** Erfolg
+  sind (`ok_codes`), samt ihrer Bedeutung: beim Treiberpaket die 259, „kein passendes Gerät
+  angeschlossen“ — sie steht im Log neben dem Code, statt als nackte Zahl.
 - Die häufigen Codes werden in Klartext übersetzt, getrennt nach Typ (MSI 1603, 1618,
-  1619, 1624, 1638 …; Inno; NSIS; delldup; DISM).
+  1619, 1624, 1638 …; Inno; NSIS; delldup; DISM; pnputil).
 - Bei einem Fehlschlag hängt `Sub_ofw_dump_installer_log` die letzten 60 Zeilen des
   Installer-Logs ins opsi-Log — eine Fehleranalyse braucht damit keinen Zugriff auf den
   Client.
@@ -337,7 +347,8 @@ Dazu liest es das per *Hochladen* übertragene Repository auf dem Server, nach d
 Regel wie das Panel, und sieht unter `build/<id>/` nach, ob zu diesem Stand schon ein
 `.opsi`-Paket gebaut ist. Die Produktliste zeigt so die Stände lokal, Server, Depot und
 `dist/` nebeneinander und dazwischen je ein farbiges Zeichen, wie der linke zum rechten
-steht. Eingefärbt wird nur die Zelle; das kann erst Tk 9 (`tag cell`), mit älterem Tk bleibt
+steht; davor stehen die Version beim Hersteller und die Spalte *URL*, die nicht zu dieser
+Kette gehören. Eingefärbt wird nur die Zelle; das kann erst Tk 9 (`tag cell`), mit älterem Tk bleibt
 das Zeichen schwarz.
 
 Das **Datum**, wann zuletzt eingespielt wurde, steht im Protokoll und kommt zwangsläufig aus
@@ -411,7 +422,8 @@ nicht daran, ob jemand das Fenster gelesen hat.
 Liste entsteht in `collect()`, also *bevor* das Fenster aufgeht. Richtete sie sich nach dem
 gerade eingetragenen Typ, bekäme niemand das Feld für den Installationsbefehl zu sehen,
 der den Typ erst im Fenster auf `generic` setzt — und der Bau bräche danach ab. Die Felder
-tragen deshalb ein `nur_bei_typ`, und die Oberfläche blendet sie beim Wechsel ein und aus.
+tragen deshalb ein `only_on_installer_type` bzw. `only_on_rule`, und die Oberfläche blendet
+sie beim Wechsel ein und aus.
 
 **Das Erkennungsmuster wird nur gegen eine MSI geprüft.** Bei einer MSI ist
 `ARPDISPLAYNAME` bzw. `ProductName` genau der Name, den Windows in die
@@ -438,7 +450,10 @@ einmal.** Er nennt je Feld die Sektion, die Art (`text`, `auswahl`, `zahl`, `lis
 `zeilen`, `features`, `ja_nein_leer`, `datei`), die Registerkarte im Fenster und bei Bedarf die Installertypen, zu
 denen es gehört. Daraus baut `collect()` die Liste, die Oberfläche wählt danach ihr Bedienelement,
 und `apply()` schlägt darin nach, wie der Wert zu schreiben ist. Anzeigen und
-Speichern können dadurch nicht auseinanderlaufen. Die Kennung eines Feldes ist
+Speichern können dadurch nicht auseinanderlaufen. Ein Feld, dessen Beschriftung nicht sagt,
+was hineingehört, trägt dort auch seinen Mouse-Over (`tip`) — `urlRegex` etwa mit je einem
+Beispiel; die Legende der Installertypen entsteht aus `TYPE_LABELS` in `generate.py`. Die
+Kennung eines Feldes ist
 `section.key` und nicht der Schlüssel allein: `[install] command` und
 `[uninstall] command` heißen beide `command`.
 
@@ -516,6 +531,36 @@ Anforderung**: in „Alles ausführen" liefe sie am Server in lauter Zeitübersc
 Verglichen wird ohne Paketversion und ohne abschließende Nullgruppen — die MSI sagt
 `156.0.0.0`, der Hersteller `156.0`, und beides ist derselbe Stand.
 
+**Die Download-Adresse wird abgelesen, nicht zusammengesetzt.** Eine Adresse mit
+Versionsnummer veraltet mit jedem Release, und *Von URL laden* lädt dann fehlerfrei — also
+unbemerkt — die alte Datei. Naheliegend wäre ein `{version}` in der Adresse; das scheitert
+daran, dass die geprüfte Version oft schon umgeformt ist (Python `3.13.15150`, Git
+`2.55.0.5`) und sich die Umformung nicht umkehren lässt. Stattdessen liest ein regulärer
+Ausdruck die Adresse dort ab, wo der Hersteller sie selbst nennt: in der Antwort der
+GitHub-API, auf der Downloadseite, in einer Verzeichnisliste (`urlPage`, `urlRegex`,
+`urlPick`). Ein HTML-Parser brächte dafür nichts, was gebraucht wird, und wäre die erste
+Fremdabhängigkeit. Abgelesen wird bei jedem Laden neu; scheitert es, ist das ein Fehler und
+kein Anlass, auf die feste Adresse auszuweichen — genau dieses stille Ausweichen war das
+Problem. Die Untersuchung dazu steht in
+[docs/download-adressen.md](docs/download-adressen.md).
+
+**Was nicht behoben werden kann, wird wenigstens sichtbar.** Die Spalte *URL* zeigt je
+Produkt, ob die Adresse veralten kann, und bei einer festen Adresse mit Versionsnummer warnt
+*Von URL laden* im Protokoll, sobald der Hersteller weiter ist. Jedes Zeichen der Spalte hat
+einen eigenen Mouse-Over, der mit dem Zeichen selbst beginnt und sagt, was zu tun ist — die
+Legende an der Überschrift allein hülfe nicht, weil dort nicht steht, welche Versionsnummer
+in genau dieser Adresse steckt.
+
+**Eine festgeschriebene Version bewegt sich nicht mit.** Wo die Datei ihre Produktversion
+nicht verrät, steht sie von Hand in `[source] version`. Kommt eine neue Datei, bleibt der
+Wert stehen: das Paket behauptet die alte Version, installiert die neue, und beim nächsten
+Update hält der Client seine für neuer als das Paket und überspringt es. *Analysieren*
+schlägt deshalb die Herstellerversion aus `check.json` vor, wenn der Hersteller weiter ist
+**und** die Datei ihn wahrscheinlich enthält — neu in diesem Lauf, oder nach der letzten
+Prüfung von einer Adresse geladen, die immer das Neueste liefert. Nicht bei einer festen
+Adresse mit Versionsnummer: die liefert gerade die alte Datei. Der Vergleich lebt in
+`panel_status.py`, nicht in `review.py` — die Herstellerversion gehört zum Panel.
+
 **Tests hängen nicht an `products/`.** Was dort liegt, hängt am jeweiligen opsi-Server, ist
 bis auf `product.toml`, `probe.json`, `version.json` und `check.json` nicht versioniert und
 kann jederzeit verschwinden. Die Tests bauen sich ihre Produkte deshalb in einem Wegwerfverzeichnis selbst.
@@ -532,20 +577,21 @@ Umlaute enthalten.
 python -m unittest discover -s tests
 ```
 
-639 Tests in vierzehn Dateien:
+766 Tests in sechzehn Dateien:
 
 | Datei | Prüft |
 |---|---|
 | `test_generate.py` | Typtabelle, `$`-Invariante, Blöcke, eigene Properties und `property_args`, Inno-Aufgaben, Abbruchpfade des Baus |
-| `test_versioncheck.py` | Auswertung der Herstellerauskunft in JSON, XML und Rohtext (Pfad, Ausdruck, Ersatz, Grenzfälle), `check.json` über einen Fehlschlag hinweg, die drei Fundstellen für die Prüfadresse, Vergleich Hersteller gegen lokal |
+| `test_versioncheck.py` | Auswertung der Herstellerauskunft in JSON, XML und Rohtext (Pfad, Ausdruck, Ersatz, Grenzfälle), `check.json` über einen Fehlschlag hinweg, die drei Fundstellen für die Prüfadresse, Vergleich Hersteller gegen lokal; das Ablesen der Download-Adresse (`urlRegex` an GitHub-JSON und HTML, `highest`, `{version}`), die Spalte URL samt Erklärungen, *Von URL laden* ohne stilles Ausweichen, der Versionsvorschlag bei festgeschriebener Version |
 | `test_probe.py` | Typerkennung in beiden Kodierungen, Blockgrenze, Version aus dem Namen beim Hersteller (an echten Installernamen, in beide Richtungen) und der gemerkte Quellname |
 | `test_driverpackage.py` | Der Typ `treiberpaket` von vorn bis hinten: Typtabelle, ein ganzer Bau, das Lesen der `.inf` (Version, Geräte, Katalog), das Erkennen eines ZIP-Archivs mit Entpacker, Anlegen eines Produkts aus einem Ordner, Befunde im Fenster |
 | `test_inno.py` | Setup-Typen, Komponenten und Aufgaben aus im Test erzeugten Setups, dazu echte Installer, sofern sie vorliegen |
 | `test_review.py` | Befunde, Feldkatalog, Zurückschreiben einzelner Zeilen und ganzer Blöcke, Merkposten, Vorschau des Aufrufs, Bildgröße; dazu Stellen der opsi-Skripte (Installer-Log, Erkennungswege, Dell-BIOS) |
 | `test_msuimport.py` | Begleitdateien, Quellenreihenfolge, Prüfsummen |
-| `test_ofwhttp.py` | Der Dateiname, den ein Server beim Ausliefern nennt: Content-Disposition, Zieladresse, Prozentkodierung |
+| `test_ofwhttp.py` | Der Dateiname, den ein Server beim Ausliefern nennt: Content-Disposition, Zieladresse, Prozentkodierung; gzip-komprimierte Antworten |
+| `test_logfile.py` | Das Protokoll in `logs/`: Datensätze nach RFC 5424, Schweregrad und Einstufung, Blöcke, Aktionskennung je Faden, Aufbewahrung |
 | `test_transport.py`, `test_transport_bundle.py` | Aufruf zum Entfernen, Merkzettel als letzter Archiveintrag, rsync-Befehl, Auspacken der zurückgeholten Pakete |
-| `test_depot_list.py` | Serverstand, gebaute Pakete, Versionsvergleich und Sortierung der Vergleichszeichen; aus dem Panel Ablauf eines Laufs, Paketversion, Serverabgleich und Werkzeugabgleich |
+| `test_depot_list.py` | Serverstand, gebaute Pakete, Versionsvergleich und Sortierung der Vergleichszeichen; aus dem Panel Ablauf eines Laufs, Paketversion, Serverabgleich und Werkzeugabgleich; *Version anzeigen* ohne git, aus `.git` und aus einem Archiv |
 | `test_product_remove.py` | Sperren beim Löschen, Aufruf von `opsi-package-manager` |
 | `test_opsi_build.py` | `opsi-build.sh` mit `--no-package` in einem Wegwerf-Repository, sofern `bash` und `python3` vorhanden sind |
 | `test_panel_table.py` | Die Produktliste an einem echten Tk-Baum im versteckten Fenster: Zeilen aus `products/`, Vergleichszeichen, Sortierung, Zeilen nur vom Server, Auswahl |
@@ -594,6 +640,15 @@ alt sind.
 Dazu der Typ **`selfextract`** für EXE-Dateien, die von sich aus still durchlaufen und
 keine Schalter nehmen, und **`installshield-pftw`** für PackageForTheWeb-Entpacker.
 
+**Treiberpakete (.inf-Dateien)** stehen ebenfalls in keinem Uninstall-Schlüssel. Der Typ
+`treiberpaket` spielt die `.inf` samt Katalog über `pnputil` in den Treiberspeicher von
+Windows ein — am Setup des Herstellers vorbei, das sich oft gar nicht still ausführen lässt
+— und sieht dort auch nach, ob und in welcher Version das Paket vorhanden ist. Gesucht wird
+über den Originalnamen der `.inf`; der veröffentlichte Name (`oem12.inf`) ist auf jedem
+Client ein anderer. Ist das Gerät nicht angeschlossen, liegt der Treiber bereit, und das ist
+ein Erfolg, kein Fehler. Auf einem Client ist das noch nicht gelaufen; was der erste Lauf
+zeigen muss, steht in [docs/treiberpakete.md](docs/treiberpakete.md).
+
 **Dell-BIOS-Updates** laufen über den Typ `delldup` zweistufig wie das Kumulativupdate:
 bereitstellen, neu starten — ob sofort, regelt die Property `reboot_policy` —, dann
 `Win32_BIOS` gegen `source.version` prüfen. Vorher prüft das Skript Hersteller, Netzteil und
@@ -604,9 +659,14 @@ BitLocker. Welcher Test vor dem Einsatz auf einem entbehrlichen Gerät nötig is
 
 ## Was bewusst außerhalb bleibt
 
-**Gerätetreiber.** Dafür gibt es mit `opsi-win-driver-update` ein fertiges uib-Produkt: Es
-verteilt die Treiber, die im Treiberrepository eines Netboot-Produkts liegen, und ordnet sie
-über Hersteller und Modell aus der Inventarisierung zu. Das ist ein eigener Mechanismus mit
-eigenen Verzeichnissen — hier wäre nichts zu bauen, sondern nur nachzubauen. Wie der Weg
-aussieht, was er voraussetzt und welche Treiber ihn überhaupt wert sind, steht in
+**Die Treiber der Rechner-Hardware** — Chipsatz, Netzwerk, Grafik. Dafür gibt es mit
+`opsi-win-driver-update` ein fertiges uib-Produkt: Es verteilt die Treiber, die im
+Treiberrepository eines Netboot-Produkts liegen, und ordnet sie über Hersteller und Modell
+aus der Inventarisierung zu. Das ist ein eigener Mechanismus mit eigenen Verzeichnissen —
+hier wäre nichts zu bauen, sondern nur nachzubauen. Wie der Weg aussieht, was er voraussetzt
+und welche Treiber ihn überhaupt wert sind, steht in
 [docs/treiber-updates.md](docs/treiber-updates.md).
+
+Nicht gemeint ist der Treiber eines **einzelnen Geräts**, das an beliebigen Rechnern hängen
+kann — ein Etikettendrucker, ein Scanner. Das ist ein gewöhnliches Produkt vom Typ
+`treiberpaket`, siehe oben.
