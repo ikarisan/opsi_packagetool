@@ -132,6 +132,32 @@ def resolve(url, cfg, log):
     return url, inner
 
 
+# Ein Treiberpaket ist ein Ordner mit ein paar Dutzend Dateien. Wer die
+# .inf aus C:\Windows\INF oder aus dem Wurzelverzeichnis einer Treiber-DVD
+# waehlt, bekaeme sonst tausende Dateien ins Produkt kopiert.
+DRIVER_MAX_FILES = 2000
+DRIVER_MAX_BYTES = 2 * 1024 * 1024 * 1024
+
+
+def driver_folder_extent(folder):
+    """
+    (anzahl, bytes) des Ordners, der als Treiberpaket uebernommen werden
+    soll. Bricht ab, sobald er offenkundig kein einzelnes Paket ist.
+    """
+    count, size = 0, 0
+    for base, _folders, names in os.walk(folder):
+        for name in names:
+            count += 1
+            size += os.path.getsize(os.path.join(base, name))
+            if count > DRIVER_MAX_FILES or size > DRIVER_MAX_BYTES:
+                raise NewProductError(
+                    "Der Ordner " + folder + " enthaelt mehr als "
+                    + str(DRIVER_MAX_FILES) + " Dateien bzw. 2 GB - das ist kein "
+                    "einzelnes Treiberpaket. Bitte die .inf mit ihren Dateien "
+                    "in einen eigenen Ordner legen und von dort waehlen.")
+    return count, size
+
+
 def estimated_space(size_bytes):
     """
     Grobe Schaetzung des Platzbedarfs: das Dreifache der Installerdatei,
@@ -252,6 +278,12 @@ def render_toml(product_id, data, installer_name, url, notes):
         lines.append("                      # 26200.8655. Steht im Titel des")
         lines.append("                      # Updates und in dessen readme.md.")
         lines.append('displayName    = ""   # bei msu nicht benutzt')
+    elif installer_type == "treiberpaket":
+        # Ein Treiber steht in keinem Uninstall-Schluessel. Erkannt wird er
+        # im Treiberspeicher von Windows, ueber den Namen der .inf - den
+        # Befehl dafuer bringt der Typ selbst mit.
+        lines.append('displayName    = ""   # bei treiberpaket nicht benutzt:')
+        lines.append("                      # erkannt wird ueber den Treiberspeicher")
     elif pattern:
         lines.append("displayName    = " + t(pattern)
                       + "   # aus der MSI abgeleitet")
@@ -260,7 +292,7 @@ def render_toml(product_id, data, installer_name, url, notes):
         lines.append("                      # Apps & Features steht, mit * am Ende.")
         lines.append("                      # Aus einer EXE nicht ableitbar - einmal")
         lines.append("                      # von Hand installieren und nachsehen.")
-    if installer_type in ("msu", "delldup"):
+    if installer_type in ("msu", "delldup", "treiberpaket"):
         lines.append('msiProductCode = ""   # bei ' + installer_type + ' nicht benutzt')
         lines.append('exePath        = ""   # bei ' + installer_type + ' nicht benutzt')
     else:
@@ -376,26 +408,46 @@ def create(product_id, source_kind, source_value, cfg=None, log=print):
         source_value, extension = resolve(source_value, cfg, log)
     else:
         extension = os.path.splitext(source_value)[1].lower()
-    if extension not in (".msi", ".exe", ".msu"):
+    is_driver = extension == ".inf" and source_kind == "file"
+    if extension not in (".msi", ".exe", ".msu") and not is_driver:
         raise NewProductError(
-            "Es werden nur .msi-, .exe- und .msu-Dateien unterstuetzt, gefunden: "
-            + (extension or "keine Endung")
+            "Es werden nur .msi-, .exe- und .msu-Dateien unterstuetzt - und "
+            "die .inf eines Treiberpakets, wenn sie als Datei gewaehlt wird. "
+            "Gefunden: " + (extension or "keine Endung")
         )
 
     # Stabiler Dateiname im Repository: die Version steckt in der Datei,
     # nicht im Namen. Dadurch aendert sich source.installer beim naechsten
     # Update nicht.
-    installer_name = product_id + "-x64" + extension
+    #
+    # Ausnahme Treiberpaket: die .inf behaelt ihren Namen. Unter ihm fuehrt
+    # Windows das Paket im Treiberspeicher, und daran erkennt der Client es
+    # wieder.
+    installer_name = (os.path.basename(source_value) if is_driver
+                      else product_id + "-x64" + extension)
     files_dir = os.path.join(product_dir, "files")
     target = os.path.join(files_dir, installer_name)
 
-    os.makedirs(files_dir)
     notes = []
     try:
-        if source_kind == "url":
+        if is_driver:
+            # Ein Treiberpaket ist der ganze Ordner: die .inf nennt ihre
+            # Dateien relativ zu sich selbst, und der Katalog daneben ist
+            # die Signatur.
+            if not os.path.isfile(source_value):
+                raise NewProductError("Die Datei gibt es nicht: " + source_value)
+            folder = os.path.dirname(os.path.abspath(source_value))
+            count, size = driver_folder_extent(folder)
+            log("Kopiere das Treiberpaket {0} ({1} Dateien, {2:.1f} MB)".format(
+                folder, count, size / 1048576))
+            shutil.copytree(folder, files_dir)
+            vendor_filename = ""
+        elif source_kind == "url":
+            os.makedirs(files_dir)
             log("Lade herunter: " + source_value)
             _path, vendor_filename = ofwhttp.download(source_value, target, cfg=cfg, log=log)
         else:
+            os.makedirs(files_dir)
             if not os.path.isfile(source_value):
                 raise NewProductError("Die Datei gibt es nicht: " + source_value)
             log("Kopiere " + source_value)
@@ -412,7 +464,8 @@ def create(product_id, source_kind, source_value, cfg=None, log=print):
             "[product]", "id = " + t(product_id),
             "", "[source]",
             "installer = " + t("files/" + installer_name),
-            'type = "msi"' if extension == ".msi" else 'type = "generic"',
+            'type = "msi"' if extension == ".msi" else
+            'type = "treiberpaket"' if is_driver else 'type = "generic"',
             "",
         ])
         with open(os.path.join(product_dir, "product.toml"), "w",
@@ -432,6 +485,12 @@ def create(product_id, source_kind, source_value, cfg=None, log=print):
         if not data.get("detected_type"):
             notes.append("Der Installertyp konnte nicht erkannt werden - "
                             "source.type von Hand setzen.")
+        # Ein Archiv statt eines Installers: was drinsteckt und wie es
+        # weitergeht, gehoert ins Protokoll und als Hinweis in die Datei.
+        if data.get("archive_hint"):
+            for line in data["archive_hint"]:
+                log("  " + line)
+            notes.append(" ".join(line.strip() for line in data["archive_hint"]))
 
         url = source_value if source_kind == "url" else ""
         with open(os.path.join(product_dir, "product.toml"), "w",

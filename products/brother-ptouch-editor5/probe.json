@@ -1,0 +1,21 @@
+{
+  "declared_type": "installshield-pftw",
+  "detected_type": "installshield-pftw",
+  "features": [],
+  "installer": "brother-ptouch-editor5-x64.exe",
+  "internal_name": "stub32",
+  "original_filename": "stub32i.exe",
+  "probed_at": "2026-10-01T11:29:49",
+  "product_code": "",
+  "product_name": "P-touch Editor 5.4",
+  "size": 31436680,
+  "vendor_filename": "pew54018ger.exe",
+  "vendor_filename_size": 31436680,
+  "version": "5.4.0180",
+  "version_from_name": "",
+  "version_from_name_source": "",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "ProductVersion",
+  "version_trusted": true
+}

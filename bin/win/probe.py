@@ -575,6 +575,241 @@ def probe_msu(path):
     }
 
 
+# =====================================================================
+# Treiberpaket: die .inf-Datei
+# =====================================================================
+#
+# Eine INF ist eine INI-Datei mit zwei Eigenheiten: Werte duerfen auf
+# %Name% verweisen, das im Abschnitt [Strings] steht, und kodiert ist sie
+# entweder als UTF-16 mit BOM oder in der ANSI-Codepage. Gebraucht wird
+# hier nur der Abschnitt [Version] - er sagt, was das Paket ist und in
+# welcher Fassung.
+
+def _inf_text(raw):
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", "replace")
+    if raw[:3] == b"\xef\xbb\xbf":
+        return raw[3:].decode("utf-8", "replace")
+    return raw.decode("cp1252", "replace")
+
+
+def _inf_sections(text):
+    """{abschnitt (klein): [(schluessel, wert) ...]} - Kommentare entfernt."""
+    sections = {}
+    current = None
+    for line in text.splitlines():
+        # Ein Semikolon beginnt einen Kommentar, ausser in Anfuehrungszeichen.
+        cut, quoted = [], False
+        for char in line:
+            if char == '"':
+                quoted = not quoted
+            if char == ";" and not quoted:
+                break
+            cut.append(char)
+        line = "".join(cut).strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current = sections.setdefault(line[1:-1].strip().lower(), [])
+            continue
+        if current is None:
+            continue
+        key, separator, value = line.partition("=")
+        if separator:
+            current.append((key.strip().strip('"'), value.strip()))
+        else:
+            current.append(("", line))
+    return sections
+
+
+def parse_inf(raw):
+    """
+    Die Eckdaten eines Treiberpakets aus dem Inhalt seiner .inf-Datei.
+
+    DriverVer=08/29/2011,1.03.00.00 nennt Datum und Version. Die Version
+    wird ohne fuehrende Nullen geschrieben ("1.3.0.0"): so meldet Windows
+    sie spaeter aus dem Treiberspeicher, und der Vergleich am Client
+    stimmt nur, wenn beide Seiten dieselbe Schreibweise haben.
+
+    Ohne Versionsnummer in DriverVer - es gibt INF-Dateien, die nur ein
+    Datum nennen - bleibt version leer und nicht vertrauenswuerdig; dann
+    gehoert sie nach [source] version.
+    """
+    sections = _inf_sections(_inf_text(raw))
+    strings = {key.lower(): value.strip().strip('"')
+               for key, value in sections.get("strings", []) if key}
+
+    def resolve(value):
+        value = value.strip().strip('"')
+        return re.sub(r"%([^%]+)%",
+                      lambda m: strings.get(m.group(1).lower(), m.group(0)), value)
+
+    version_section = {key.lower(): resolve(value)
+                       for key, value in sections.get("version", []) if key}
+    date, _, number = version_section.get("driverver", "").partition(",")
+    date, number = date.strip(), number.strip()
+
+    version = ""
+    if re.fullmatch(r"\d+(\.\d+){1,3}", number):
+        version = ".".join(str(int(part)) for part in number.split("."))
+    day = ""
+    match = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", date)
+    if match:
+        day = "{2}-{0:0>2}-{1:0>2}".format(*match.groups())
+
+    # Fuer welche Geraete das Paket gedacht ist: [Manufacturer] nennt die
+    # Abschnitte mit den Modellen, je Architektur einen ("PRINTERS",
+    # "PRINTERS.NTamd64"); dort steht je Zeile Beschreibung=Abschnitt,ID,ID.
+    hardware_ids, models = [], []
+    for _name, value in sections.get("manufacturer", []):
+        parts = [part.strip() for part in resolve(value).split(",")]
+        for name in [parts[0]] + [parts[0] + "." + suffix for suffix in parts[1:]]:
+            for description, entry in sections.get(name.lower(), []):
+                if not description:
+                    continue
+                description = resolve(description)
+                if description not in models:
+                    models.append(description)
+                for hardware_id in entry.split(",")[1:]:
+                    hardware_id = resolve(hardware_id)
+                    if hardware_id and hardware_id not in hardware_ids:
+                        hardware_ids.append(hardware_id)
+
+    name = version_section.get("driverpackagedisplayname", "") or (models[0] if models else "")
+    if version:
+        note = "Treiberpaket vom {0}, Version {1} aus DriverVer.".format(day or date, number)
+    else:
+        note = ("Die .inf nennt unter DriverVer keine Versionsnummer"
+                + (" (nur das Datum {0})".format(day or date) if date else "")
+                + ". Bitte in [source] version eintragen.")
+    return {
+        "version": version,
+        "version_source": "INF DriverVer" if version else "",
+        "version_trusted": bool(version),
+        "version_note": note,
+        "product_name": name,
+        "manufacturer": version_section.get("provider", ""),
+        "product_code": "",
+        "features": [],
+        "detected_type": "treiberpaket",
+        "driver_class": version_section.get("class", ""),
+        "driver_date": day,
+        "driver_catalog": version_section.get("catalogfile", ""),
+        "driver_models": models[:10],
+        "driver_hardware_ids": hardware_ids[:10],
+    }
+
+
+def probe_inf(path):
+    """
+    Ein Treiberpaket: die .inf samt dem, was um sie herum liegen muss.
+
+    Der Katalog (.cat) ist die Signatur des Pakets. Fehlt er, nimmt Windows
+    den Treiber nicht still an - das soll hier auffallen und nicht erst am
+    Client als Exitcode von pnputil. Ob die Signatur gilt, prueft Windows
+    selbst; hier wird nur nachgesehen, ob die Datei da ist.
+    """
+    try:
+        with open(path, "rb") as handle:
+            data = parse_inf(handle.read())
+    except OSError as exc:
+        raise ProbeError("Die .inf-Datei konnte nicht gelesen werden: " + str(exc))
+    folder = os.path.dirname(path)
+    catalog = data["driver_catalog"]
+    present = {name.lower() for name in os.listdir(folder)}
+    data["driver_catalog_present"] = bool(catalog) and catalog.lower() in present
+    # Die Groesse des ganzen Ordners - das ist das Paket, nicht die paar
+    # Kilobyte der .inf.
+    total = 0
+    for base, _folders, names in os.walk(folder):
+        for name in names:
+            total += os.path.getsize(os.path.join(base, name))
+    data["package_size"] = total
+    return data
+
+
+# =====================================================================
+# Archiv statt Installer
+# =====================================================================
+
+def archive_contents(path):
+    """
+    Was in einer Datei steckt, die in Wahrheit ein ZIP-Archiv ist - auch
+    mit vorangestelltem Entpacker. None, wenn sie keines ist.
+
+    Hersteller liefern Treiber gern so aus: eine EXE, die sich als "WinZip
+    Self-Extractor" meldet und nur auspackt. Still installieren laesst
+    sich das nicht, und als Installertyp ist es nicht zu erkennen - es
+    ist ja keiner. Was drinsteckt, entscheidet, wie es weitergeht: eine
+    .inf ist ein Treiberpaket, eine .msi ein gewoehnlicher Installer.
+
+    Fuer jede .inf stehen Klasse und Version gleich dabei, gelesen aus dem
+    Archiv, ohne es auszupacken.
+    """
+    import zipfile
+    try:
+        if not zipfile.is_zipfile(path):
+            return None
+        with zipfile.ZipFile(path) as archive:
+            names = [info.filename for info in archive.infolist()
+                     if not info.filename.endswith("/")]
+            found = {"entries": len(names), "inf": [], "msi": [], "exe": []}
+            for name in names:
+                lower = name.lower()
+                if lower.endswith(".inf") and len(found["inf"]) < 10:
+                    entry = {"path": name, "class": "", "version": ""}
+                    try:
+                        inner = parse_inf(archive.read(name))
+                        entry["class"] = inner["driver_class"]
+                        entry["version"] = inner["version"]
+                    except Exception:  # noqa: BLE001 - die Liste ist ein Hinweis
+                        pass
+                    # Nur Treiberpakete: eine INF ohne [Version]-Klasse ist
+                    # eine Steuerdatei irgendeines Setups (autorun.inf).
+                    if entry["class"]:
+                        found["inf"].append(entry)
+                elif lower.endswith(".msi") and len(found["msi"]) < 10:
+                    found["msi"].append(name)
+                elif lower.endswith(".exe") and len(found["exe"]) < 10:
+                    found["exe"].append(name)
+            return found
+    except (OSError, zipfile.BadZipFile):
+        return None
+
+
+def archive_hint(archive):
+    """
+    Der Befund zu einem Archiv als Zeilen - fuer die Konsole und fuer das
+    Bestaetigungsfenster. Leer, wenn es kein Archiv ist.
+
+    Sagt, was drinsteckt, und was damit zu tun ist. Geraten wird nicht:
+    bei mehreren Kandidaten stehen alle da.
+    """
+    if not archive:
+        return []
+    lines = ["Die Datei ist kein Installer, sondern ein ZIP-Archiv mit Entpacker "
+             "({0} Dateien). Still installieren laesst sie sich so nicht.".format(
+                 archive["entries"])]
+    if archive["inf"]:
+        lines.append("Darin steckt ein Treiberpaket:")
+        for entry in archive["inf"]:
+            lines.append("    {0}  (Klasse {1}{2})".format(
+                entry["path"], entry["class"],
+                ", Version " + entry["version"] if entry["version"] else ""))
+        lines.append("Weiter so: das Archiv auspacken und den Ordner mit der .inf "
+                     "samt Inhalt nach files/ legen. Dann [source] installer auf die "
+                     ".inf setzen und type = \"treiberpaket\" - das spielt den "
+                     "Treiber ueber pnputil ein, ohne das Setup des Herstellers.")
+    elif archive["msi"]:
+        lines.append("Darin steckt eine MSI: " + ", ".join(archive["msi"]))
+        lines.append("Weiter so: auspacken, die .msi nach files/ legen und "
+                     "[source] installer darauf setzen.")
+    elif archive["exe"]:
+        lines.append("Darin: " + ", ".join(archive["exe"]))
+        lines.append("Weiter so: auspacken und das eigentliche Setup analysieren.")
+    return lines
+
+
 def probe_inno(path):
     """
     Komponenten, Aufgaben und Setup-Typen eines Inno-Setups, siehe inno.py.
@@ -607,6 +842,10 @@ def detect_type(path):
     # brachte nichts, denn die Endung ist hier bereits eindeutig.
     if path.lower().endswith(".msu"):
         return "msu"
+    # Treiberpaket: auch hier sagt die Endung alles, und der Inhalt ist
+    # Text - Herstellersignaturen stehen darin nicht.
+    if path.lower().endswith(".inf"):
+        return "treiberpaket"
     hits = {}
     chunk_size = 1 << 20
     tail = b""
@@ -679,11 +918,24 @@ def probe_product(product_id):
         data = probe_msi(path)
     elif path.lower().endswith(".msu"):
         data = probe_msu(path)
+    elif path.lower().endswith(".inf"):
+        data = probe_inf(path)
     else:
         data = probe_exe_version(path)
         data["product_code"] = ""
         data["features"] = []
         data["detected_type"] = detected
+        # Kein Installer, sondern ein Archiv mit Entpacker? Dann steht in
+        # der Datei selbst nichts Brauchbares - aber was drinsteckt, sagt,
+        # wie es weitergeht. Nur wenn sich kein Typ erkennen liess: ein
+        # Inno- oder NSIS-Setup ist kein Archiv in diesem Sinn.
+        if not detected:
+            archive = archive_contents(path)
+            if archive:
+                data["archive"] = archive
+                # Gleich als Klartext daneben: review.py zeigt ihn im
+                # Bestaetigungsfenster, ohne dieses Modul zu kennen.
+                data["archive_hint"] = archive_hint(archive)
         # Auch dann, wenn nur product.toml "inno" sagt: die Typerkennung
         # ist ein Hinweis, und die Auswahlmoeglichkeiten muessen bei jedem
         # Inno-Setup gelesen werden - beim Anlegen wie bei jeder neuen
@@ -750,6 +1002,13 @@ def main(argv):
         if data.get("inno_note"):
             print("  Hinweis        : " + data["inno_note"])
         print("  Typ erkannt    : " + (data.get("detected_type") or "unbekannt"))
+        if data.get("driver_class"):
+            print("  Treiber        : Klasse {0}, {1}, Katalog {2}".format(
+                data["driver_class"], data.get("driver_date") or "ohne Datum",
+                (data.get("driver_catalog") or "fehlt")
+                + ("" if data.get("driver_catalog_present") else " (NICHT VORHANDEN)")))
+        for line in archive_hint(data.get("archive")):
+            print("  " + line)
         print("  geschrieben    : " + out_path)
 
         declared = data.get("declared_type", "")

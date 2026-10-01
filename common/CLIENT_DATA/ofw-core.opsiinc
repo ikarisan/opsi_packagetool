@@ -642,6 +642,19 @@ endif
 
 if $ExitStatus$ = "fatal"
 	Sub_ofw_explain_exitcode
+else
+	; Was ein Erfolgscode bei diesem Installertyp bedeutet. Beim
+	; Treiberpaket heisst 259: kein passendes Geraet angeschlossen, der
+	; Treiber liegt bereit. Ohne diese Zeile stuende im Log nur die Zahl.
+	; $ExitCodeNotes$ kommt aus der Typtabelle in generate.py und hat die
+	; Form "[259] Text|[...] Text". Die eckigen Klammern gehoeren zur
+	; Suche: "[259] " steckt nicht in "[1259] ".
+	if not($ExitCodeNotes$ = "")
+		Set $OfwTmp$ = takeFirstStringContaining(splitString($ExitCodeNotes$, "|"), "[" + $ExitCode$ + "] ")
+		if not($OfwTmp$ = "")
+			comment "Bedeutung des Exitcodes " + $OfwTmp$
+		endif
+	endif
 endif
 
 [Sub_ofw_match_exitcode]
@@ -743,6 +756,18 @@ if $InstallerType$ = "msu"
 		Set $OfwTmp$ = "3017 - der vorige Vorgang ist noch nicht abgeschlossen. Der Client braucht zuerst einen Neustart."
 	endif
 	Set $OfwTmp$ = $OfwTmp$ + " (Einzelheiten in C:\Windows\Logs\CBS\CBS.log und im DISM-Log unter %opsiLogDir%)"
+endif
+; Treiberpaket ueber pnputil. Die Codes sind Win32-Fehlercodes; die
+; eigentliche Begruendung schreibt Windows in sein Setup-Log - laut
+; Microsoft der Ort, an dem nach /add-driver nachzusehen ist.
+if $InstallerType$ = "treiberpaket"
+	if $ExitCode$ = "2"
+		Set $OfwTmp$ = "2 - Datei nicht gefunden. Entweder fehlt die .inf im Paket, oder pnputil.exe war nicht erreichbar (es liegt nur im 64-Bit-Systemordner)."
+	endif
+	if $ExitCode$ = "5"
+		Set $OfwTmp$ = "5 - Zugriff verweigert. pnputil braucht Administratorrechte."
+	endif
+	Set $OfwTmp$ = $OfwTmp$ + " Haeufigste Ursache sonst: der Katalog (.cat) fehlt oder ist nicht gueltig signiert - Windows nimmt einen solchen Treiber nicht still an. (Einzelheiten in C:\Windows\INF\setupapi.dev.log)"
 endif
 Set $OfwFailMsg$ = "Installer meldete Exitcode " + $ExitCode$ + ": " + $OfwTmp$
 

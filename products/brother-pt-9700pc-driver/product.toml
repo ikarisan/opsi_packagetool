@@ -1,0 +1,59 @@
+# =====================================================================
+# brother-pt-9700pc-driver - erzeugt von bin/win/newproduct.py
+# ---------------------------------------------------------------------
+# Die mit TODO markierten Stellen muessen Sie noch ausfuellen.
+# Alles andere stammt aus der Analyse der Installerdatei.
+# =====================================================================
+
+[product]
+id              = "brother-pt-9700pc-driver"
+name            = "Brother PT-9700PC"
+description     = "Druckertreiber fuer den Etikettendrucker Brother PT-9700PC (USB)"
+icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
+advice          = "Maschineninstallation fuer alle Benutzer."
+priority        = 0
+licenseRequired = false
+min_os_build    = "19045"
+
+[package]
+version = 1
+
+[source]
+installer = "files/bsp970v.inf"
+type      = "treiberpaket"   # von probe.py erkannt
+version   = ""   # leer = Wert aus probe.json (1.3.0.0)
+transform = ""
+url       = ""   # optional: Adresse fuer "Von URL laden"
+
+[detect]
+displayName    = ""   # bei treiberpaket nicht benutzt:
+                      # erkannt wird ueber den Treiberspeicher
+msiProductCode = ""   # bei treiberpaket nicht benutzt
+exePath        = ""   # bei treiberpaket nicht benutzt
+
+[install]
+msiProperties     = []
+addLocal          = []
+args              = ""
+exitCodesOk       = [0, 3010, 1641]
+blockingProcesses = []   # TODO: Programme, die vorher nicht
+                         # laufen duerfen, z.B. ["app.exe"]
+minSpaceMB        = 200   # geschaetzt
+
+[uninstall]
+command  = ""   # optional: eigene Deinstallation statt der
+                # automatisch ermittelten
+# possible = false   # setzen, wenn sich das Produkt NUR installieren
+#                    # und aktualisieren laesst. Dann wird
+#                    # ueberinstalliert statt vorher entfernt.
+# note     = "Begruendung, die dann im Log steht."
+
+[post]
+icon_name        = ""   # optional: Desktop-Verknuepfung
+icon_target      = ""
+icon_working_dir = ""
+
+[cleanup]
+paths    = []   # TODO: Reste, die der Deinstaller stehen laesst
+registry = []
+

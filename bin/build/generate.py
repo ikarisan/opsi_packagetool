@@ -90,6 +90,29 @@ import tomllib
 #                   environment_entries().
 # environment_note  Begruendung dafuer, steht in der Fehlermeldung.
 #
+# Und fuenf, die nur einzelne Typen brauchen:
+#
+# label             Klartextname fuer die Oberflaeche, wo der Schluessel
+#                   allein nichts sagt ("treiberpaket").
+# ok_codes          Exitcodes, die bei diesem Typ IMMER Erfolg bedeuten -
+#                   zusaetzlich zu [install] exitCodesOk. Was ein Code
+#                   heisst, haengt am Installer; stuende er nur in der
+#                   product.toml, fehlte er in jeder aelteren Datei.
+# code_notes        {code: text}: was ein Erfolgscode hier bedeutet. Steht
+#                   am Client im Log neben dem Code - "259" allein sagt
+#                   niemandem, dass bloss das Geraet nicht steckt.
+# detect_command    Vorlage fuer [detect] versionCommand, solange in
+#                   product.toml keiner steht. {installer_name} wird durch
+#                   den Dateinamen ersetzt.
+# uninstall_script  PowerShell, mit der sich der Typ entfernen laesst,
+#                   solange [uninstall] command leer ist. Laeuft als
+#                   -EncodedCommand, siehe encoded_powershell().
+# overinstall       Vorgabe fuer [install] overinstall, wo sie nicht aus
+#                   "removable" folgt.
+#
+# copy_source_dir kennt neben True (alle Dateien neben der Installerdatei)
+# den Wert "tree": dann kommen auch die Unterordner mit.
+#
 # WICHTIG - siehe check_no_variables(): der gerenderte Aufruf darf
 # ausschliesslich Konstanten (%ScriptPath%, %opsiLogDir%) und Literale
 # enthalten, niemals opsi-script-Variablen ($...$). opsi-script ersetzt
@@ -291,6 +314,81 @@ INSTALLER_TYPES = {
                             "ein. Ob Umgebungsvariablen des Aufrufs dort "
                             "ankommen, ist nicht dokumentiert.",
     },
+    # Treiberpaket (.inf-Dateien) - ein Geraetetreiber, wie Windows ihn
+    # selbst versteht: eine .inf, ein signierter Katalog (.cat) und die
+    # Dateien dazu. Eingespielt wird nicht ueber das Setup des Herstellers,
+    # sondern ueber pnputil in den Treiberspeicher von Windows.
+    #
+    # Anlass war der Treiber zum Brother PT-9700PC: ein WinZip-Entpacker,
+    # darin ein Starter, darin ein InstallShield-InstallScript-Setup, das
+    # ohne aufgezeichnete Antwortdatei nicht still laeuft und zum
+    # Einstecken des Geraets auffordert. Der Treiber selbst liegt daneben
+    # als gewoehnliches, von Microsoft signiertes Paket - und um den geht
+    # es.
+    #
+    # /install: auf bereits angeschlossenen Geraeten gleich einrichten.
+    # Ist keines angeschlossen, liegt der Treiber im Speicher bereit, und
+    # Windows nimmt ihn, sobald das Geraet eingesteckt wird. pnputil meldet
+    # das mit 259 (ERROR_NO_MORE_ITEMS) - laut Microsoft: "No devices match
+    # the supplied driver or the target device is already using a better
+    # or newer driver". Bei einem USB-Geraet, das gerade nicht steckt, ist
+    # das der Normalfall, deshalb zaehlt 259 hier als Erfolg.
+    #
+    # copy_source_dir "tree": das ganze files/ samt Unterordnern. Eine INF
+    # nennt ihre Dateien relativ zu sich selbst, haeufig in Unterordnern
+    # je Architektur.
+    #
+    # Erkannt wird ueber den Treiberspeicher: gibt es dort ein Paket, das
+    # aus dieser .inf entstanden ist, und in welcher Version. Der
+    # veroeffentlichte Name (oem12.inf) ist auf jedem Client ein anderer,
+    # der Originalname bleibt.
+    #
+    # overinstall: eine neuere Fassung kommt neben die alte in den
+    # Speicher, Windows waehlt je Geraet die beste. Vorher entfernen hiesse,
+    # ein angeschlossenes Geraet zwischendurch ohne Treiber zu lassen.
+    #
+    # NOCH ZU KLAEREN am ersten Client:
+    #   - ob pnputil.exe aus der WinBatch-Sektion erreichbar ist. Es liegt
+    #     nur im 64-Bit-Systemordner; fuer dism.exe (Typ msu) gilt dasselbe,
+    #     und das laeuft.
+    #   - ob Get-WindowsDriver -Online unter SYSTEM OriginalFileName und
+    #     Version so liefert wie dokumentiert.
+    "treiberpaket": {
+        "install": 'pnputil.exe /add-driver "{installer}" /install',
+        "runtime_args": ("extra",),
+        "uninstall_args": "",
+        "ok_codes": (259,),
+        "code_notes": {
+            259: "Es ist kein passendes Geraet angeschlossen, oder es nutzt "
+                 "bereits einen gleich guten Treiber. Der Treiber liegt im "
+                 "Treiberspeicher bereit; Windows nimmt ihn, sobald das Geraet "
+                 "eingesteckt wird.",
+        },
+        "copy_source_dir": "tree",
+        # try/catch: scheitert die Abfrage, soll NICHTS herauskommen - dann
+        # gilt der Treiber als nicht vorhanden und wird eingespielt. Ohne
+        # das stuende der Fehlertext als "Version" da, und ein Vergleich
+        # damit entschiede zufaellig.
+        "detect_command": 'try { (Get-WindowsDriver -Online -ErrorAction Stop | '
+                          'Where-Object { $_.OriginalFileName -like "*\\{installer_name}" } | '
+                          'Sort-Object { [version]$_.Version } -Descending | '
+                          'Select-Object -First 1).Version } catch { }',
+        "uninstall_script": '$found = @(Get-WindowsDriver -Online | Where-Object { '
+                            '$_.OriginalFileName -like "*\\{installer_name}" })\n'
+                            '$reboot = $false\n'
+                            'foreach ($package in $found) {\n'
+                            '    pnputil.exe /delete-driver $package.Driver /uninstall\n'
+                            '    if ($LASTEXITCODE -eq 3010) { $reboot = $true }\n'
+                            '    elseif ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n'
+                            '}\n'
+                            'if ($reboot) { exit 3010 }\n'
+                            'exit 0\n',
+        "overinstall": True,
+        "environment": False,
+        "environment_note": "pnputil reicht das Paket an den Geraeteinstallations"
+                            "dienst von Windows weiter; Umgebungsvariablen des "
+                            "Aufrufs kommen dort nicht an.",
+    },
     # Kein Installer, sondern reines Ausrollen von Dateien aus payload/.
     # Version, Erkennung und Deinstallation laufen ueber den opsi-Marker
     # bzw. die beim Bauen erzeugte Dateiliste - siehe collect_payload().
@@ -302,7 +400,26 @@ INSTALLER_TYPES = {
     },
 }
 
-for _spec in INSTALLER_TYPES.values():
+# Klartextnamen der Typen fuer die Oberflaeche. Der Schluessel steht in
+# product.toml und bleibt kurz; hier steht, was gemeint ist - im
+# Bestaetigungsfenster als Mouse-Over am Feld Installertyp.
+TYPE_LABELS = {
+    "msi": "Windows Installer (.msi)",
+    "advancedmsi": "Advanced Installer (EXE mit eingebetteter MSI)",
+    "inno": "Inno Setup",
+    "nsis": "Nullsoft Installer (NSIS)",
+    "installshield": "InstallShield (setup.exe mit MSI)",
+    "installshield-pftw": "InstallShield PackageForTheWeb (Selbstentpacker)",
+    "generic": "Eigene Kommandozeile aus [install] command",
+    "selfextract": "EXE ohne Schalter, von sich aus still",
+    "delldup": "Dell Update Package (BIOS/Firmware)",
+    "msu": "Windows-Update (.msu)",
+    "treiberpaket": "Treiberpaket (.inf-Dateien)",
+    "files": "Nur Dateien ausrollen (payload/), kein Installer",
+}
+
+for _name, _spec in INSTALLER_TYPES.items():
+    _spec.setdefault("label", TYPE_LABELS.get(_name, ""))
     _spec.setdefault("needs_installer", True)
     # 3010 und 1641 sind die Windows-Installer-Codes fuer "Neustart
     # noetig" und galten bisher fest verdrahtet fuer jeden Typ. Als
@@ -317,6 +434,10 @@ for _spec in INSTALLER_TYPES.values():
     _spec.setdefault("removal_note", "")
     _spec.setdefault("environment", _spec["needs_installer"])
     _spec.setdefault("environment_note", "")
+    _spec.setdefault("ok_codes", ())
+    _spec.setdefault("code_notes", {})
+    _spec.setdefault("detect_command", "")
+    _spec.setdefault("uninstall_script", "")
 
 VALID_TYPES = tuple(INSTALLER_TYPES)
 
@@ -401,7 +522,11 @@ def resolve_overinstall(spec, install, uninstall_possible):
     """
     is_set = install.get("overinstall")
     if is_set is None:
-        return not uninstall_possible
+        # Ein Typ darf es anders vorgeben: ein Treiberpaket laesst sich
+        # entfernen, eine neuere Fassung kommt aber neben die alte in den
+        # Treiberspeicher - vorher entfernen liesse ein angeschlossenes
+        # Geraet zwischendurch ohne Treiber.
+        return bool(spec.get("overinstall", not uninstall_possible))
     if not isinstance(is_set, bool):
         raise BuildError(
             "[install] overinstall muss true oder false sein, nicht "
@@ -1466,6 +1591,18 @@ def build(root, product_id):
             )
         installer_path = os.path.join(product_dir, installer_rel)
         installer_name = os.path.basename(installer_rel)
+        # Bei einem Ordner als Quelle muss die genannte Datei oben in
+        # files/ liegen: aufgerufen wird sie am Client als
+        # %ScriptPath%\files\<name>, und mitkopiert wird ihr Ordner.
+        if spec["copy_source_dir"] == "tree" and \
+                os.path.dirname(installer_rel.replace("\\", "/")) != "files":
+            raise BuildError(
+                'Bei source.type = "' + installer_type + '" muss [source] installer '
+                "direkt unter files/ liegen, zum Beispiel\n"
+                '    installer = "files/treiber.inf"\n'
+                "Gefunden: " + installer_rel + "\nDer ganze Ordner files/ kommt "
+                "samt Unterordnern ins Paket - die .inf-Datei gehoert nach oben, "
+                "ihre Dateien bleiben relativ dazu liegen.")
         if not os.path.isfile(installer_path):
             raise BuildError(
                 "Die Installerdatei fehlt: {0}\n"
@@ -1650,7 +1787,13 @@ def build(root, product_id):
         shutil.copy2(os.path.join(common, "OPSI", name), target)
         os.chmod(target, 0o755)
 
-    if needs_installer and spec["copy_source_dir"]:
+    if needs_installer and spec["copy_source_dir"] == "tree":
+        # Der ganze Ordner samt Unterordnern: eine INF nennt ihre Dateien
+        # relativ zu sich selbst. files/ gibt es im Paket schon, deshalb
+        # dirs_exist_ok.
+        shutil.copytree(os.path.dirname(installer_path),
+                        os.path.join(client_data, "files"), dirs_exist_ok=True)
+    elif needs_installer and spec["copy_source_dir"]:
         # Nicht nur die eine Datei: DISM sucht die noetigen
         # Checkpoint-Updates im Verzeichnis der Zieldatei. Sie muessen
         # also mit ins Paket, sonst scheitert ein Client, der die
@@ -1715,7 +1858,16 @@ def build(root, product_id):
     features_default = ",".join(install.get("addLocal", []))
     tasks_default, tasks_all = resolve_tasks(spec, install, probe, product_id)
     type_default, types_all = resolve_setup_type(spec, install, probe, product_id)
-    exit_codes = ",".join(str(c) for c in install.get("exitCodesOk", [0, 3010, 1641]))
+    # Was der Typ selbst als Erfolg kennt, gilt immer - zusaetzlich zu dem,
+    # was product.toml nennt. Sonst fehlte der Code in jeder Datei, die
+    # ihre Liste ausdruecklich hinschreibt, und das tun alle erzeugten.
+    ok_codes = list(install.get("exitCodesOk", [0, 3010, 1641]))
+    ok_codes += [c for c in spec["ok_codes"] if c not in ok_codes]
+    exit_codes = ",".join(str(c) for c in ok_codes)
+    # "[259] Text|[...] Text": am Client sucht Sub_ofw_check_exitcode den
+    # Eintrag zum Code heraus. Weder | noch Anfuehrungszeichen im Text.
+    exit_code_notes = "|".join("[{0}] {1}".format(code, text)
+                               for code, text in sorted(spec["code_notes"].items()))
     processes = ",".join(normalize_processes(install.get("blockingProcesses", [])))
 
     # Platzbedarf fuer die lokale Kopie (Property copy_to_local):
@@ -1728,10 +1880,11 @@ def build(root, product_id):
     copy_space_mb = ""
     if needs_installer:
         size = 0
-        for name in sorted(os.listdir(os.path.join(client_data, "files"))):
-            full = os.path.join(client_data, "files", name)
-            if os.path.isfile(full):
-                size += os.path.getsize(full)
+        # Mit Unterordnern: die lokale Kopie nimmt sie mit (copy -s), und
+        # ein Treiberpaket besteht haeufig aus mehreren.
+        for folder, _subfolders, names in os.walk(os.path.join(client_data, "files")):
+            for name in names:
+                size += os.path.getsize(os.path.join(folder, name))
         copy_space_mb = str(size // 1048576 + max(50, size // 10485760))
 
     # detect.versionCommand: eine PowerShell-Zeile, die die installierte
@@ -1745,6 +1898,12 @@ def build(root, product_id):
     # Abbruch. PowerShell-Schreibweisen ohne abschliessendes Dollar
     # ($_, $k, $($x.y)) sind unproblematisch und bleiben erlaubt.
     version_command = str(detect.get("versionCommand", "")).strip()
+    if not version_command and spec["detect_command"]:
+        # Der Typ weiss selbst, wie man nachsieht - bei einem Treiberpaket
+        # im Treiberspeicher, ueber den Namen der .inf. Ein eigener
+        # versionCommand in product.toml geht vor.
+        version_command = spec["detect_command"].replace(
+            "{installer_name}", installer_name)
     if version_command and re.search(r"\$\w+\$", version_command):
         raise BuildError(
             "detect.versionCommand enthaelt etwas der Form $Name$:\n"
@@ -1811,6 +1970,15 @@ def build(root, product_id):
         install_cmd = render_install_command(
             installer_type, installer_name, opsi_id, install)
 
+    # Deinstallation: was product.toml sagt, sonst das Skript des Typs.
+    # Ein Treiberpaket hat keinen Uninstall-Eintrag in der Registry; es
+    # wird ueber seinen Originalnamen im Treiberspeicher gesucht und dort
+    # entfernt.
+    uninstall_command = str(uninstall.get("command", "") or "")
+    if not uninstall_command.strip() and spec["uninstall_script"] and uninstall_possible:
+        uninstall_command = encoded_powershell(spec["uninstall_script"].replace(
+            "{installer_name}", installer_name))
+
     # Eigene Properties im Installeraufruf - siehe property_arg_entries().
     check_property_placeholders(install, uninstall)
     own_properties = own_property_entries(cfg)
@@ -1857,7 +2025,7 @@ def build(root, product_id):
         set_line("DefaultSetupType", type_default or ""),
         set_line("AllSetupTypes", ",".join(types_all)),
         set_line("InstallerArgs", install.get("args", "")),
-        set_line("UninstallCommand", uninstall.get("command", "")),
+        set_line("UninstallCommand", uninstall_command),
         # "false" = nur installieren und aktualisieren, nie entfernen.
         set_line("UninstallPossible",
                  "true" if uninstall_possible else "false"),
@@ -1900,6 +2068,9 @@ def build(root, product_id):
         # bedeutet, haengt am Installer, nicht am einzelnen Programm.
         set_line("RebootExitCodes", ",".join(str(c) for c in spec["reboot_codes"])),
         set_line("SkipExitCodes", ",".join(str(c) for c in spec["skip_codes"])),
+        # Was ein Erfolgscode bei diesem Typ bedeutet - steht am Client
+        # neben dem Code im Log. Leer bei den meisten Typen.
+        set_line("ExitCodeNotes", exit_code_notes),
         set_line("BlockingProcesses", processes),
         # Zweite, unabhaengige Liste: diese Prozesse verhindern nicht die
         # Installation, sondern ausschliesslich den automatischen
@@ -2307,6 +2478,21 @@ def command_entries(cfg, section):
     return result
 
 
+def encoded_powershell(script):
+    """
+    Eine Kommandozeile fuer eine WinBatch-Sektion, die ein PowerShell-Skript
+    ausfuehrt - Base64 von UTF-16LE hinter -EncodedCommand.
+
+    Dieselbe Verpackung wie in command_call(), aus demselben Grund:
+    Base64 kennt weder Anfuehrungszeichen noch $, es kann also weder das
+    opsi-script-Literal zerbrechen noch als $Variable$ gelesen werden.
+    Der Exitcode des Skripts ist der der Zeile; getLastExitCode liest ihn.
+    """
+    encoded = base64.b64encode((COMMAND_PREAMBLE + script).encode("utf-16-le")).decode("ascii")
+    return ("powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass "
+            "-EncodedCommand " + encoded)
+
+
 def command_call(run):
     """Die PowerShell-Zeile fuer $OfwCmdCall$ - siehe oben."""
     encoded = base64.b64encode((COMMAND_PREAMBLE + run).encode("utf-16-le")).decode("ascii")
@@ -2520,7 +2706,9 @@ def selftest():
         print("            runtime_args: "
               + (", ".join(spec["runtime_args"]) or "keine"))
         print("            Deinstall   : "
-              + (spec["uninstall_args"] or "(ueber ProductCode bzw. Registry)"))
+              + (spec["uninstall_args"]
+                 or ("(eigenes PowerShell-Skript des Typs)" if spec["uninstall_script"]
+                     else "(ueber ProductCode bzw. Registry)")))
     print("")
     print("Ergebnis: " + ("alle Typen in Ordnung" if not error
                           else "{0} fehlerhaft".format(error)))

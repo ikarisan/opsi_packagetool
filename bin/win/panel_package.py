@@ -69,7 +69,11 @@ def show_new_package(env):
     env.with_note(ttk.Radiobutton(frame, text="Diese Datei verwenden:",
                                 variable=source_var, value="file"),
                 "Übernimmt eine Installerdatei, die schon auf diesem Rechner "
-                "liegt. Sie wird in das Produktverzeichnis kopiert.").grid(
+                "liegt. Sie wird in das Produktverzeichnis kopiert.\n\n"
+                "Treiberpaket (.inf-Dateien): die .inf wählen - dann kommt der "
+                "ganze Ordner mit, in dem sie liegt, samt Katalog und "
+                "Unterordnern. Liefert der Hersteller eine EXE, die nur "
+                "auspackt, zuerst auspacken.").grid(
         row=5, column=0, columnspan=3, sticky="w")
     file_var = tk.StringVar()
     ttk.Entry(frame, textvariable=file_var, width=52).grid(
@@ -78,20 +82,24 @@ def show_new_package(env):
     def choose():
         path = filedialog.askopenfilename(
             title="Installerdatei wählen",
-            filetypes=[("Installer", "*.msi *.exe"), ("Alle Dateien", "*.*")])
+            filetypes=[("Installer und Treiberpakete", "*.msi *.exe *.inf"),
+                       ("Alle Dateien", "*.*")])
         if path:
             file_var.set(path)
             source_var.set("file")
 
     env.with_note(ttk.Button(frame, text="Durchsuchen ...", command=choose),
-                "Öffnet die Dateiauswahl für eine MSI- oder EXE-Datei.").grid(
+                "Öffnet die Dateiauswahl für eine MSI- oder EXE-Datei - oder für "
+                "die .inf eines Treiberpakets.").grid(
         row=6, column=2, sticky="e", pady=(2, 8))
 
     ttk.Label(frame, foreground="#555555", justify="left",
               text="Aus einer MSI lassen sich Name, Version, ProductCode, "
                    "Features und der\nDisplayName ableiten. Bei einer EXE "
                    "bleibt der DisplayName offen — er ist\ndort nicht "
-                   "ermittelbar und wird als TODO vermerkt.").grid(
+                   "ermittelbar und wird als TODO vermerkt. Bei einem "
+                   "Treiberpaket\n(.inf-Dateien) kommt der ganze Ordner der "
+                   ".inf mit; Version und Geräte\nstehen in der .inf.").grid(
         row=7, column=0, columnspan=3, sticky="w", pady=(4, 10))
 
     buttonbar = ttk.Frame(frame)

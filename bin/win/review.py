@@ -1172,6 +1172,11 @@ def collect(product_id, new, old=None, new_created=None):
         for extra in ("form", "values", "area", "height", "tip"):
             if extra in pattern:
                 field[extra] = pattern[extra]
+        # Die Typen erklaeren sich nicht aus ihrem Schluessel. Die Legende
+        # entsteht hier und nicht in FIELDS, weil sie aus der Typtabelle
+        # kommt, die erst bei Bedarf geladen wird.
+        if field["key"] == "source.type":
+            field["tip"] = installer_type_legend()
         if "only_on_installer_type" in pattern:
             field["only_on_installer_type"] = pattern["only_on_installer_type"]
         elif "only_on_rule" in pattern:
@@ -1293,6 +1298,29 @@ def collect(product_id, new, old=None, new_created=None):
         report(WARNING, "Der Installertyp konnte nicht erkannt werden und ist auch "
                        "nicht eingetragen. Bitte setzen.")
 
+    # Kein Installer, sondern ein Archiv mit Entpacker - gemessen am
+    # Brother-Treiber PT-9700PC, einem WinZip Self-Extractor. "Typ nicht
+    # erkannt" liesse einen dort raten; was drinsteckt und wie es
+    # weitergeht, hat probe.py schon ausformuliert.
+    if new.get("archive_hint"):
+        report(WARNING, " ".join(str(line).strip() for line in new["archive_hint"]))
+
+    # Treiberpaket: der Katalog ist die Signatur. Ohne ihn nimmt Windows
+    # den Treiber nicht still an, und pnputil scheitert erst am Client.
+    if detected == "treiberpaket" or is_set == "treiberpaket":
+        if new.get("driver_class") and not new.get("driver_catalog_present"):
+            report(ERROR, "Die Katalogdatei des Treiberpakets fehlt ({0}). Sie ist "
+                          "seine Signatur - ohne sie nimmt Windows den Treiber nicht "
+                          "still an. Den ganzen Ordner mit der .inf nach files/ "
+                          "legen, nicht nur die .inf.".format(
+                              new.get("driver_catalog") or "in der .inf ist keine genannt"))
+        elif new.get("driver_class"):
+            report(NOTE, "Treiberpaket fuer {0} (Klasse {1}). Eingespielt wird ueber "
+                         "pnputil in den Treiberspeicher; ist das Geraet nicht "
+                         "angeschlossen, liegt der Treiber dort bereit.".format(
+                             ", ".join(new.get("driver_models") or []) or "unbekannte Geraete",
+                             new["driver_class"]))
+
     # Ziel-Buildnummer: ohne sie kann der Client weder entscheiden noch
     # nachweisen. Die Form wird mitgeprueft, weil ein Wert wie
     # "10.0.26200.8655" oder "26200" sich erst auf dem Client als falsch
@@ -1333,6 +1361,9 @@ def collect(product_id, new, old=None, new_created=None):
     # dann bei allen gleichzeitig.
     installer_type_data = type_spec(installer_type_effective)
     if (not installer_type_data.get("detect_mode")
+            # Der Typ weiss selbst, wie nachgesehen wird - ein Treiberpaket
+            # im Treiberspeicher.
+            and not installer_type_data.get("detect_command")
             and not str(detect.get("displayName", "")).strip()
             and not str(detect.get("versionCommand", "")).strip()
             and not str(detect.get("msiProductCode", "")).strip()
@@ -2560,6 +2591,19 @@ def needs_installer(product_id):
     """
     installer_type = load_toml(product_id).get("source", {}).get("type", "")
     return type_spec(installer_type).get("needs_installer", True)
+
+
+def installer_type_legend():
+    """
+    Was die Installertypen bedeuten - der Mouse-Over am Feld Installertyp.
+    Die Schluessel in der Auswahl sind kurz ("treiberpaket", "pftw");
+    gemeint ist, was in TYPE_LABELS in generate.py daneben steht.
+    """
+    lines = []
+    for name in known_installer_types():
+        label = type_spec(name).get("label", "")
+        lines.append("{0}  -  {1}".format(name, label) if label else name)
+    return "\n".join(lines)
 
 
 def known_installer_types():

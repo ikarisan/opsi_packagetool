@@ -206,7 +206,13 @@ Typen, die davon abweichen:
 | `reboot_codes` | `(3010, 1641)` | Exitcodes, die kein Fehler sind, sondern ein angeforderter Neustart |
 | `skip_codes` | `()` | „es gab nichts zu tun" — kein Fehler, aber auch kein Vollzug |
 | `needs_installer` | `True` | `files` rollt nur `payload/` aus und hat gar keine Installerdatei |
-| `copy_source_dir` | `False` | das ganze `files/` kommt ins Paket statt nur der einen Datei — für die Checkpoint-Kette bei Windows-Updates |
+| `copy_source_dir` | `False` | das ganze `files/` kommt ins Paket statt nur der einen Datei — für die Checkpoint-Kette bei Windows-Updates. `"tree"` nimmt auch die Unterordner mit (Treiberpaket) |
+| `ok_codes` | `()` | Exitcodes, die bei diesem Typ **immer** Erfolg bedeuten, zusätzlich zu `[install] exitCodesOk` |
+| `code_notes` | `{}` | was ein Erfolgscode hier bedeutet — steht am Client neben dem Code im Log |
+| `detect_command` | `""` | Vorlage für `detect.versionCommand`, solange `product.toml` keinen nennt |
+| `uninstall_script` | `""` | PowerShell zum Entfernen, solange `uninstall.command` leer ist; läuft als `-EncodedCommand` |
+| `overinstall` | folgt aus `removable` | Vorgabe für `install.overinstall`, wo sie nicht aus `removable` folgt |
+| `label` | aus `TYPE_LABELS` | Klartextname für die Oberfläche (Mouse-Over am Feld *Installertyp*) |
 | `detect_mode` | `""` | `"osbuild"` schaltet auf Erkennung über die Windows-Buildnummer |
 | `reboot_style` | `"end"` | `"immediate"` lässt den ActionRequest stehen, damit das Skript nach dem Neustart nachprüfen kann |
 | `version_required` | `False` | die Datei trägt keine Version, `[source] version` ist Pflicht |
@@ -223,7 +229,7 @@ derselben Tabelle wie die Schalter, statt im opsi-Skript fest verdrahtet zu sein
 Kumulativupdate sein oder ein .NET-Rollup, und die Defender-Plattform ist eine gewöhnliche
 selbstentpackende EXE, die sich trotzdem nicht entfernen lässt.
 
-Drei Typen nutzen das:
+Vier Typen nutzen das:
 
 - **`delldup`** — bei einem Dell Update Package ist der Erfolgsfall nicht 0, sondern **2**:
   die EXE flasht nicht selbst, sie legt die Firmware für den nächsten POST bereit. Siehe
@@ -233,6 +239,13 @@ Drei Typen nutzen das:
 - **`installshield-pftw`** — ein PackageForTheWeb-Entpacker um eine InstallShield-
   Installation. Er kennt `/v` nicht; sein `/s` macht nur ihn selbst still, Schalter für
   das innere `setup.exe` gehören hinter `/a`.
+- **`treiberpaket`** — Treiberpaket (.inf-Dateien). Kein Setup, sondern `pnputil` in den
+  Treiberspeicher von Windows. Der Typ bringt dafür vier Tabelleneinträge mit, die sonst
+  keiner braucht: `ok_codes` (259 = kein Gerät angeschlossen, trotzdem Erfolg) samt
+  `code_notes` (was der Code heißt, steht am Client im Log), `detect_command` und
+  `uninstall_script` (Nachsehen und Entfernen über den Originalnamen der `.inf`), und
+  `copy_source_dir = "tree"` (der ganze Ordner samt Unterordnern). Siehe
+  [docs/treiberpakete.md](docs/treiberpakete.md).
 
 Optional noch eine Signatur in `MARKERS` in `bin/win/probe.py`, damit `probe.py` einen
 Wechsel des Installertyps beim Aktualisieren bemerkt. Jeder Marker wird in **beiden**
@@ -526,6 +539,7 @@ python -m unittest discover -s tests
 | `test_generate.py` | Typtabelle, `$`-Invariante, Blöcke, eigene Properties und `property_args`, Inno-Aufgaben, Abbruchpfade des Baus |
 | `test_versioncheck.py` | Auswertung der Herstellerauskunft in JSON, XML und Rohtext (Pfad, Ausdruck, Ersatz, Grenzfälle), `check.json` über einen Fehlschlag hinweg, die drei Fundstellen für die Prüfadresse, Vergleich Hersteller gegen lokal |
 | `test_probe.py` | Typerkennung in beiden Kodierungen, Blockgrenze, Version aus dem Namen beim Hersteller (an echten Installernamen, in beide Richtungen) und der gemerkte Quellname |
+| `test_driverpackage.py` | Der Typ `treiberpaket` von vorn bis hinten: Typtabelle, ein ganzer Bau, das Lesen der `.inf` (Version, Geräte, Katalog), das Erkennen eines ZIP-Archivs mit Entpacker, Anlegen eines Produkts aus einem Ordner, Befunde im Fenster |
 | `test_inno.py` | Setup-Typen, Komponenten und Aufgaben aus im Test erzeugten Setups, dazu echte Installer, sofern sie vorliegen |
 | `test_review.py` | Befunde, Feldkatalog, Zurückschreiben einzelner Zeilen und ganzer Blöcke, Merkposten, Vorschau des Aufrufs, Bildgröße; dazu Stellen der opsi-Skripte (Installer-Log, Erkennungswege, Dell-BIOS) |
 | `test_msuimport.py` | Begleitdateien, Quellenreihenfolge, Prüfsummen |

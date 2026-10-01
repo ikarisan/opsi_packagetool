@@ -1630,6 +1630,9 @@ if (Test-Path $quelle) { Move-Item $quelle "$env:ProgramData\Beispiel\config" -F
 | `files` | kein Installer, rollt nur `payload/` aus — siehe Abschnitt 5 |
 | `msu` | Windows-Update, siehe [docs/windows-updates.md](docs/windows-updates.md) und Abschnitt 7 |
 | `delldup` | Dell Update Package (BIOS/Firmware). Zweistufig: bereitstellen, neu starten nach `reboot_policy`, dann `Win32_BIOS` gegen `source.version` prüfen. `source.version` ist Pflicht. Siehe [docs/dell-bios.md](docs/dell-bios.md) |
+| `treiberpaket` | **Treiberpaket (.inf-Dateien).** Der ganze Ordner `files/` samt Unterordnern kommt ins Paket; eingespielt wird mit `pnputil /add-driver … /install`, am Setup des Herstellers vorbei. Erkannt und entfernt wird über den Treiberspeicher von Windows. Siehe [docs/treiberpakete.md](docs/treiberpakete.md) |
+
+Im Bestätigungsfenster steht dieselbe Liste als Mouse-Over am Feld *Installertyp*.
 
 Einen neuen Typ aufzunehmen ist ein Eintrag in `INSTALLER_TYPES` in
 `bin/build/generate.py` — die Einzelheiten stehen im [README](README.md).

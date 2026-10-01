@@ -795,6 +795,10 @@ def product_status(product_id, dist_dir=None):
             info["version"] = review_mod.package_version(
                 source.get("version") or data.get("version") or "-")
             info["probe"] = "aktuell" if data.get("size") == size and size else "veraltet"
+            # Ein Treiberpaket ist der ganze Ordner; die .inf allein hat ein
+            # paar Kilobyte, und "0.0 MB" saehe aus wie eine leere Datei.
+            if info["probe"] == "aktuell" and data.get("package_size"):
+                info["installer"] = "{0:.1f} MB".format(data["package_size"] / 1048576)
         except Exception:  # noqa: BLE001
             info["probe"] = "unlesbar"
 
