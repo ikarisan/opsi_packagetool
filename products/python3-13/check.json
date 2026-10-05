@@ -1,8 +1,8 @@
 {
-  "checked_at": "2026-09-30T19:53:11",
+  "checked_at": "2026-10-01T21:27:37",
   "download_error": "",
-  "download_url": "https://www.python.org/ftp/python/3.13.15/python-3.13.15-amd64.exe",
+  "download_url": "https://www.python.org/ftp/python/3.13.16/python-3.13.16-amd64.exe",
   "error": "",
   "url": "https://endoflife.date/api/python/3.13.json",
-  "version": "3.13.15150"
+  "version": "3.13.16150"
 }

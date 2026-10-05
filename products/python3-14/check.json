@@ -1,8 +1,8 @@
 {
-  "checked_at": "2026-09-30T19:53:12",
+  "checked_at": "2026-10-01T21:27:38",
   "download_error": "",
-  "download_url": "https://www.python.org/ftp/python/3.14.7/python-3.14.7-amd64.exe",
+  "download_url": "https://www.python.org/ftp/python/3.14.8/python-3.14.8-amd64.exe",
   "error": "",
   "url": "https://endoflife.date/api/python/3.14.json",
-  "version": "3.14.7150"
+  "version": "3.14.8150"
 }

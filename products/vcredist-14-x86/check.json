@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-09-30T19:06:59",
+  "checked_at": "2026-10-01T21:27:38",
   "error": "",
   "url": "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'vcredist140')%20and%20IsLatestVersion",
   "version": "14.51.36247"
