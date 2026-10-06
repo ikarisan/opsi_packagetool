@@ -689,208 +689,10 @@ class ComparisonVendorTest(unittest.TestCase):
         self.assertIn("vendor_local", STATUS.V_COLUMNS)
 
 
-# Gekuerzte Antwort der GitHub-Releases-API fuer Notepad++, so wie sie am
-# 30.09.2026 aussah: der Fall, an dem "Von URL laden" still die alte
-# Version holte.
-NPP_RELEASE = json.dumps({
-    "tag_name": "v8.9.8.1",
-    "assets": [
-        {"name": "npp.8.9.8.1.Installer.arm64.exe",
-         "browser_download_url": "https://github.com/notepad-plus-plus/"
-         "notepad-plus-plus/releases/download/v8.9.8.1/npp.8.9.8.1.Installer.arm64.exe"},
-        {"name": "npp.8.9.8.1.Installer.x64.msi",
-         "browser_download_url": "https://github.com/notepad-plus-plus/"
-         "notepad-plus-plus/releases/download/v8.9.8.1/npp.8.9.8.1.Installer.x64.msi"},
-    ],
-})
+# Eine feste Adresse mit Versionsnummer. Die Tests zur Download-Adresse
+# selbst stehen in test_downloadurl.py.
 NPP_OLD_URL = ("https://github.com/notepad-plus-plus/notepad-plus-plus/releases/"
                "download/v8.9.8/npp.8.9.8.Installer.x64.msi")
-
-# Eine Downloadseite, die mehrere Versionen auflistet - relativ verlinkt
-# und mit &amp;, wie HTML es schreibt.
-DOWNLOAD_PAGE = """<html><body>
-<a href="/ftp/python/3.13.9/python-3.13.9-amd64.exe">3.13.9</a>
-<a href="/ftp/python/3.13.15/python-3.13.15-amd64.exe">3.13.15</a>
-<a href="/ftp/python/3.13.10/python-3.13.10-amd64.exe">3.13.10</a>
-<a href="/get?file=setup.msi&amp;arch=x64">msi</a>
-</body></html>"""
-
-
-class DownloadRuleTest(unittest.TestCase):
-    """urlRegex/urlPage/urlPick - die Auswertung ohne Netz."""
-
-    def test_github_asset_der_neuesten_version(self):
-        source = {"urlRegex": VC.github_download_regex(NPP_OLD_URL)}
-        result = VC.evaluate_download(NPP_RELEASE, source, "https://api.github.com/x")
-        self.assertEqual(result["error"], "")
-        self.assertEqual(result["count"], 1)
-        self.assertTrue(result["url"].endswith("/v8.9.8.1/npp.8.9.8.1.Installer.x64.msi"))
-
-    def test_vorschlag_laesst_die_architektur_stehen(self):
-        # "x64" darf nicht zu einer Zahl werden, sonst traefe der Ausdruck
-        # auch die arm64-Datei.
-        expression = VC.github_download_regex(NPP_OLD_URL)
-        self.assertIn(r"x64\.msi", expression)
-        self.assertNotIn("8.9.8", expression)
-
-    def test_vorschlag_mit_zusammengezogener_tagnummer(self):
-        # 7-Zip: Tag "26.03", Datei "7z2603-x64.msi".
-        expression = VC.github_download_regex(
-            "https://github.com/ip7z/7zip/releases/download/26.03/7z2603-x64.msi")
-        text = '"browser_download_url": "https://github.com/ip7z/7zip/releases/download/26.04/7z2604-x64.msi"'
-        result = VC.evaluate_download(text, {"urlRegex": expression}, "")
-        self.assertTrue(result["url"].endswith("7z2604-x64.msi"))
-
-    def test_kein_vorschlag_ohne_github_release(self):
-        self.assertEqual(VC.github_download_regex("https://example.org/a/b/c/d/e.msi"), "")
-        self.assertEqual(VC.github_download_regex(""), "")
-
-    def test_highest_relativ_und_aufgeloest(self):
-        source = {"urlRegex": r'href="([^"]*python-3\.13\.\d+-amd64\.exe)"',
-                  "urlPick": "highest"}
-        result = VC.evaluate_download(
-            DOWNLOAD_PAGE, source, "https://www.python.org/downloads/windows/")
-        self.assertEqual(result["count"], 3)
-        self.assertEqual(result["url"], "https://www.python.org/ftp/python/3.13.15/"
-                                        "python-3.13.15-amd64.exe")
-
-    def test_first_nimmt_den_ersten(self):
-        source = {"urlRegex": r'href="([^"]*python-3\.13\.\d+-amd64\.exe)"'}
-        result = VC.evaluate_download(DOWNLOAD_PAGE, source, "https://www.python.org/")
-        self.assertIn("3.13.9", result["url"])
-
-    def test_html_entitaeten(self):
-        source = {"urlRegex": r'href="(/get\?file=[^"]+)"'}
-        result = VC.evaluate_download(DOWNLOAD_PAGE, source, "https://example.org/dl/")
-        self.assertEqual(result["url"], "https://example.org/get?file=setup.msi&arch=x64")
-
-    def test_kein_treffer_zeigt_die_stelle(self):
-        result = VC.evaluate_download(DOWNLOAD_PAGE, {"urlRegex": r"nirgends(\d+)"},
-                                      "https://example.org/")
-        self.assertIn("passt auf nichts", result["error"])
-        self.assertIn(".exe", result["error"])
-
-    def test_kaputter_ausdruck(self):
-        result = VC.evaluate_download(DOWNLOAD_PAGE, {"urlRegex": "(["}, "")
-        self.assertIn("kein gueltiger Ausdruck", result["error"])
-
-    def test_unbekanntes_pick(self):
-        result = VC.evaluate_download(DOWNLOAD_PAGE, {"urlRegex": "(x)", "urlPick": "last"}, "")
-        self.assertIn("urlPick", result["error"])
-
-    def test_nur_http(self):
-        result = VC.evaluate_download('src="javascript:alert(1)"',
-                                      {"urlRegex": r'src="([^"]+)"'}, "https://example.org/")
-        self.assertIn("keine http(s)-Adresse", result["error"])
-
-    def test_seite_mit_version(self):
-        source = {"urlPage": "https://cdn.example/stable/7.4/{version}/",
-                  "urlRegex": "(x)"}
-        self.assertEqual(VC.download_page(source, "7.4.15"),
-                         "https://cdn.example/stable/7.4/7.4.15/")
-        with self.assertRaises(VC.CheckError):
-            VC.download_page(source, "")
-
-    def test_leere_seite_heisst_checkurl(self):
-        source = {"checkUrl": "https://api.example/latest", "urlRegex": "(x)"}
-        self.assertEqual(VC.download_page(source), "https://api.example/latest")
-
-
-class DownloadCheckTest(CheckTest):
-    """check() schreibt die ermittelte Adresse mit - aus derselben Antwort."""
-
-    def setUp(self):
-        super().setUp()
-        self.write_toml(
-            '[source]\n'
-            'checkUrl  = "https://api.github.com/repos/npp/npp/releases/latest"\n'
-            'checkJson = "tag_name"\n'
-            'checkRegex = "v?([0-9.]+)"\n'
-            "urlRegex = '" + VC.github_download_regex(NPP_OLD_URL) + "'\n")
-        self.calls = []
-
-        def get_text(url, *_a, **_k):
-            self.calls.append(url)
-            return NPP_RELEASE
-        VC.ofwhttp.get_text = get_text
-
-    def test_adresse_in_check_json_ohne_zweite_anfrage(self):
-        result = VC.check("firefox")
-        self.assertEqual(result["version"], "8.9.8.1")
-        self.assertIn("8.9.8.1.Installer.x64.msi", result["download_url"])
-        self.assertEqual(result["download_error"], "")
-        self.assertEqual(len(self.calls), 1)
-
-    def test_fehlschlag_ohne_antwort(self):
-        VC.check("firefox")
-        self.fail()
-        result = VC.check("firefox")
-        self.assertIn("nicht abrufbar", result["download_error"])
-        # Die zuletzt ermittelte Adresse bleibt stehen.
-        self.assertIn("8.9.8.1", result["download_url"])
-
-    # Die geerbten Tests passen hier nicht - die Datei ist eine andere.
-    test_schreibt_und_liest = test_ohne_checkurl_passiert_nichts = None
-    test_fehlschlag_behaelt_den_letzten_stand = None
-    test_auswertungsfehler_landet_in_der_datei = None
-
-
-class UrlColumnTest(unittest.TestCase):
-    """Die Spalte URL der Produktliste - status.download_state()."""
-
-    def state(self, source, check=None, vendor_char=""):
-        return STATUS.download_state(source, check or {}, vendor_char)
-
-    def test_versionsnummer_in_der_adresse(self):
-        self.assertEqual(STATUS.url_version(NPP_OLD_URL), "8.9.8")
-        for url in ("https://aka.ms/vc14/vc_redist.x64.exe",
-                    "https://go.microsoft.com/fwlink/?linkid=2124701",
-                    "https://download.mozilla.org/?product=firefox-msi-latest-ssl&os=win64",
-                    "https://api.adoptium.net/v3/installer/latest/21/ga/windows/x64/jre"):
-            self.assertEqual(STATUS.url_version(url), "", url)
-
-    def test_zeichen(self):
-        self.assertEqual(self.state({})[:2], STATUS.D_NONE)
-        self.assertEqual(self.state({"url": "https://aka.ms/x.exe"})[:2], STATUS.D_FIXED)
-        self.assertEqual(self.state({"url": NPP_OLD_URL})[:2], STATUS.D_VERSIONED)
-        self.assertEqual(self.state({"url": NPP_OLD_URL}, {"version": "8.9.8.1"},
-                                    STATUS.V_NEWER[0])[:2], STATUS.D_STALE)
-        self.assertEqual(self.state({"urlRegex": "(x)"})[:2], STATUS.D_RESOLVED)
-        self.assertEqual(self.state({"urlRegex": "(x)"},
-                                    {"download_error": "kaputt"})[:2], STATUS.D_BROKEN)
-        self.assertEqual(STATUS.download_state({"url": "x"}, {}, "", False), ("", "", ""))
-
-    def test_jedes_zeichen_hat_eine_erklaerung(self):
-        # Die Erklaerung beginnt mit dem Zeichen selbst - so versteht man
-        # den Mouse-Over auch ohne die Legende in der Ueberschrift.
-        cases = [({}, {}, ""), ({"url": "https://aka.ms/x.exe"}, {}, ""),
-                 ({"url": NPP_OLD_URL}, {}, ""),
-                 ({"url": NPP_OLD_URL}, {"version": "8.9.8.1"}, STATUS.V_NEWER[0]),
-                 ({"urlRegex": "(x)"}, {"download_url": "https://a/b.msi"}, ""),
-                 ({"urlRegex": "(x)"}, {"download_error": "kaputt"}, "")]
-        for source, check, vendor in cases:
-            char, _tag, note = STATUS.download_state(source, check, vendor)
-            self.assertTrue(note.startswith(char), (char, note[:40]))
-        note = STATUS.download_state({"url": NPP_OLD_URL}, {"version": "8.9.8.1"},
-                                     STATUS.V_NEWER[0])[2]
-        self.assertIn("8.9.8", note)
-        self.assertIn("8.9.8.1", note)
-
-    def test_sortierung(self):
-        order = sorted(["✓", "–", "‼", "↻", "!", "✗"],
-                       key=lambda v: STATUS.sort_key("url", v))
-        self.assertEqual(order[:3], ["‼", "✗", "!"])
-
-    def test_warnung_vor_dem_laden(self):
-        warning = STATUS.stale_url_warning({"url": NPP_OLD_URL}, {"version": "8.9.8.1"},
-                                           STATUS.V_NEWER[0], "8.9.8-7")
-        self.assertIn("WARNUNG", warning)
-        self.assertIn("8.9.8.1", warning)
-        self.assertEqual(STATUS.stale_url_warning(
-            {"url": NPP_OLD_URL}, {"version": "8.9.8"}, STATUS.V_SAME[0], "8.9.8"), "")
-        self.assertEqual(STATUS.stale_url_warning(
-            {"url": NPP_OLD_URL, "urlRegex": "(x)"}, {"version": "8.9.8.1"},
-            STATUS.V_NEWER[0], "8.9.8"), "")
 
 
 class GitForWindowsTest(unittest.TestCase):
@@ -975,69 +777,6 @@ class FixedVersionHintTest(unittest.TestCase):
             {}, self.BEFORE, self.AFTER, self.CHECK), ("", ""))
 
 
-class FetchWithRuleTest(unittest.TestCase):
-    """fetch_product(): ermittelt live und weicht nie still auf url aus."""
-
-    def setUp(self):
-        self.fetch = _load('fetch', 'fetch.py')
-        self.tmp = tempfile.mkdtemp()
-        self.old_root = self.fetch.ROOT
-        self.fetch.ROOT = self.tmp
-        os.makedirs(os.path.join(self.tmp, "products", "npp", "files"))
-        self.old = (VC.ofwhttp.get_text, self.fetch.ofwhttp.download,
-                    self.fetch.probe.remember_vendor_filename)
-        self.loaded = []
-
-        def download(url, dest, **_k):
-            self.loaded.append(url)
-            with open(dest, "wb") as handle:
-                handle.write(b"x")
-            return dest, os.path.basename(url)
-        self.fetch.ofwhttp.download = download
-        self.fetch.probe.remember_vendor_filename = lambda *a, **k: None
-        self.log = []
-
-    def tearDown(self):
-        (VC.ofwhttp.get_text, self.fetch.ofwhttp.download,
-         self.fetch.probe.remember_vendor_filename) = self.old
-        self.fetch.ROOT = self.old_root
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def write_toml(self, text):
-        with io.open(os.path.join(self.tmp, "products", "npp", "product.toml"),
-                     "w", encoding="utf-8", newline="\n") as handle:
-            handle.write('[source]\ninstaller = "files/npp.msi"\n' + text)
-
-    def test_ermittelte_adresse_wird_geladen(self):
-        self.write_toml('url = "' + NPP_OLD_URL + '"\n'
-                        'checkUrl = "https://api.github.com/x"\n'
-                        "urlRegex = '" + VC.github_download_regex(NPP_OLD_URL) + "'\n")
-        VC.ofwhttp.get_text = lambda *a, **k: NPP_RELEASE
-        self.fetch.fetch_product("npp", log=self.log.append)
-        self.assertEqual(len(self.loaded), 1)
-        self.assertIn("v8.9.8.1", self.loaded[0])
-
-    def test_kein_stilles_ausweichen(self):
-        self.write_toml('url = "' + NPP_OLD_URL + '"\n'
-                        'checkUrl = "https://api.github.com/x"\n'
-                        "urlRegex = 'nirgends(\\d+)'\n")
-        VC.ofwhttp.get_text = lambda *a, **k: NPP_RELEASE
-        with self.assertRaises(self.fetch.FetchError):
-            self.fetch.fetch_product("npp", log=self.log.append)
-        self.assertEqual(self.loaded, [])
-
-    def test_ohne_adresse_uebersprungen(self):
-        self.write_toml("")
-        self.assertIsNone(self.fetch.fetch_product("npp", log=self.log.append))
-        self.assertIn("uebersprungen", " ".join(self.log))
-
-    def test_dateipaket_ist_kein_fehler(self):
-        with io.open(os.path.join(self.tmp, "products", "npp", "product.toml"),
-                     "w", encoding="utf-8") as handle:
-            handle.write('[source]\ntype = "files"\n')
-        self.assertIsNone(self.fetch.fetch_product("npp", log=self.log.append))
-
-
 class ReviewFieldsTest(unittest.TestCase):
     """Die drei Schluessel muessen im Bestaetigungsfenster pflegbar sein."""
 
@@ -1054,13 +793,13 @@ class ReviewFieldsTest(unittest.TestCase):
         # uebrigen Produktfeldern wurde die Karte Produkt zu hoch.
         for field in self.review.FIELDS:
             if field["key"] in ("checkUrl", "checkJson", "checkRegex", "url",
-                                "urlPage", "urlRegex", "urlPick"):
+                                "urlPage", "urlRegex", "urlPick", "urlUnpack"):
                 self.assertEqual(field["group"], "Herkunft")
 
     def test_download_felder_mit_erklaerung(self):
         # Ohne Mouse-Over weiss niemand, was in urlRegex gehoert.
         fields = {f["key"]: f for f in self.review.FIELDS if f["section"] == "source"}
-        for key in ("url", "urlPage", "urlRegex", "urlPick"):
+        for key in ("url", "urlPage", "urlRegex", "urlPick", "urlUnpack"):
             self.assertIn(key, fields)
             self.assertTrue(fields[key].get("tip"), key + " ohne Erklaerung")
 
@@ -1068,6 +807,9 @@ class ReviewFieldsTest(unittest.TestCase):
         field = {"key": "source.urlRegex", "kind": "text", "label": "urlRegex"}
         self.assertIn("kein gueltiger Ausdruck",
                       self.review.check_field_value(field, "href=\"([^\"]*"))
+        field = {"key": "source.urlUnpack", "kind": "text", "label": "urlUnpack"}
+        self.assertIn("kein gueltiger Ausdruck", self.review.check_field_value(field, "(["))
+        self.assertFalse(self.review.check_field_value(field, r"x64\.msi$"))
         self.assertEqual(self.review.check_field_value(field, r'href="([^"]*\.msi)"'), "")
 
     def test_schreiben_laesst_die_datei_heil(self):

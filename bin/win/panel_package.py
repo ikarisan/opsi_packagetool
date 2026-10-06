@@ -60,7 +60,10 @@ def show_new_package(env):
                                 variable=source_var, value="url"),
                 "Lädt die Installerdatei aus dem Internet herunter. Die Adresse "
                 "wird als [source] url gespeichert, damit „Von URL laden“ sie "
-                "später wiederverwenden kann.").grid(
+                "später wiederverwenden kann.\n\n"
+                "Liefert die Adresse ein ZIP-Archiv, in dem genau ein Installer "
+                "steckt (.msi, .exe, .msu), wird er ausgepackt - jetzt und bei "
+                "jedem späteren Laden.").grid(
         row=3, column=0, columnspan=3, sticky="w")
     url_var = tk.StringVar()
     ttk.Entry(frame, textvariable=url_var, width=64).grid(
@@ -69,7 +72,8 @@ def show_new_package(env):
     env.with_note(ttk.Radiobutton(frame, text="Diese Datei verwenden:",
                                 variable=source_var, value="file"),
                 "Übernimmt eine Installerdatei, die schon auf diesem Rechner "
-                "liegt. Sie wird in das Produktverzeichnis kopiert.\n\n"
+                "liegt. Sie wird in das Produktverzeichnis kopiert. Aus einem "
+                "ZIP-Archiv mit genau einem Installer wird dieser ausgepackt.\n\n"
                 "Treiberpaket (.inf-Dateien): die .inf wählen - dann kommt der "
                 "ganze Ordner mit, in dem sie liegt, samt Katalog und "
                 "Unterordnern. Liefert der Hersteller eine EXE, die nur "
@@ -82,15 +86,16 @@ def show_new_package(env):
     def choose():
         path = filedialog.askopenfilename(
             title="Installerdatei wählen",
-            filetypes=[("Installer und Treiberpakete", "*.msi *.exe *.inf"),
+            filetypes=[("Installer und Treiberpakete", "*.msi *.exe *.inf *.zip"),
                        ("Alle Dateien", "*.*")])
         if path:
             file_var.set(path)
             source_var.set("file")
 
     env.with_note(ttk.Button(frame, text="Durchsuchen ...", command=choose),
-                "Öffnet die Dateiauswahl für eine MSI- oder EXE-Datei - oder für "
-                "die .inf eines Treiberpakets.").grid(
+                "Öffnet die Dateiauswahl für eine MSI- oder EXE-Datei, für ein "
+                "ZIP-Archiv, in dem eine solche steckt - oder für die .inf eines "
+                "Treiberpakets.").grid(
         row=6, column=2, sticky="e", pady=(2, 8))
 
     ttk.Label(frame, foreground="#555555", justify="left",

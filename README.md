@@ -52,7 +52,9 @@ framework.toml     Projektname, Version, Produkt-Praefix, Depot-Pfad
 git-stand.txt      Platzhalter; "git archive" setzt Hash und Datum ein
                    (export-subst in .gitattributes)
 bin/win/           Windows: fetch, probe, inno, review, newproduct, msuimport,
-                   transport, ofwhttp, versioncheck
+                   transport, ofwhttp, versioncheck (Herstellerversion),
+                   downloadurl (Download-Adresse ermitteln), archive
+                   (Installer im ZIP-Archiv)
                    Panel in Schichten: opsi_panel.py baut das Fenster,
                    panel_status (was vorliegt), panel_runner (was getan
                    wird, auch --cli), panel_widgets (Widgets),
@@ -75,7 +77,9 @@ logs/              Protokoll des Panels, eine Datei je Sitzung,
 | Schritt | Wo | Werkzeug |
 |---|---|---|
 | Herunterladen | Windows | `bin/win/fetch.py` — von einer festen Adresse, oder von einer, die es vorher abliest (`urlRegex`) |
-| Herstellerversion und Download-Adresse erfragen | Windows | `bin/win/versioncheck.py` → `check.json` |
+| Herstellerversion erfragen | Windows | `bin/win/versioncheck.py` → `check.json` |
+| Download-Adresse ermitteln (`urlPage`, `urlRegex`, `urlPick`) | Windows | `bin/win/downloadurl.py` — ein Ablauf für Laden, Prüfen, Dialog und Kommandozeile |
+| Installer aus einem ZIP-Archiv holen (`urlUnpack`) | Windows | `bin/win/archive.py` |
 | Binäranalyse | Windows | `bin/win/probe.py` → `probe.json` |
 | Windows-Updates übernehmen | Windows | `bin/win/msuimport.py` |
 | Bauen, Paketieren | Ubuntu 24.04 | `bin/build/opsi-build.sh` → `generate.py` |
@@ -582,7 +586,9 @@ python -m unittest discover -s tests
 | Datei | Prüft |
 |---|---|
 | `test_generate.py` | Typtabelle, `$`-Invariante, Blöcke, eigene Properties und `property_args`, Inno-Aufgaben, Abbruchpfade des Baus |
-| `test_versioncheck.py` | Auswertung der Herstellerauskunft in JSON, XML und Rohtext (Pfad, Ausdruck, Ersatz, Grenzfälle), `check.json` über einen Fehlschlag hinweg, die drei Fundstellen für die Prüfadresse, Vergleich Hersteller gegen lokal; das Ablesen der Download-Adresse (`urlRegex` an GitHub-JSON und HTML, `highest`, `{version}`), die Spalte URL samt Erklärungen, *Von URL laden* ohne stilles Ausweichen, der Versionsvorschlag bei festgeschriebener Version |
+| `test_versioncheck.py` | Auswertung der Herstellerauskunft in JSON, XML und Rohtext (Pfad, Ausdruck, Ersatz, Grenzfälle), `check.json` über einen Fehlschlag hinweg, die drei Fundstellen für die Prüfadresse, Vergleich Hersteller gegen lokal, der Versionsvorschlag bei festgeschriebener Version |
+| `test_downloadurl.py` | Die Download-Adresse: `urlRegex` an GitHub-JSON und HTML, `highest`, der eine Ablauf `resolve()` (Seite aus `urlPage` oder `checkUrl`, `{version}`, keine doppelte Anfrage, Regel ohne Seite), Vorschläge für Seite und Ausdruck, `check()` mit und ohne Prüfadresse, die Spalte URL samt Erklärungen, *Von URL laden* ohne stilles Ausweichen, die Entscheidungen des Dialogs (`prefill`, `page_hint`, `plan`) |
+| `test_archive.py` | Der Installer im ZIP-Archiv: Auswahl ohne Raten, `urlUnpack`, blankes ZIP gegen EXE mit Entpacker, Auspacken genau ans Ziel; *Von URL laden* und *Neues Paket anlegen* mit einem Archiv |
 | `test_probe.py` | Typerkennung in beiden Kodierungen, Blockgrenze, Version aus dem Namen beim Hersteller (an echten Installernamen, in beide Richtungen) und der gemerkte Quellname |
 | `test_driverpackage.py` | Der Typ `treiberpaket` von vorn bis hinten: Typtabelle, ein ganzer Bau, das Lesen der `.inf` (Version, Geräte, Katalog), das Erkennen eines ZIP-Archivs mit Entpacker, Anlegen eines Produkts aus einem Ordner, Befunde im Fenster |
 | `test_inno.py` | Setup-Typen, Komponenten und Aufgaben aus im Test erzeugten Setups, dazu echte Installer, sofern sie vorliegen |

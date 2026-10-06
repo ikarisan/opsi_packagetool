@@ -803,7 +803,9 @@ def archive_hint(archive):
     elif archive["msi"]:
         lines.append("Darin steckt eine MSI: " + ", ".join(archive["msi"]))
         lines.append("Weiter so: auspacken, die .msi nach files/ legen und "
-                     "[source] installer darauf setzen.")
+                     "[source] installer darauf setzen. Aus einem blanken "
+                     "ZIP-Archiv holt \"Von URL laden\" die .msi von selbst, sobald "
+                     "installer auf .msi endet.")
     elif archive["exe"]:
         lines.append("Darin: " + ", ".join(archive["exe"]))
         lines.append("Weiter so: auspacken und das eigentliche Setup analysieren.")

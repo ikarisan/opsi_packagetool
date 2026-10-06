@@ -23,6 +23,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import review as review_mod      # noqa: E402
+import downloadurl               # noqa: E402
 import versioncheck              # noqa: E402
 
 try:
@@ -594,7 +595,7 @@ def download_state(source, check, vendor_char, needs_installer=True):
     if not needs_installer:
         return "", "", ""
     url = str(source.get("url") or "").strip()
-    if versioncheck.has_download_rule(source):
+    if downloadurl.has_rule(source):
         problem = str(check.get("download_error") or "").strip()
         found = str(check.get("download_url") or "").strip()
         if problem:
@@ -680,7 +681,7 @@ def fixed_version_hint(source, before, after, check, file_mtime=None):
         (before.get("size"), before.get("vendor_filename"))
         != (after.get("size"), after.get("vendor_filename")))
     url = str(source.get("url") or "").strip()
-    from_latest = versioncheck.has_download_rule(source) or (url and not url_version(url))
+    from_latest = downloadurl.has_rule(source) or (url and not url_version(url))
     fresh = False
     try:
         checked = datetime.datetime.fromisoformat(str(check.get("checked_at") or ""))
@@ -705,7 +706,7 @@ def stale_url_warning(source, check, vendor_char, local):
     ueberholt hat. "" sonst. Geladen wird trotzdem - die Datei koennte neu
     signiert sein -, aber niemand soll sich ueber die alte Version wundern.
     """
-    if versioncheck.has_download_rule(source) or vendor_char != V_NEWER[0]:
+    if downloadurl.has_rule(source) or vendor_char != V_NEWER[0]:
         return ""
     in_url = url_version(source.get("url"))
     if not in_url:

@@ -190,7 +190,7 @@ TASKS_DEFAULT = "(Vorgabe des Installers)"
 # stehen laesst).
 #
 # "Herkunft" ist davon abgetrennt: woher die Datei kommt (url, urlPage,
-# urlRegex, urlPick) und woher die Herstellerversion (check*). Zusammen
+# urlRegex, urlPick, urlUnpack) und woher die Herstellerversion (check*). Zusammen
 # mit den uebrigen Produktfeldern und der Bildvorschau wuerde die Karte
 # Produkt sonst hoeher als ein 800 Punkte hoher Bildschirm.
 #
@@ -239,6 +239,16 @@ URL_TIPS = {
                 "first (Vorgabe): der erste auf der Seite.\n"
                 "highest: der mit der höchsten Versionsnummer - für Seiten, die "
                 "alle Versionen auflisten, wie python.org/downloads/windows."),
+    "urlUnpack": ("Nur wenn die Adresse ein ZIP-Archiv liefert, in dem der "
+                  "Installer steckt: welche Datei daraus genommen wird.\n\n"
+                  "Leer (Vorgabe): die einzige Datei im Archiv mit der Endung "
+                  "des Installers - eine .msi, wenn [source] installer auf .msi "
+                  "endet. Das genügt fast immer.\n\n"
+                  "Liegen mehrere solche Dateien im Archiv, ein regulärer "
+                  "Ausdruck, der nur auf den Pfad der gewünschten passt, z. B.\n"
+                  r"  x64\.msi$" "\n\n"
+                  "„Von URL laden“ nennt im Protokoll, was ausgepackt wurde - "
+                  "und bei mehreren Kandidaten alle."),
 }
 
 FIELDS = (
@@ -282,6 +292,10 @@ FIELDS = (
      "values": ("", "first", "highest"),
      "group": "Herkunft", "label": "Download: bei mehreren Treffern (leer = first)",
      "only_on_rule": ("needs_installer", True), "tip": URL_TIPS["urlPick"]},
+    # Der Installer steckt in einem ZIP-Archiv - siehe archive.py.
+    {"key": "urlUnpack", "section": "source", "kind": "text",
+     "group": "Herkunft", "label": "Download: Datei im ZIP-Archiv (leer = die einzige passende)",
+     "only_on_rule": ("needs_installer", True), "tip": URL_TIPS["urlUnpack"]},
     # Die Versionspruefung. Getrennt von der Download-Adresse, weil beide
     # selten dieselbe sind: geladen wird die Datei, gefragt wird eine
     # Auskunft. Wo die Adresse herkommt, steht in howto.md; der Menuepunkt
@@ -622,7 +636,7 @@ def check_field_value(field, text):
                 return ("{0}: '{1}' ist keine ganze Zahl. Erwartet werden "
                         "Zahlen mit Komma, z. B. 0, 3010.".format(
                             field["label"], part.strip()))
-    if field.get("key") == "source.urlRegex" and text:
+    if field.get("key") in ("source.urlRegex", "source.urlUnpack") and text:
         # Ein kaputter Ausdruck fiele sonst erst beim naechsten "Von URL
         # laden" auf - als Fehler mitten im Lauf.
         try:

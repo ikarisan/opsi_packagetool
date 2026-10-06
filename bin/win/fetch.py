@@ -9,12 +9,16 @@ ausgefuehrt.
 
 Steht dort eine Versionsnummer, veraltet die Adresse mit jedem Release.
 Dann wird sie besser ermittelt statt hinterlegt: [source] urlRegex liest
-sie aus einer Seite des Herstellers ab, siehe versioncheck.py.
+sie aus einer Seite des Herstellers ab, siehe downloadurl.py.
 
 Der Zieldateiname kommt aus [source] installer und ist damit stabil,
 auch wenn der Hersteller die Versionsnummer in seinen Dateinamen
 schreibt. Genau darauf beruht die ganze Werkzeugkette: der Dateiname
 im Repository aendert sich nie, die Version kommt aus der Datei selbst.
+
+Liefert die Adresse ein ZIP-Archiv, in dem der Installer steckt, wird er
+ausgepackt (archive.py): die einzige Datei mit der Endung des Ziels, oder
+die, auf die [source] urlUnpack passt.
 
 Wie der Hersteller die Datei nennt, wird trotzdem festgehalten - in
 probe.json unter quellname. Gibt die Datei selbst keine brauchbare
@@ -31,9 +35,10 @@ import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import archive  # noqa: E402
+import downloadurl  # noqa: E402
 import ofwhttp  # noqa: E402
 import probe  # noqa: E402
-import versioncheck  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -53,6 +58,36 @@ def product_config(product_id):
         raise FetchError("product.toml ist fehlerhaft: " + str(exc))
 
 
+def place(staging, dest, source, log=print):
+    """
+    Legt die geladene Datei ans Ziel. Ist sie ein ZIP-Archiv und das Ziel
+    ein Installer, wird der Installer daraus ausgepackt - welcher, sagt
+    [source] urlUnpack, sonst die einzige Datei mit der Endung des Ziels.
+
+    Rueckgabe: der Pfad im Archiv, "" wenn nichts auszupacken war.
+    """
+    pattern = (source.get("urlUnpack") or "").strip()
+    extension = os.path.splitext(dest)[1].lower()
+    if not archive.is_plain_zip(staging):
+        if pattern:
+            raise FetchError(
+                "[source] urlUnpack ist gesetzt, die Adresse liefert aber kein "
+                "ZIP-Archiv. Liefert der Hersteller den Installer jetzt direkt "
+                "aus, gehoert urlUnpack geleert.")
+        os.replace(staging, dest)
+        return ""
+    if not pattern and extension not in archive.INSTALLER_EXTENSIONS:
+        # Ein Ziel, das selbst ein Archiv sein darf (.zip), bleibt eines.
+        os.replace(staging, dest)
+        return ""
+    names = archive.member_names(staging)
+    member = archive.choose(names, (extension,), pattern)
+    log("  Die Adresse liefert ein ZIP-Archiv ({0} Dateien). Daraus wird "
+        "ausgepackt: {1}".format(len(names), member))
+    archive.extract(staging, member, dest)
+    return member
+
+
 def fetch_product(product_id, cfg=None, log=print, remember=True):
     """
     Laedt die Installerdatei von [source] url.
@@ -65,7 +100,7 @@ def fetch_product(product_id, cfg=None, log=print, remember=True):
     source = product.get("source", {})
     url = (source.get("url") or "").strip()
     rel = source.get("installer")
-    resolve = versioncheck.has_download_rule(source)
+    resolve = downloadurl.has_rule(source)
 
     # Zuerst die Frage, ob es ueberhaupt etwas zu laden gibt: ein
     # Dateipaket (files) hat weder Adresse noch Installer, und das ist
@@ -82,11 +117,12 @@ def fetch_product(product_id, cfg=None, log=print, remember=True):
         # vorher geprueft wurde. Scheitert das, wird NICHT auf [source] url
         # ausgewichen - das luede still die alte Version.
         log("  Adresse wird ermittelt (urlRegex) ...")
-        url, error = versioncheck.resolve_download(source, cfg=cfg)
+        url, error = downloadurl.resolve_url(source, cfg=cfg)
         if error:
             raise FetchError("Die Download-Adresse liess sich nicht ermitteln.\n"
-                             + error + "\n\nPruefen ohne zu laden:  python "
-                             "bin\\win\\versioncheck.py --download " + product_id)
+                             + error + "\n\nPruefen ohne zu laden: im Panel Produkt -> "
+                             "Download-Adresse einrichten ..., oder  python "
+                             "bin\\win\\downloadurl.py " + product_id)
         log("  ermittelt: " + url)
 
     dest = os.path.join(ROOT, "products", product_id, rel.replace("/", os.sep))
@@ -94,10 +130,27 @@ def fetch_product(product_id, cfg=None, log=print, remember=True):
     log("  Ziel  : " + dest)
 
     previous = os.path.getsize(dest) if os.path.isfile(dest) else 0
+    # Erst neben das Ziel laden: ob ein Archiv kommt, zeigt erst die Datei
+    # selbst, und passt darin nichts, soll der bisherige Installer noch
+    # dastehen. Die Endung bleibt, weil ofwhttp daran eine Webseite an
+    # Stelle eines Installers erkennt.
+    staging = os.path.join(os.path.dirname(dest), "~" + os.path.basename(dest))
     try:
-        _path, vendor_filename = ofwhttp.download(url, dest, cfg=cfg, log=log)
-    except ofwhttp.DownloadError as exc:
+        _path, vendor_filename = ofwhttp.download(
+            url, staging, cfg=cfg, log=lambda line: log(line.replace(staging, dest)))
+        member = place(staging, dest, source, log)
+    except (ofwhttp.DownloadError, archive.ArchiveError) as exc:
         raise FetchError(str(exc))
+    finally:
+        if os.path.exists(staging):
+            try:
+                os.remove(staging)
+            except OSError:
+                pass
+    if member:
+        # Die Version steht im Namen der Datei, die jetzt im Repository
+        # liegt - nicht im Namen des Archivs.
+        vendor_filename = os.path.basename(member)
 
     now = os.path.getsize(dest)
     probe.remember_vendor_filename(product_id, vendor_filename, now)

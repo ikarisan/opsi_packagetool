@@ -630,13 +630,14 @@ def run_gui():
         Fragt bei den Herstellern nach. Ohne Auswahl laeuft es ueber alle
         Produkte, fuer die eine [source] checkUrl hinterlegt ist - genau
         das ist der uebliche Fall: einmal am Tag wissen wollen, was
-        ansteht.
+        ansteht. Dazu kommen Produkte, die nur eine Regel fuer die
+        Download-Adresse haben (urlRegex): die wird hier mit geprueft.
         """
         products = [p for p in selected_products()
-                    if versioncheck.has_check_url(p)]
+                    if versioncheck.is_checkable(p)]
         without_url = [p for p in selected_products() if p not in products]
         if not selected_products():
-            products = [p for p in status.list_products() if versioncheck.has_check_url(p)]
+            products = [p for p in status.list_products() if versioncheck.is_checkable(p)]
             without_url = []
         if not products:
             messagebox.showinfo(

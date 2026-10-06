@@ -34,6 +34,7 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import archive                            # noqa: E402
 import ofwhttp                            # noqa: E402
 import probe as probe_mod                 # noqa: E402
 from review import known_installer_types  # noqa: E402
@@ -87,12 +88,17 @@ def display_name_pattern(data):
     return (base + "*") if base else ""
 
 
+# Endungen, bei denen die Adresse selbst schon die Datei ist.
+DIRECT = (".msi", ".exe", ".zip")
+
+
 def resolve(url, cfg, log):
     """
     Ermittelt zu einer Adresse die tatsaechlich zu ladende Adresse und
     die Dateiendung. Drei Faelle, in dieser Reihenfolge:
 
-    1. Die Adresse endet auf .msi oder .exe - fertig.
+    1. Die Adresse endet auf .msi, .exe oder .zip - fertig. Ein ZIP ist
+       ein Archiv, in dem der Installer steckt; create() packt ihn aus.
 
     2. Sie enthaelt eine eingebettete Adresse in einem Parameter. So
        arbeiten Downloadseiten wie adoptium.net/de/download?link=...
@@ -105,7 +111,7 @@ def resolve(url, cfg, log):
     Rueckgabe: (adresse, endung)
     """
     extension = os.path.splitext(urllib.parse.urlparse(url).path)[1].lower()
-    if extension in (".msi", ".exe"):
+    if extension in DIRECT:
         return url, extension
 
     # 2. eingebettete Adresse in den Parametern
@@ -114,7 +120,7 @@ def resolve(url, cfg, log):
             if not value.lower().startswith(("http://", "https://")):
                 continue
             inner = os.path.splitext(urllib.parse.urlparse(value).path)[1].lower()
-            if inner in (".msi", ".exe"):
+            if inner in DIRECT:
                 log("Die Adresse ist eine Downloadseite. Verwende die darin "
                     "enthaltene Adresse:")
                 log("  " + value)
@@ -124,9 +130,9 @@ def resolve(url, cfg, log):
     log("Der Adresse ist der Dateityp nicht anzusehen - frage den Server ...")
     target, name = ofwhttp.probe_download(url, cfg=cfg)
     inner = os.path.splitext(name)[1].lower()
-    if inner not in (".msi", ".exe"):
+    if inner not in DIRECT:
         inner = os.path.splitext(urllib.parse.urlparse(target).path)[1].lower()
-    if inner in (".msi", ".exe"):
+    if inner in DIRECT:
         log("  Server nennt: " + (name or target))
         return url, inner
     return url, inner
@@ -409,28 +415,68 @@ def create(product_id, source_kind, source_value, cfg=None, log=print):
     else:
         extension = os.path.splitext(source_value)[1].lower()
     is_driver = extension == ".inf" and source_kind == "file"
-    if extension not in (".msi", ".exe", ".msu") and not is_driver:
+    is_archive = extension == ".zip"
+    if extension not in (".msi", ".exe", ".msu") and not is_driver and not is_archive:
         raise NewProductError(
-            "Es werden nur .msi-, .exe- und .msu-Dateien unterstuetzt - und "
-            "die .inf eines Treiberpakets, wenn sie als Datei gewaehlt wird. "
+            "Es werden nur .msi-, .exe- und .msu-Dateien unterstuetzt, ein "
+            "ZIP-Archiv, in dem genau eine solche Datei steckt - und die .inf "
+            "eines Treiberpakets, wenn sie als Datei gewaehlt wird. "
             "Gefunden: " + (extension or "keine Endung")
         )
 
-    # Stabiler Dateiname im Repository: die Version steckt in der Datei,
-    # nicht im Namen. Dadurch aendert sich source.installer beim naechsten
-    # Update nicht.
-    #
-    # Ausnahme Treiberpaket: die .inf behaelt ihren Namen. Unter ihm fuehrt
-    # Windows das Paket im Treiberspeicher, und daran erkennt der Client es
-    # wieder.
-    installer_name = (os.path.basename(source_value) if is_driver
-                      else product_id + "-x64" + extension)
     files_dir = os.path.join(product_dir, "files")
-    target = os.path.join(files_dir, installer_name)
-
     notes = []
     try:
-        if is_driver:
+        member = ""
+        if is_archive:
+            # Der Installer steckt in einem Archiv. Erst wenn feststeht,
+            # welche Datei das ist, steht auch die Endung fest.
+            os.makedirs(files_dir)
+            if source_kind == "url":
+                packed = os.path.join(product_dir, "download.zip")
+                log("Lade herunter: " + source_value)
+                ofwhttp.download(source_value, packed, cfg=cfg, log=log)
+            else:
+                packed = source_value
+                if not os.path.isfile(packed):
+                    raise NewProductError("Die Datei gibt es nicht: " + packed)
+            try:
+                if not archive.is_plain_zip(packed):
+                    raise archive.ArchiveError("Die Datei ist kein ZIP-Archiv.")
+                names = archive.member_names(packed)
+                member = archive.choose(names)
+            except archive.ArchiveError as exc:
+                raise NewProductError(
+                    str(exc) + "\n\nAbhilfe: das Archiv von Hand auspacken und "
+                    "die gewuenschte Datei unter \"Datei\" waehlen.")
+            extension = os.path.splitext(member)[1].lower()
+            log("Das ZIP-Archiv enthaelt {0} Dateien. Installer darin: {1}".format(
+                len(names), member))
+
+        # Stabiler Dateiname im Repository: die Version steckt in der Datei,
+        # nicht im Namen. Dadurch aendert sich source.installer beim naechsten
+        # Update nicht.
+        #
+        # Ausnahme Treiberpaket: die .inf behaelt ihren Namen. Unter ihm fuehrt
+        # Windows das Paket im Treiberspeicher, und daran erkennt der Client es
+        # wieder.
+        installer_name = (os.path.basename(source_value) if is_driver
+                          else product_id + "-x64" + extension)
+        target = os.path.join(files_dir, installer_name)
+
+        if is_archive:
+            try:
+                archive.extract(packed, member, target)
+            except archive.ArchiveError as exc:
+                raise NewProductError(str(exc))
+            if source_kind == "url":
+                os.remove(packed)
+                notes.append(
+                    "Der Hersteller liefert ein ZIP-Archiv; installiert wird daraus "
+                    + member + ". \"Von URL laden\" packt die Datei bei jedem Laden "
+                    "wieder aus - passen einmal mehrere, waehlt [source] urlUnpack.")
+            vendor_filename = os.path.basename(member)
+        elif is_driver:
             # Ein Treiberpaket ist der ganze Ordner: die .inf nennt ihre
             # Dateien relativ zu sich selbst, und der Katalog daneben ist
             # die Signatur.

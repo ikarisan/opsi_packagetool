@@ -5,13 +5,20 @@ die sich selbst aktualisiert.
 
 Eine feste Adresse mit Versionsnummer veraltet mit jedem Release, und
 "Von URL laden" laedt dann still die alte Datei. Hier wird statt dessen
-ein Ausdruck eingerichtet, der die Adresse bei jedem Laden von einer
-Seite des Herstellers abliest - [source] urlPage, urlRegex, urlPick.
+eine Regel eingerichtet, die die Adresse bei jedem Laden von einer Seite
+des Herstellers abliest - [source] urlPage, urlRegex, urlPick. Dazu
+urlUnpack fuer Hersteller, die den Installer in ein ZIP-Archiv packen:
+welche Datei daraus genommen wird.
 
 Der Kern des Fensters ist das Ausprobieren: die Seite wird EINMAL
 geholt, danach wird der Ausdruck bei jedem Tastendruck gegen diesen Text
 ausgewertet, ohne neue Anfrage. Treffer, Auswahl und fertige Adresse
-stehen sofort da. Die Auswertung selbst macht versioncheck.py.
+stehen sofort da. Ermitteln und Auswerten macht downloadurl.py.
+
+Was das Fenster entscheidet, steht als Funktion ohne Tk vor dem Fenster:
+prefill() (womit die Felder anfangen), page_hint() (welche Seite gilt)
+und plan() (was "Uebernehmen" schreibt). So laesst es sich pruefen, ohne
+ein Fenster zu oeffnen.
 """
 
 import os
@@ -19,27 +26,141 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import downloadurl                   # noqa: E402
 import ofwhttp                       # noqa: E402
 import panel_status as status        # noqa: E402
 import review as review_mod          # noqa: E402
 import versioncheck                  # noqa: E402
 
-# Die Mouse-Over-Texte der drei Felder. Sie stehen hier und nicht an den
+# Die Mouse-Over-Texte der Felder. Sie stehen hier und nicht an den
 # Feldern, weil das Bestaetigungsfenster (review.FIELDS) dieselben
 # Erklaerungen braucht - siehe review.URL_TIPS.
 TIPS = review_mod.URL_TIPS
+
+KEYS = ("urlPage", "urlRegex", "urlPick", "urlUnpack")
 
 INTRO = ("Enthält die Download-Adresse eine Versionsnummer, veraltet sie mit dem "
          "nächsten Release, und „Von URL laden“ holt still die alte Datei. Hier "
          "wird die Adresse statt dessen bei jedem Laden von einer Seite des "
          "Herstellers abgelesen.\n\n"
-         "1. „Seite holen“ lädt die Seite einmal.  2. Den Ausdruck anpassen - "
-         "das Ergebnis erscheint sofort unten.  3. „Adresse ermitteln“ prüft die "
+         "Am schnellsten: „Vorschlag einsetzen“ bildet Seite und Ausdruck aus der "
+         "bisherigen Adresse und zeigt sofort, was sie treffen. Sonst: "
+         "1. „Seite holen“ lädt die Seite einmal.  2. Den Ausdruck anpassen - das "
+         "Ergebnis erscheint beim Tippen.  3. „Adresse ermitteln“ prüft die "
          "gefundene Adresse (nur Kopfzeilen, kein Download).  4. „Übernehmen“.")
 
+CHECK_LABEL = "Diese Seite auch als Versionsprüfung eintragen (checkUrl)"
+CHECK_TIP = ("Für dieses Produkt ist noch keine Versionsprüfung eingerichtet. Die "
+             "Releases-API von GitHub nennt in derselben Antwort auch die Version "
+             "(tag_name).\n\n"
+             "Mit Haken trägt „Übernehmen“ die Seite als checkUrl ein, dazu "
+             "checkJson = tag_name und einen Ausdruck für die Versionsnummer. "
+             "urlPage bleibt dann leer - gelesen wird die Antwort der Prüfadresse, "
+             "eine Anfrage für beides. Danach füllt „Versionen prüfen“ die Spalte "
+             "„Version Hersteller“.\n\n"
+             "Passt die abgelesene Version nicht (jedes Projekt schreibt seinen Tag "
+             "anders): Produkt → Prüfadresse suchen …\n\n"
+             "Ausgegraut, wenn es schon eine Prüfadresse gibt oder die Seite keine "
+             "Releases-API von GitHub ist.")
+
+
+# ---------------------------------------------------------------------
+# Was das Fenster entscheidet - ohne Tk
+# ---------------------------------------------------------------------
+
+def prefill(source):
+    """
+    Womit die Felder anfangen: (werte, vorgeschlagen).
+
+    Was in product.toml steht, bleibt. Wo nichts steht und [source] url
+    eine GitHub-Release-Adresse ist, steht gleich der Vorschlag im Feld -
+    der Ausdruck und die Seite dazu. "vorgeschlagen" nennt die Schluessel,
+    die so gefuellt wurden; geschrieben wird erst mit "Uebernehmen".
+    """
+    values = {key: str(source.get(key) or "").strip() for key in KEYS}
+    values["urlPick"] = values["urlPick"] or "first"
+    suggested = []
+    if not values["urlRegex"]:
+        values["urlRegex"] = downloadurl.github_regex(source.get("url"))
+        if values["urlRegex"]:
+            suggested.append("urlRegex")
+    if not values["urlPage"]:
+        # Die Seite dazu, wenn der Ausdruck gerade vorgeschlagen wurde (er
+        # passt nur auf die Releases-API) oder wenn es sonst gar keine gaebe.
+        page = downloadurl.suggest_page(dict(source, **values))
+        if page and ("urlRegex" in suggested
+                     or not downloadurl.effective_page(source)[0]):
+            values["urlPage"] = page
+            suggested.append("urlPage")
+    return values, suggested
+
+
+def page_hint(values):
+    """
+    Der Satz unter dem Feld urlPage - welche Seite gelesen wird:
+    (text, fehlt). values ist [source] mit dem Stand der Felder.
+    """
+    page, origin = downloadurl.effective_page(values)
+    if origin == downloadurl.FROM_PAGE:
+        return ("{version} wird durch die Herstellerversion aus der "
+                "Versionsprüfung ersetzt." if "{version}" in page else ""), False
+    if origin == downloadurl.FROM_CHECK:
+        return "Leer - gelesen wird die Antwort der Prüfadresse (checkUrl): " + page, False
+    return ("Leer, und eine Prüfadresse gibt es nicht - hier gehört die Seite hin, "
+            "auf der die Download-Adresse steht. „Vorschlag einsetzen“ hilft."), True
+
+
+def can_add_check(source, values):
+    """True, wenn die Seite auch die Versionspruefung des Produkts werden kann."""
+    return (not str(source.get("checkUrl") or "").strip()
+            and downloadurl.is_github_release_api(values.get("urlPage")))
+
+
+def plan(source, values, with_check=False):
+    """
+    Was "Uebernehmen" nach product.toml schreibt: ([(schluessel, wert)], fehler).
+
+    Mit Fehler wird nichts geschrieben. with_check traegt die Seite
+    zusaetzlich als Versionspruefung ein (siehe CHECK_TIP) - nur wo
+    can_add_check() das zulaesst.
+    """
+    values = {key: str(values.get(key) or "").strip() for key in KEYS}
+    for key in ("urlRegex", "urlUnpack"):
+        problem = review_mod.check_field_value(
+            {"key": "source." + key, "kind": "text", "label": key}, values[key])
+        if problem:
+            return [], problem
+
+    writes = []
+    if with_check and can_add_check(source, values):
+        writes = list(downloadurl.github_check_settings(values["urlPage"]).items())
+        # Dieselbe Antwort fuer beides: urlPage bleibt leer.
+        values["urlPage"] = ""
+    after = dict(source, **dict(writes))
+    after.update(values)
+    if values["urlRegex"] and not downloadurl.effective_page(after)[0]:
+        return [], ("Es fehlt die Seite, auf der die Download-Adresse steht "
+                    "(urlPage). Ohne sie könnte „Von URL laden“ nichts ermitteln. "
+                    "„Vorschlag einsetzen“ trägt sie ein, wo sie sich aus der "
+                    "bisherigen Adresse ergibt.")
+    for key in KEYS:
+        value = values[key]
+        if key == "urlPick" and value == "first":
+            value = ""
+        # Leere Werte nur schreiben, wo der Schluessel schon steht - sonst
+        # bekaeme jede product.toml leere Zeilen.
+        if not value and key not in source:
+            continue
+        writes.append((key, value))
+    return writes, ""
+
+
+# ---------------------------------------------------------------------
+# Das Fenster
+# ---------------------------------------------------------------------
 
 def show_download_url(env):
-    """Richtet urlPage, urlRegex und urlPick fuer das gewaehlte Produkt ein."""
+    """Richtet urlPage, urlRegex, urlPick und urlUnpack fuer das gewaehlte Produkt ein."""
     import tkinter as tk
     from tkinter import messagebox, ttk
 
@@ -75,39 +196,50 @@ def show_download_url(env):
     fixed_label.grid(row=1, column=1, columnspan=2, sticky="w", pady=2)
     env.with_note(fixed_label, TIPS["url"])
 
-    page_var = tk.StringVar(value=(source.get("urlPage") or "").strip())
-    regex_var = tk.StringVar(value=(source.get("urlRegex") or "").strip())
-    pick_var = tk.StringVar(value=(source.get("urlPick") or "").strip() or "first")
+    start, suggested = prefill(source)
+    page_var = tk.StringVar(value=start["urlPage"])
+    regex_var = tk.StringVar(value=start["urlRegex"])
+    pick_var = tk.StringVar(value=start["urlPick"])
+    unpack_var = tk.StringVar(value=start["urlUnpack"])
+    check_var = tk.BooleanVar(value=True)
 
-    # Ohne eigenen Ausdruck, aber mit einer GitHub-Release-Adresse: der
-    # Vorschlag steht gleich im Feld. Eingetragen wird er erst mit
-    # "Uebernehmen".
-    suggested = ""
-    if not regex_var.get():
-        suggested = versioncheck.github_download_regex(fixed)
-        regex_var.set(suggested)
-
-    rows = (("urlPage", ttk.Entry(frame, textvariable=page_var, width=80)),
-            ("urlRegex", ttk.Entry(frame, textvariable=regex_var, width=80,
-                                   font=("Consolas", 9))),
-            ("urlPick", ttk.Combobox(frame, textvariable=pick_var, width=12,
-                                     state="readonly",
-                                     values=versioncheck.PICK_MODES)))
-    for number, (key, widget) in enumerate(rows, start=2):
+    def field(row, key, widget, sticky="ew"):
         label = ttk.Label(frame, text=key + ":")
-        label.grid(row=number, column=0, sticky="w", pady=2)
-        widget.grid(row=number, column=1, columnspan=2,
-                    sticky="w" if key == "urlPick" else "ew", pady=2)
+        label.grid(row=row, column=0, sticky="w", pady=2)
+        widget.grid(row=row, column=1, columnspan=2, sticky=sticky, pady=2)
         env.with_note(label, TIPS[key])
         env.with_note(widget, TIPS[key])
 
-    result = tk.Text(frame, height=14, width=100, wrap="word", font=("Consolas", 9))
-    result.grid(row=6, column=0, columnspan=3, sticky="nsew", pady=(8, 4))
-    frame.rowconfigure(6, weight=1)
+    field(2, "urlPage", ttk.Entry(frame, textvariable=page_var, width=80))
+    # Welche Seite gilt, steht unter dem Feld: dass eine leere urlPage "die
+    # Antwort der Pruefadresse" heisst, sieht man dem leeren Feld nicht an.
+    hint_label = ttk.Label(frame, text="", foreground="#555", wraplength=640,
+                           justify="left")
+    hint_label.grid(row=3, column=1, columnspan=2, sticky="w")
+    env.with_note(hint_label,
+                  "Welche Seite „Seite holen“ und „Von URL laden“ lesen. Ist "
+                  "urlPage leer, ist es die Antwort der Prüfadresse (checkUrl) - "
+                  "bei GitHub nennt die Releases-API Version und Adressen in "
+                  "einer Antwort. Gibt es keine Prüfadresse, muss die Seite hier "
+                  "stehen.")
+    field(4, "urlRegex", ttk.Entry(frame, textvariable=regex_var, width=80,
+                                   font=("Consolas", 9)))
+    field(5, "urlPick", ttk.Combobox(frame, textvariable=pick_var, width=12,
+                                     state="readonly", values=downloadurl.PICK_MODES),
+          sticky="w")
+    field(6, "urlUnpack", ttk.Entry(frame, textvariable=unpack_var, width=80,
+                                    font=("Consolas", 9)))
+    check_box = ttk.Checkbutton(frame, text=CHECK_LABEL, variable=check_var)
+    check_box.grid(row=7, column=1, columnspan=2, sticky="w", pady=(2, 0))
+    env.with_note(check_box, CHECK_TIP)
 
-    # Die einmal geholte Seite: (adresse, text). Der Ausdruck wird gegen
-    # diesen Text ausgewertet, solange sich die Seite nicht aendert.
-    page_state = {"page": "", "text": None}
+    result = tk.Text(frame, height=14, width=100, wrap="word", font=("Consolas", 9))
+    result.grid(row=8, column=0, columnspan=3, sticky="nsew", pady=(8, 4))
+    frame.rowconfigure(8, weight=1)
+
+    # Die einmal geholte Seite. Der Ausdruck wird gegen diesen Text
+    # ausgewertet, solange sich die Seite nicht aendert.
+    page_state = {"page": "", "origin": "", "version": "", "text": None}
 
     def say(text):
         result.delete("1.0", "end")
@@ -118,61 +250,95 @@ def show_download_url(env):
         values["urlPage"] = page_var.get().strip()
         values["urlRegex"] = regex_var.get().strip()
         values["urlPick"] = pick_var.get().strip()
+        values["urlUnpack"] = unpack_var.get().strip()
         return values
+
+    def suggestion():
+        """Der Vorschlag fuer den Ausdruck; mit geholter Seite nur einer, der dort trifft."""
+        return downloadurl.suggest_regex(fixed, page_state["text"] or "")
 
     def evaluate(*_args):
         """Laeuft bei jeder Aenderung am Ausdruck - ohne Netz."""
         if page_state["text"] is None:
             return
-        found = versioncheck.evaluate_download(
-            page_state["text"], current_source(), page_state["page"])
-        lines = ["Seite  : " + page_state["page"],
-                 "Antwort: {0} Zeichen, {1} Treffer".format(
-                     len(page_state["text"]), found["count"]), ""]
-        for match in found["matches"]:
-            lines.append(("* " if match == found["chosen"] else "  ") + match)
-        if found["count"] > len(found["matches"]):
-            lines.append("  ... und {0} weitere".format(
-                found["count"] - len(found["matches"])))
-        lines.append("")
-        if found["error"]:
-            lines.append("FEHLER: " + found["error"])
-        else:
-            lines.append("Gewählt (*): " + found["chosen"])
-            lines.append("Adresse    : " + found["url"])
-            lines.append("")
-            lines.append("„Adresse ermitteln“ prüft sie, ohne die Datei zu laden.")
+        found = downloadurl.evaluate(page_state["text"], current_source(),
+                                     page_state["page"])
+        found.update(origin=page_state["origin"], version=page_state["version"],
+                     text=page_state["text"])
+        lines = downloadurl.describe(found)
+        proposal = suggestion()
+        if found["error"] and proposal and proposal != regex_var.get().strip():
+            # Trifft der eingetragene Ausdruck nichts, der Vorschlag aus
+            # der festen Adresse aber schon, steht er gleich dabei.
+            lines += ["", "VORSCHLAG aus der bisherigen Adresse (url) - trifft auf "
+                          "dieser Seite:", "  " + proposal,
+                      "„Vorschlag einsetzen“ trägt ihn ins Feld urlRegex ein."]
+        elif not found["error"]:
+            lines += ["", "„Adresse ermitteln“ prüft sie, ohne die Datei zu laden."]
         say("\n".join(lines))
 
+    def page_changed(*_args):
+        """Die Seite im Feld ist nicht mehr die geholte: nichts Altes auswerten."""
+        text, missing = page_hint(current_source())
+        hint_label.configure(text=text, foreground="#b00020" if missing else "#555")
+        possible = can_add_check(source, current_source())
+        check_box.state(["!disabled"] if possible else ["disabled"])
+        if page_state["text"] is not None:
+            page_state["text"] = None
+            say("Die Seite hat sich geändert. „Seite holen“ lädt sie neu.")
+
     def fetch_page():
-        values = current_source()
-        version = ""
+        """Holt die Seite und wertet aus. Rueckgabe: True, wenn sie geholt ist."""
         env.busy(True, "Seite wird geholt ...")
         env.root.update_idletasks()
         try:
-            if "{version}" in values["urlPage"]:
-                version, error = versioncheck.fetch_version(values, ofwhttp.load_config())
-                if error:
-                    say("Für {version} in urlPage wird die Herstellerversion "
-                        "gebraucht, die Versionsprüfung scheiterte aber:\n" + error)
-                    return
-            page = versioncheck.download_page(values, version)
-            text = ofwhttp.get_text(page, cfg=ofwhttp.load_config(),
-                                    max_bytes=8 * 1024 * 1024, accept=None)
-        except (versioncheck.CheckError, ofwhttp.DownloadError) as exc:
-            say(str(exc))
-            return
+            found = downloadurl.fetch_page(current_source(), cfg=ofwhttp.load_config())
         finally:
             env.busy(False, "Bereit.")
-        page_state["page"], page_state["text"] = page, text
+        if found["text"] is None:
+            lines = downloadurl.describe(found)
+            page = downloadurl.suggest_page(current_source())
+            if page and not page_var.get().strip():
+                lines += ["", "Für die bisherige Adresse (url) stehen die Dateien auf",
+                          "  " + page,
+                          "„Vorschlag einsetzen“ trägt diese Seite ein."]
+            say("\n".join(lines))
+            return False
+        page_state.update(page=found["page"], origin=found["origin"],
+                          version=found["version"], text=found["text"])
         evaluate()
+        return True
+
+    def insert_suggestion():
+        if not fixed:
+            say("Kein Vorschlag möglich: Das Produkt hat keine feste Adresse "
+                "([source] url), aus deren Dateiname sich ein Ausdruck bilden "
+                "ließe. Über dem Feld urlRegex stehen Beispiele (Maus darauf halten).")
+            return
+        # Erst die Seite: ohne sie laesst sich nichts holen, und der Ausdruck
+        # fuer GitHub passt nur auf die Releases-API.
+        page = downloadurl.suggest_page(current_source())
+        if page and not page_var.get().strip():
+            page_var.set(page)
+        if page_state["text"] is None and not fetch_page():
+            return
+        proposal = suggestion()
+        if not proposal:
+            say("Kein Vorschlag: Der Dateiname der bisherigen Adresse\n  " + fixed
+                + "\nsteht auf dieser Seite nicht in einer Adresse, auch nicht mit "
+                "anderer Versionsnummer. Steht die Datei auf einer anderen Seite, "
+                "gehört deren Adresse nach urlPage."
+                + downloadurl.near_download(page_state["text"]))
+            return
+        if proposal != regex_var.get().strip():
+            # Das Setzen loest evaluate() aus.
+            regex_var.set(proposal)
 
     def check_address():
-        if page_state["text"] is None:
-            say("Erst „Seite holen“.")
+        if page_state["text"] is None and not fetch_page():
             return
-        found = versioncheck.evaluate_download(
-            page_state["text"], current_source(), page_state["page"])
+        found = downloadurl.evaluate(page_state["text"], current_source(),
+                                     page_state["page"])
         if found["error"]:
             evaluate()
             return
@@ -186,67 +352,95 @@ def show_download_url(env):
         finally:
             env.busy(False, "Bereit.")
         say("\n".join(["Adresse  : " + found["url"]]
-                      + versioncheck.describe_probe(details)))
+                      + downloadurl.describe_probe(details)))
 
     def apply():
-        values = current_source()
-        for key in ("urlPage", "urlRegex", "urlPick"):
-            value = values[key]
-            if key == "urlPick" and value == "first":
-                value = ""
-            # Leere Werte nur schreiben, wo der Schluessel schon steht -
-            # sonst bekaeme jede product.toml drei leere Zeilen.
-            if not value and key not in source:
-                continue
+        with_check = bool(check_var.get()) and can_add_check(source, current_source())
+        writes, problem = plan(source, current_source(), with_check)
+        if problem:
+            say(problem)
+            return
+        for key, value in writes:
             review_mod.set_value(toml_path, "source", key, value)
-            env.emit("  product.toml: [source] {0} = \"{1}\"".format(key, value))
+            env.emit("  product.toml: [source] {0} = {1}".format(key, value or "(leer)"))
         window.destroy()
-        # Gleich einmal pruefen: dann steht das Ergebnis sofort in der
-        # Spalte URL, und eine unpassende Angabe faellt jetzt auf.
+        # Gleich einmal pruefen: dann steht das Ergebnis sofort in den
+        # Spalten, und eine unpassende Angabe faellt jetzt auf.
         try:
             checked = versioncheck.check(product_id, cfg=ofwhttp.load_config())
         except versioncheck.CheckError as exc:
             env.emit("  " + str(exc))
             checked = None
-        if checked and checked.get("download_error"):
-            env.emit("  Probelauf: Adresse nicht ermittelt - " + versioncheck.short(
-                checked["download_error"]))
-        elif checked and checked.get("download_url"):
-            env.emit("  Probelauf: Adresse " + checked["download_url"])
+        for line in check_lines(checked):
+            env.emit("  Probelauf: " + line)
         env.refresh_tree()
 
     regex_var.trace_add("write", evaluate)
     pick_var.trace_add("write", evaluate)
+    page_var.trace_add("write", page_changed)
 
     buttons = ttk.Frame(frame)
-    buttons.grid(row=7, column=0, columnspan=3, sticky="ew")
+    buttons.grid(row=9, column=0, columnspan=3, sticky="ew")
     for text, command, tip, side in (
+            ("Vorschlag einsetzen", insert_suggestion,
+             "Bildet die Regel aus der bisherigen Adresse (url) und zeigt, was sie "
+             "trifft.\n\n"
+             "Seite: bei einer GitHub-Adresse die Releases-API des Projekts - "
+             "eingetragen nur, wenn urlPage leer ist.\n"
+             "Ausdruck: der Dateiname der bisherigen Adresse, Versionsnummern "
+             "werden zu [\\d.]+, alles andere bleibt wörtlich.\n\n"
+             "Dafür wird die Seite einmal geholt. Geschrieben wird erst mit "
+             "„Übernehmen“.", "left"),
             ("Seite holen", fetch_page,
-             "Lädt urlPage - bei leerem Feld die Antwort von checkUrl - einmal in "
-             "den Speicher. Danach wird der Ausdruck bei jeder Änderung sofort "
-             "dagegen ausgewertet, ohne neue Anfrage.", "left"),
+             "Lädt die Seite - urlPage, bei leerem Feld die Antwort der "
+             "Prüfadresse - einmal in den Speicher. Danach wird der Ausdruck bei "
+             "jeder Änderung sofort dagegen ausgewertet, ohne neue Anfrage.",
+             "left"),
             ("Adresse ermitteln", check_address,
              "Fragt die gefundene Adresse an, liest aber nur die Kopfzeilen: "
              "Ziel nach Weiterleitungen, Dateiname beim Hersteller, Typ und "
              "Größe. Heruntergeladen wird nichts.", "left"),
             ("Übernehmen", apply,
-             "Schreibt urlPage, urlRegex und urlPick nach product.toml und "
-             "prüft einmal. Ab dann gilt [source] url für „Von URL laden“ "
-             "nicht mehr.", "right"),
+             "Schreibt urlPage, urlRegex, urlPick und urlUnpack nach product.toml - "
+             "mit dem Haken darüber auch die Versionsprüfung - und prüft einmal. "
+             "Ab dann gilt [source] url für „Von URL laden“ nicht mehr.", "right"),
             ("Abbrechen", window.destroy, "", "right")):
         button = ttk.Button(buttons, text=text, command=command)
         button.pack(side=side, padx=(0, 6) if side == "left" else (6, 0))
         if tip:
             env.with_note(button, tip)
 
+    page_changed()
     if suggested:
-        say("Vorschlag aus der GitHub-Adresse in url - die Versionsnummern im "
-            "Dateinamen sind durch [\\d.]+ ersetzt. Die Adresse steht dann in "
-            "der Antwort von checkUrl, urlPage bleibt leer.\n\n"
-            "„Seite holen“ zeigt, was der Ausdruck trifft.")
+        say("Vorschlag aus der GitHub-Adresse in url: "
+            + ("Seite (urlPage) und Ausdruck (urlRegex) stehen"
+               if len(suggested) == 2 else
+               "die Seite (urlPage) steht" if suggested == ["urlPage"] else
+               "der Ausdruck (urlRegex) steht")
+            + " schon im Feld. Im Ausdruck sind die Versionsnummern des "
+            "Dateinamens durch [\\d.]+ ersetzt.\n\n"
+            "„Seite holen“ zeigt, was er trifft.")
     elif not regex_var.get():
-        say("Noch kein Ausdruck. Über den Feldern stehen Beispiele (Maus darauf "
-            "halten). Meist hilft es, erst „Seite holen“ und dann im Ergebnis "
-            "nach .msi oder .exe zu suchen.")
+        say("Noch kein Ausdruck. „Vorschlag einsetzen“ versucht, ihn aus der "
+            "bisherigen Adresse zu bilden. Sonst: „Seite holen“ und im Ergebnis "
+            "nach .msi oder .exe suchen; über den Feldern stehen Beispiele (Maus "
+            "darauf halten).")
     else:
         say("„Seite holen“ zeigt, was der eingetragene Ausdruck trifft.")
+
+
+def check_lines(checked):
+    """Das Ergebnis von versioncheck.check() nach dem Uebernehmen, als Zeilen."""
+    if not checked:
+        return []
+    lines = []
+    if checked.get("url"):
+        lines.append("Versionsprüfung gescheitert - " + versioncheck.short(checked["error"])
+                     if checked.get("error") else
+                     "Version beim Hersteller " + (checked.get("version") or "?"))
+    if checked.get("download_error"):
+        lines.append("Adresse nicht ermittelt - "
+                     + versioncheck.short(checked["download_error"]))
+    elif checked.get("download_url"):
+        lines.append("Adresse " + checked["download_url"])
+    return lines

@@ -1,0 +1,69 @@
+# =====================================================================
+# inkscape - erzeugt von bin/win/newproduct.py
+# ---------------------------------------------------------------------
+# Die mit TODO markierten Stellen muessen Sie noch ausfuellen.
+# Alles andere stammt aus der Analyse der Installerdatei.
+# =====================================================================
+
+[product]
+id              = "inkscape"
+name            = "Inkscape"
+description     = ""            # TODO: kurze Beschreibung
+icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
+advice          = "Aktuelle Version unter: https://inkscape.org/release/"
+priority        = 0
+licenseRequired = false
+min_os_build    = "19045"
+
+[package]
+version = 1
+
+[source]
+installer = "files/inkscape-x64.msi"
+type      = "msi"   # von probe.py erkannt
+version   = ""   # leer = Wert aus probe.json (1.4.4)
+transform = ""
+# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist
+# beim naechsten Release des Herstellers tot. Abhilfe im Panel:
+# Produkt -> Download-Adresse einrichten (urlRegex).
+url       = "https://inkscape.org/gallery/item/59504/inkscape-1.4.4_2026-05-05_dcaf3e7-x64.signed_xMx7DJV.msi"
+checkUrl = "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'inkscape')%20and%20IsLatestVersion"
+checkJson = ""
+checkXml = "entry/properties/Version"
+checkRegex = ""
+checkReplace = ""
+
+[detect]
+displayName    = "Inkscape*"   # aus der MSI abgeleitet
+msiProductCode = ""   # leer = Wert aus probe.json
+exePath        = ""   # optional: Rueckfallebene, z.B.
+                      # "%ProgramFiles64Dir%\\Programm\\app.exe"
+
+[install]
+msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]
+# In der MSI vorhandene Features: CM_C_inkscape, CM_G_group_1_program_files, CM_C_python, ProductFeature, CM_C_examples, CM_G_group_2_inkscape_data, CM_C_extension_manager, CM_C_extensions, CM_C_themes, CM_C_tutorials, CM_C_translations.ar, CM_G_group_3_translations, CM_C_translations.as, CM_C_translations.az, CM_C_translations.be, CM_C_translations.bg, CM_C_translations.bn, CM_C_translations.bn_BD, CM_C_translations.br, CM_C_translations.brx, CM_C_translations.ca, CM_C_translations.ca_valencia, CM_C_translations.cs, CM_C_translations.da, CM_C_translations.de, CM_C_translations.doi, CM_C_translations.dz, CM_C_translations.el, CM_C_translations.en, CM_C_translations.en_AU, CM_C_translations.en_CA, CM_C_translations.en_GB, CM_C_translations.eo, CM_C_translations.es, CM_C_translations.es_MX, CM_C_translations.et, CM_C_translations.eu, CM_C_translations.fa, CM_C_translations.fi, CM_C_translations.fr, CM_C_translations.ga, CM_C_translations.gl, CM_C_translations.gu, CM_C_translations.he, CM_C_translations.hi, CM_C_translations.hr, CM_C_translations.hu, CM_C_translations.hy, CM_C_translations.id, CM_C_translations.is, CM_C_translations.it, CM_C_translations.ja, CM_C_translations.km, CM_C_translations.kn, CM_C_translations.ko, CM_C_translations.kok, CM_C_translations.kok_latin, CM_C_translations.ks_aran, CM_C_translations.ks_deva, CM_C_translations.lt, CM_C_translations.lv, CM_C_translations.mai, CM_C_translations.mk, CM_C_translations.ml, CM_C_translations.mn, CM_C_translations.mni, CM_C_translations.mni_beng, CM_C_translations.mr, CM_C_translations.nb, CM_C_translations.ne, CM_C_translations.nl, CM_C_translations.nn, CM_C_translations.or, CM_C_translations.pa, CM_C_translations.pl, CM_C_translations.pt, CM_C_translations.pt_BR, CM_C_translations.ro, CM_C_translations.ru, CM_C_translations.rw, CM_C_translations.sa, CM_C_translations.sat, CM_C_translations.sat_deva, CM_C_translations.sd, CM_C_translations.sd_deva, CM_C_translations.sk, CM_C_translations.sl, CM_C_translations.sq, CM_C_translations.sr, CM_C_translations.sr_latin, CM_C_translations.sv, CM_C_translations.ta, CM_C_translations.te, CM_C_translations.th, CM_C_translations.tr, CM_C_translations.uk, CM_C_translations.ur, CM_C_translations.vi, CM_C_translations.zh_CN, CM_C_translations.zh_TW, CM_C_dictionaries, CM_C_lib2geom1.4.0, CM_C_lib2geom_dev
+# Leere Liste bedeutet: der Standardumfang des Installers.
+addLocal          = []
+args              = ""
+exitCodesOk       = [0, 3010, 1641]
+blockingProcesses = []   # TODO: Programme, die vorher nicht
+                         # laufen duerfen, z.B. ["app.exe"]
+minSpaceMB        = 500   # geschaetzt
+
+[uninstall]
+command  = ""   # optional: eigene Deinstallation statt der
+                # automatisch ermittelten
+# possible = false   # setzen, wenn sich das Produkt NUR installieren
+#                    # und aktualisieren laesst. Dann wird
+#                    # ueberinstalliert statt vorher entfernt.
+# note     = "Begruendung, die dann im Log steht."
+
+[post]
+icon_name        = ""   # optional: Desktop-Verknuepfung
+icon_target      = ""
+icon_working_dir = ""
+
+[cleanup]
+paths    = []   # TODO: Reste, die der Deinstaller stehen laesst
+registry = []
+

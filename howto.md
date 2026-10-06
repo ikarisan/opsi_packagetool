@@ -196,6 +196,11 @@ nachgebildet, die Versionsangabe abgeschnitten und ein `*` angehängt — aus
 **Bei einer EXE bleibt `detect.displayName` leer.** Dort gibt es keine verlässliche Quelle;
 das Feld musst du ausfüllen. Wie, steht in Schritt 3.3.
 
+**Ein ZIP-Archiv, in dem der Installer steckt**, geht bei beiden Wegen: Enthält es genau
+eine `.msi`, `.exe` oder `.msu`, wird sie ausgepackt und wie oben abgelegt. Bei mehreren
+bricht das Anlegen ab und nennt sie — dann von Hand auspacken und die gewünschte Datei
+wählen. Mehr dazu in Abschnitt 4, *Der Installer steckt in einem ZIP-Archiv*.
+
 **Ein Treiberpaket (.inf-Dateien)** legst du genauso an: *Diese Datei verwenden* und die
 `.inf` wählen. Übernommen wird dann nicht nur die eine Datei, sondern der ganze Ordner, in
 dem sie liegt — samt Katalog und Unterordnern; die `.inf` behält dabei ihren Namen. Version,
@@ -397,7 +402,7 @@ alle anderen Prüfungen laufen genauso.
 | Registerkarte | Felder |
 |---|---|
 | Produkt | Anzeigename, Beschreibung, Hinweis (mehrzeilig), Bild im Installationsfenster, Installertyp, Version, Paketversion, Priorität (−100 bis 100), Lizenz erforderlich, Mindest-Windows-Build |
-| Herkunft | woher die Datei kommt: *Download-Adresse (fest)*, *Seite*, *Ausdruck* und *Auswahl bei mehreren Treffern* (`url`, `urlPage`, `urlRegex`, `urlPick` — nur bei Typen mit Installerdatei); woher die Herstellerversion kommt: die fünf Felder der Versionsprüfung (`checkUrl`, `checkJson`, `checkXml`, `checkRegex`, `checkReplace`). Ein ungültiger Ausdruck in `urlRegex` wird hier schon abgewiesen |
+| Herkunft | woher die Datei kommt: *Download-Adresse (fest)*, *Seite*, *Ausdruck* und *Auswahl bei mehreren Treffern* und *Datei im ZIP-Archiv* (`url`, `urlPage`, `urlRegex`, `urlPick`, `urlUnpack` — nur bei Typen mit Installerdatei); woher die Herstellerversion kommt: die fünf Felder der Versionsprüfung (`checkUrl`, `checkJson`, `checkXml`, `checkRegex`, `checkReplace`). Ein ungültiger Ausdruck in `urlRegex` wird hier schon abgewiesen |
 | Erkennung | Erkennungsmuster, Programmdatei, *MSI-ProductCode* (`msi`, `advancedmsi`), Erkennungsweg, Versionsbefehl, *Ziel-Buildnummer* und *KB-Nummer* (nur `msu`) |
 | Installeraufruf | *Installationsbefehl* (nur `generic`), *MSI-Eigenschaften* (nur `msi`, `advancedmsi`), *Transform-Datei* (nur `msi`), *Setup-Typ* (nur `inno`), *Features* (`msi`, `advancedmsi`, `inno`), *Aufgaben* (nur `inno`), *zusätzliche Argumente* und *Argumente aus Properties* (jeder Typ mit Installeraufruf außer `generic`), *Umgebungsvariablen* — darunter die **Vorschau des Aufrufs** |
 | Properties | Tabelle der eigenen Properties (`[[property]]`) |
@@ -1024,24 +1029,99 @@ urlRegex = 'href="([^"]*zabbix_agent2-[\d.]+-windows-amd64-openssl\.msi)"'
 ```
 
 Gruppe 1 des Ausdrucks ist die Adresse; relative Adressen und `&amp;` werden aufgelöst.
-Bei einer GitHub-Adresse schlägt der Dialog den Ausdruck selbst vor.
+
+**Welche Seite gelesen wird.** Steht in `urlPage` etwas, ist es diese Seite. Ist `urlPage`
+leer, wird die Antwort der Prüfadresse (`checkUrl`) gelesen — bei GitHub nennt die
+Releases-API Version und Adressen in einer Antwort, das spart die zweite Anfrage. Gibt es
+weder das eine noch das andere, kann nichts ermittelt werden; der Dialog sagt das unter dem
+Feld *urlPage* in Rot und nimmt eine solche Regel nicht an.
+
+**Der kurze Weg bei GitHub.** Hat das Produkt eine feste GitHub-Adresse
+(`…/releases/download/v5.1.12/paint.net.5.1.12.winmsi.x64.zip`), stehen beim Öffnen des
+Dialogs schon die Seite (die Releases-API des Projekts) und der Ausdruck in den Feldern.
+*Seite holen* zeigt, was er trifft, *Übernehmen* trägt es ein. Hat das Produkt noch keine
+Versionsprüfung, ist der Haken **„Diese Seite auch als Versionsprüfung eintragen“** gesetzt:
+dann schreibt *Übernehmen* die Seite als `checkUrl` (mit `checkJson = "tag_name"`) und lässt
+`urlPage` leer — Version und Download-Adresse kommen danach aus derselben Anfrage, und die
+Spalte *Version Hersteller* füllt sich. Schreibt das Projekt seinen Tag ungewöhnlich und
+passt die abgelesene Version nicht: *Produkt → Prüfadresse suchen …*.
+
+**Vorschlag einsetzen.** Der Knopf bildet die Regel aus der bisherigen festen Adresse
+(`url`) und zeigt sofort, was sie trifft. Die Seite trägt er nur ein, wenn `urlPage` leer
+ist und sie sich aus der Adresse ergibt (GitHub). Den Ausdruck bildet er aus dem Dateinamen:
+Versionsnummern werden zu `[\d.]+`, alles andere bleibt wörtlich (`x64`, `win64`); bei
+anderen Seiten als GitHub wird der Dateiname dazu in den Links der geholten Seite gesucht.
+Trifft der eingetragene Ausdruck nichts, der Vorschlag aber schon, steht er gleich unter der
+Fehlermeldung. Von selbst ersetzt der Dialog nichts: beim Tippen trifft ein halbfertiger
+Ausdruck ständig nichts. Den Vorschlag immer am Ergebnis prüfen — auf einer Seite mit
+mehreren Versionszweigen (python.org: 3.13 und 3.14) trifft er alle, dort den Ausdruck enger
+fassen oder `urlPick = "highest"` bewusst wählen.
 
 **Einen Ausdruck testen**, ohne etwas herunterzuladen:
 
 1. Im Dialog *Seite holen* — die Seite wird einmal geholt, danach wird der Ausdruck bei
    jedem Tastendruck dagegen ausgewertet: Treffer, gewählter Treffer, fertige Adresse. Passt
    er auf nichts, zeigt der Dialog die Stelle, an der in der Seite die erste `.msi`/`.exe`
-   steht.
+   steht, und — wenn es einen passenden gibt — den Vorschlag aus der festen Adresse.
 2. *Adresse ermitteln* fragt die gefundene Adresse an, liest aber nur die Kopfzeilen:
    Ziel, Dateiname, Typ, Größe. Liefert sie eine Webseite statt einer Datei, steht dort
    eine Warnung.
-3. Auf der Kommandozeile dasselbe: `python bin\win\versioncheck.py --download notepadplusplus`
+3. Auf der Kommandozeile dasselbe: `python bin\win\downloadurl.py notepadplusplus`
 
-*Versionen prüfen* liest die Adresse gleich mit ab und legt sie in `check.json` ab; *Von
-URL laden* liest sie trotzdem jedes Mal neu. Scheitert das Ablesen, bricht der Schritt mit
+Ändert sich die Seite im Feld, nachdem sie geholt wurde, wertet der Dialog nichts Altes
+mehr aus und verlangt *Seite holen* neu.
+
+*Versionen prüfen* liest die Adresse gleich mit ab, legt sie in `check.json` ab und nennt
+sie im Protokoll — oder den Grund, warum es nicht ging. Das gilt auch für ein Produkt, das
+nur eine Regel mit eigener `urlPage` hat und keine Prüfadresse. *Von URL laden* liest die
+Adresse trotzdem jedes Mal neu. Scheitert das Ablesen, bricht der Schritt mit
 Fehler ab — **ohne** auf die alte feste Adresse auszuweichen. Seiten, die ihre Links erst
 per JavaScript erzeugen (FileZilla), lassen sich so nicht lesen; dort bleibt es beim
 Ablegen von Hand.
+
+#### Der Installer steckt in einem ZIP-Archiv
+
+Manche Hersteller liefern die MSI nicht direkt aus, sondern verpackt — paint.net etwa:
+
+```
+https://github.com/paintdotnet/release/releases/download/v5.1.12/paint.net.5.1.12.winmsi.x64.zip
+        └─ darin: paint.net.5.1.12.winmsi.x64.msi
+```
+
+Im Paket muss die MSI liegen, nicht das Archiv. *Von URL laden* und *Neues Paket anlegen*
+packen deshalb aus: Liefert die Adresse ein ZIP-Archiv und endet `[source] installer` auf
+`.msi`, `.exe` oder `.msu`, wird **die einzige Datei mit dieser Endung** herausgeholt und
+unter dem gewohnten Namen abgelegt. Das Protokoll sagt es:
+
+```
+  Die Adresse liefert ein ZIP-Archiv (1 Dateien). Daraus wird ausgepackt: paint.net.5.1.12.winmsi.x64.msi
+```
+
+Einzutragen ist dafür nichts. Die Adresse selbst wird wie jede andere behandelt — bei
+GitHub also mit `urlRegex`, hier auf den Namen des Archivs:
+
+```toml
+[source]
+installer = "files/paintdotnet-x64.msi"
+checkUrl  = "https://api.github.com/repos/paintdotnet/release/releases/latest"
+checkJson = "tag_name"
+urlRegex  = '"browser_download_url":\s*"([^"]*/paint\.net\.[\d.]+\.winmsi\.x64\.zip)"'
+```
+
+Liegen **mehrere** passende Dateien im Archiv, wird nicht geraten: der Schritt bricht ab,
+nennt alle Kandidaten und lässt die bisherige Installerdatei stehen. Dann wählt
+`urlUnpack` — ein regulärer Ausdruck, der nur auf den Pfad der gewünschten Datei im Archiv
+passt (Groß-/Kleinschreibung egal):
+
+```toml
+urlUnpack = 'x64\.msi$'
+```
+
+Grenzen: Gemeint ist das blanke ZIP. Eine EXE mit vorangestelltem Entpacker („WinZip
+Self-Extractor“) wird nicht angefasst — sie kann genauso gut ein richtiger Installer sein;
+dazu sagt *Analysieren* etwas. Ein Treiberpaket (`.inf`) besteht aus einem ganzen Ordner
+und wird weiter von Hand ausgepackt. Was in einem Archiv steckt, zeigt erst das Laden;
+*Adresse ermitteln* im Dialog liest nur die Kopfzeilen und weist auf das Archiv hin.
 
 ---
 
@@ -1470,6 +1550,7 @@ Rückfrage.
 | `Die Katalogdatei des Treiberpakets fehlt` | nur die `.inf` liegt in `files/` | den ganzen Ordner der `.inf` nach `files/` legen |
 | *Von URL laden* ist ausgegraut | keines der gewählten Produkte hat eine Download-Adresse | Spalte *URL*; `[source] url` oder *Produkt → Download-Adresse einrichten …* |
 | `WARNUNG: Beim Hersteller gibt es …, lokal liegt …` vor dem Laden | feste Adresse mit Versionsnummer, der Hersteller ist weiter — geladen wird wieder die alte Datei | *Produkt → Download-Adresse einrichten …* oder `[source] url` anpassen |
+| `Im Archiv passen … Dateien auf …` oder `Im Archiv passt keine Datei auf …` | die Adresse liefert ein ZIP-Archiv, und darin liegt nicht genau eine Datei mit der Endung von `source.installer`. Die bisherige Installerdatei bleibt stehen | die Meldung nennt die Dateien im Archiv; `[source] urlUnpack` auf einen Ausdruck setzen, der nur auf die gewünschte passt |
 | `Die Download-Adresse liess sich nicht ermitteln` | `urlRegex` passt nicht mehr — der Hersteller hat Seite oder Dateinamen geändert | *Produkt → Download-Adresse einrichten …* → *Seite holen*; oder `python bin\win\versioncheck.py --download <id>` |
 | Spalte ⇔ zeigt ⯈, obwohl gerade geladen wurde | `[source] version` steht von Hand fest und bewegt sich nicht mit | *Analysieren*: das Feld *Version* ist mit der Herstellerversion vorbelegt, siehe 3.4 |
 | `Unbekannter source.type` | Tippfehler | erlaubte Werte stehen in der Meldung |
@@ -1566,6 +1647,7 @@ Nachricht. Über TLS (RFC 5425) oder TCP mit *octet counting* ist das kein Thema
 | `source.urlPage` | Seite, auf der die aktuelle Download-Adresse steht. Leer = dieselbe Antwort wie `checkUrl` (keine zusätzliche Anfrage). `{version}` = Herstellerversion aus der Prüfung. Siehe *Download-Adressen, die nicht veralten* in Abschnitt 4 |
 | `source.urlRegex` | Ausdruck, dessen Gruppe 1 die Download-Adresse ist. Ist er gesetzt, wird die Adresse bei jedem *Von URL laden* neu abgelesen; scheitert das, bricht der Schritt ab, statt auf `url` auszuweichen |
 | `source.urlPick` | `first` (Vorgabe) oder `highest`: bei mehreren Treffern der mit der höchsten Versionsnummer |
+| `source.urlUnpack` | nur wenn die Adresse ein ZIP-Archiv liefert: Ausdruck, der auf den Pfad des Installers im Archiv passt. Leer (Vorgabe) = die einzige Datei mit der Endung von `source.installer`. Siehe *Der Installer steckt in einem ZIP-Archiv* |
 | `source.checkUrl` | Adresse, die die aktuelle Version des Herstellers als maschinenlesbare Auskunft liefert — **nicht** die Download-Adresse. Füllt die Spalte *Version Hersteller*. Leer = keine Prüfung. Siehe *Veraltete Pakete finden* in Abschnitt 4 |
 | `source.checkJson` | Feld in der JSON-Antwort, in Punktschreibweise: `LATEST_FIREFOX_VERSION`, `tag_name`, `assets.0.name`. Eine eckige Klammer wählt aus einer Liste nach Inhalt statt nach Position: `[Product=Stable].Releases[Platform=Windows,Architecture=x64].ProductVersion`. Leer = die ganze Antwort gilt als Text |
 | `source.checkXml` | dasselbe für XML, mit Schrägstrichen und **ohne Namensräume**: `entry/properties/Version`. Ein abschließendes `@name` liest ein Attribut, eine eckige Klammer wählt nach Attribut aus: `bundle[id=Editor.x64]/update@version`. Schließt `checkJson` aus. Für YAML gibt es keinen eigenen Schlüssel — dort hilft `checkRegex` auf dem Rohtext |
@@ -1779,7 +1861,7 @@ Fragt beim Hersteller nach und schreibt `check.json` — ohne Angabe für alle P
 `checkUrl`.
 
 ```bash
-python bin\win\versioncheck.py --download notepadplusplus
+python bin\win\downloadurl.py notepadplusplus
 ```
 
 Zeigt, was *Von URL laden* täte, ohne zu laden und ohne etwas zu schreiben: die Seite, die

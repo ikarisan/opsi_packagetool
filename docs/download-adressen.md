@@ -14,7 +14,9 @@ unverändert.
 > Antwort der GitHub-API, einer Downloadseite oder einer Verzeichnisliste — ohne HTML-Parser,
 > ohne Abhängigkeit. Anlass war Notepad++: geprüft 8.9.8.1, geladen still 8.9.8. Die Spalte
 > **URL** im Panel zeigt je Produkt, ob die Adresse veralten kann; Ausprobieren geht unter
-> *Produkt → Download-Adresse einrichten …* oder mit `versioncheck.py --download <id>`.
+> *Produkt → Download-Adresse einrichten …* oder mit `downloadurl.py <id>`.
+> Seit dem 06.10.2026 steht das alles in einem eigenen Modul, `bin/win/downloadurl.py`
+> (siehe *Der Umbau vom 06.10.2026* am Ende).
 > Die Abschnitte bis *Empfehlung* sind die Untersuchung, die dahin geführt hat.
 
 ---
@@ -330,12 +332,34 @@ statt einer Version das Erscheinungsdatum tragen.
 
 ---
 
+## Der Installer im ZIP-Archiv
+
+Ergänzt am 06.10.2026, Anlass paint.net: Alle Dateien des GitHub-Releases sind
+ZIP-Archive, die MSI (`paint.net.5.1.12.winmsi.x64.msi`) steckt in
+`paint.net.5.1.12.winmsi.x64.zip`. Die Adresse ist damit Klasse 2 wie jede andere
+GitHub-Adresse — nur liefert sie nicht die Datei, die ins Paket gehört.
+
+*Von URL laden* und `newproduct.py` packen deshalb aus (`archive.py`): aus einem blanken
+ZIP die einzige Datei mit der Endung von `[source] installer`. Geraten wird nicht — bei
+mehreren Kandidaten bricht der Schritt ab, nennt sie und lässt die bisherige Datei
+stehen; dann wählt `[source] urlUnpack`. Geladen wird zuerst neben das Ziel
+(`files/~<name>`), damit ein unbrauchbares Archiv den vorhandenen Installer nicht
+überschreibt. Als Name beim Hersteller wird der Name der Datei **im Archiv**
+festgehalten, denn daraus liest `probe.py` notfalls die Version.
+
+Nicht angefasst wird eine EXE mit vorangestelltem Entpacker (Brother, „WinZip
+Self-Extractor“): die beginnt mit `MZ`, nicht mit `PK`, und kann ebenso gut ein richtiger
+Installer sein. Details in howto.md, *Der Installer steckt in einem ZIP-Archiv*.
+
+---
+
 ## Was das Werkzeug heute schon kann
 
 `newproduct.py` löst drei Formen von Adressen auf:
 
 1. endet auf `.msi`/`.exe` → direkt verwendet (die Endung allein ist aber kein Beweis,
-   siehe oben — deshalb prüft der Download zusätzlich den Content-Type)
+   siehe oben — deshalb prüft der Download zusätzlich den Content-Type). Endet sie auf
+   `.zip`, steckt der Installer in einem Archiv und wird ausgepackt (siehe unten)
 2. Downloadseite mit eingebetteter Adresse (`adoptium.net/de/download?link=…`) → der
    Parameter wird ausgewertet
 3. kein Hinweis im Pfad (`api.adoptium.net/v3/installer/latest/…`) → der Server wird
@@ -355,4 +379,29 @@ Wie der Hersteller seine Datei genannt hat, hält `fetch.py` in `probe.json` unt
 Seit 30.09.2026 dazu: `versioncheck.resolve_download()` liest die Adresse ab,
 `evaluate_download()` wertet einen Ausdruck ohne Netz aus (davon lebt das Ausprobieren im
 Dialog), `ofwhttp.probe_details()` nennt zur gefundenen Adresse Typ und Größe, und
-`versioncheck.py --download <id>` zeigt alles zusammen auf der Kommandozeile.
+`downloadurl.py <id>` zeigt alles zusammen auf der Kommandozeile.
+
+---
+
+## Der Umbau vom 06.10.2026
+
+Anlass waren zwei Stolpersteine beim Einrichten (xca, paint.net). Der zweite zeigte, dass
+nicht eine Meldung falsch war, sondern der Aufbau:
+
+| Schwäche | vorher | jetzt |
+|---|---|---|
+| Die Seite hing versteckt an der Prüfadresse | leere `urlPage` hieß stillschweigend „Antwort von `checkUrl`“. Ohne Prüfadresse endete *Seite holen* in „weder urlPage noch checkUrl“ — obwohl der Dialog den Ausdruck schon vorgeschlagen hatte | `downloadurl.effective_page()` ist die eine Stelle, die das weiß. Der Dialog zeigt unter dem Feld, welche Seite gilt, schlägt sie bei GitHub mit vor und nimmt eine Regel ohne Seite nicht an |
+| Derselbe Ablauf stand viermal im Code | `resolve_download()`, `check()`, `download_report()` und der Dialog bestimmten jeweils selbst Seite, `{version}` und Abruf | `downloadurl.resolve()` — einmal. `fetch_page()` und `evaluate()` sind seine beiden Hälften, weil der Dialog die Seite einmal holt und den Ausdruck danach beim Tippen auswertet |
+| Regeln ohne Prüfadresse prüfte niemand | `check()` gab ohne `checkUrl` `None` zurück; die Spalte *URL* zeigte dauerhaft ↻ „noch nicht ermittelt“ | `check()` prüft auch eine Regel mit eigener Seite; *Versionen prüfen* nimmt solche Produkte mit und nennt die Adresse im Protokoll |
+| Download-Logik in `versioncheck.py` | 1300 Zeilen: Versionsprüfung, Download-Adresse, drei Kataloge, Kommandozeile | `downloadurl.py` (Regel, Ablauf, Vorschläge, Auskunft), `archive.py` (ZIP), `versioncheck.py` wieder nur Version und Kataloge |
+| Einrichten in zwei Fenstern | erst *Prüfadresse suchen*, dann *Download-Adresse einrichten* — in dieser Reihenfolge, sonst fehlte die Seite | bei GitHub ein Fenster: Seite und Ausdruck vorbelegt, mit Haken wird die Seite auch die Versionsprüfung |
+| Entscheidungen des Dialogs nur im Fenster | nicht prüfbar, ohne ein Fenster zu öffnen | `prefill()`, `page_hint()`, `plan()` in `panel_downloadurl.py` sind Funktionen ohne Tk und haben Tests |
+
+Nicht geändert hat sich das Format: `urlPage`, `urlRegex`, `urlPick` (und `urlUnpack`)
+bedeuten dasselbe wie vorher, alle vorhandenen Regeln lösen unverändert auf.
+`versioncheck.py --download <id>` gibt es weiter; es reicht an `downloadurl.py` durch.
+
+Bewusst **nicht** gebaut: eine zweite, „einfache“ Schreibweise für GitHub (Repository und
+Dateimuster statt Ausdruck). Sie wäre für GitHub bequemer, aber ein zweiter Weg zum selben
+Ziel — zwei Formate, zwei Fehlerquellen, und für alle anderen Hersteller bliebe der
+Ausdruck ohnehin. Stattdessen nimmt der Dialog dem Benutzer das Schreiben des Ausdrucks ab.

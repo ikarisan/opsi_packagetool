@@ -1,0 +1,65 @@
+# =====================================================================
+# paint.net - erzeugt von bin/win/newproduct.py
+# ---------------------------------------------------------------------
+# Die mit TODO markierten Stellen muessen Sie noch ausfuellen.
+# Alles andere stammt aus der Analyse der Installerdatei.
+# =====================================================================
+# HINWEIS: Der Hersteller liefert ein ZIP-Archiv; installiert wird daraus paint.net.5.1.12.winmsi.x64.msi. "Von URL laden" packt die Datei bei jedem Laden wieder aus - passen einmal mehrere, waehlt [source] urlUnpack.
+
+[product]
+id              = "paint.net"
+name            = "Paint.NET"
+description     = ""            # TODO: kurze Beschreibung
+icon            = ""            # optional: Bild im Installationsfenster (PNG, 160x160)
+advice          = "Maschineninstallation fuer alle Benutzer."
+priority        = 0
+licenseRequired = false
+min_os_build    = "19045"
+
+[package]
+version = 1
+
+[source]
+installer = "files/paint.net-x64.msi"
+type      = "msi"   # von probe.py erkannt
+version   = ""   # leer = Wert aus probe.json (5.1.12)
+transform = ""
+# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist
+# beim naechsten Release des Herstellers tot. Abhilfe im Panel:
+# Produkt -> Download-Adresse einrichten (urlRegex).
+url       = "https://github.com/paintdotnet/release/releases/download/v5.1.12/paint.net.5.1.12.winmsi.x64.zip"
+
+[detect]
+displayName    = "Paint.NET*"   # aus der MSI abgeleitet
+msiProductCode = ""   # leer = Wert aus probe.json
+exePath        = ""   # optional: Rueckfallebene, z.B.
+                      # "%ProgramFiles64Dir%\\Programm\\app.exe"
+
+[install]
+msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]
+# In der MSI vorhandene Features: DefaultFeature
+# Leere Liste bedeutet: der Standardumfang des Installers.
+addLocal          = []
+args              = ""
+exitCodesOk       = [0, 3010, 1641]
+blockingProcesses = []   # TODO: Programme, die vorher nicht
+                         # laufen duerfen, z.B. ["app.exe"]
+minSpaceMB        = 300   # geschaetzt
+
+[uninstall]
+command  = ""   # optional: eigene Deinstallation statt der
+                # automatisch ermittelten
+# possible = false   # setzen, wenn sich das Produkt NUR installieren
+#                    # und aktualisieren laesst. Dann wird
+#                    # ueberinstalliert statt vorher entfernt.
+# note     = "Begruendung, die dann im Log steht."
+
+[post]
+icon_name        = ""   # optional: Desktop-Verknuepfung
+icon_target      = ""
+icon_working_dir = ""
+
+[cleanup]
+paths    = []   # TODO: Reste, die der Deinstaller stehen laesst
+registry = []
+

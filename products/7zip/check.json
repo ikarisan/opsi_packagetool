@@ -1,8 +1,8 @@
 {
-  "checked_at": "2026-10-01T21:27:35",
+  "checked_at": "2026-10-06T16:50:09",
   "download_error": "",
-  "download_url": "https://github.com/ip7z/7zip/releases/download/26.03/7z2603-x64.msi",
+  "download_url": "https://github.com/ip7z/7zip/releases/download/26.04/7z2604-x64.msi",
   "error": "",
   "url": "https://api.github.com/repos/ip7z/7zip/releases/latest",
-  "version": "26.03"
+  "version": "26.04"
 }

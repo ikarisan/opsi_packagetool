@@ -34,18 +34,10 @@ Konfiguriert wird das je Produkt in product.toml:
               checkRegex = "(\\d+(?:\\.\\d+)*)\\.windows\\.(\\d+)" und
               checkReplace = "\\1.\\2" zu "2.55.0.5".
 
-Dieselbe Technik ermittelt auch die Download-Adresse, wenn sie eine
-Versionsnummer enthaelt und deshalb mit jedem Release veraltet:
-
-  urlPage     Wo die Adresse steht. Leer = dieselbe Antwort wie checkUrl,
-              dann kostet das keine zusaetzliche Anfrage. {version} steht
-              fuer die Herstellerversion aus der Pruefung - fuer
-              Verzeichnislisten wie ".../stable/7.4/{version}/".
-  urlRegex    Gruppe 1 ist die Adresse. Ist er gesetzt, gilt [source] url
-              nicht mehr - siehe resolve_download().
-  urlPick     "first" (Vorgabe) oder "highest": unter allen Treffern der
-              mit der hoechsten Versionsnummer, fuer Seiten, die mehrere
-              Versionen auflisten.
+Die Download-Adresse ist ein eigenes Thema und steht in downloadurl.py
+(urlPage, urlRegex, urlPick). Die Verbindung zwischen beiden: check()
+ermittelt sie gleich mit und legt sie in check.json ab, und eine leere
+urlPage heisst "die Antwort von checkUrl".
 
 Woher man die Adresse bekommt, steht in howto.md. Drei Fundstellen sind
 eingebaut, weil keine davon alles kennt: der Katalog
@@ -63,12 +55,11 @@ Aufruf:
     python bin\\win\\versioncheck.py                # alle mit checkUrl
     python bin\\win\\versioncheck.py firefox 7zip   # nur diese
     python bin\\win\\versioncheck.py --suche firefox
-    python bin\\win\\versioncheck.py --download notepadplusplus
+    python bin\\win\\versioncheck.py --download notepadplusplus   # = downloadurl.py
 """
 
 import datetime
 import difflib
-import html
 import json
 import os
 import re
@@ -140,6 +131,20 @@ def has_check_url(product_id):
         return bool((read_source(product_id).get("checkUrl") or "").strip())
     except CheckError:
         return False
+
+
+def is_checkable(product_id):
+    """
+    True, wenn "Versionen pruefen" fuer dieses Produkt etwas zu tun hat:
+    eine checkUrl, oder eine Regel fuer die Download-Adresse, die sich
+    pruefen laesst.
+    """
+    try:
+        source = read_source(product_id)
+    except CheckError:
+        return False
+    return bool((source.get("checkUrl") or "").strip()
+                or (source.get("urlRegex") or "").strip())
 
 
 # ---------------------------------------------------------------------
@@ -450,7 +455,7 @@ def _version_and_answer(source, cfg=None):
     """
     Wie fetch_version(), dazu die rohe Antwort: (version, fehler, text).
 
-    Die Antwort braucht resolve_download(), wenn die Download-Adresse in
+    Die Antwort braucht downloadurl.resolve(), wenn die Download-Adresse in
     derselben Auskunft steht - bei GitHub etwa unter
     assets[].browser_download_url. Ein zweiter Abruf waere dieselbe
     Anfrage noch einmal. text ist None, wenn der Abruf scheiterte.
@@ -482,230 +487,29 @@ def _version_and_answer(source, cfg=None):
         return "", str(exc), text
 
 
-# ---------------------------------------------------------------------
-# Download-Adresse ermitteln
-# ---------------------------------------------------------------------
-#
-# Eine Adresse mit Versionsnummer veraltet mit jedem Release, und "Von
-# URL laden" laedt dann still die alte Datei - gemessen an Notepad++:
-# geprueft 8.9.8.1, geladen 8.9.8. Statt die Adresse aus der Version
-# zusammenzusetzen - das scheitert an umgeformten Versionen wie Pythons
-# 3.13.15150 -, wird sie dort abgelesen, wo der Hersteller sie selbst
-# nennt: in der Releases-API, auf der Downloadseite, in einer
-# Verzeichnisliste. Ein regulaerer Ausdruck genuegt dafuer, fuer JSON,
-# XML und HTML gleichermassen. Seiten, die ihre Links erst per
-# JavaScript erzeugen, bleiben aussen vor - dort wird von Hand geladen.
-
-PICK_MODES = ("first", "highest")
-
-# Wie viele Treffer eine Auswertung hoechstens mitliefert. Genug, um im
-# Dialog zu sehen, was der Ausdruck faengt, ohne eine Verzeichnisliste
-# mit 400 Eintraegen abzubilden.
-MAX_MATCHES = 25
-
-
-def has_download_rule(source):
-    """True, wenn die Download-Adresse ermittelt statt fest hinterlegt wird."""
-    return bool((source.get("urlRegex") or "").strip())
-
-
-def download_page(source, version=""):
-    """
-    Die Adresse, deren Antwort die Download-Adresse enthaelt.
-
-    Leer bei urlPage heisst: dieselbe Antwort wie checkUrl. {version} wird
-    durch die Herstellerversion ersetzt; fehlt die, ist das ein Fehler -
-    eine Seite mit woertlichem "{version}" gibt es nicht.
-    """
-    page = (source.get("urlPage") or "").strip()
-    if not page:
-        page = (source.get("checkUrl") or "").strip()
-        if not page:
-            raise CheckError(
-                "urlRegex ist gesetzt, aber es gibt weder urlPage noch checkUrl - "
-                "es ist also nicht bekannt, wo die Adresse stehen soll.")
-        return page
-    if "{version}" in page:
-        if not version:
-            raise CheckError(
-                "urlPage enthaelt {version}, die Herstellerversion ist aber "
-                "unbekannt. Die Versionspruefung (checkUrl) muss dafuer ein "
-                "Ergebnis liefern.")
-        page = page.replace("{version}", version)
-    return page
-
-
-def version_key(text):
-    """
-    Die erste Punktzahl in einem Text als Zahlentupel, fuer urlPick =
-    "highest". "python-3.13.15-amd64.exe" -> (3, 13, 15). Ohne Zahl ().
-    """
-    match = re.search(r"\d+(?:\.\d+)+", str(text)) or re.search(r"\d+", str(text))
-    return tuple(int(t) for t in match.group(0).split(".")) if match else ()
-
-
-def _finish_url(raw, page):
-    """
-    Aus einem Treffer eine vollstaendige Adresse: HTML-Entitaeten (&amp;)
-    und JSON-Schreibweisen (\\/) aufloesen, relative Adressen gegen die
-    Seite auflegen. Nur http(s) - alles andere ist kein Download.
-    """
-    text = html.unescape(str(raw).strip()).replace("\\/", "/")
-    url = urllib.parse.urljoin(page, text)
-    if urllib.parse.urlparse(url).scheme not in ("http", "https"):
-        raise CheckError("Der Treffer ist keine http(s)-Adresse: " + short(text))
-    return url
-
-
-def evaluate_download(text, source, page=""):
-    """
-    Wertet urlRegex und urlPick auf einer Antwort aus. Ohne Netz, damit
-    sich ein Ausdruck gegen eine einmal geholte Seite beliebig oft
-    probieren laesst - so macht es der Dialog beim Tippen.
-
-    Rueckgabe: {"matches": [...], "count": n, "chosen": "...", "url": "...",
-    "error": "..."}. "matches" sind die rohen Treffer (Gruppe 1), hoechstens
-    MAX_MATCHES; "count" zaehlt alle.
-    """
-    result = {"matches": [], "count": 0, "chosen": "", "url": "", "error": ""}
-    expression = (source.get("urlRegex") or "").strip()
-    pick = (source.get("urlPick") or "").strip().lower() or "first"
-    if not expression:
-        # Auch ohne Ausdruck zeigen, wo in der Antwort eine Datei steht -
-        # das ist der Ausgangspunkt fuer den ersten Ausdruck.
-        result["error"] = "urlRegex ist leer." + near_download(text)
-        return result
-    if pick not in PICK_MODES:
-        result["error"] = ('urlPick = "{0}" gibt es nicht. Moeglich sind: {1}.'
-                           .format(pick, ", ".join(PICK_MODES)))
-        return result
-    try:
-        pattern = re.compile(expression)
-    except re.error as exc:
-        result["error"] = "urlRegex ist kein gueltiger Ausdruck: " + str(exc)
-        return result
-
-    found = []
-    for match in pattern.finditer(text or ""):
-        value = match.group(1) if pattern.groups else match.group(0)
-        if value and value not in found:
-            found.append(value)
-    result["count"] = len(found)
-    result["matches"] = found[:MAX_MATCHES]
-    if not found:
-        result["error"] = ("urlRegex passt auf nichts in der Antwort von\n  "
-                           + (page or "?") + near_download(text))
-        return result
-
-    chosen = max(found, key=version_key) if pick == "highest" else found[0]
-    result["chosen"] = chosen
-    try:
-        result["url"] = _finish_url(chosen, page)
-    except CheckError as exc:
-        result["error"] = str(exc)
-    return result
-
-
-def near_download(text, width=160):
-    """
-    Ein Ausschnitt um die erste Stelle, an der ".msi" oder ".exe" steht -
-    fuer die Meldung "passt auf nichts". Dort sieht man meist, wie die
-    Adresse wirklich geschrieben ist. Leer, wenn es keine solche Stelle gibt.
-    """
-    match = re.search(r"\.(msi|exe|msu|zip)\b", text or "", re.IGNORECASE)
-    if not match:
-        return ""
-    start = max(0, match.start() - width)
-    return ("\n  Die erste Datei-Endung in der Antwort steht hier:\n  ..."
-            + " ".join(text[start:match.end() + 20].split()) + "...")
-
-
-def github_download_regex(url):
-    """
-    Ein Vorschlag fuer urlRegex aus einer GitHub-Release-Adresse, "" wenn
-    es keine ist.
-
-    Aus ".../releases/download/v8.9.8/npp.8.9.8.Installer.x64.msi" wird
-    ein Ausdruck, der in der Antwort der Releases-API das gleichnamige
-    Asset der jeweils neuesten Version findet: Punktzahlen im Dateinamen
-    werden zu [\\d.]+, die Tag-Nummer ohne Punkte (7-Zip: "26.03" im Tag,
-    "2603" im Namen) zu \\d+. Alles andere bleibt woertlich - "x64" bleibt
-    "x64", sonst fiele die 32-Bit-Datei mit darunter.
-
-    Nur ein Vorschlag: er wird im Dialog angezeigt und erst mit
-    "Uebernehmen" eingetragen.
-    """
-    parts = urllib.parse.urlparse(str(url or "").strip())
-    if not parts.netloc.lower().endswith("github.com"):
-        return ""
-    pieces = [t for t in parts.path.split("/") if t]
-    if len(pieces) < 6 or pieces[2:4] != ["releases", "download"]:
-        return ""
-    tag, name = pieces[4], urllib.parse.unquote(pieces[-1])
-    number = re.search(r"\d+(?:\.\d+)*", tag)
-    compact = number.group(0).replace(".", "") if number else ""
-
-    out = []
-    position = 0
-    for match in re.finditer(r"\d+(?:\.\d+)+|\d+", name):
-        value = match.group(0)
-        if "." in value:
-            replacement = r"[\d.]+"
-        elif compact and len(compact) >= 3 and value == compact:
-            replacement = r"\d+"
-        else:
-            continue
-        out.append(re.escape(name[position:match.start()]) + replacement)
-        position = match.end()
-    out.append(re.escape(name[position:]))
-    return '"browser_download_url":\\s*"([^"]*/' + "".join(out) + ')"'
-
-
-def resolve_download(source, cfg=None, text=None, version=""):
-    """
-    Die aktuelle Download-Adresse: (adresse, fehler).
-
-    text: die Antwort von checkUrl, falls schon geholt - dann entfaellt der
-    Abruf, solange urlPage leer ist. version: die Herstellerversion fuer
-    {version}; fehlt sie und wird sie gebraucht, wird sie erfragt.
-
-    Scheitert es, ist das ein Fehler und kein Anlass, auf [source] url
-    auszuweichen: genau dieses stille Ausweichen laedt die alte Version.
-    """
-    if not has_download_rule(source):
-        return "", "urlRegex ist nicht gesetzt."
-    page_raw = (source.get("urlPage") or "").strip()
-    try:
-        if "{version}" in page_raw and not version:
-            version, error = fetch_version(source, cfg=cfg)
-            if error:
-                return "", ("Die Herstellerversion fuer {version} in urlPage war "
-                            "nicht zu ermitteln:\n" + error)
-        page = download_page(source, version)
-    except CheckError as exc:
-        return "", str(exc)
-    if text is None or page_raw:
-        try:
-            text = ofwhttp.get_text(page, cfg=cfg, max_bytes=8 * 1024 * 1024,
-                                    accept=None)
-        except ofwhttp.DownloadError as exc:
-            return "", "Die Seite mit der Download-Adresse ist nicht lesbar.\n" + str(exc)
-    result = evaluate_download(text, source, page)
-    return result["url"], result["error"]
-
-
 def check(product_id, cfg=None):
     """
     Prueft ein Produkt und schreibt products/<id>/check.json.
 
-    Rueckgabe: das geschriebene dict, oder None wenn keine checkUrl
-    hinterlegt ist. Scheitert der Abruf, bleibt die zuletzt bekannte
-    Version stehen und der Grund landet in "fehler" - eine Stoerung im
-    Netz soll den letzten gueltigen Stand nicht loeschen.
+    Rueckgabe: das geschriebene dict, oder None wenn es nichts zu pruefen
+    gibt - weder eine checkUrl noch eine Regel fuer die Download-Adresse.
+    Scheitert der Abruf, bleibt die zuletzt bekannte Version stehen und
+    der Grund landet in "error" - eine Stoerung im Netz soll den letzten
+    gueltigen Stand nicht loeschen.
+
+    Die Download-Adresse wird gleich mit ermittelt, wo es eine Regel gibt
+    (downloadurl.py): eine kaputte Regel faellt so hier auf, wo es Internet
+    gibt, und die Liste kann es anzeigen. Das gilt auch fuer ein Produkt
+    ohne checkUrl, dessen Regel eine eigene Seite liest - sonst pruefte
+    sie nie jemand.
     """
+    # Erst hier: downloadurl.py baut auf diesem Modul auf.
+    import downloadurl
+
     source = read_source(product_id)
     url = (source.get("checkUrl") or "").strip()
-    if not url:
+    rule = downloadurl.has_rule(source)
+    if not url and not rule:
         return None
 
     version, error, text = _version_and_answer(source, cfg=cfg)
@@ -716,26 +520,13 @@ def check(product_id, cfg=None):
         "url": url,
         "error": error,
     }
-    # Die Download-Adresse gleich mit, wo es sie zu ermitteln gibt: eine
-    # kaputte Regel faellt so hier auf, wo es Internet gibt, und die Liste
-    # kann es anzeigen. Wie bei der Version bleibt die zuletzt ermittelte
-    # Adresse stehen, wenn es diesmal nicht klappt.
-    if has_download_rule(source):
-        page = (source.get("urlPage") or "").strip()
-        if text is None and not page:
-            found, problem = "", ("Die Download-Adresse steht in der Antwort von "
-                                  "checkUrl, und die war nicht abrufbar.")
-        elif "{version}" in page and not version:
-            # Nicht mit der zuletzt bekannten Version weitermachen: das
-            # ergaebe genau die alte Adresse, und die Spalte zeigte sie
-            # als aktuell an.
-            found, problem = "", ("urlPage braucht {version}, und die "
-                                  "Versionspruefung ist gescheitert.")
-        else:
-            found, problem = resolve_download(source, cfg=cfg, text=text,
-                                              version=version)
-        data["download_url"] = found or before.get("download_url", "")
-        data["download_error"] = problem
+    if rule:
+        # Wie bei der Version bleibt die zuletzt ermittelte Adresse
+        # stehen, wenn es diesmal nicht klappt.
+        found = downloadurl.resolve(source, cfg=cfg, answer=text, version=version,
+                                    checked=True)
+        data["download_url"] = found["url"] or before.get("download_url", "")
+        data["download_error"] = found["error"]
     write(product_id, data)
     return data
 
@@ -1127,68 +918,6 @@ def all_products():
                   if os.path.isfile(os.path.join(base, name, "product.toml")))
 
 
-def download_report(product_id, cfg=None):
-    """
-    Was "Von URL laden" fuer dieses Produkt taete - ohne zu laden und ohne
-    etwas zu schreiben. Fuer --download auf der Kommandozeile, zum Pruefen
-    eines urlRegex. Rueckgabe: (zeilen, alles_in_ordnung).
-    """
-    try:
-        source = read_source(product_id)
-    except CheckError as exc:
-        return ["FEHLER: " + str(exc)], False
-    if not has_download_rule(source):
-        url = (source.get("url") or "").strip()
-        return ["Kein urlRegex - geladen wird die feste Adresse: " + (url or "(keine)")], True
-
-    lines = []
-    version = ""
-    if "{version}" in (source.get("urlPage") or ""):
-        version, error = fetch_version(source, cfg=cfg)
-        lines.append("Herstellerversion fuer {version}: " + (version or "FEHLER " + error))
-        if not version:
-            return lines, False
-    try:
-        page = download_page(source, version)
-        lines.append("Seite    : " + page)
-        text = ofwhttp.get_text(page, cfg=cfg, max_bytes=8 * 1024 * 1024, accept=None)
-    except (CheckError, ofwhttp.DownloadError) as exc:
-        return lines + ["FEHLER: " + str(exc)], False
-    result = evaluate_download(text, source, page)
-    lines.append("Antwort  : {0} Zeichen, {1} Treffer".format(len(text), result["count"]))
-    for match in result["matches"]:
-        lines.append("  " + ("* " if match == result["chosen"] else "  ") + match)
-    if result["error"]:
-        return lines + ["FEHLER: " + result["error"]], False
-    lines.append("Gewaehlt : " + result["chosen"])
-    lines.append("Adresse  : " + result["url"])
-    try:
-        details = ofwhttp.probe_details(result["url"], cfg=cfg)
-    except ofwhttp.DownloadError as exc:
-        return lines + ["FEHLER beim Nachsehen (nur Kopfzeilen): " + str(exc)], False
-    lines.extend(describe_probe(details))
-    return lines, not details["type"].startswith("text/html")
-
-
-def describe_probe(details):
-    """Die Kopfprobe einer Download-Adresse als Zeilen - fuer Dialog und --download."""
-    # Ohne Abfrageteil: GitHub leitet auf eine signierte Adresse mit
-    # mehreren hundert Zeichen Schluesselmaterial weiter, das niemandem
-    # etwas sagt. Den Namen der Datei nennt die Zeile darunter.
-    target = urllib.parse.urlsplit(details["url"])
-    lines = ["Ziel     : " + urllib.parse.urlunsplit(target[:3] + ("", ""))
-             + (" (?…)" if target.query else ""),
-             "Dateiname: " + (details["name"] or "(nennt der Server nicht)"),
-             "Typ      : " + (details["type"] or "?")
-             + ("   Groesse: {0:.1f} MB".format(details["size"] / 1048576)
-                if details["size"] else "")]
-    if details["type"].startswith("text/html"):
-        lines.append("WARNUNG: Die Adresse liefert eine Webseite, keine Datei. "
-                     "Der Ausdruck trifft vermutlich einen Link auf eine "
-                     "Zwischenseite.")
-    return lines
-
-
 def main(argv):
     arguments = argv[1:]
 
@@ -1215,8 +944,9 @@ def main(argv):
         if len(arguments) < 2:
             print("Aufruf: versioncheck.py --download <produkt-id>")
             return 2
+        import downloadurl
         cfg = ofwhttp.load_config()
-        lines, ok = download_report(arguments[1], cfg)
+        lines, ok = downloadurl.report(arguments[1], cfg)
         for line in lines:
             print(line)
         return 0 if ok else 1

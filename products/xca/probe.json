@@ -1,0 +1,64 @@
+{
+  "arp_display_name": "",
+  "declared_type": "msi",
+  "detected_type": "msi",
+  "features": [
+    {
+      "level": "1",
+      "name": "XCA",
+      "title": "Main Application"
+    },
+    {
+      "level": "1",
+      "name": "Complete",
+      "title": "XCA"
+    },
+    {
+      "level": "1",
+      "name": "FileAssociations",
+      "title": "File Associations"
+    },
+    {
+      "level": "1",
+      "name": "Documentation",
+      "title": "Documentation"
+    },
+    {
+      "level": "1",
+      "name": "SqlOdbc",
+      "title": "ODBC SQL Driver"
+    },
+    {
+      "level": "1",
+      "name": "Databases",
+      "title": "Remote Database Drivers"
+    },
+    {
+      "level": "1",
+      "name": "SqlPostgres",
+      "title": "PostgreSQL Driver"
+    },
+    {
+      "level": "1",
+      "name": "SqlMariaDB",
+      "title": "MariaDB / mySQL Driver"
+    }
+  ],
+  "installer": "xca-x64.msi",
+  "manufacturer": "Christian Hohnstädt",
+  "msi_wrapper": false,
+  "probed_at": "2026-10-06T17:24:20",
+  "product_code": "{9CD31286-F9BC-476F-8025-05B06EEF7510}",
+  "product_name": "XCA",
+  "size": 26955776,
+  "upgrade_code": "{23FDACFE-3EF8-45B4-81E8-B0C90244C217}",
+  "vendor_filename": "xca-2.9.0-win64.msi",
+  "vendor_filename_size": 26955776,
+  "version": "2.9.0",
+  "version_from_name": "2.9.0",
+  "version_from_name_source": "Dateiname xca-2.9.0-win64.msi",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "MSI ProductVersion",
+  "version_trusted": true
+}

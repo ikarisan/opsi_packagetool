@@ -373,7 +373,12 @@ class Runner:
             self.log("--- {0}: {1} - keine [source] checkUrl hinterlegt.".format(
                 STEP_LABELS["check"], product_id))
             return None
-        if result["error"]:
+        if not result["url"]:
+            # Nur eine Regel fuer die Download-Adresse, keine Pruefadresse.
+            self.log("--- {0}: {1} - keine Versionsprüfung eingerichtet "
+                     "(checkUrl), nur die Download-Adresse".format(
+                         STEP_LABELS["check"], product_id))
+        elif result["error"]:
             self.log("--- {0}: {1} - FEHLER".format(STEP_LABELS["check"], product_id))
             for line in result["error"].splitlines():
                 self.log("    " + line)
@@ -382,6 +387,15 @@ class Runner:
         else:
             self.log("--- {0}: {1} - Hersteller: {2}".format(
                 STEP_LABELS["check"], product_id, result["version"]))
+        # Die Download-Adresse wird mit ermittelt, wo es eine Regel gibt.
+        # Ein Fehlschlag gehoert ins Protokoll - sonst stuende er nur als
+        # Zeichen in der Spalte URL.
+        if result.get("download_error"):
+            self.log("    Download-Adresse nicht ermittelt:")
+            for line in result["download_error"].splitlines():
+                self.log("      " + line)
+        elif "download_error" in result:
+            self.log("    Download-Adresse: " + result.get("download_url", ""))
         return result
 
     def check_result_before_create(self, product_id, data, before, mode="analyse"):

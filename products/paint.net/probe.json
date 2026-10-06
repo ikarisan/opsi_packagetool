@@ -1,0 +1,29 @@
+{
+  "arp_display_name": "",
+  "declared_type": "msi",
+  "detected_type": "msi",
+  "features": [
+    {
+      "level": "1",
+      "name": "DefaultFeature",
+      "title": "DefaultFeature"
+    }
+  ],
+  "installer": "paint.net-x64.msi",
+  "manufacturer": "dotPDN LLC",
+  "msi_wrapper": false,
+  "probed_at": "2026-10-06T17:58:13",
+  "product_code": "{C6A29A65-A91B-4F4A-A1B5-B904AC61255D}",
+  "product_name": "Paint.NET",
+  "size": 100741120,
+  "upgrade_code": "{04A40F40-A207-4B48-AED7-6AA532E43275}",
+  "vendor_filename": "paint.net.5.1.12.winmsi.x64.msi",
+  "vendor_filename_size": 100741120,
+  "version": "5.1.12",
+  "version_from_name": "5.1.12",
+  "version_from_name_source": "Dateiname paint.net.5.1.12.winmsi.x64.msi",
+  "version_note": "",
+  "version_override": "",
+  "version_source": "MSI ProductVersion",
+  "version_trusted": true
+}
