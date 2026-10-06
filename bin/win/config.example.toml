@@ -87,3 +87,17 @@ no_proxy = "localhost,127.0.0.1"
 # CERTIFICATE_VERIFY_FAILED. Dann hier das Stammzertifikat der Firma
 # im PEM-Format angeben. Die Zertifikatspruefung wird NICHT abgeschaltet.
 ca_bundle = ""
+
+
+[download]
+# Grenzen fuer "Von URL laden". Beide Angaben sind optional; ohne sie
+# gelten die Vorgaben.
+#
+# max_bytes    groesste Datei, die geladen wird. Vorgabe 8 GiB.
+# max_seconds  laengste Dauer eines Downloads samt Wiederholungen.
+#              Vorgabe 3600 (eine Stunde). An einer langsamen Leitung
+#              kann eine grosse Datei laenger brauchen - dann hier
+#              hochsetzen, sonst bricht der Download mit
+#              "Gesamtlaufzeit des Downloads ueberschritten" ab.
+# max_bytes   = 8589934592
+# max_seconds = 3600

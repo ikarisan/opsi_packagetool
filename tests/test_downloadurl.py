@@ -12,7 +12,11 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
+import time
+import types
 import unittest
+from unittest.mock import patch
 
 
 def _load(name, file):
@@ -354,6 +358,23 @@ class SuggestPageTest(unittest.TestCase):
         self.assertFalse(DL.is_github_release_api(
             "https://api.github.com/repos/a/b/releases"))
 
+    def test_regex_mit_katastrophalem_backtracking_wird_abgebrochen(self):
+        with patch.object(DL.regexworker, 'TIMEOUT', 0.2):
+            result = DL.evaluate('a' * 40 + '!', {'urlRegex': '(a+)+$'})
+        self.assertIn('abgebrochen', result['error'])
+        self.assertEqual(result['url'], '')
+
+    def test_unicode_treffer_bleiben_erhalten(self):
+        result = DL.evaluate('"/setup-\u00e4.msi"', {'urlRegex': '"([^"]+)"'}, 'https://host.invalid/')
+        self.assertEqual(result['url'], 'https://host.invalid/setup-\u00e4.msi')
+
+    def test_versionsfuehrender_html_vorschlag_hat_keinen_mehrdeutigen_praefix(self):
+        expression = DL.page_regex('https://host.invalid/1.2.msi', 'href="/1.3.msi"')
+        self.assertTrue(expression)
+        with patch.object(DL.regexworker, 'TIMEOUT', 1):
+            self.assertEqual(DL.regexworker.matches(expression,
+                'href="' + '1.' * 100000 + 'bad.msi"'), [])
+
 
 class DownloadCheckTest(RepoTest):
     """check() schreibt die ermittelte Adresse mit - aus derselben Antwort."""
@@ -413,6 +434,14 @@ class DownloadCheckTest(RepoTest):
         self.assertIsNone(VC.check("firefox"))
         self.assertFalse(VC.is_checkable("firefox"))
         self.assertFalse(VC.is_checkable("gibtesnicht"))
+
+    def test_cli_meldet_download_fehler(self):
+        with patch.object(VC.ofwhttp, 'load_config', return_value={}), \
+                patch('sys.stdout', new_callable=io.StringIO) as output:
+            self.write_toml("[source]\nurlRegex = 'missing'\n")
+            self.assertEqual(VC.main(['versioncheck.py', 'firefox']), 1)
+        self.assertIn('FEHLER', output.getvalue())
+        self.assertIn('1 mit Fehler', output.getvalue())
 
 
 class DialogLogicTest(unittest.TestCase):
@@ -492,6 +521,20 @@ class DialogLogicTest(unittest.TestCase):
         self.assertEqual(dict(writes), {"urlPage": API, "urlRegex": "(x)",
                                         "urlPick": "highest"})
 
+    def test_plan_leert_alte_parser(self):
+        source = {'checkXml': 'Version', 'checkReplace': r'\1.0'}
+        writes, problem = self.dialog.plan(source, {'urlPage': API, 'urlRegex': '(x)'}, True)
+        self.assertEqual(problem, '')
+        self.assertEqual(dict(writes)['checkXml'], '')
+        self.assertEqual(dict(writes)['checkReplace'], '')
+
+    def test_version_platzhalter_braucht_pruefadresse(self):
+        values = {'urlPage': 'https://host.invalid/{version}/', 'urlRegex': '(x)'}
+        self.assertEqual(self.dialog.plan({}, values)[0], [])
+        self.assertIn('checkUrl', self.dialog.plan({}, values)[1])
+        self.assertTrue(self.dialog.page_hint(values)[1])
+        self.assertEqual(self.dialog.plan({'checkUrl': API}, values)[1], '')
+
     def test_plan_ueberschreibt_keine_vorhandene_pruefadresse(self):
         source = {"url": NPP_OLD_URL, "checkUrl": "https://example.org/v.json"}
         values = {"urlPage": API, "urlRegex": "(x)", "urlPick": "first", "urlUnpack": ""}
@@ -531,6 +574,264 @@ class DialogLogicTest(unittest.TestCase):
                                          "download_url": "", "download_error": "kaputt"})
         self.assertEqual(lines, ["Adresse nicht ermittelt - kaputt"])
         self.assertEqual(self.dialog.check_lines(None), [])
+
+
+class DialogWindowCase(unittest.TestCase):
+    """Oeffnet das Fenster kopflos fuer das Produkt SOURCE; ohne eigene Tests."""
+
+    SOURCE = {'urlPage': API, 'urlRegex': '"(https://[^" ]+)"'}
+
+    def setUp(self):
+        import tkinter as tk
+        from tkinter import ttk
+        self.tk, self.ttk = tk, ttk
+        try:
+            self.root = tk.Tk()
+        except tk.TclError:
+            self.skipTest('kein Tk verfuegbar')
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+        self.dialog = _load('panel_downloadurl', 'panel_downloadurl.py')
+        self.states = []
+        self.env = types.SimpleNamespace(
+            root=self.root, selected_products=lambda: ['demo'],
+            with_note=lambda widget, text: widget,
+            busy=lambda active, text: self.states.append(active),
+            emit=lambda text: self.emitted.append(text),
+            refresh_tree=lambda: self.refreshed.append(True))
+        self.emitted, self.refreshed = [], []
+        self.source_patch = patch.object(self.dialog.versioncheck, 'read_source',
+                                         return_value=dict(self.SOURCE))
+        self.source_patch.start()
+        self.addCleanup(self.source_patch.stop)
+        self.config_patch = patch.object(self.dialog.ofwhttp, 'load_config', return_value={})
+        self.config_patch.start()
+        self.addCleanup(self.config_patch.stop)
+        self.dialog.show_download_url(self.env)
+        self.window = next(item for item in self.root.winfo_children() if isinstance(item, tk.Toplevel))
+
+    def widgets(self, parent=None):
+        for widget in (parent or self.window).winfo_children():
+            yield widget
+            yield from self.widgets(widget)
+
+    def button(self, text):
+        return next(widget for widget in self.widgets()
+                    if isinstance(widget, self.ttk.Button) and widget.cget('text') == text)
+
+    def result(self):
+        widget = next(item for item in self.widgets() if isinstance(item, self.tk.Text))
+        return widget.get('1.0', 'end')
+
+    def until(self, predicate):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            self.root.update()
+            if predicate():
+                return
+        self.fail('Dialog-Rueckruf wurde nicht abgeschlossen')
+
+
+class DialogBackgroundTest(DialogWindowCase):
+
+    def test_fetch_is_background_and_duplicate_actions_are_disabled(self):
+        gate = threading.Event()
+        entered = threading.Event()
+        threads = []
+
+        def fetch(*args, **kwargs):
+            threads.append(threading.get_ident())
+            entered.set()
+            gate.wait(5)
+            return dict(DL._result(), page=API, text='"https://host.invalid/a.msi"')
+
+        with patch.object(DL, 'fetch_page', side_effect=fetch) as mocked:
+            self.button('Seite holen').invoke()
+            self.assertTrue(entered.wait(2))
+            self.assertNotEqual(threads[0], threading.get_ident())
+            self.assertIn('disabled', self.button('Adresse ermitteln').state())
+            self.button('Seite holen').invoke()
+            self.assertEqual(mocked.call_count, 1)
+            gate.set()
+            self.until(lambda: 'a.msi' in self.result())
+
+    def test_failed_reload_does_not_probe_old_address(self):
+        responses = [dict(DL._result(), page=API, text='"https://host.invalid/old.msi"'),
+                     dict(DL._result(), page=API, error='reload failed'),
+                     dict(DL._result(), page=API, error='still failed')]
+        with patch.object(DL, 'fetch_page', side_effect=responses), \
+                patch.object(self.dialog.ofwhttp, 'probe_details') as probe:
+            self.button('Seite holen').invoke()
+            self.until(lambda: 'old.msi' in self.result())
+            self.button('Seite holen').invoke()
+            self.until(lambda: 'reload failed' in self.result())
+            self.button('Adresse ermitteln').invoke()
+            self.until(lambda: 'still failed' in self.result())
+            probe.assert_not_called()
+
+    def test_close_while_fetching_ignores_late_result(self):
+        gate = threading.Event()
+        completed = threading.Event()
+
+        def fetch(*args, **kwargs):
+            gate.wait(5)
+            completed.set()
+            return dict(DL._result(), page=API, text='"https://host.invalid/a.msi"')
+
+        with patch.object(DL, 'fetch_page', side_effect=fetch):
+            self.button('Seite holen').invoke()
+            self.button('Abbrechen').invoke()
+            self.assertFalse(self.window.winfo_exists())
+            self.assertFalse(self.states[-1])
+            self.assertFalse(self.root.tk.call('after', 'info'))
+            gate.set()
+            self.assertTrue(completed.wait(2))
+            self.root.update()
+
+    def test_page_edit_discards_inflight_response(self):
+        gate = threading.Event()
+
+        def fetch(*args, **kwargs):
+            gate.wait(5)
+            return dict(DL._result(), page=API, text='"https://host.invalid/old.msi"')
+
+        with patch.object(DL, 'fetch_page', side_effect=fetch):
+            self.button('Seite holen').invoke()
+            page = next(widget for widget in self.widgets() if isinstance(widget, self.ttk.Entry))
+            page.delete(0, 'end')
+            page.insert(0, 'https://host.invalid/new-page')
+            gate.set()
+            self.until(lambda: not self.states[-1])
+            self.assertNotIn('old.msi', self.result())
+
+    def test_regex_timeout_keeps_tk_responsive(self):
+        entries = [widget for widget in self.widgets() if isinstance(widget, self.ttk.Entry)]
+        entries[1].delete(0, 'end')
+        entries[1].insert(0, '(a+)+$')
+        heartbeat = []
+        response = dict(DL._result(), page=API, text='a' * 40 + '!')
+        with patch.object(DL, 'fetch_page', return_value=response), \
+                patch.object(DL.regexworker, 'TIMEOUT', 0.3):
+            self.button('Seite holen').invoke()
+            self.until(lambda: self.states[-1] and len(self.states) >= 3)
+            self.root.after(20, lambda: heartbeat.append('responsive'))
+            self.until(lambda: bool(heartbeat))
+            self.assertTrue(self.states[-1])
+            self.until(lambda: 'abgebrochen' in self.result())
+
+
+class DialogMessagesTest(DialogWindowCase):
+    """Was das Fenster sagt und tut, wo es auf den Wortlaut ankommt."""
+
+    # Der gemeldete Fall: nur eine feste GitHub-Adresse, keine Pruefadresse.
+    SOURCE = {'url': NPP_OLD_URL}
+
+    def entries(self):
+        return [widget for widget in self.widgets() if isinstance(widget, self.ttk.Entry)
+                and not isinstance(widget, self.ttk.Combobox)]
+
+    def test_fehlende_seite_nennt_den_vorschlag(self):
+        # Die Seite ist vorbelegt; der Benutzer leert sie und holt. Dann
+        # soll dastehen, wo die Dateien stehen und wie die Seite ins Feld
+        # kommt - nicht nur, was fehlt.
+        self.entries()[0].delete(0, 'end')
+        self.button('Seite holen').invoke()
+        self.until(lambda: 'nicht bekannt, auf welcher Seite' in self.result())
+        self.assertIn(API, self.result())
+        self.assertIn('Vorschlag einsetzen', self.result())
+
+    def test_vorschlag_einsetzen_fuellt_seite_und_ausdruck(self):
+        for entry in self.entries()[:2]:
+            entry.delete(0, 'end')
+        response = dict(DL._result(), page=API, text=NPP_RELEASE)
+        with patch.object(DL, 'fetch_page', return_value=response):
+            self.button('Vorschlag einsetzen').invoke()
+            self.until(lambda: '8.9.8.1.Installer.x64.msi' in self.result())
+        self.assertEqual(self.entries()[0].get(), API)
+        self.assertEqual(self.entries()[1].get(), DL.github_regex(NPP_OLD_URL))
+
+    def test_kein_vorschlag_sagt_warum(self):
+        response = dict(DL._result(), page=API, text='{"assets": []}')
+        with patch.object(DL, 'fetch_page', return_value=response):
+            self.button('Vorschlag einsetzen').invoke()
+            self.until(lambda: 'Kein Vorschlag' in self.result())
+        self.assertIn(NPP_OLD_URL, self.result())
+        self.assertIn('urlPage', self.result())
+
+    def test_probelauf_nach_uebernehmen_auch_bei_geschlossenem_fenster(self):
+        # product.toml ist geschrieben, der Probelauf laeuft noch, das
+        # Fenster wird geschlossen: Protokoll und Liste bekommen das
+        # Ergebnis trotzdem.
+        gate = threading.Event()
+
+        def check(product_id, cfg=None):
+            gate.wait(5)
+            return {'url': API, 'version': '8.9.8.1', 'error': '',
+                    'download_url': 'https://host.invalid/a.msi', 'download_error': ''}
+
+        with patch.object(self.dialog.review_mod, 'set_value') as written, \
+                patch.object(self.dialog.versioncheck, 'check', side_effect=check):
+            self.button('Übernehmen').invoke()
+            self.assertTrue(written.called)
+            self.window.destroy()
+            self.root.update()
+            self.assertFalse(self.window.winfo_exists())
+            gate.set()
+            self.until(lambda: bool(self.refreshed))
+        self.assertIn('  Probelauf: Version beim Hersteller 8.9.8.1', self.emitted)
+        self.assertIn('  Probelauf: Adresse https://host.invalid/a.msi', self.emitted)
+
+    def test_probelauf_meldet_einen_fehler(self):
+        def check(product_id, cfg=None):
+            raise VC.CheckError('product.toml ist fehlerhaft')
+
+        with patch.object(self.dialog.review_mod, 'set_value'), \
+                patch.object(self.dialog.versioncheck, 'check', side_effect=check):
+            self.button('Übernehmen').invoke()
+            self.until(lambda: bool(self.refreshed))
+        self.assertIn('  Probelauf: product.toml ist fehlerhaft', self.emitted)
+        self.assertFalse(self.window.winfo_exists())
+
+
+class RegexWorkerTest(unittest.TestCase):
+    """regexworker.py: die Auswertung im eigenen Prozess."""
+
+    def test_text_der_sich_nicht_als_utf8_schreiben_laesst(self):
+        # Ein einzelnes Surrogat liess den Schreibfaden von subprocess still
+        # sterben; der Arbeiter wartete dann bis zur Zeitgrenze, und gemeldet
+        # wurde "Ausdruck zu aufwendig".
+        text = 'href="a\udc80.exe" href="b\u00e4.exe"'
+        self.assertEqual(DL.regexworker.matches(r'href="([^"]*\.exe)"', text),
+                         ['a\udc80.exe', 'b\u00e4.exe'])
+
+    def test_reihenfolge_gruppe_und_dubletten(self):
+        self.assertEqual(DL.regexworker.matches(r'<(\w)>', '<b><a><b>'), ['b', 'a'])
+        self.assertEqual(DL.regexworker.matches(r'<\w>', '<b><a>'), ['<b>', '<a>'])
+        self.assertEqual(DL.regexworker.select('X64', ['a-x64.msi', 'a-arm.msi'],
+                                               DL.re.IGNORECASE), ['a-x64.msi'])
+
+    def test_ungueltiger_ausdruck_und_zu_langer(self):
+        with self.assertRaises(DL.regexworker.RegexError):
+            DL.regexworker.matches('([', 'x')
+        with self.assertRaises(DL.regexworker.RegexError) as caught:
+            DL.regexworker.matches('a' * (DL.regexworker.MAX_PATTERN + 1), 'x')
+        self.assertIn('zu lang', str(caught.exception))
+
+    def test_pythonw_ohne_python_daneben(self):
+        # Fehlt die python.exe neben pythonw.exe, wird nicht ein Programm
+        # gestartet, das es nicht gibt.
+        worker = DL.regexworker
+        with tempfile.TemporaryDirectory() as folder:
+            lonely = os.path.join(folder, 'pythonw.exe')
+            with patch.object(worker.sys, 'executable', lonely):
+                self.assertEqual(worker._interpreter(), lonely)
+                open(os.path.join(folder, 'python.exe'), 'w').close()
+                self.assertEqual(worker._interpreter(), os.path.join(folder, 'python.exe'))
+
+    def test_zeitgrenze_ist_grosszuegiger_als_der_prozessstart(self):
+        # Die Grenze schliesst den Start des Arbeiters ein. Ist sie zu knapp,
+        # scheitert "Von URL laden" unter Last an einem harmlosen Ausdruck.
+        self.assertGreaterEqual(DL.regexworker.TIMEOUT, 10)
 
 
 class UrlColumnTest(unittest.TestCase):
@@ -578,6 +879,43 @@ class UrlColumnTest(unittest.TestCase):
         order = sorted(["✓", "–", "‼", "↻", "!", "✗"],
                        key=lambda v: STATUS.sort_key("url", v))
         self.assertEqual(order[:3], ["‼", "✗", "!"])
+
+    def test_veraltete_url_bei_aktuellem_lokalem_installer(self):
+        source = {'url': 'https://host.invalid/setup-1.0.msi'}
+        checked = {'version': '2.0'}
+        self.assertEqual(self.state(source, checked, STATUS.V_SAME[0])[:2], STATUS.D_STALE)
+        self.assertIn('WARNUNG', STATUS.stale_url_warning(source, checked, STATUS.V_SAME[0], '2.0'))
+        source['url'] = 'https://host.invalid/setup-2.0.msi'
+        self.assertEqual(self.state(source, checked, STATUS.V_NEWER[0])[:2], STATUS.D_VERSIONED)
+        self.assertEqual(STATUS.stale_url_warning(source, checked, STATUS.V_NEWER[0], '1.0'), '')
+
+    def test_mehrere_punktzahlen_in_der_adresse(self):
+        # Die erste Punktzahl ist nicht immer die Version: der Zweig davor
+        # (Zabbix) oder eine abgeschnittene Nummer (Git) duerfen kein
+        # dauerhaftes "veraltet" ergeben.
+        zabbix = ('https://cdn.zabbix.com/zabbix/binaries/stable/7.4/7.4.15/'
+                  'zabbix_agent2-7.4.15-windows-amd64-openssl.msi')
+        git = ('https://github.com/git-for-windows/git/releases/download/'
+               'v2.56.0.windows.2/Git-2.56.0.2-64-bit.exe')
+        self.assertEqual(STATUS.url_behind(zabbix, '7.4.15'), (False, '7.4.15'))
+        self.assertEqual(STATUS.url_behind(git, '2.56.0.2'), (False, '2.56.0.2'))
+        self.assertEqual(self.state({'url': zabbix}, {'version': '7.4.15'})[:2],
+                         STATUS.D_VERSIONED)
+        self.assertEqual(STATUS.stale_url_warning({'url': git}, {'version': '2.56.0.2'},
+                                                  '', '2.56.0.2'), '')
+        # Ist der Hersteller wirklich weiter, bleibt es bei "veraltet" -
+        # und genannt wird die Version, nicht der Zweig.
+        state = self.state({'url': zabbix}, {'version': '7.4.16'})
+        self.assertEqual(state[:2], STATUS.D_STALE)
+        self.assertIn('Versionsnummer 7.4.15', state[2])
+        self.assertEqual(STATUS.url_behind(git, '2.57.0.1'), (True, '2.56.0.2'))
+
+    def test_ohne_herstellerversion_nicht_veraltet(self):
+        self.assertEqual(STATUS.url_behind(NPP_OLD_URL, ''), (False, '8.9.8'))
+        self.assertEqual(STATUS.url_behind(NPP_OLD_URL, None), (False, '8.9.8'))
+        self.assertEqual(STATUS.url_behind('https://aka.ms/vc14/vc_redist.x64.exe', '14.5'),
+                         (False, ''))
+        self.assertEqual(STATUS.url_versions(''), [])
 
     def test_warnung_vor_dem_laden(self):
         warning = STATUS.stale_url_warning({"url": NPP_OLD_URL}, {"version": "8.9.8.1"},

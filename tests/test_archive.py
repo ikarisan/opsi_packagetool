@@ -74,6 +74,22 @@ class ChooseTest(unittest.TestCase):
             ARCHIVE.choose(["a.msi"], (".msi",), "([")
         self.assertIn("kein gueltiger Ausdruck", str(caught.exception))
 
+    def test_gescheiterte_auswertung_heisst_nicht_ungueltiger_ausdruck(self):
+        # Startet der Arbeiter nicht oder laeuft er in die Zeitgrenze, ist
+        # der Ausdruck deswegen nicht falsch - die Meldung darf den
+        # Benutzer nicht auf die falsche Spur setzen.
+        def broken(*_a, **_k):
+            raise ARCHIVE.regexworker.RegexError("konnte nicht gestartet werden")
+        old = ARCHIVE.regexworker.select
+        ARCHIVE.regexworker.select = broken
+        try:
+            with self.assertRaises(ARCHIVE.ArchiveError) as caught:
+                ARCHIVE.choose(["a.msi"], (".msi",), "a")
+        finally:
+            ARCHIVE.regexworker.select = old
+        self.assertIn("konnte nicht gestartet werden", str(caught.exception))
+        self.assertNotIn("kein gueltiger Ausdruck", str(caught.exception))
+
     def test_ohne_endung_gilt_jeder_installer(self):
         # newproduct.py kennt die Endung noch nicht.
         self.assertEqual(ARCHIVE.choose(["liesmich.txt", "setup.exe"]), "setup.exe")
@@ -139,6 +155,20 @@ class ZipFileTest(unittest.TestCase):
             handle.write(b"PK\x03\x04 kein archiv")
         with self.assertRaises(ARCHIVE.ArchiveError):
             ARCHIVE.member_names(broken)
+
+    def test_kaputtes_deflate_laesst_keine_part_datei(self):
+        packed = make_zip(os.path.join(self.tmp, "broken.zip"), {"a.msi": b"installer"})
+        with open(packed, "r+b") as handle:
+            handle.seek(30 + len("a.msi"))
+            handle.write(b"\x07")
+        dest = os.path.join(self.tmp, "old.msi")
+        with open(dest, "wb") as handle:
+            handle.write(b"old")
+        with self.assertRaises(ARCHIVE.ArchiveError):
+            ARCHIVE.extract(packed, "a.msi", dest)
+        with open(dest, "rb") as handle:
+            self.assertEqual(handle.read(), b"old")
+        self.assertFalse(os.path.exists(dest + ".part"))
 
 
 class FetchArchiveTest(unittest.TestCase):
@@ -209,6 +239,16 @@ class FetchArchiveTest(unittest.TestCase):
         self.members = {"a.x64.msi": b"x64", "a.arm64.msi": b"arm"}
         self.fetch.fetch_product("paint", log=self.log.append)
         self.assertEqual(self.content(), b"x64")
+
+    def test_leeres_zip_laesst_die_alte_datei_stehen(self):
+        self.write_toml()
+        self.members = {}
+        with open(os.path.join(self.files, "paint-x64.msi"), "wb") as handle:
+            handle.write(b"old")
+        with self.assertRaises(self.fetch.FetchError):
+            self.fetch.fetch_product("paint", log=self.log.append)
+        self.assertEqual(self.content(), b"old")
+        self.assertEqual(os.listdir(self.files), ["paint-x64.msi"])
 
     def test_urlunpack_ohne_archiv_ist_ein_fehler(self):
         self.write_toml("urlUnpack = 'x64'\n")

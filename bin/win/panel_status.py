@@ -577,20 +577,58 @@ def url_version(url):
     naechsten Release veralten ("/v8.9.8/npp.8.9.8.Installer.x64.msi"),
     und keine der zehn versionslosen ("aka.ms/vc14/...", "?linkid=2124701").
     """
+    found = url_versions(url)
+    return found[0] if found else ""
+
+
+def url_versions(url):
+    """Alle Punktzahlen in Pfad und Abfrage einer Adresse, in der Reihenfolge dort."""
     import urllib.parse
     parts = urllib.parse.urlparse(str(url or "").strip())
-    match = re.search(r"\d+(?:\.\d+)+", parts.path + "?" + parts.query)
-    return match.group(0) if match else ""
+    return re.findall(r"\d+(?:\.\d+)+", parts.path + "?" + parts.query)
+
+
+def url_behind(url, vendor):
+    """
+    Ob der Hersteller weiter ist als die Version in einer festen Adresse:
+    (veraltet, versionsnummer). Die Versionsnummer ist die, an der man es
+    sieht - fuer die Meldung; "" wenn in der Adresse keine steht.
+
+    Gemessen wird an der Adresse und nicht an der lokalen Datei: Wer die
+    neue Datei von Hand abgelegt hat, hat lokal die aktuelle Version, und
+    "Von URL laden" holte trotzdem die alte zurueck. Umgekehrt ist eine
+    schon angepasste Adresse nicht veraltet, nur weil lokal noch die alte
+    Datei liegt.
+
+    In einer Adresse stehen oft mehrere Punktzahlen, und die erste ist
+    nicht immer die Version: ".../stable/7.4/7.4.15/zabbix_agent2-7.4.15-..."
+    beginnt mit dem Zweig, "v2.56.0.windows.2/Git-2.56.0.2-64-bit.exe" mit
+    einer abgeschnittenen Nummer. Veraltet ist die Adresse deshalb nur,
+    wenn der Hersteller weiter ist als JEDE davon - im Zweifel bleibt es
+    beim "!", das nichts Falsches behauptet. Genannt wird die mit den
+    meisten Stellen.
+    """
+    found = url_versions(url)
+    if not found:
+        return False, ""
+    shown = max(found, key=lambda number: number.count("."))
+    vendor = str(vendor or "").strip()
+    behind = bool(vendor) and all(
+        comparison_vendor(vendor, number)[0] == V_NEWER[0] for number in found)
+    return behind, shown
 
 
 def download_state(source, check, vendor_char, needs_installer=True):
     """
     Die Spalte "URL": (zeichen, tag, erklaerung).
 
-    source ist [source] aus product.toml, check der Inhalt von check.json,
-    vendor_char das Zeichen aus comparison_vendor(). Die Erklaerung ist der
-    Mouse-Over-Text der Zelle und sagt, was zu tun ist - das Zeichen allein
-    erklaert sich nicht.
+    source ist [source] aus product.toml, check der Inhalt von check.json.
+    Die Erklaerung ist der Mouse-Over-Text der Zelle und sagt, was zu tun
+    ist - das Zeichen allein erklaert sich nicht.
+
+    vendor_char (Hersteller gegen lokal) entscheidet nichts mehr und bleibt
+    nur fuer die Aufrufer stehen: ob eine feste Adresse veraltet ist, misst
+    url_behind() an der Adresse selbst.
     """
     if not needs_installer:
         return "", "", ""
@@ -621,13 +659,13 @@ def download_state(source, check, vendor_char, needs_installer=True):
             "gehört sie nach [source] url. Enthält sie eine Versionsnummer, "
             "besser Produkt → Download-Adresse einrichten … - dort wird sie "
             "von einer Seite des Herstellers abgelesen.",)
-    in_url = url_version(url)
+    behind, in_url = url_behind(url, check.get("version"))
     if not in_url:
         return D_FIXED + (
             "✓  Feste Adresse ohne Versionsnummer - alles in Ordnung\n\n"
             "Feste Download-Adresse ohne Versionsnummer - der Hersteller "
             "liefert dort immer die aktuelle Datei.\n\n" + url,)
-    if vendor_char == V_NEWER[0]:
+    if behind:
         return D_STALE + (
             "‼  Adresse ist veraltet - es würde die alte Version geladen\n\n"
             "Die Adresse enthält die feste Versionsnummer " + in_url + ", beim "
@@ -681,6 +719,13 @@ def fixed_version_hint(source, before, after, check, file_mtime=None):
         (before.get("size"), before.get("vendor_filename"))
         != (after.get("size"), after.get("vendor_filename")))
     url = str(source.get("url") or "").strip()
+    # Eine feste Adresse mit Versionsnummer liefert genau diese Version -
+    # auch wenn die Datei sich aendert (neu signiert). Ist der Hersteller
+    # weiter als die Adresse, waere seine Version als Vorschlag falsch.
+    # Zeigt die Adresse dagegen schon auf seine Version (von Hand
+    # angepasst), ist die neue Datei eben diese, und der Hinweis gehoert hin.
+    if url and not downloadurl.has_rule(source) and url_behind(url, vendor)[0]:
+        return "", ""
     from_latest = downloadurl.has_rule(source) or (url and not url_version(url))
     fresh = False
     try:
@@ -705,11 +750,14 @@ def stale_url_warning(source, check, vendor_char, local):
     Versionsnummer auf eine Version zeigt, die der Hersteller schon
     ueberholt hat. "" sonst. Geladen wird trotzdem - die Datei koennte neu
     signiert sein -, aber niemand soll sich ueber die alte Version wundern.
+
+    Gemessen wird wie in der Spalte URL an der Adresse (url_behind());
+    vendor_char entscheidet nichts mehr.
     """
-    if downloadurl.has_rule(source) or vendor_char != V_NEWER[0]:
+    if downloadurl.has_rule(source):
         return ""
-    in_url = url_version(source.get("url"))
-    if not in_url:
+    behind, in_url = url_behind(source.get("url"), check.get("version"))
+    if not behind:
         return ""
     return ("WARNUNG: Beim Hersteller gibt es {0}, lokal liegt {1}. Die "
             "Download-Adresse enthaelt die feste Versionsnummer {2} - geladen "

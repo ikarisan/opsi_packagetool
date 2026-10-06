@@ -749,7 +749,7 @@ def github_settings(full_name):
         "url": GITHUB_RELEASE.format(full_name),
         "json": "tag_name",
         "xml": "",
-        "regex": "v?([0-9.]+)",
+        "regex": r"^(?:[A-Za-z]+[._-]?)?(\d+(?:\.\d+)*)$",
         "replace": "",
         "note": ("Der Tag ist bei jedem Projekt anders geschrieben. Nach "
                     "„Adresse pruefen“ steht das Ergebnis da - passt es nicht, "
@@ -967,9 +967,10 @@ def main(argv):
                 print("{0:30s} keine checkUrl hinterlegt".format(product_id))
             continue
         checked += 1
-        if result["error"]:
+        errors = [result.get(key) for key in ("error", "download_error") if result.get(key)]
+        if errors:
             print("{0:30s} FEHLER: {1}".format(product_id,
-                                               short(result["error"])))
+                                               "; ".join(short(error) for error in errors)))
             faulty += 1
         else:
             print("{0:30s} {1}".format(product_id, result["version"]))

@@ -718,6 +718,16 @@ class GitForWindowsTest(unittest.TestCase):
         self.assertEqual(STATUS.comparison_vendor(self.version("v2.56.0.windows.1"),
                                                   "2.56.0-1"), STATUS.V_SAME)
 
+    def test_generischer_github_vorschlag_verkuerzt_keine_tags(self):
+        settings = VC.github_settings('owner/repo')
+        for tag, expected in [('26.03', '26.03'), ('RELEASE.2.9.0', '2.9.0'),
+                              ('release-1.2.3', '1.2.3'), ('v2.56.0', '2.56.0')]:
+            self.assertEqual(VC.values_from(json.dumps({'tag_name': tag}),
+                                           settings['json'], settings['regex']), expected)
+        for tag in ('v2.56.0.windows.2', '1.2.3-rc1', '.'):
+            with self.subTest(tag=tag), self.assertRaises(VC.CheckError):
+                VC.values_from(json.dumps({'tag_name': tag}), settings['json'], settings['regex'])
+
 
 class FixedVersionHintTest(unittest.TestCase):
     """
@@ -771,6 +781,21 @@ class FixedVersionHintTest(unittest.TestCase):
     def test_feste_adresse_mit_version_liefert_die_alte(self):
         source = dict(self.SOURCE, url=NPP_OLD_URL)
         self.assertEqual(self.fresh(source, 3900), ("", ""))
+
+    def test_neu_signierte_alte_datei_erhaelt_keine_neue_version(self):
+        source = dict(self.SOURCE, url='https://host.invalid/setup-153.0.4234.48.exe')
+        self.assertEqual(STATUS.fixed_version_hint(
+            source, self.BEFORE, self.AFTER, self.CHECK), ('', ''))
+
+    def test_von_hand_angepasste_adresse_bekommt_den_hinweis(self):
+        # Die feste Adresse zeigt schon auf die Version des Herstellers, und
+        # die Datei ist neu gekommen: dann ist sie eben diese Version. Ohne
+        # den Hinweis bliebe das Paket auf 153 stehen und installierte 154.
+        source = dict(self.SOURCE, url='https://host.invalid/setup-154.0.4258.48.exe')
+        text, proposal = STATUS.fixed_version_hint(
+            source, self.BEFORE, self.AFTER, self.CHECK)
+        self.assertEqual(proposal, '154.0.4258.48')
+        self.assertIn('154.0.4258.48', text)
 
     def test_ohne_festen_wert_nichts(self):
         self.assertEqual(STATUS.fixed_version_hint(

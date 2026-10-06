@@ -22,7 +22,9 @@ ein Fenster zu oeffnen.
 """
 
 import os
+import queue
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -102,6 +104,9 @@ def page_hint(values):
     """
     page, origin = downloadurl.effective_page(values)
     if origin == downloadurl.FROM_PAGE:
+        if "{version}" in page and not str(values.get("checkUrl") or "").strip():
+            return ("{version} ist die Herstellerversion und braucht eine "
+                    "Versionsprüfung (checkUrl) - die gibt es noch nicht."), True
         return ("{version} wird durch die Herstellerversion aus der "
                 "Versionsprüfung ersetzt." if "{version}" in page else ""), False
     if origin == downloadurl.FROM_CHECK:
@@ -133,11 +138,19 @@ def plan(source, values, with_check=False):
 
     writes = []
     if with_check and can_add_check(source, values):
-        writes = list(downloadurl.github_check_settings(values["urlPage"]).items())
+        writes = [(key, value) for key, value in
+                  downloadurl.github_check_settings(values["urlPage"]).items()
+                  if value or key in source]
         # Dieselbe Antwort fuer beides: urlPage bleibt leer.
         values["urlPage"] = ""
     after = dict(source, **dict(writes))
     after.update(values)
+    page, _origin = downloadurl.effective_page(after)
+    if (values["urlRegex"] and "{version}" in page
+            and not str(after.get("checkUrl") or "").strip()):
+        return [], ("urlPage enthält {version}. Das ist die Herstellerversion aus "
+                    "der Versionsprüfung - dafür muss erst eine Prüfadresse "
+                    "(checkUrl) eingerichtet sein: Produkt → Prüfadresse suchen …")
     if values["urlRegex"] and not downloadurl.effective_page(after)[0]:
         return [], ("Es fehlt die Seite, auf der die Download-Adresse steht "
                     "(urlPage). Ohne sie könnte „Von URL laden“ nichts ermitteln. "
@@ -240,6 +253,9 @@ def show_download_url(env):
     # Die einmal geholte Seite. Der Ausdruck wird gegen diesen Text
     # ausgewertet, solange sich die Seite nicht aendert.
     page_state = {"page": "", "origin": "", "version": "", "text": None}
+    task_state = {"running": False, "closed": False, "timer": None,
+                  "poll": None, "pending": False, "survivor": None}
+    action_buttons = []
 
     def say(text):
         result.delete("1.0", "end")
@@ -253,20 +269,81 @@ def show_download_url(env):
         values["urlUnpack"] = unpack_var.get().strip()
         return values
 
-    def suggestion():
-        """Der Vorschlag fuer den Ausdruck; mit geholter Seite nur einer, der dort trifft."""
-        return downloadurl.suggest_regex(fixed, page_state["text"] or "")
+    def run(work, finished, label, valid=lambda: True, after_close=None):
+        """
+        Laesst work() im Hintergrund laufen und ruft finished(ergebnis) im
+        Tk-Faden - damit ein Abruf oder ein aufwendiger Ausdruck das Fenster
+        nicht einfriert. Immer nur eine Aufgabe; die Knoepfe sind solange
+        gesperrt. valid() sagt, ob das Ergebnis noch zum Stand der Felder
+        passt; sonst wird es verworfen.
 
-    def evaluate(*_args):
-        """Laeuft bei jeder Aenderung am Ausdruck - ohne Netz."""
-        if page_state["text"] is None:
+        Wird das Fenster vorher geschlossen, verfaellt das Ergebnis - es sei
+        denn, after_close(ergebnis, fehler) will es trotzdem haben: nach
+        "Uebernehmen" ist product.toml schon geschrieben, und die Liste soll
+        den Probelauf auch dann zeigen.
+        """
+        if task_state["running"] or task_state["closed"]:
             return
-        found = downloadurl.evaluate(page_state["text"], current_source(),
-                                     page_state["page"])
-        found.update(origin=page_state["origin"], version=page_state["version"],
-                     text=page_state["text"])
+        task_state["running"] = True
+        task_state["survivor"] = after_close
+        for button in action_buttons:
+            button.state(["disabled"])
+        env.busy(True, label)
+        completed = queue.Queue()
+
+        def work_in_background():
+            try:
+                completed.put((work(), None))
+            except Exception as exc:
+                completed.put((None, exc))
+
+        def poll():
+            task_state["poll"] = None
+            if task_state["closed"] and after_close is None:
+                return
+            try:
+                value, error = completed.get_nowait()
+            except queue.Empty:
+                task_state["poll"] = env.root.after(30, poll)
+                return
+            if task_state["closed"]:
+                # Das Fenster ist weg: nichts mehr anfassen, was dazugehoert.
+                after_close(value, error)
+                return
+            task_state["running"] = False
+            for button in action_buttons:
+                button.state(["!disabled"])
+            env.busy(False, "Bereit.")
+            if valid():
+                if error is not None:
+                    say("FEHLER: " + str(error))
+                else:
+                    finished(value)
+            if task_state["pending"]:
+                task_state["pending"] = False
+                evaluate()
+
+        threading.Thread(target=work_in_background, daemon=True).start()
+        task_state["poll"] = env.root.after(30, poll)
+
+    def close():
+        if task_state["closed"]:
+            return
+        task_state["closed"] = True
+        if task_state["timer"] is not None:
+            env.root.after_cancel(task_state["timer"])
+        if task_state["poll"] is not None and task_state["survivor"] is None:
+            env.root.after_cancel(task_state["poll"])
+        if task_state["running"]:
+            env.busy(False, "Bereit.")
+        window.destroy()
+
+    window.protocol("WM_DELETE_WINDOW", close)
+    window.bind("<Destroy>", lambda event: close() if event.widget == window else None)
+
+    def display_evaluation(values):
+        found, proposal = values
         lines = downloadurl.describe(found)
-        proposal = suggestion()
         if found["error"] and proposal and proposal != regex_var.get().strip():
             # Trifft der eingetragene Ausdruck nichts, der Vorschlag aus
             # der festen Adresse aber schon, steht er gleich dabei.
@@ -277,39 +354,76 @@ def show_download_url(env):
             lines += ["", "„Adresse ermitteln“ prüft sie, ohne die Datei zu laden."]
         say("\n".join(lines))
 
+    def evaluate(*_args):
+        if task_state["closed"] or page_state["text"] is None:
+            return
+        if task_state["timer"] is not None:
+            env.root.after_cancel(task_state["timer"])
+
+        def start_evaluation():
+            task_state["timer"] = None
+            if task_state["running"]:
+                task_state["pending"] = True
+                return
+            if page_state["text"] is None:
+                return
+            snapshot = current_source()
+            cached = dict(page_state)
+
+            def work():
+                found = downloadurl.evaluate(cached["text"], snapshot, cached["page"])
+                found.update(origin=cached["origin"], version=cached["version"], text=cached["text"])
+                proposal = downloadurl.suggest_regex(fixed, cached["text"]) if found["error"] else ""
+                return found, proposal
+
+            run(work, display_evaluation, "Ausdruck wird ausgewertet ...",
+                lambda: snapshot == current_source() and cached == page_state)
+
+        task_state["timer"] = env.root.after(150, start_evaluation)
+
     def page_changed(*_args):
         """Die Seite im Feld ist nicht mehr die geholte: nichts Altes auswerten."""
         text, missing = page_hint(current_source())
         hint_label.configure(text=text, foreground="#b00020" if missing else "#555")
         possible = can_add_check(source, current_source())
         check_box.state(["!disabled"] if possible else ["disabled"])
-        if page_state["text"] is not None:
-            page_state["text"] = None
+        if page_state["text"] is not None or task_state["running"]:
             say("Die Seite hat sich geändert. „Seite holen“ lädt sie neu.")
+        page_state.update(page="", origin="", version="", text=None)
 
-    def fetch_page():
-        """Holt die Seite und wertet aus. Rueckgabe: True, wenn sie geholt ist."""
-        env.busy(True, "Seite wird geholt ...")
-        env.root.update_idletasks()
-        try:
-            found = downloadurl.fetch_page(current_source(), cfg=ofwhttp.load_config())
-        finally:
-            env.busy(False, "Bereit.")
-        if found["text"] is None:
-            lines = downloadurl.describe(found)
-            page = downloadurl.suggest_page(current_source())
-            if page and not page_var.get().strip():
-                lines += ["", "Für die bisherige Adresse (url) stehen die Dateien auf",
-                          "  " + page,
-                          "„Vorschlag einsetzen“ trägt diese Seite ein."]
-            say("\n".join(lines))
-            return False
-        page_state.update(page=found["page"], origin=found["origin"],
-                          version=found["version"], text=found["text"])
-        evaluate()
-        return True
+    def fetch_page(then=None):
+        if task_state["running"] or task_state["closed"]:
+            return
+        page_state.update(page="", origin="", version="", text=None)
+        snapshot = current_source()
+
+        def finished(found):
+            if found["text"] is None:
+                lines = downloadurl.describe(found)
+                # Fehlt nur die Seite, und ergibt sie sich aus der
+                # bisherigen Adresse: sagen, wo sie ist und wie sie ins
+                # Feld kommt - sonst steht da nur, was fehlt.
+                page = downloadurl.suggest_page(current_source())
+                if page and not page_var.get().strip():
+                    lines += ["", "Für die bisherige Adresse (url) stehen die Dateien auf",
+                              "  " + page,
+                              "„Vorschlag einsetzen“ trägt diese Seite ein."]
+                say("\n".join(lines))
+                return
+            page_state.update(page=found["page"], origin=found["origin"],
+                              version=found["version"], text=found["text"])
+            if then:
+                then()
+            else:
+                evaluate()
+
+        run(lambda: downloadurl.fetch_page(snapshot, cfg=ofwhttp.load_config()),
+            finished, "Seite wird geholt ...",
+            lambda: downloadurl.effective_page(snapshot) == downloadurl.effective_page(current_source()))
 
     def insert_suggestion():
+        if task_state["running"] or task_state["closed"]:
+            return
         if not fixed:
             say("Kein Vorschlag möglich: Das Produkt hat keine feste Adresse "
                 "([source] url), aus deren Dateiname sich ein Ausdruck bilden "
@@ -320,60 +434,84 @@ def show_download_url(env):
         page = downloadurl.suggest_page(current_source())
         if page and not page_var.get().strip():
             page_var.set(page)
-        if page_state["text"] is None and not fetch_page():
+        if page_state["text"] is None:
+            fetch_page(insert_suggestion)
             return
-        proposal = suggestion()
-        if not proposal:
-            say("Kein Vorschlag: Der Dateiname der bisherigen Adresse\n  " + fixed
-                + "\nsteht auf dieser Seite nicht in einer Adresse, auch nicht mit "
-                "anderer Versionsnummer. Steht die Datei auf einer anderen Seite, "
-                "gehört deren Adresse nach urlPage."
-                + downloadurl.near_download(page_state["text"]))
-            return
-        if proposal != regex_var.get().strip():
-            # Das Setzen loest evaluate() aus.
-            regex_var.set(proposal)
+        cached = dict(page_state)
+
+        def finished(proposal):
+            if not proposal:
+                say("Kein Vorschlag: Der Dateiname der bisherigen Adresse\n  " + fixed
+                    + "\nsteht auf dieser Seite nicht in einer Adresse, auch nicht mit "
+                    "anderer Versionsnummer. Steht die Datei auf einer anderen Seite, "
+                    "gehört deren Adresse nach urlPage."
+                    + downloadurl.near_download(cached["text"]))
+            elif proposal != regex_var.get().strip():
+                regex_var.set(proposal)
+            else:
+                evaluate()
+
+        run(lambda: downloadurl.suggest_regex(fixed, cached["text"]), finished,
+            "Vorschlag wird ermittelt ...", lambda: cached == page_state)
 
     def check_address():
-        if page_state["text"] is None and not fetch_page():
+        if task_state["running"] or task_state["closed"]:
             return
-        found = downloadurl.evaluate(page_state["text"], current_source(),
-                                     page_state["page"])
-        if found["error"]:
-            evaluate()
+        if page_state["text"] is None:
+            fetch_page(check_address)
             return
-        env.busy(True, "Adresse wird geprüft ...")
-        env.root.update_idletasks()
-        try:
+        snapshot = current_source()
+        cached = dict(page_state)
+
+        def work():
+            found = downloadurl.evaluate(cached["text"], snapshot, cached["page"])
+            if found["error"]:
+                return downloadurl.describe(found)
             details = ofwhttp.probe_details(found["url"], cfg=ofwhttp.load_config())
-        except ofwhttp.DownloadError as exc:
-            say("Adresse: " + found["url"] + "\n\nFEHLER: " + str(exc))
-            return
-        finally:
-            env.busy(False, "Bereit.")
-        say("\n".join(["Adresse  : " + found["url"]]
-                      + downloadurl.describe_probe(details)))
+            return ["Adresse  : " + found["url"]] + downloadurl.describe_probe(details)
+
+        run(work, lambda lines: say("\n".join(lines)), "Adresse wird geprüft ...",
+            lambda: snapshot == current_source() and cached == page_state)
 
     def apply():
+        if task_state["running"] or task_state["closed"]:
+            return
         with_check = bool(check_var.get()) and can_add_check(source, current_source())
         writes, problem = plan(source, current_source(), with_check)
         if problem:
             say(problem)
             return
-        for key, value in writes:
-            review_mod.set_value(toml_path, "source", key, value)
-            env.emit("  product.toml: [source] {0} = {1}".format(key, value or "(leer)"))
-        window.destroy()
-        # Gleich einmal pruefen: dann steht das Ergebnis sofort in den
-        # Spalten, und eine unpassende Angabe faellt jetzt auf.
         try:
-            checked = versioncheck.check(product_id, cfg=ofwhttp.load_config())
-        except versioncheck.CheckError as exc:
-            env.emit("  " + str(exc))
-            checked = None
-        for line in check_lines(checked):
-            env.emit("  Probelauf: " + line)
-        env.refresh_tree()
+            for key, value in writes:
+                review_mod.set_value(toml_path, "source", key, value)
+                env.emit("  product.toml: [source] {0} = {1}".format(key, value or "(leer)"))
+        except (OSError, review_mod.ReviewError) as exc:
+            say("FEHLER: " + str(exc))
+            return
+
+        # product.toml ist geschrieben. Was jetzt noch kommt, ist der
+        # Probelauf - sein Ergebnis gehoert ins Protokoll und in die Liste,
+        # ob er gelingt oder nicht und ob das Fenster noch offen ist oder
+        # nicht.
+        def work():
+            try:
+                return versioncheck.check(product_id, cfg=ofwhttp.load_config()), ""
+            except versioncheck.CheckError as exc:
+                return None, str(exc)
+
+        def report(outcome, error=None):
+            checked, problem = outcome if error is None else (None, str(error))
+            if problem:
+                env.emit("  Probelauf: " + problem)
+            for line in check_lines(checked):
+                env.emit("  Probelauf: " + line)
+            env.refresh_tree()
+
+        def finished(outcome):
+            report(outcome)
+            close()
+
+        run(work, finished, "Einstellungen werden geprüft ...", after_close=report)
 
     regex_var.trace_add("write", evaluate)
     pick_var.trace_add("write", evaluate)
@@ -404,9 +542,11 @@ def show_download_url(env):
              "Schreibt urlPage, urlRegex, urlPick und urlUnpack nach product.toml - "
              "mit dem Haken darüber auch die Versionsprüfung - und prüft einmal. "
              "Ab dann gilt [source] url für „Von URL laden“ nicht mehr.", "right"),
-            ("Abbrechen", window.destroy, "", "right")):
+            ("Abbrechen", close, "", "right")):
         button = ttk.Button(buttons, text=text, command=command)
         button.pack(side=side, padx=(0, 6) if side == "left" else (6, 0))
+        if command != close:
+            action_buttons.append(button)
         if tip:
             env.with_note(button, tip)
 

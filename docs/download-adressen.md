@@ -405,3 +405,31 @@ Bewusst **nicht** gebaut: eine zweite, „einfache“ Schreibweise für GitHub (
 Dateimuster statt Ausdruck). Sie wäre für GitHub bequemer, aber ein zweiter Weg zum selben
 Ziel — zwei Formate, zwei Fehlerquellen, und für alle anderen Hersteller bliebe der
 Ausdruck ohnehin. Stattdessen nimmt der Dialog dem Benutzer das Schreiben des Ausdrucks ab.
+
+### Nach dem Review (06.10.2026)
+
+Ein Code-Review mit GitHub Copilot hat danach gehärtet, und die Änderungen wurden ihrerseits
+durchgesehen und nachgebessert:
+
+- **Ausdrücke mit Zeitgrenze.** `urlRegex` und `urlUnpack` schreibt der Benutzer, und sie
+  laufen über fremden Text. Ein unglücklicher Ausdruck (`(a+)+$`) kann praktisch endlos
+  rechnen, und `re` kennt keine Zeitgrenze. `regexworker.py` wertet deshalb in einem eigenen
+  Prozess aus und beendet ihn nach zehn Sekunden — nur Standardbibliothek. Die Grenze
+  schließt den Prozessstart ein und ist bewusst großzügig: ein harmloser Ausdruck soll auch
+  auf einem Rechner unter Last nicht als „zu aufwendig“ scheitern. Gemessen kostet eine
+  Auswertung 0,06 s (kleine Antwort) bis 0,2 s (8 MB).
+- **Der Dialog friert nicht mehr ein.** Abruf, Auswertung und Kopfzeilenprüfung laufen im
+  Hintergrund; währenddessen sind die Knöpfe gesperrt. Ein Ergebnis, das nicht mehr zum
+  Stand der Felder passt, wird verworfen. Wird das Fenster während des Probelaufs nach
+  *Übernehmen* geschlossen, landet dessen Ergebnis trotzdem in Protokoll und Liste.
+- **Veraltet wird an der Adresse gemessen**, nicht mehr an der lokalen Datei
+  (`panel_status.url_behind()`): Wer die neue Datei von Hand abgelegt hat, bekam sonst kein
+  ‼, obwohl *Von URL laden* die alte zurückgeholt hätte. Stehen in der Adresse mehrere
+  Punktzahlen (`…/stable/7.4/7.4.15/…`), gilt sie nur als veraltet, wenn der Hersteller
+  weiter ist als jede davon.
+- **Leere und beschädigte ZIP-Archive** lassen den bisherigen Installer stehen.
+- **Downloads haben Grenzen** (8 GiB, eine Stunde, einstellbar unter `[download]`), und eine
+  Weiterleitung von `https://` auf `http://` wird abgelehnt. Gegen den Bestand geprüft:
+  keine der hinterlegten Adressen leitet so weiter.
+- **Der Vorschlag für GitHub-Tags** (`checkRegex`) kürzt nichts mehr still: Was er nicht
+  ganz versteht, meldet er als „passt nicht“.

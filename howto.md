@@ -131,6 +131,14 @@ Verlangt der Proxy eine NTLM-Anmeldung, kann das Werkzeug sich nicht anmelden. D
 du die Datei über den Browser und legst sie von Hand ab — ab Schritt 3.4 läuft alles normal
 weiter.
 
+**Grenzen beim Laden.** Ein Download darf höchstens 8 GiB groß sein und samt
+Wiederholungen höchstens eine Stunde dauern. Bricht eine große Datei an einer langsamen
+Leitung mit „Gesamtlaufzeit des Downloads ueberschritten“ ab, lassen sich beide Grenzen in
+`config.toml` unter `[download]` mit `max_bytes` und `max_seconds` hochsetzen. Leitet eine
+`https://`-Adresse auf `http://` oder ein anderes Protokoll weiter, wird das abgelehnt — die
+Datei käme sonst ungeschützt. Proxy-Zugangsdaten erscheinen in keinem Protokoll und keiner
+Fehlermeldung.
+
 ### 2.5 Schlüssel auf dem Server hinterlegen und prüfen
 
 Panel starten:
@@ -844,7 +852,10 @@ Liste (`assets.0.name`, `0.version.semver`). `checkRegex` holt aus dem Ergebnis 
 wirklich die Version ist; Gruppe 1 zählt. Firefox ESR zeigt, wofür das gut ist: Mozilla nennt
 dort `140.16.0esr`, und `([0-9.]+)` macht `140.16.0` daraus. Für alles auf GitHub passt
 `https://api.github.com/repos/<owner>/<repo>/releases/latest` mit `checkJson = "tag_name"`
-und `checkRegex = "v?([0-9.]+)"`.
+und `checkRegex = '^(?:[A-Za-z]+[._-]?)?(\d+(?:\.\d+)*)$'` als Vorschlag.
+Er erkennt Tags wie `v2.56.0`, `RELEASE.2.9.0`, `release-1.2.3` und `26.03`. Tags mit einem
+Anhang — `v2.56.0.windows.2`, `1.2.3-rc1`, `jdk-21.0.5+11` — brauchen einen eigenen Ausdruck:
+Der Vorschlag meldet dann, dass er nicht passt, statt die Nummer still zu kürzen.
 
 **Wenn Finden nicht reicht:** Manche Hersteller schreiben etwas *mitten* in die Nummer, und
 dann lässt sich mit einem Ausdruck allein nichts ausrichten. Dafür gibt es `checkReplace` —
@@ -1651,7 +1662,7 @@ Nachricht. Über TLS (RFC 5425) oder TCP mit *octet counting* ist das kein Thema
 | `source.checkUrl` | Adresse, die die aktuelle Version des Herstellers als maschinenlesbare Auskunft liefert — **nicht** die Download-Adresse. Füllt die Spalte *Version Hersteller*. Leer = keine Prüfung. Siehe *Veraltete Pakete finden* in Abschnitt 4 |
 | `source.checkJson` | Feld in der JSON-Antwort, in Punktschreibweise: `LATEST_FIREFOX_VERSION`, `tag_name`, `assets.0.name`. Eine eckige Klammer wählt aus einer Liste nach Inhalt statt nach Position: `[Product=Stable].Releases[Platform=Windows,Architecture=x64].ProductVersion`. Leer = die ganze Antwort gilt als Text |
 | `source.checkXml` | dasselbe für XML, mit Schrägstrichen und **ohne Namensräume**: `entry/properties/Version`. Ein abschließendes `@name` liest ein Attribut, eine eckige Klammer wählt nach Attribut aus: `bundle[id=Editor.x64]/update@version`. Schließt `checkJson` aus. Für YAML gibt es keinen eigenen Schlüssel — dort hilft `checkRegex` auf dem Rohtext |
-| `source.checkRegex` | zieht Gruppe 1 aus dem Ergebnis, z. B. `v?([0-9.]+)` für GitHub-Tags oder `([0-9.]+)` für `140.16.0esr`. Leer = Wert unverändert |
+| `source.checkRegex` | zieht Gruppe 1 aus dem Ergebnis, z. B. `v?([0-9.]+)` für GitHub-Tags mit führendem `v` oder `([0-9.]+)` für `140.16.0esr`. Leer = Wert unverändert |
 | `source.checkReplace` | baut den Treffer um, Schreibweise wie bei `re.sub`: `\1` und `\2` stehen für die Klammergruppen von `checkRegex`. Für Fälle, in denen das Störende **mitten** in der Nummer steht. Leer = Gruppe 1 gilt unverändert |
 | `detect.displayName` | Suchmuster für die Uninstall-Registry, `*` am Anfang/Ende erlaubt |
 | `detect.msiProductCode` | übersteuert den Code aus `probe.json` |

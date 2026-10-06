@@ -40,6 +40,8 @@ USER_AGENT = "opsi-framework-fetch/1.0"
 TIMEOUT = 60
 RETRIES = 2
 RETRY_WAIT = 5
+MAX_DOWNLOAD_BYTES = 8 * 1024 ** 3
+MAX_DOWNLOAD_SECONDS = 3600
 
 
 class DownloadError(Exception):
@@ -80,13 +82,27 @@ class Proxy:
 
     def __init__(self, handlers, description, source):
         self.handlers = handlers
-        self.description = description
+        self.description = redact(description)
         self.source = source
 
     def __str__(self):
         if not self.description:
             return "Direktverbindung ohne Proxy"
         return "{0}  (Quelle: {1})".format(self.description, self.source)
+
+
+def redact(text):
+    return re.sub(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://|^)[^/\s]*@",
+                  r"\1[entfernt]@", str(text))
+
+
+class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        scheme = urllib.parse.urlsplit(newurl).scheme.lower()
+        original = urllib.parse.urlsplit(req.full_url).scheme.lower()
+        if scheme not in ("http", "https") or (original == "https" and scheme != "https"):
+            raise ContentError("Unsichere Weiterleitung abgelehnt: " + redact(newurl))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def resolve_proxy(cfg=None):
@@ -139,7 +155,8 @@ def build_opener(cfg=None):
     else:
         context = ssl.create_default_context()
 
-    handlers = list(proxy.handlers) + [urllib.request.HTTPSHandler(context=context)]
+    handlers = list(proxy.handlers) + [urllib.request.HTTPSHandler(context=context),
+                                       SafeRedirectHandler()]
     opener = urllib.request.build_opener(*handlers)
     opener.addheaders = [("User-Agent", USER_AGENT)]
     return opener, proxy
@@ -150,6 +167,10 @@ def build_opener(cfg=None):
 # ---------------------------------------------------------------------
 
 def explain(exc, url, proxy):
+    return redact(_explain(exc, url, proxy))
+
+
+def _explain(exc, url, proxy):
     """Macht aus einer Ausnahme einen Satz, mit dem man etwas anfangen kann."""
     via = str(proxy)
 
@@ -268,6 +289,14 @@ def download(url, dest_path, cfg=None, log=print):
     dem der Server die Datei ausgeliefert hat - im Repository heisst sie
     anders, und ohne ihn waere die Versionsangabe darin verloren.
     """
+    cfg = cfg if cfg is not None else load_config()
+    limits = cfg.get("download", {}) or {}
+    max_bytes = limits.get("max_bytes", MAX_DOWNLOAD_BYTES)
+    max_seconds = limits.get("max_seconds", MAX_DOWNLOAD_SECONDS)
+    if (type(max_bytes) is not int or max_bytes <= 0
+            or type(max_seconds) not in (int, float) or not 0 < max_seconds < float("inf")):
+        raise ContentError("[download] max_bytes und max_seconds muessen positive Zahlen sein.")
+    deadline = time.monotonic() + max_seconds
     opener, proxy = build_opener(cfg)
     log("  Proxy: " + str(proxy))
 
@@ -277,19 +306,30 @@ def download(url, dest_path, cfg=None, log=print):
     last = None
     for attempt in range(1, RETRIES + 2):
         try:
-            with opener.open(url, timeout=TIMEOUT) as response:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ContentError("Gesamtlaufzeit des Downloads ueberschritten.")
+            with opener.open(url, timeout=min(TIMEOUT, remaining)) as response:
                 vendor_filename = delivered_name(response)
                 total = response.headers.get("Content-Length")
                 total = int(total) if total and total.isdigit() else 0
+                if total > max_bytes:
+                    raise ContentError("Download ist groesser als die erlaubten {0} Byte.".format(max_bytes))
                 done = 0
                 step = 0
                 with open(temp_path, "wb") as handle:
                     while True:
-                        block = response.read(262144)
+                        if time.monotonic() >= deadline:
+                            raise ContentError("Gesamtlaufzeit des Downloads ueberschritten.")
+                        block = getattr(response, "read1", response.read)(262144)
+                        if time.monotonic() >= deadline:
+                            raise ContentError("Gesamtlaufzeit des Downloads ueberschritten.")
                         if not block:
                             break
-                        handle.write(block)
                         done += len(block)
+                        if done > max_bytes:
+                            raise ContentError("Download ist groesser als die erlaubten {0} Byte.".format(max_bytes))
+                        handle.write(block)
                         if total and done // (5 * 1024 * 1024) > step:
                             step = done // (5 * 1024 * 1024)
                             log("  ... {0:.0f} MB von {1:.0f} MB".format(
@@ -310,8 +350,6 @@ def download(url, dest_path, cfg=None, log=print):
                     "Der Download ist unvollstaendig ({0} von {1} Byte). "
                     "Vermutlich wurde die Verbindung unterbrochen.".format(done, total)
                 )
-            if os.path.exists(dest_path):
-                os.remove(dest_path)
             os.replace(temp_path, dest_path)
             log("  {0:.1f} MB geladen -> {1}".format(done / 1048576, dest_path))
             if vendor_filename and vendor_filename != os.path.basename(dest_path):
@@ -333,7 +371,8 @@ def download(url, dest_path, cfg=None, log=print):
                     os.remove(temp_path)
                 except OSError:
                     pass
-            if attempt <= RETRIES and _is_retryable(exc):
+            if (attempt <= RETRIES and _is_retryable(exc)
+                    and time.monotonic() + RETRY_WAIT < deadline):
                 log("  Versuch {0} fehlgeschlagen, neuer Versuch in {1} s ...".format(
                     attempt, RETRY_WAIT))
                 time.sleep(RETRY_WAIT)

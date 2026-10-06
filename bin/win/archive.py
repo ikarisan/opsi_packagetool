@@ -21,7 +21,12 @@ dazu sagt probe.py etwas.
 
 import os
 import re
+import sys
 import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import regexworker  # noqa: E402
 
 # Was als Installer gilt, wenn niemand etwas anderes sagt.
 INSTALLER_EXTENSIONS = (".msi", ".exe", ".msu")
@@ -40,10 +45,15 @@ class ArchiveError(Exception):
 
 
 def is_plain_zip(path):
-    """True, wenn die Datei mit dem ZIP-Kopf beginnt - also kein Entpacker davorsteht."""
+    """
+    True, wenn die Datei mit einem ZIP-Kopf beginnt - also kein Entpacker
+    davorsteht. Dazu zaehlt auch das leere Archiv (es beginnt gleich mit
+    dem Endeintrag): Als Installer abgelegt waere es Muell, als Archiv
+    erkannt endet es in "passt keine Datei".
+    """
     try:
         with open(path, "rb") as handle:
-            return handle.read(4) == b"PK\x03\x04"
+            return handle.read(4) in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x06\x06")
     except OSError:
         return False
 
@@ -77,11 +87,17 @@ def choose(names, extensions=INSTALLER_EXTENSIONS, pattern=""):
     """
     pattern = (pattern or "").strip()
     if pattern:
+        # Erst hier pruefen, ob der Ausdruck ueberhaupt gueltig ist - was
+        # danach scheitert (Zeitgrenze, Arbeiter startet nicht), ist ein
+        # anderer Fehler und soll nicht "kein gueltiger Ausdruck" heissen.
         try:
-            expression = re.compile(pattern, re.IGNORECASE)
+            re.compile(pattern)
         except re.error as exc:
             raise ArchiveError("urlUnpack ist kein gueltiger Ausdruck: " + str(exc))
-        hits = [name for name in names if expression.search(name)]
+        try:
+            hits = regexworker.select(pattern, names, re.IGNORECASE)
+        except regexworker.RegexError as exc:
+            raise ArchiveError("urlUnpack: " + str(exc))
         what = 'urlUnpack = "{0}"'.format(pattern)
     else:
         hits = [name for name in names if name.lower().endswith(tuple(extensions))]
@@ -122,11 +138,12 @@ def extract(path, name, dest):
                         "Installer.".format(MAX_MEMBER_BYTES / 1024 ** 3))
                 target.write(block)
         os.replace(temp, dest)
-    except (OSError, KeyError, zipfile.BadZipFile, RuntimeError, ArchiveError) as exc:
+    except Exception as exc:
+        raise ArchiveError("{0} liess sich nicht auspacken: {1}".format(name, exc)) from exc
+    finally:
         if os.path.exists(temp):
             try:
                 os.remove(temp)
             except OSError:
                 pass
-        raise ArchiveError("{0} liess sich nicht auspacken: {1}".format(name, exc))
     return dest

@@ -54,6 +54,7 @@ import urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ofwhttp       # noqa: E402
+import regexworker   # noqa: E402
 import versioncheck  # noqa: E402
 
 CheckError = versioncheck.CheckError
@@ -154,16 +155,14 @@ def evaluate(text, source, page=""):
                            .format(pick, ", ".join(PICK_MODES)))
         return result
     try:
-        pattern = re.compile(expression)
+        re.compile(expression)
+        found = regexworker.matches(expression, text or "")
     except re.error as exc:
         result["error"] = "urlRegex ist kein gueltiger Ausdruck: " + str(exc)
         return result
-
-    found = []
-    for match in pattern.finditer(text or ""):
-        value = match.group(1) if pattern.groups else match.group(0)
-        if value and value not in found:
-            found.append(value)
+    except regexworker.RegexError as exc:
+        result["error"] = "urlRegex: " + str(exc)
+        return result
     result["count"] = len(found)
     result["matches"] = found[:MAX_MATCHES]
     if not found:
@@ -372,12 +371,15 @@ def page_regex(url, text):
     if not name or not text:
         return ""
     pattern = _name_pattern(name)
-    for expression in ("href=\"([^\"]*" + pattern + ")\"",
-                       "href='([^']*" + pattern + ")'",
-                       "href=([^\"'\\s>]*" + pattern + ")",
-                       "\"(https?:[^\"\\s]*" + pattern + ")\""):
-        if re.search(expression, text):
-            return expression
+    for expression in ("href=\"((?:[^\"/]*/)*" + pattern + ")\"",
+                       "href='((?:[^'/]*/)*" + pattern + ")'",
+                       "href=((?:[^\"'\\s>/]*/)*" + pattern + ")",
+                       "\"(https?:(?:[^\"\\s/]*/)*" + pattern + ")\""):
+        try:
+            if regexworker.matches(expression, text):
+                return expression
+        except regexworker.RegexError:
+            continue
     return ""
 
 
@@ -392,8 +394,12 @@ def suggest_regex(url, text=""):
     github = github_regex(url)
     if not text:
         return github
-    if github and re.search(github, text):
-        return github
+    if github:
+        try:
+            if regexworker.matches(github, text):
+                return github
+        except regexworker.RegexError:
+            pass
     return page_regex(url, text)
 
 
@@ -422,7 +428,8 @@ def is_github_release_api(page):
 def github_check_settings(page):
     """
     Die Schluessel der Versionspruefung fuer eine Releases-API-Adresse:
-    {"checkUrl": ..., "checkJson": ..., "checkRegex": ...}, {} fuer jede
+    {"checkUrl": ..., "checkJson": ..., "checkRegex": ..., "checkXml": "",
+    "checkReplace": ""}, {} fuer jede
     andere Seite. Dieselben Werte, die "Pruefadresse suchen" eintraegt.
     """
     if not is_github_release_api(page):
@@ -430,7 +437,8 @@ def github_check_settings(page):
     repo = "/".join(str(page).strip().rstrip("/").split("/")[-4:-2])
     settings = versioncheck.github_settings(repo)
     return {"checkUrl": settings["url"], "checkJson": settings["json"],
-            "checkRegex": settings["regex"]}
+            "checkRegex": settings["regex"], "checkXml": settings["xml"],
+            "checkReplace": settings["replace"]}
 
 
 # ---------------------------------------------------------------------

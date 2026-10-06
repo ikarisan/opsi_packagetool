@@ -12,9 +12,13 @@ Anlass fuer die Pruefung war ein stiller Fehlgriff: Mozilla leitet auf
 die 20 aus dem %20 - der Name sah brauchbar aus, lieferte aber nichts.
 """
 
+import contextlib
 import importlib.util
+import io
 import os
+import tempfile
 import unittest
+from unittest.mock import patch
 
 
 MODULE_PATH = os.path.join(os.path.dirname(__file__), '..', 'bin', 'win',
@@ -154,6 +158,101 @@ class GetTextTest(unittest.TestCase):
         self.answer(b'kein gzip', {'Content-Encoding': 'gzip'})
         with self.assertRaises(HTTP.ContentError):
             HTTP.get_text('https://example.invalid/', cfg={})
+
+
+class DownloadSafetyTest(unittest.TestCase):
+
+    def test_proxy_credentials_never_appear(self):
+        address = 'http://review-user:DEMO-PASSWORD@proxy.invalid:3128'
+        proxy = HTTP.resolve_proxy({'proxy': {'https': address}})
+        for message in (str(proxy), HTTP.explain(
+                HTTP.urllib.error.URLError('Failure via ' + address), address, proxy)):
+            self.assertNotIn('review-user', message)
+            self.assertNotIn('DEMO-PASSWORD', message)
+            self.assertIn('proxy.invalid', message)
+
+    def test_proxy_credentials_from_environment_and_system_are_redacted(self):
+        address = 'http://review-user:DEMO-PASSWORD@proxy.invalid:3128'
+        for environment in ({'HTTPS_PROXY': address}, {}):
+            with self.subTest(environment=bool(environment)), \
+                    patch.dict(os.environ, environment, clear=True), \
+                    patch.object(HTTP.urllib.request, 'getproxies', return_value={'https': address}):
+                proxy = HTTP.resolve_proxy({})
+                self.assertNotIn('review-user', str(proxy))
+                self.assertNotIn('DEMO-PASSWORD', str(proxy))
+
+    def test_invalid_download_limits_are_rejected(self):
+        for limits in ({'max_bytes': 0}, {'max_bytes': True}, {'max_seconds': float('inf')},
+                       {'max_seconds': -1}):
+            with self.subTest(limits=limits), self.assertRaises(HTTP.ContentError), \
+                    patch.object(HTTP, 'build_opener') as opener:
+                HTTP.download('https://host.invalid/a.msi', 'unused.msi', cfg={'download': limits})
+            opener.assert_not_called()
+
+    def test_redirects_reject_https_downgrade_and_ftp(self):
+        handler = HTTP.SafeRedirectHandler()
+        request = HTTP.urllib.request.Request('https://source.invalid/setup.msi')
+        for target in ('http://target.invalid/a', 'ftp://target.invalid/a'):
+            with self.subTest(target=target), self.assertRaises(HTTP.ContentError):
+                handler.redirect_request(request, None, 302, '', {}, target)
+        self.assertEqual(handler.redirect_request(
+            request, None, 302, '', {}, 'https://target.invalid/a').full_url,
+            'https://target.invalid/a')
+        opener, _proxy = HTTP.build_opener({'proxy': {}})
+        self.assertTrue(any(isinstance(item, HTTP.SafeRedirectHandler)
+                            for item in opener.handlers))
+
+    def test_successful_download_replaces_destination(self):
+        with tempfile.TemporaryDirectory() as folder:
+            destination = os.path.join(folder, 'setup.msi')
+            with open(destination, 'wb') as handle:
+                handle.write(b'old')
+            response = io.BytesIO(b'new')
+            response.headers = {'Content-Length': '3'}
+            response.geturl = lambda: 'https://host.invalid/setup.msi'
+            opener = unittest.mock.Mock()
+            opener.open.return_value = response
+            with patch.object(HTTP, 'build_opener', return_value=(
+                    opener, HTTP.Proxy([], '', 'none'))):
+                self.assertEqual(HTTP.download('https://host.invalid/setup.msi',
+                    destination, cfg={}, log=lambda text: None), (destination, 'setup.msi'))
+            with open(destination, 'rb') as handle:
+                self.assertEqual(handle.read(), b'new')
+            self.assertEqual(os.listdir(folder), ['setup.msi'])
+
+    def run_download(self, cfg=None, headers=None, replace_error=False, clock=None):
+        with tempfile.TemporaryDirectory() as folder:
+            destination = os.path.join(folder, 'setup.msi')
+            with open(destination, 'wb') as handle:
+                handle.write(b'old')
+            response = io.BytesIO(b'new')
+            response.headers = headers or {}
+            response.geturl = lambda: 'https://host.invalid/setup.msi'
+            opener = unittest.mock.Mock()
+            opener.open.return_value = response
+            with patch.object(HTTP, 'build_opener', return_value=(
+                    opener, HTTP.Proxy([], '', 'none'))), patch.object(HTTP, 'RETRIES', 0):
+                with contextlib.ExitStack() as stack:
+                    if replace_error:
+                        stack.enter_context(patch.object(HTTP.os, 'replace', side_effect=PermissionError('locked')))
+                    if clock:
+                        stack.enter_context(patch.object(HTTP.time, 'monotonic', side_effect=clock))
+                    with self.assertRaises(HTTP.DownloadError):
+                        HTTP.download('https://host.invalid/setup.msi', destination,
+                                      cfg=cfg or {}, log=lambda text: None)
+            with open(destination, 'rb') as handle:
+                self.assertEqual(handle.read(), b'old')
+            self.assertEqual(os.listdir(folder), ['setup.msi'])
+
+    def test_failed_replace_preserves_destination(self):
+        self.run_download(replace_error=True)
+
+    def test_download_size_limit_before_and_during_read(self):
+        self.run_download({'download': {'max_bytes': 2}})
+        self.run_download({'download': {'max_bytes': 2}}, {'Content-Length': '3'})
+
+    def test_download_total_duration_is_bounded(self):
+        self.run_download({'download': {'max_seconds': 2}}, clock=[0, 0, 0, 3])
 
 
 if __name__ == '__main__':

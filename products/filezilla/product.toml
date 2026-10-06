@@ -28,7 +28,7 @@ transform = ""
 # beim naechsten Release des Herstellers tot. Dann entweder
 # hier anpassen oder die Datei von Hand ablegen.
 # https://filezilla-project.org/download.php?show_all=1
-url       = "https://dl1.cdn.filezilla-project.org/client/FileZilla_3.71.1_win64-setup.exe?h=rhgTjFv36uIVyzSH6-zt7Q&x=1790795427"
+url       = "https://dl3.cdn.filezilla-project.org/client/FileZilla_3.71.1_win64-setup.exe?h=-WUkoiDYqbotXkhCUax5fQ&x=1791311190"
 # Versionspruefung ueber Chocolatey: FileZilla fehlt im Evergreen-Katalog
 # und liegt nicht auf GitHub. Die Antwort ist ein Atom-Feed, deshalb
 # checkXml statt checkJson.
@@ -37,6 +37,7 @@ checkXml = "entry/properties/Version"
 checkJson = ""
 checkRegex = ""
 checkReplace = ""
+urlPage = "https://dl3.cdn.filezilla-project.org/client/FileZilla_3.71.1_win64-setup.exe?h=-WUkoiDYqbotXkhCUax5fQ&x=1791311190"
 
 [detect]
 displayName    = "FileZilla *"
