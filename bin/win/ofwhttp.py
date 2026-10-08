@@ -97,13 +97,48 @@ def redact(text):
                   r"\1[entfernt]@", str(text))
 
 
+# Kopfzeilen, die eine Anmeldung tragen. Sie gelten dem Rechner, an den
+# die Anfrage ging, und gehen bei einer Weiterleitung nicht mit zu einem
+# anderen.
+CREDENTIAL_HEADERS = ("Authorization", "X-GitHub-Api-Version")
+
+
+def _origin(url):
+    """(schema, rechner, port) einer Adresse - woran "derselbe Rechner" haengt."""
+    parts = urllib.parse.urlsplit(url)
+    scheme = parts.scheme.lower()
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    return scheme, (parts.hostname or "").lower(), port or {"http": 80, "https": 443}.get(scheme)
+
+
 class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """
+    Weiterleitungen, ohne dabei etwas preiszugeben:
+
+      * von https nicht auf http oder ein anderes Protokoll - die Datei
+        kaeme sonst ungeschuetzt;
+      * die Anmeldung (das GitHub-Token) nicht an einen anderen Rechner.
+        urllib reicht bei einer Weiterleitung alle Kopfzeilen der Anfrage
+        weiter, auch Authorization - das Token fuer api.github.com ginge so
+        an jeden Rechner, auf den GitHub verweist. Bleibt die Weiterleitung
+        auf demselben Rechner (ein umbenanntes Repository), bleibt auch die
+        Anmeldung.
+    """
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         scheme = urllib.parse.urlsplit(newurl).scheme.lower()
         original = urllib.parse.urlsplit(req.full_url).scheme.lower()
         if scheme not in ("http", "https") or (original == "https" and scheme != "https"):
             raise ContentError("Unsichere Weiterleitung abgelehnt: " + redact(newurl))
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None and _origin(newurl) != _origin(req.full_url):
+            for name in CREDENTIAL_HEADERS:
+                # urllib fuehrt die Namen in dieser Schreibweise.
+                redirected.remove_header(name.capitalize())
+        return redirected
 
 
 def resolve_proxy(cfg=None):
@@ -163,17 +198,36 @@ def build_opener(cfg=None):
     return opener, proxy
 
 
-def _github_headers(url, cfg):
-    """Auth nur fuer api.github.com, damit kein Token an andere Hosts geht."""
+GITHUB_API_HOST = "api.github.com"
+
+
+def _github_token(url, cfg):
+    """
+    Das Token fuer eine Anfrage und woher es kommt: (token, herkunft).
+    Beides leer, wenn die Adresse nicht api.github.com ist oder keines
+    hinterlegt ist. Die Herkunft steht in Meldungen - das Token nie.
+    """
     cfg = cfg if cfg is not None else {}
     host = (urllib.parse.urlsplit(url).hostname or "").lower()
-    if host != "api.github.com":
-        return {}
-
+    if host != GITHUB_API_HOST:
+        return "", ""
     section = cfg.get("github", {}) or {}
-    token = (section.get("token") or "").strip()
-    if not token:
-        token = (os.environ.get("GITHUB_TOKEN") or "").strip()
+    token = str(section.get("token") or "").strip()
+    if token:
+        return token, "[github] token in config.toml"
+    token = (os.environ.get("GITHUB_TOKEN") or "").strip()
+    if token:
+        return token, "Umgebungsvariable GITHUB_TOKEN"
+    return "", ""
+
+
+def _github_headers(url, cfg):
+    """
+    Die Anmeldung fuer api.github.com, {} fuer jede andere Adresse. Dass
+    das Token auch ueber eine Weiterleitung keinen anderen Rechner
+    erreicht, besorgt SafeRedirectHandler.
+    """
+    token, _source = _github_token(url, cfg)
     if not token:
         return {}
 
@@ -198,8 +252,13 @@ def _open_request(opener, url, timeout, cfg=None, headers=None):
 # Fehlerdeutung
 # ---------------------------------------------------------------------
 
-def explain(exc, url, proxy):
-    return redact(_explain(exc, url, proxy))
+def explain(exc, url, proxy, cfg=None):
+    """
+    Macht aus einer Ausnahme eine Meldung, mit der man etwas anfangen kann.
+    cfg ist die Konfiguration der gescheiterten Anfrage: nur mit ihr laesst
+    sich sagen, ob ein GitHub-Token mitgeschickt wurde.
+    """
+    return redact(_explain(exc, url, proxy, cfg))
 
 
 def _rate_limit_info(headers):
@@ -248,7 +307,7 @@ def _rate_limit_info(headers):
     return remaining, details
 
 
-def _explain(exc, url, proxy):
+def _explain(exc, url, proxy, cfg=None):
     """Macht aus einer Ausnahme einen Satz, mit dem man etwas anfangen kann."""
     via = str(proxy)
 
@@ -289,9 +348,20 @@ def _explain(exc, url, proxy):
                     "  Ein erschoepftes API-Limit ist durch die Header nicht belegt.").format(
                         exc.code, url, via, details)
         if exc.code == 401:
-            return ("Der Zugriff wurde abgelehnt (401).\n  URL: {0}\n"
+            text = ("Der Zugriff wurde abgelehnt (401).\n  URL: {0}\n"
                     "  Proxy: {1}\n"
                     "  Der Server oder ein Proxy verlangt eine Anmeldung.").format(url, via)
+            # GitHub antwortet so auf ein Token, das es nicht (mehr) kennt.
+            # Ohne Token haette dieselbe Anfrage funktioniert - das soll
+            # dastehen, sonst sucht man den Fehler beim Proxy.
+            _token, source = _github_token(url, cfg) if cfg is not None else ("", "")
+            if source:
+                text += (
+                    "\n  Mitgeschickt wurde ein GitHub-Token ({0}). GitHub lehnt es ab:\n"
+                    "  vermutlich abgelaufen, widerrufen oder falsch eingetragen. Ein\n"
+                    "  neues Token hinterlegen - oder den Eintrag leeren: ohne Token\n"
+                    "  gilt das anonyme Limit von 60 Anfragen pro Stunde.").format(source)
+            return text
         return "Der Server antwortete mit HTTP {0}.\n  URL: {1}".format(exc.code, url)
 
     if isinstance(exc, urllib.error.URLError):
@@ -471,7 +541,7 @@ def download(url, dest_path, cfg=None, log=print):
                 continue
             break
 
-    raise DownloadError(explain(last, url, proxy))
+    raise DownloadError(explain(last, url, proxy, cfg))
 
 
 def probe_download(url, cfg=None):
@@ -509,7 +579,7 @@ def probe_details(url, cfg=None):
                     "type": response.headers.get("Content-Type", "").lower(),
                     "size": int(size) if size.isdigit() else 0}
     except Exception as exc:  # noqa: BLE001
-        raise DownloadError(explain(exc, url, proxy))
+        raise DownloadError(explain(exc, url, proxy, cfg))
 
 
 # Was eine Versionsauskunft sein kann: JSON, XML, YAML, nackter Text.
@@ -549,7 +619,7 @@ def get_text(url, cfg=None, max_bytes=1048576, accept=ACCEPT_INFO):
             charset = response.headers.get_content_charset() or "utf-8"
             encoding = (response.headers.get("Content-Encoding") or "").strip().lower()
     except Exception as exc:  # noqa: BLE001 - wird sofort uebersetzt
-        raise DownloadError(explain(exc, url, proxy))
+        raise DownloadError(explain(exc, url, proxy, cfg))
 
     # Manche Server komprimieren, obwohl die Anfrage das nicht anbietet -
     # gemessen an python.org/downloads/windows/: gzip ohne Accept-Encoding.
@@ -580,7 +650,7 @@ def resolve_final_url(url, cfg=None):
         with _open_request(opener, url, TIMEOUT, cfg=cfg) as response:
             return response.geturl()
     except Exception as exc:  # noqa: BLE001
-        raise DownloadError(explain(exc, url, proxy))
+        raise DownloadError(explain(exc, url, proxy, cfg))
 
 
 def main(argv):

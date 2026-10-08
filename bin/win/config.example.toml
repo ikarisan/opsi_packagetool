@@ -108,6 +108,9 @@ ca_bundle = ""
 # Ohne Token gilt das anonyme Limit von 60 Anfragen pro Stunde und IP.
 # Mit Token ist das Limit in der Regel deutlich hoeher.
 #
+# Es wird nur an api.github.com geschickt, nicht an Rechner, auf die
+# GitHub weiterleitet, und erscheint in keiner Meldung.
+#
 # Entweder hier eintragen ...
 token = ""
 # ... oder die Umgebungsvariable GITHUB_TOKEN setzen.

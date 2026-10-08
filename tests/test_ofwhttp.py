@@ -14,10 +14,12 @@ die 20 aus dem %20 - der Name sah brauchbar aus, lieferte aber nichts.
 
 import contextlib
 import email.message
+import http.server
 import importlib.util
 import io
 import os
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -240,6 +242,53 @@ class RateLimitTest(unittest.TestCase):
         self.assertNotIn('ist erschoepft', text)
         self.assertIn('Server oder ein Proxy', text)
 
+    def test_abgelehntes_token_wird_als_ursache_genannt(self):
+        # GitHub antwortet mit 401 auf ein Token, das es nicht (mehr) kennt.
+        # Die Meldung nennt, woher das Token kam - und nie das Token.
+        proxy = HTTP.Proxy([], '', 'keine')
+        text = HTTP.explain(self.error(401), self.URL, proxy,
+                            {'github': {'token': 'ghp_GEHEIM123'}})
+        self.assertIn('GitHub-Token', text)
+        self.assertIn('[github] token in config.toml', text)
+        self.assertIn('abgelaufen', text)
+        self.assertIn('Server oder ein Proxy', text)
+        self.assertNotIn('ghp_GEHEIM123', text)
+        with patch.dict(os.environ, {'GITHUB_TOKEN': 'ghp_AUSDERUMGEBUNG'}, clear=False):
+            text = HTTP.explain(self.error(401), self.URL, proxy, {})
+        self.assertIn('Umgebungsvariable GITHUB_TOKEN', text)
+        self.assertNotIn('ghp_AUSDERUMGEBUNG', text)
+
+    def test_ohne_token_kein_hinweis_darauf(self):
+        proxy = HTTP.Proxy([], '', 'keine')
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('GITHUB_TOKEN', None)
+            self.assertNotIn('Token', HTTP.explain(self.error(401), self.URL, proxy, {}))
+        # Ein anderer Rechner bekommt das Token nicht - also auch keinen Hinweis.
+        other = 'https://example.invalid/data.json'
+        error = HTTP.urllib.error.HTTPError(other, 401, 'Unauthorized', email.message.Message(), None)
+        self.assertNotIn('Token', HTTP.explain(error, other, proxy,
+                                               {'github': {'token': 'ghp_GEHEIM123'}}))
+        # Ohne Konfiguration ist nicht bekannt, was mitgeschickt wurde.
+        with patch.dict(os.environ, {'GITHUB_TOKEN': 'ghp_AUSDERUMGEBUNG'}, clear=False):
+            self.assertNotIn('Token', HTTP.explain(self.error(401), self.URL, proxy))
+
+    def test_get_text_reicht_die_konfiguration_an_die_meldung(self):
+        class Opener:
+            addheaders = []
+
+            def open(self, request, *_a, **_k):
+                raise HTTP.urllib.error.HTTPError(
+                    request.full_url, 401, 'Unauthorized', email.message.Message(), None)
+
+        with patch.object(HTTP, 'build_opener',
+                          return_value=(Opener(), HTTP.Proxy([], '', 'keine'))):
+            for call in (HTTP.get_text, HTTP.probe_details, HTTP.resolve_final_url):
+                with self.subTest(call=call.__name__), \
+                        self.assertRaises(HTTP.DownloadError) as caught:
+                    call(self.URL, cfg={'github': {'token': 'ghp_GEHEIM123'}})
+                self.assertIn('[github] token in config.toml', str(caught.exception))
+                self.assertNotIn('ghp_GEHEIM123', str(caught.exception))
+
     def test_missing_headers_keep_neutral_diagnosis(self):
         for code in (401, 403, 429):
             with self.subTest(code=code):
@@ -346,6 +395,83 @@ class DownloadSafetyTest(unittest.TestCase):
         opener, _proxy = HTTP.build_opener({'proxy': {}})
         self.assertTrue(any(isinstance(item, HTTP.SafeRedirectHandler)
                             for item in opener.handlers))
+
+    def test_anmeldung_geht_nicht_an_einen_anderen_rechner(self):
+        # urllib reicht bei einer Weiterleitung alle Kopfzeilen weiter, auch
+        # Authorization. Das Token fuer api.github.com darf so keinen anderen
+        # Rechner erreichen.
+        handler = HTTP.SafeRedirectHandler()
+        request = HTTP.urllib.request.Request(
+            'https://api.github.com/repos/o/r/releases/latest',
+            headers=dict(HTTP._github_headers('https://api.github.com/x',
+                                              {'github': {'token': 'abc123'}}),
+                         Accept='application/json'))
+
+        def headers_after(target):
+            new = handler.redirect_request(request, None, 302, '', {}, target)
+            return {name.lower(): value for name, value in new.header_items()}
+
+        # Derselbe Rechner (umbenanntes Repository): die Anmeldung bleibt.
+        same = headers_after('https://api.github.com/repositories/1/releases/latest')
+        self.assertEqual(same.get('authorization'), 'Bearer abc123')
+        self.assertEqual(same.get('x-github-api-version'), '2022-11-28')
+        for target in ('https://objects.githubusercontent.com/x',
+                       'https://example.invalid/x',
+                       'https://api.github.com.example.invalid/x',
+                       'https://api.github.com:8443/x'):
+            with self.subTest(target=target):
+                other = headers_after(target)
+                self.assertNotIn('authorization', other)
+                self.assertNotIn('x-github-api-version', other)
+                # Was keine Anmeldung ist, geht weiter mit.
+                self.assertEqual(other.get('accept'), 'application/json')
+
+    def test_weiterleitung_ueber_eine_echte_verbindung(self):
+        # Dasselbe durch die ganze Kette von urllib, mit zwei Servern auf
+        # dieser Maschine: der erste leitet auf den zweiten weiter, und der
+        # schreibt mit, was bei ihm ankommt.
+        seen = {}
+
+        class Target(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen['authorization'] = self.headers.get('Authorization')
+                seen['accept'] = self.headers.get('Accept')
+                self.send_response(200)
+                self.send_header('Content-Length', '2')
+                self.end_headers()
+                self.wfile.write(b'ok')
+
+            def log_message(self, *_a):
+                pass
+
+        target = http.server.HTTPServer(('127.0.0.1', 0), Target)
+
+        class Source(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header('Location', 'http://127.0.0.1:{0}/datei'.format(
+                    target.server_address[1]))
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+
+            def log_message(self, *_a):
+                pass
+
+        source = http.server.HTTPServer(('127.0.0.1', 0), Source)
+        for server in (source, target):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+        # Ohne Proxy: die Anfrage soll diese Maschine nicht verlassen.
+        opener = HTTP.urllib.request.build_opener(
+            HTTP.urllib.request.ProxyHandler({}), HTTP.SafeRedirectHandler())
+        request = HTTP.urllib.request.Request(
+            'http://127.0.0.1:{0}/start'.format(source.server_address[1]),
+            headers={'Authorization': 'Bearer abc123', 'Accept': 'application/json'})
+        with opener.open(request, timeout=10) as response:
+            self.assertEqual(response.read(), b'ok')
+        self.assertIsNone(seen['authorization'])
+        self.assertEqual(seen['accept'], 'application/json')
 
     def test_successful_download_replaces_destination(self):
         with tempfile.TemporaryDirectory() as folder:

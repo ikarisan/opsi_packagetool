@@ -149,7 +149,10 @@ Dann in `bin/win/config.toml` unter `[github]` ein persönliches Token setzen od
 token = "ghp_..."
 ```
 
-Das Token wird nur für `api.github.com` als `Authorization: Bearer ...` gesendet.
+Das Token wird nur für `api.github.com` als `Authorization: Bearer ...` gesendet. Leitet
+GitHub auf einen anderen Rechner weiter, geht es nicht mit. Antwortet GitHub mit 401,
+ist das Token abgelaufen, widerrufen oder falsch eingetragen — die Meldung nennt dann,
+woher es kam (`config.toml` oder `GITHUB_TOKEN`), nie das Token selbst.
 
 ### 2.5 Schlüssel auf dem Server hinterlegen und prüfen
 
