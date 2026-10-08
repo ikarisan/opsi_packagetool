@@ -17,6 +17,7 @@ Rangfolge der Proxy-Ermittlung, absteigend:
   4. Direktverbindung
 """
 
+import datetime
 import os
 import re
 import socket
@@ -162,12 +163,89 @@ def build_opener(cfg=None):
     return opener, proxy
 
 
+def _github_headers(url, cfg):
+    """Auth nur fuer api.github.com, damit kein Token an andere Hosts geht."""
+    cfg = cfg if cfg is not None else {}
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    if host != "api.github.com":
+        return {}
+
+    section = cfg.get("github", {}) or {}
+    token = (section.get("token") or "").strip()
+    if not token:
+        token = (os.environ.get("GITHUB_TOKEN") or "").strip()
+    if not token:
+        return {}
+
+    return {
+        "Authorization": "Bearer " + token,
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+
+def _open_request(opener, url, timeout, cfg=None, headers=None):
+    request_headers = {}
+    request_headers.update(_github_headers(url, cfg))
+    if headers:
+        request_headers.update(headers)
+    if request_headers:
+        return opener.open(urllib.request.Request(url, headers=request_headers),
+                           timeout=timeout)
+    return opener.open(url, timeout=timeout)
+
+
 # ---------------------------------------------------------------------
 # Fehlerdeutung
 # ---------------------------------------------------------------------
 
 def explain(exc, url, proxy):
     return redact(_explain(exc, url, proxy))
+
+
+def _rate_limit_info(headers):
+    """Zeigt alle X-RateLimit-Header; fuer die Diagnose nur gueltige Zahlen nutzen."""
+    headers = headers if headers is not None else {}
+
+    rate_headers = []
+    if hasattr(headers, "items"):
+        for name, value in headers.items():
+            if str(name).lower().startswith("x-ratelimit"):
+                rate_headers.append((str(name), str(value).strip()))
+
+    details = ""
+    for name, value in rate_headers:
+        details += "\n  {0}: {1}".format(name, value)
+
+    normalized = {name.lower(): value for name, value in rate_headers}
+
+    remaining = None
+    remaining_value = normalized.get("x-ratelimit-remaining")
+    if remaining_value is not None:
+        try:
+            candidate = int(remaining_value)
+        except (TypeError, ValueError):
+            pass
+        else:
+            if candidate >= 0:
+                remaining = candidate
+
+    reset_value = normalized.get("x-ratelimit-reset")
+    if reset_value is not None:
+        try:
+            reset = int(reset_value)
+        except (TypeError, ValueError):
+            pass
+        else:
+            if reset >= 0:
+                try:
+                    reset_time = datetime.datetime.fromtimestamp(reset, datetime.timezone.utc)
+                except (ValueError, OverflowError, OSError):
+                    pass
+                else:
+                    details += "\n  Limit wird zurueckgesetzt: {0} UTC".format(
+                        reset_time.strftime("%Y-%m-%d %H:%M:%S"))
+
+    return remaining, details
 
 
 def _explain(exc, url, proxy):
@@ -197,9 +275,23 @@ def _explain(exc, url, proxy):
                     "gesuchten Eintrag\n  gibt es dort nicht. Die "
                     "Chocolatey-Schnittstelle etwa antwortet so, wenn das\n"
                     "  Paket unter diesem Namen nicht existiert.")
-        if exc.code in (401, 403):
-            return ("Der Zugriff wurde abgelehnt ({0}).\n  URL: {1}\n"
-                    "  Moeglicherweise blockiert der Proxy diese Seite.".format(exc.code, url))
+        if exc.code in (403, 429):
+            remaining, details = _rate_limit_info(exc.headers)
+            if remaining == 0:
+                return ("Das API-Anfragelimit ist erschoepft (HTTP {0}).\n"
+                        "  URL: {1}\n  Proxy: {2}{3}\n"
+                        "  Spaeter erneut pruefen. Bei einem Firmenproxy koennen sich\n"
+                        "  mehrere Benutzer dasselbe Limit der oeffentlichen IP teilen.").format(
+                            exc.code, url, via, details)
+            return ("Der Zugriff wurde abgelehnt (HTTP {0}).\n  URL: {1}\n"
+                    "  Proxy: {2}{3}\n"
+                    "  Der Server oder ein Proxy hat die Anfrage abgelehnt.\n"
+                    "  Ein erschoepftes API-Limit ist durch die Header nicht belegt.").format(
+                        exc.code, url, via, details)
+        if exc.code == 401:
+            return ("Der Zugriff wurde abgelehnt (401).\n  URL: {0}\n"
+                    "  Proxy: {1}\n"
+                    "  Der Server oder ein Proxy verlangt eine Anmeldung.").format(url, via)
         return "Der Server antwortete mit HTTP {0}.\n  URL: {1}".format(exc.code, url)
 
     if isinstance(exc, urllib.error.URLError):
@@ -309,7 +401,7 @@ def download(url, dest_path, cfg=None, log=print):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise ContentError("Gesamtlaufzeit des Downloads ueberschritten.")
-            with opener.open(url, timeout=min(TIMEOUT, remaining)) as response:
+            with _open_request(opener, url, min(TIMEOUT, remaining), cfg=cfg) as response:
                 vendor_filename = delivered_name(response)
                 total = response.headers.get("Content-Length")
                 total = int(total) if total and total.isdigit() else 0
@@ -407,9 +499,10 @@ def probe_details(url, cfg=None):
     Rueckgabe: {"url", "name", "type", "size"}; size 0, wenn unbekannt.
     Gelesen werden nur die Kopfzeilen.
     """
+    cfg = cfg if cfg is not None else load_config()
     opener, proxy = build_opener(cfg)
     try:
-        with opener.open(url, timeout=TIMEOUT) as response:
+        with _open_request(opener, url, TIMEOUT, cfg=cfg) as response:
             size = response.headers.get("Content-Length") or ""
             return {"url": response.geturl(),
                     "name": delivered_name(response),
@@ -445,12 +538,11 @@ def get_text(url, cfg=None, max_bytes=1048576, accept=ACCEPT_INFO):
     Minuten verlaengern. Der Fehler steht danach in der Zeile dieses
     einen Produkts.
     """
+    cfg = cfg if cfg is not None else load_config()
     opener, proxy = build_opener(cfg)
-    header_lines = list(opener.addheaders)
-    if accept:
-        opener.addheaders = header_lines + [("Accept", accept)]
+    headers = {"Accept": accept} if accept else {}
     try:
-        with opener.open(url, timeout=TIMEOUT) as response:
+        with _open_request(opener, url, TIMEOUT, cfg=cfg, headers=headers) as response:
             # Ein Byte mehr als erlaubt, damit sich "zu gross" von
             # "gerade noch passend" unterscheiden laesst.
             raw_data = response.read(max_bytes + 1)
@@ -458,8 +550,6 @@ def get_text(url, cfg=None, max_bytes=1048576, accept=ACCEPT_INFO):
             encoding = (response.headers.get("Content-Encoding") or "").strip().lower()
     except Exception as exc:  # noqa: BLE001 - wird sofort uebersetzt
         raise DownloadError(explain(exc, url, proxy))
-    finally:
-        opener.addheaders = header_lines
 
     # Manche Server komprimieren, obwohl die Anfrage das nicht anbietet -
     # gemessen an python.org/downloads/windows/: gzip ohne Accept-Encoding.
@@ -484,9 +574,10 @@ def get_text(url, cfg=None, max_bytes=1048576, accept=ACCEPT_INFO):
 
 def resolve_final_url(url, cfg=None):
     """Folgt Weiterleitungen und liefert die Zieladresse (fuer Dateinamen)."""
+    cfg = cfg if cfg is not None else load_config()
     opener, proxy = build_opener(cfg)
     try:
-        with opener.open(url, timeout=TIMEOUT) as response:
+        with _open_request(opener, url, TIMEOUT, cfg=cfg) as response:
             return response.geturl()
     except Exception as exc:  # noqa: BLE001
         raise DownloadError(explain(exc, url, proxy))

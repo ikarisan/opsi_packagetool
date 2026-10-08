@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-10-06T19:28:02",
+  "checked_at": "2026-10-08T07:50:00",
   "error": "",
   "url": "https://versionhistory.googleapis.com/v1/chrome/platforms/win64/channels/stable/versions/all/releases?filter=endtime%3Dnone,fraction%3E%3D0.5&order_by=version%20desc",
   "version": "155.0.8059.40"

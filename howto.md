@@ -139,6 +139,18 @@ Leitung mit „Gesamtlaufzeit des Downloads ueberschritten“ ab, lassen sich be
 Datei käme sonst ungeschützt. Proxy-Zugangsdaten erscheinen in keinem Protokoll und keiner
 Fehlermeldung.
 
+**GitHub-API-Limit.** Bei Abfragen gegen `api.github.com` gilt ohne Anmeldung ein
+hartes Limit von 60 Anfragen pro Stunde und öffentlicher IP (`X-RateLimit-Remaining: 0`).
+Dann in `bin/win/config.toml` unter `[github]` ein persönliches Token setzen oder
+`GITHUB_TOKEN` als Umgebungsvariable verwenden:
+
+```toml
+[github]
+token = "ghp_..."
+```
+
+Das Token wird nur für `api.github.com` als `Authorization: Bearer ...` gesendet.
+
 ### 2.5 Schlüssel auf dem Server hinterlegen und prüfen
 
 Panel starten:

@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-10-06T19:28:03",
-  "download_error": "",
+  "checked_at": "2026-10-08T07:50:01",
+  "download_error": "Die Seite mit der Download-Adresse ist nicht lesbar.\nDer Zugriff wurde abgelehnt (HTTP 403).\n  URL: https://download.documentfoundation.org/libreoffice/stable/26.8.1/win/x86_64/\n  Proxy: Direktverbindung ohne Proxy\n  Der Server oder ein Proxy hat die Anfrage abgelehnt.\n  Ein erschoepftes API-Limit ist durch die Header nicht belegt.",
   "download_url": "https://download.documentfoundation.org/libreoffice/stable/26.8.1/win/x86_64/LibreOffice_26.8.1_Win_x86-64.msi",
   "error": "",
   "url": "https://endoflife.date/api/libreoffice.json",

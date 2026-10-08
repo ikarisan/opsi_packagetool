@@ -101,3 +101,13 @@ ca_bundle = ""
 #              "Gesamtlaufzeit des Downloads ueberschritten" ab.
 # max_bytes   = 8589934592
 # max_seconds = 3600
+
+
+[github]
+# Optionales Token fuer api.github.com (z. B. Releases/Tags).
+# Ohne Token gilt das anonyme Limit von 60 Anfragen pro Stunde und IP.
+# Mit Token ist das Limit in der Regel deutlich hoeher.
+#
+# Entweder hier eintragen ...
+token = ""
+# ... oder die Umgebungsvariable GITHUB_TOKEN setzen.

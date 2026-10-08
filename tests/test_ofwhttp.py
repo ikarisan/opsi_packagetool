@@ -13,6 +13,7 @@ die 20 aus dem %20 - der Name sah brauchbar aus, lieferte aber nichts.
 """
 
 import contextlib
+import email.message
 import importlib.util
 import io
 import os
@@ -158,6 +159,150 @@ class GetTextTest(unittest.TestCase):
         self.answer(b'kein gzip', {'Content-Encoding': 'gzip'})
         with self.assertRaises(HTTP.ContentError):
             HTTP.get_text('https://example.invalid/', cfg={})
+
+    def test_github_token_is_added_for_api_host_only(self):
+        seen = {}
+
+        class Opener:
+            addheaders = []
+
+            def open(self, request, *_a, **_k):
+                seen['request'] = request
+                return TextResponse(b'{"ok": true}', {'Content-Type': 'application/json'})
+
+        old = HTTP.build_opener
+        HTTP.build_opener = lambda cfg=None: (Opener(), HTTP.Proxy([], '', 'keine'))
+        self.addCleanup(lambda: setattr(HTTP, 'build_opener', old))
+
+        HTTP.get_text('https://api.github.com/repos/ip7z/7zip/releases/latest',
+                      cfg={'github': {'token': 'abc123'}})
+        headers = {name.lower(): value for name, value in seen['request'].header_items()}
+        self.assertEqual(headers.get('authorization'), 'Bearer abc123')
+        self.assertEqual(headers.get('x-github-api-version'), '2022-11-28')
+
+        HTTP.get_text('https://example.invalid/data.json',
+                      cfg={'github': {'token': 'abc123'}})
+        headers = {name.lower(): value for name, value in seen['request'].header_items()}
+        self.assertNotIn('authorization', headers)
+
+    def test_github_token_can_come_from_environment(self):
+        seen = {}
+
+        class Opener:
+            addheaders = []
+
+            def open(self, request, *_a, **_k):
+                seen['request'] = request
+                return TextResponse(b'{"ok": true}', {'Content-Type': 'application/json'})
+
+        old = HTTP.build_opener
+        HTTP.build_opener = lambda cfg=None: (Opener(), HTTP.Proxy([], '', 'keine'))
+        self.addCleanup(lambda: setattr(HTTP, 'build_opener', old))
+
+        with patch.dict(os.environ, {'GITHUB_TOKEN': 'from-env'}, clear=False):
+            HTTP.get_text('https://api.github.com/repos/ip7z/7zip/releases/latest', cfg={})
+        headers = {name.lower(): value for name, value in seen['request'].header_items()}
+        self.assertEqual(headers.get('authorization'), 'Bearer from-env')
+
+
+class RateLimitTest(unittest.TestCase):
+
+    URL = 'https://api.github.com/repos/ip7z/7zip/releases/latest'
+
+    def error(self, code=403, headers=None):
+        message = email.message.Message()
+        for name, value in (headers or {}).items():
+            message[name] = value
+        return HTTP.urllib.error.HTTPError(self.URL, code, 'Forbidden', message, None)
+
+    def explain(self, code=403, headers=None):
+        return HTTP.explain(self.error(code, headers), self.URL,
+                            HTTP.Proxy([], '', 'keine'))
+
+    def test_exhausted_limit_and_reset(self):
+        for code in (403, 429):
+            with self.subTest(code=code):
+                text = self.explain(code, {'X-RateLimit-Remaining': '0',
+                                           'X-RateLimit-Reset': '1893456000'})
+                self.assertIn('API-Anfragelimit ist erschoepft', text)
+                self.assertIn(str(code), text)
+                self.assertIn('X-RateLimit-Remaining: 0', text)
+                self.assertIn('2030-01-01 00:00:00 UTC', text)
+                self.assertNotIn('blockiert der Proxy', text)
+
+    def test_header_names_are_case_insensitive(self):
+        text = self.explain(headers={'x-ratelimit-remaining': '0'})
+        self.assertIn('API-Anfragelimit ist erschoepft', text)
+
+    def test_remaining_requests_do_not_prove_exhaustion(self):
+        text = self.explain(headers={'X-RateLimit-Remaining': '42'})
+        self.assertIn('X-RateLimit-Remaining: 42', text)
+        self.assertNotIn('ist erschoepft', text)
+        self.assertIn('Server oder ein Proxy', text)
+
+    def test_missing_headers_keep_neutral_diagnosis(self):
+        for code in (401, 403, 429):
+            with self.subTest(code=code):
+                text = self.explain(code)
+                self.assertIn(str(code), text)
+                self.assertNotIn('ist erschoepft', text)
+                self.assertIn('Server oder ein Proxy', text)
+
+    def test_invalid_headers_do_not_hide_original_error(self):
+        for value in ('', 'ungueltig', '-1', '1.5', '9' * 100):
+            with self.subTest(value=value):
+                text = self.explain(headers={'X-RateLimit-Remaining': '0',
+                                             'X-RateLimit-Reset': value})
+                self.assertIn('API-Anfragelimit ist erschoepft', text)
+                self.assertNotIn('UTC', text)
+        for value in ('ungueltig', '-1', '1.5'):
+            with self.subTest(remaining=value):
+                text = self.explain(headers={'X-RateLimit-Remaining': value})
+                self.assertNotIn('ist erschoepft', text)
+                self.assertIn('X-RateLimit-Remaining: ' + value, text)
+
+    def test_all_rate_limit_headers_are_listed(self):
+        text = self.explain(headers={
+            'X-RateLimit-Remaining': '0',
+            'X-RateLimit-Reset': '1893456000',
+            'X-RateLimit-Limit': '60',
+            'X-RateLimit-Used': '60',
+            'X-Other': 'ignored',
+        })
+        self.assertIn('X-RateLimit-Remaining: 0', text)
+        self.assertIn('X-RateLimit-Reset: 1893456000', text)
+        self.assertIn('X-RateLimit-Limit: 60', text)
+        self.assertIn('X-RateLimit-Used: 60', text)
+        self.assertNotIn('X-Other: ignored', text)
+
+    def test_reset_without_remaining_does_not_prove_exhaustion(self):
+        text = self.explain(headers={'X-RateLimit-Reset': '1893456000'})
+        self.assertIn('2030-01-01 00:00:00 UTC', text)
+        self.assertNotIn('ist erschoepft', text)
+
+    def test_none_headers_are_safe(self):
+        exc = HTTP.urllib.error.HTTPError(self.URL, 403, 'Forbidden', None, None)
+        text = HTTP.explain(exc, self.URL, HTTP.Proxy([], '', 'keine'))
+        self.assertIn('403', text)
+        self.assertNotIn('ist erschoepft', text)
+
+    def test_proxy_credentials_are_redacted_in_rate_limit_error(self):
+        proxy = HTTP.resolve_proxy({'proxy': {
+            'https': 'http://review-user:DEMO-PASSWORD@proxy.invalid:3128'}})
+        text = HTTP.explain(self.error(headers={'X-RateLimit-Remaining': '0'}),
+                            self.URL, proxy)
+        self.assertIn('proxy.invalid', text)
+        self.assertNotIn('review-user', text)
+        self.assertNotIn('DEMO-PASSWORD', text)
+
+    def test_get_text_passes_rate_limit_diagnosis_to_caller(self):
+        opener = unittest.mock.Mock()
+        opener.addheaders = []
+        opener.open.side_effect = self.error(headers={'X-RateLimit-Remaining': '0'})
+        with patch.object(HTTP, 'build_opener', return_value=(
+                opener, HTTP.Proxy([], '', 'keine'))):
+            with self.assertRaisesRegex(HTTP.DownloadError, 'API-Anfragelimit ist erschoepft'):
+                HTTP.get_text(self.URL, cfg={})
 
 
 class DownloadSafetyTest(unittest.TestCase):
