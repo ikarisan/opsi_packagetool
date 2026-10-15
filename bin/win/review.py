@@ -17,11 +17,14 @@ sind die Aenderungen mit Folgen:
   * ProductName geaendert    -> detect.displayName greift womoeglich nicht
 """
 
+import copy
 import io
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 from fractions import Fraction
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -476,7 +479,7 @@ FIELDS = (
      "group": "Deinstallation",
      "label": "Eigener Deinstallationsbefehl"},
 
-    {"key": "paths", "section": "cleanup", "kind": "liste",
+    {"key": "paths", "section": "cleanup", "kind": "zeilen",
      "group": "Deinstallation",
      "label": "Reste, die der Deinstaller stehen laesst"},
     # Zeilen statt Komma: ein Registry-Schluessel darf ein Komma enthalten.
@@ -1049,7 +1052,7 @@ def tasks_argument(selected, all_of):
 
 
 def _toml_string(value):
-    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return json.dumps(str(value), ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def toml_value(kind, value):
@@ -2701,21 +2704,16 @@ def _remove_commented_out_note(lines, target, key):
 
 def _end_multiline(lines, index):
     """
-    Die letzte Zeile des Werts, der in lines[index] beginnt: index selbst
-    fuer einen einzeiligen Wert, die Zeile mit den schliessenden
-    Anfuehrungszeichen fuer \"\"\"...\"\"\" bzw. '''...''', None, wenn
-    der Text nie endet.
+    Letzte Zeile einer vollstaendigen TOML-Zuweisung, einschliesslich
+    mehrzeiliger Strings und Arrays; None bei unvollstaendiger Syntax.
     """
-    value = lines[index].partition("=")[2].lstrip()
-    for separator in ('"""', "'''"):
-        if value.startswith(separator):
-            if separator in value[3:]:
-                return index
-            for sequence in range(index + 1, len(lines)):
-                if separator in lines[sequence]:
-                    return sequence
-            return None
-    return index
+    for end in range(index, len(lines)):
+        try:
+            tomllib.loads("\n".join(lines[index:end + 1]))
+        except tomllib.TOMLDecodeError:
+            continue
+        return end
+    return None
 
 
 def set_value(path, section, key, value, kind="text"):
@@ -2741,30 +2739,70 @@ def set_value(path, section, key, value, kind="text"):
     Mehrzeilige Werte (\"\"\"...\"\"\") werden als Ganzes ersetzt - siehe
     _end_multiline().
     """
-    with io.open(path, encoding="utf-8") as handle:
-        lines = handle.read().splitlines()
+    with io.open(path, encoding="utf-8", newline="") as handle:
+        original = handle.read()
+    try:
+        expected = copy.deepcopy(tomllib.loads(original))
+    except tomllib.TOMLDecodeError as exc:
+        raise ReviewError("product.toml ist ungueltig: " + str(exc)) from exc
+    lines = original.splitlines()
+    newline = "\r\n" if "\r\n" in original else "\n"
     target = "[" + section + "]"
     in_section = False
     section_found = False
+    section_header = -1
     last_line_of_section = -1
-    key_pattern = re.compile(r"^\s*" + re.escape(key) + r"\s*=")
+    key_pattern = re.compile(
+        r"^\s*(?:" + re.escape(key) + r'|"' + re.escape(key)
+        + r"\"|'" + re.escape(key) + r"')\s*=\s*")
 
     value_text = toml_value(kind, value)
     remove = value_text is None
     new_text = "" if remove else key + " = " + value_text
+    if remove:
+        expected.get(section, {}).pop(key, None)
+    else:
+        expected.setdefault(section, {})[key] = tomllib.loads(
+            "value = " + value_text)["value"]
 
     def write():
-        with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write("\n".join(lines) + "\n")
+        result = newline.join(lines)
+        if not original or original.endswith("\n"):
+            result += newline
+        try:
+            actual = tomllib.loads(result)
+        except tomllib.TOMLDecodeError as exc:
+            raise ReviewError("Aenderung nicht uebernommen: " + str(exc)) from exc
+        if actual != expected:
+            raise ReviewError(
+                "Aenderung nicht uebernommen: Die TOML-Schreibweise konnte "
+                "nicht ohne Aenderung anderer Werte bearbeitet werden.")
+        with tempfile.TemporaryDirectory(
+                prefix=".ofw-edit-", dir=os.path.dirname(os.path.abspath(path))) as folder:
+            staged = os.path.join(folder, "product.toml")
+            with io.open(staged, "w", encoding="utf-8", newline="") as handle:
+                handle.write(result)
+            shutil.copymode(path, staged)
+            os.replace(staged, path)
 
+    skip_until = -1
     for index, line in enumerate(lines):
+        if index <= skip_until:
+            continue
         trimmed = line.strip()
-        if trimmed.startswith("[") and trimmed.endswith("]"):
+        if trimmed.startswith("["):
             if in_section:
                 break
-            in_section = (trimmed == target)
+            in_section = (tomllib.loads(trimmed) == tomllib.loads(target))
             section_found = section_found or in_section
+            if in_section:
+                section_header = index
             continue
+        if "=" in line and not trimmed.startswith("#"):
+            end = _end_multiline(lines, index)
+            if end is None:
+                raise ReviewError("Wert in product.toml ist nicht vollstaendig.")
+            skip_until = end
         if not in_section:
             continue
         # Leerzeilen nicht mitzaehlen: ein fehlender Schluessel wird ans
@@ -2784,8 +2822,7 @@ def set_value(path, section, key, value, kind="text"):
                 # Ein mehrzeiliger Wert wird als Ganzes ersetzt. Ein
                 # Kommentar am Ende laesst sich dabei keiner Spalte mehr
                 # zuordnen und entfaellt.
-                header = re.match(r"^\s*" + re.escape(key) + r"\s*=\s*",
-                                line).group(0)
+                header = key_pattern.match(line).group(0)
                 if remove:
                     del lines[index:end + 1]
                 else:
@@ -2799,25 +2836,18 @@ def set_value(path, section, key, value, kind="text"):
             # Einrueckung, Spaltenausrichtung und einen etwaigen Kommentar
             # am Zeilenende erhalten - die Dateien sind durchgehend
             # ausgerichtet, das soll eine Aenderung nicht zerstoeren.
-            header = re.match(r"^\s*" + re.escape(key) + r"\s*=\s*",
-                            line).group(0)
+            header = key_pattern.match(line).group(0)
             body = header + value_text
             comment = ""
             todo_route = False
-            if "#" in line:
-                before, _, to = line.partition("#")
-                # Ein '#' innerhalb des Werts ist kein Kommentar. Steht
-                # eine ungerade Zahl Anfuehrungszeichen davor, sind wir
-                # mitten in einer Zeichenkette.
-                if before.count('"') % 2 == 0:
-                    if _todo_done(to, value):
-                        todo_route = True
-                    else:
-                        # Den Kommentar in seiner Spalte belassen, solange
-                        # der neue Wert dort noch hineinpasst - auch die
-                        # Kommentare sind in diesen Dateien ausgerichtet.
-                        gap = max(len(before) - len(body), 3)
-                        comment = " " * gap + "#" + to
+            comment_index = _comment_start(line)
+            if comment_index >= 0:
+                before, to = line[:comment_index], line[comment_index + 1:]
+                if _todo_done(to, value):
+                    todo_route = True
+                else:
+                    gap = max(len(before) - len(body), 3)
+                    comment = " " * gap + "#" + to
             lines[index] = body + comment
             if todo_route:
                 # Ein Merkposten von newproduct.py geht ueber mehrere
@@ -2846,12 +2876,10 @@ def set_value(path, section, key, value, kind="text"):
 
     if section_found:
         # Die Sektion ist da, aber leer.
-        for index, line in enumerate(lines):
-            if line.strip() == target:
-                lines.insert(index + 1, new_text)
-                _remove_commented_out_note(lines, target, key)
-                write()
-                return True
+        lines.insert(section_header + 1, new_text)
+        _remove_commented_out_note(lines, target, key)
+        write()
+        return True
 
     # Sektion fehlt ganz: ans Dateiende. Das ist gueltiges TOML - eine
     # neue Tabelle beendet jede vorherige, und die Array-Tabellen
