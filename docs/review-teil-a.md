@@ -339,6 +339,11 @@ den dafuer vorgesehenen Folgeteilen vorbehalten.
   rot und anschliessend gruen. Zwei weitere pruefen sichere Ablehnung und
   Austauschfehler. Insgesamt 209 Reviewtests in der gemeinsamen Endpruefung
   erfolgreich; Testdatei: [test_review_safety.py](../tests/test_review_safety.py).
-- **Offen:** A4/A6/A7/A8, weitere TOML-Schreibwege wie set_dependencies und
+- **Zweite Tranche:** A4/A6/A7/A8 korrigiert: wirksame Erkennungsregel und
+  KB-Normalisierung wie beim Bau, strikte Boolean-Typen, einheitliche Ablehnung
+  aeusserer Installerpfad-Leerzeichen sowie Analysevergleich nach Name und
+  Groesse. Pflichtversionen stammen nicht ersatzweise aus der Analyse.
+  Regressionen: [test_preflight_safety.py](../tests/test_preflight_safety.py).
+- **Offen:** Weitere TOML-Schreibwege wie set_dependencies und
   Shell --bump sowie eine vollstaendige Syntaxunterstuetzung. Die gemeinsame
   Pruefung ersetzt keine Mehrprozess-Schreibsperre.

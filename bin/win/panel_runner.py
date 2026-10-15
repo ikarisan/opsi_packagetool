@@ -118,15 +118,16 @@ LOCAL_STEPS = ("fetch", "probe", "edit", "check")
 STEPS_TOUCHING_SERVER = ("sync", "build", "publish", "cleanup")
 
 
-def server_sync_needed(steps, ok):
+def server_sync_needed(steps, ok, server_may_have_changed=False):
     """
     Ob nach einem Lauf der Serverstand neu abgerufen wird: wenn einer der
-    Schritte den Server veraendert hat und mindestens ein Produkt dabei
-    erfolgreich war. Ohne das zeigten "Version Server" und "Version Depot"
+    Schritte den Server moeglicherweise veraendert hat, auch bei Teilfehlern.
+    Ohne das zeigten "Version Server" und "Version Depot"
     nach dem Einspielen weiter den alten Stand, und die Zeichen dazwischen
     behaupteten, es stuende noch etwas aus.
     """
-    return bool(ok) and any(step in STEPS_TOUCHING_SERVER for step in steps)
+    return (bool(ok) or server_may_have_changed) and any(
+        step in STEPS_TOUCHING_SERVER for step in steps)
 
 
 class Stopped(Exception):
@@ -276,6 +277,9 @@ class Runner:
         self._server = None
         self._config = None
         self._synced = False
+        self.server_may_have_changed = False
+        self.completed_steps = {}
+        self.unprocessed = []
 
     # --- Hilfen ------------------------------------------------------
 
@@ -517,6 +521,7 @@ class Runner:
         open_items = [p for p in products if p not in successful and p not in failed]
         if open_items:
             self.log("Nicht mehr bearbeitet: " + ", ".join(open_items))
+            self.unprocessed.extend(p for p in open_items if p not in self.unprocessed)
         return [p for p in products if p in successful]
 
     def step_retrieve(self, products):
@@ -543,13 +548,15 @@ class Runner:
         server.ssh(cleanup_command(products, server.remote), log=self.log)
         return list(products)
 
-    def _phase(self, products, task):
+    def _phase(self, products, task, changes_server=False):
         """
         Eine Serverphase fuer alle Produkte.
         Rueckgabe: (erfolgreiche Produkte, ganzen Lauf abbrechen)
         """
         try:
             self.check_stop()
+            if changes_server:
+                self.server_may_have_changed = True
             successful = task(products)
         except Stopped:
             self.log("Abgebrochen.")
@@ -603,6 +610,9 @@ class Runner:
         bump = self.bump and "sync" in steps
 
         self._synced = False
+        self.server_may_have_changed = False
+        self.completed_steps = {}
+        self.unprocessed = []
         started = time.time()
         with logfile.block():
             self.log("=" * 67)
@@ -623,9 +633,12 @@ class Runner:
         removed = [s for s in steps if s not in LOCAL_STEPS and s != "sync"]
         ok, failed = [], []
         cancelled = False
+        visited = []
+        local_successes = []
 
         # --- 1. auf diesem Rechner -----------------------------------
         for product_id in products:
+            visited.append(product_id)
             if not is_local(product_id):
                 # Zweite Absicherung neben dem Ausgrauen in der Oberflaeche:
                 # ohne lokales Produktverzeichnis sind die meisten Schritte
@@ -640,6 +653,8 @@ class Runner:
                 continue
             self._header(product_id, "auf diesem Rechner")
             success, cancelled = self._execute(product_id, local, bump)
+            if success:
+                local_successes.append(product_id)
             if not success:
                 failed.append(product_id)
             if cancelled:
@@ -647,6 +662,9 @@ class Runner:
 
         remaining = [p for p in products if p not in failed]
         if cancelled:
+            self.unprocessed = [p for p in products if p not in visited]
+            if not removed and "sync" not in steps:
+                ok = local_successes
             return self._finish(started, ok, failed)
 
         # --- 2. einmal hochladen -------------------------------------
@@ -654,7 +672,12 @@ class Runner:
         if "sync" in steps and any(is_local(p) for p in remaining):
             try:
                 with logfile.action("sync"):
+                    self.check_stop()
+                    self.server_may_have_changed = True
                     self.step_sync([p for p in remaining if is_local(p)])
+                    for product_id in remaining:
+                        if is_local(product_id):
+                            self.completed_steps.setdefault(product_id, []).append("sync")
             except Stopped:
                 self.log("Abgebrochen.")
                 return self._finish(started, ok, failed + remaining)
@@ -676,10 +699,12 @@ class Runner:
         def still_included():
             return [p for p in involved if success[p]]
 
-        def record(products, successful):
+        def record(products, successful, completed=()):
             for p in products:
                 if p not in successful:
                     success[p] = False
+                else:
+                    self.completed_steps.setdefault(p, []).extend(completed)
 
         build, deploy = "build" in removed, "publish" in removed
         if build or deploy:
@@ -693,8 +718,10 @@ class Runner:
                 with logfile.action("publish" if deploy else "build"):
                     successful, cancelled = self._phase(
                         target,
-                        lambda products: self.step_server(products, build, deploy))
-                record(target, successful)
+                        lambda products: self.step_server(products, build, deploy),
+                        changes_server=True)
+                record(target, successful,
+                       [s for s in ("build", "publish") if s in removed])
 
         for step, task in (("retrieve", self.step_retrieve),
                               ("cleanup", self.step_cleanup)):
@@ -706,11 +733,12 @@ class Runner:
                 continue
             target = still_included()
             with logfile.action(step):
-                successful, cancelled = self._phase(target, task)
-            record(target, successful)
+                successful, cancelled = self._phase(
+                    target, task, changes_server=step == "cleanup")
+            record(target, successful, [step])
 
         ok = [p for p in involved if success[p]]
-        failed += [p for p in involved if not success[p]]
+        failed += [p for p in involved if not success[p] and p not in self.unprocessed]
         return self._finish(started, ok, failed)
 
     def _header(self, product_id, where):
@@ -734,6 +762,7 @@ class Runner:
                 # gepflegt werden will.
                 with logfile.action(step):
                     result = getattr(self, "step_" + step)(product_id)
+                self.completed_steps.setdefault(product_id, []).append(step)
                 # Eine frisch geladene Datei ist ohne Analysieren nicht zu
                 # bauen - probe.json passte nicht mehr, und der Build bricht
                 # ab. Deshalb gleich hinterher, wenn wirklich eine Datei
@@ -744,6 +773,7 @@ class Runner:
                         self.log("  Datei geladen - " + STEP_LABELS["probe"]
                                  + " laeuft automatisch.")
                         self.step_probe(product_id)
+                        self.completed_steps.setdefault(product_id, []).append("probe")
             # Erst nach Laden und Analysieren: wer im Bestaetigungsfenster
             # verwirft, bekommt auch keine neue Paketversion.
             if bump and product_id in self._newly_begun:
@@ -774,12 +804,20 @@ class Runner:
         seconds = int(time.time() - started)
         self.log("")
         with logfile.block():
+            for product_id, steps in self.completed_steps.items():
+                if product_id not in ok and steps:
+                    self.log("Teilschritte abgeschlossen fuer " + product_id + ": "
+                             + ", ".join(display_step_label(s) for s in steps))
+            if self.unprocessed:
+                self.log("Nicht mehr bearbeitet: " + ", ".join(self.unprocessed))
             self.log("=" * 67)
-            self.log("Fertig nach {0} s: {1} erfolgreich{2}, {3} fehlgeschlagen{4}"
+            self.log("Fertig nach {0} s: {1} erfolgreich{2}, {3} fehlgeschlagen{4}, "
+                     "{5} nicht bearbeitet"
                      .format(
                          seconds, len(ok), " (" + ", ".join(ok) + ")" if ok else "",
                          len(failed),
-                         " (" + ", ".join(failed) + ")" if failed else ""))
+                         " (" + ", ".join(failed) + ")" if failed else "",
+                         len(self.unprocessed)))
             self.log("=" * 67)
         return ok, failed
 
@@ -875,4 +913,4 @@ def run_cli(args):
         runner = Runner(log=report, bump=bump,
                         properties=properties, stop_on_error=stop_on_error)
         _ok, failed = runner.run(products, steps)
-    return 1 if failed else 0
+    return 1 if failed or runner.unprocessed else 0

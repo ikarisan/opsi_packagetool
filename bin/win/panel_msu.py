@@ -14,7 +14,6 @@ das Fenster darum.
 import os
 import re
 import sys
-import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -382,6 +381,9 @@ def show_msu(env):
                       "signature": e.get("signature", "")}
                      for n, e in sorted(files.items())]
         product = values["product_id"]
+        owner = env.begin("MSU-Update wird verwaltet ...")
+        if owner is None:
+            return
         dialog.destroy()
 
         def work():
@@ -394,10 +396,8 @@ def show_msu(env):
             except Exception as exc:  # noqa: BLE001
                 env.emit("FEHLER: " + str(exc))
             # "done" laesst die Produktliste ohnehin neu einlesen.
-            env.messages.put(("done", "Bereit."))
 
-        env.busy(True, "MSU-Update wird verwaltet ...")
-        threading.Thread(target=work, daemon=True).start()
+        env.start(owner, work)
 
     apply_button = ttk.Button(buttonbar, text="Übernehmen",
                                    command=apply, state="disabled")

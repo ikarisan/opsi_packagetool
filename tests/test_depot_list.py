@@ -687,6 +687,47 @@ class RunnerFlowTest(unittest.TestCase):
             self.log.append(('retrieve', tuple(products))), list(products))[1]
         return runner
 
+    def test_failed_publish_still_requires_server_refresh(self):
+        runner = self.runner(bump=False)
+        runner._server.failure = ('a',)
+        ok, failed = runner.run(['a'], ['build', 'publish'])
+        self.assertEqual((ok, failed), ([], ['a']))
+        self.assertTrue(RUNNER.server_sync_needed(
+            ['build', 'publish'], ok,
+            server_may_have_changed=runner.server_may_have_changed))
+
+    def test_local_abort_keeps_successes_and_names_unprocessed_products(self):
+        runner = self.runner(bump=False)
+        runner.stop_on_error = True
+        os.makedirs(os.path.join(STATUS.ROOT, 'products', 'c'))
+        with open(self.path('c'), 'w', encoding='utf-8') as handle:
+            handle.write(self.TOML.format('c'))
+        def probe(pid):
+            if pid == 'b':
+                raise ValueError('Analyse fehlgeschlagen')
+        runner.step_probe = probe
+        self.assertEqual(runner.run(['a', 'b', 'c'], ['probe']), (['a'], ['b']))
+        self.assertEqual(runner.unprocessed, ['c'])
+        self.assertEqual(runner.completed_steps['a'], ['probe'])
+
+    def test_remote_unprocessed_products_are_distinct_from_failures(self):
+        from unittest.mock import patch
+        runner = self.runner(bump=False)
+        with patch.object(runner._server, 'ssh', return_value=(
+                1, 'OFW-ERGEBNIS erfolgreich=a fehlgeschlagen=')):
+            self.assertEqual(runner.run(['a', 'b'], ['build']), (['a'], []))
+        self.assertEqual(runner.unprocessed, ['b'])
+        self.assertEqual(runner.completed_steps['a'], ['build'])
+
+    def test_cli_unprocessed_products_do_not_return_success(self):
+        from unittest.mock import patch
+        runner = self.runner(bump=False)
+        runner.unprocessed = ['b']
+        with patch.object(RUNNER, 'Runner', return_value=runner), \
+                patch.object(runner, 'run', return_value=(['a'], [])):
+            self.assertEqual(RUNNER.run_cli(
+                ['--products', 'a,b', '--steps', 'build']), 1)
+
     def test_bearbeiten_laeuft_lokal_ohne_server(self):
         """'Paket bearbeiten' oeffnet nur das Fenster - kein Hochladen, kein Bauen."""
         runner = self.runner(bump=True)

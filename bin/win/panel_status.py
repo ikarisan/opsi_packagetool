@@ -665,6 +665,13 @@ def download_state(source, check, vendor_char, needs_installer=True):
             "✓  Feste Adresse ohne Versionsnummer - alles in Ordnung\n\n"
             "Feste Download-Adresse ohne Versionsnummer - der Hersteller "
             "liefert dort immer die aktuelle Datei.\n\n" + url,)
+    if check.get("error") or not check.get("version"):
+        return D_VERSIONED + (
+            "!  Adresse enthält eine Versionsnummer - Aktualität unbekannt\n\n"
+            "Die Adresse enthält die feste Versionsnummer " + in_url + ". "
+            "Ohne erfolgreiche Herstellerprüfung ist nicht bekannt, ob sie "
+            "die neueste Fassung liefert. „Versionen prüfen“ erneut ausführen.\n\n"
+            + HOW_TO_RESOLVE,)
     if behind:
         return D_STALE + (
             "‼  Adresse ist veraltet - es würde die alte Version geladen\n\n"
@@ -798,6 +805,21 @@ def dist_version(product_id, dist_dir):
     return version_display(*newest)
 
 
+def vendor_summary(products):
+    stale, current, unknown = [], [], []
+    for product_id in products:
+        info = product_status(product_id)
+        char, _tag = comparison_vendor(info.get("vendor", ""), info.get("version", ""))
+        if info.get("vendor_error") or char in ("", "?"):
+            unknown.append(product_id)
+        elif char == V_NEWER[0]:
+            stale.append("{0} ({1} -> {2})".format(
+                product_id, info["version"], info["vendor"]))
+        else:
+            current.append(product_id)
+    return stale, current, unknown
+
+
 def product_status(product_id, dist_dir=None):
     """Alles, was die Uebersicht ueber ein Produkt anzeigt."""
     directory = os.path.join(ROOT, "products", product_id)
@@ -807,6 +829,8 @@ def product_status(product_id, dist_dir=None):
         "needs_installer": True,
         "download": "", "download_tag": "", "download_note": "",
         "can_fetch": False, "url_warning": "",
+        "problem": "",
+        "vendor": "", "vendor_checked": "", "vendor_error": "",
     }
 
     try:
@@ -817,6 +841,11 @@ def product_status(product_id, dist_dir=None):
         return info
 
     source = cfg.get("source", {})
+    errors = review_mod.configuration_errors(cfg)
+    if errors:
+        info["type"] = "product.toml fehlerhaft"
+        info["problem"] = "; ".join(errors)
+        return info
     info["type"] = source.get("type", "?")
     info["package"] = str(cfg.get("package", {}).get("version", "-"))
     info["needs_installer"] = review_mod.needs_installer(product_id)
@@ -841,9 +870,10 @@ def product_status(product_id, dist_dir=None):
         try:
             with open(probe_path, encoding="utf-8") as handle:
                 data = json.load(handle)
-            info["version"] = review_mod.package_version(
-                source.get("version") or data.get("version") or "-")
-            info["probe"] = "aktuell" if data.get("size") == size and size else "veraltet"
+            info["version"] = review_mod.product_version(cfg, data) or "-"
+            matching = data.get("installer") == os.path.basename(path)
+            info["probe"] = ("aktuell" if matching and data.get("size") == size and size
+                             else "veraltet")
             # Ein Treiberpaket ist der ganze Ordner; die .inf allein hat ein
             # paar Kilobyte, und "0.0 MB" saehe aus wie eine leere Datei.
             if info["probe"] == "aktuell" and data.get("package_size"):
@@ -860,6 +890,8 @@ def product_status(product_id, dist_dir=None):
     info["vendor"] = check_result.get("version", "")
     info["vendor_checked"] = check_result.get("checked_at", "")
     info["vendor_error"] = check_result.get("error", "")
+    if info["vendor_error"]:
+        info["vendor"] = (info["vendor"] + " ?" if info["vendor"] else "?")
 
     # Die Download-Adresse: woran man bei ihr ist, und ob "Von URL laden"
     # fuer dieses Produkt ueberhaupt etwas zu tun hat.

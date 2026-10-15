@@ -109,7 +109,9 @@ def show_check_url(env):
 
     def evergreen_search():
         term = search_var.get().strip()
-        env.busy(True, "Katalog wird gelesen ...")
+        owner = env.begin("Katalog wird gelesen ...")
+        if owner is None:
+            return
         env.root.update_idletasks()
         try:
             names = versioncheck.evergreen_items(ofwhttp.load_config())
@@ -117,7 +119,7 @@ def show_check_url(env):
             say(str(exc))
             return
         finally:
-            env.busy(False, "Bereit.")
+            env.finish(owner)
         match = versioncheck.evergreen_search(names, term)
         if not match:
             match = versioncheck.evergreen_suggestions(
@@ -131,7 +133,9 @@ def show_check_url(env):
 
     def github_search():
         term = search_var.get().strip()
-        env.busy(True, "GitHub wird gefragt ...")
+        owner = env.begin("GitHub wird gefragt ...")
+        if owner is None:
+            return
         env.root.update_idletasks()
         try:
             match = versioncheck.github_search(term, ofwhttp.load_config())
@@ -139,7 +143,7 @@ def show_check_url(env):
             say(str(exc))
             return
         finally:
-            env.busy(False, "Bereit.")
+            env.finish(owner)
         show([("GitHub: {0}  ({1} Sterne) {2}".format(
             full, stars, description[:60]), "github", full)
             for full, stars, description in match])
@@ -149,7 +153,9 @@ def show_check_url(env):
 
     def chocolatey_search():
         package = search_var.get().strip().lower().replace(" ", "")
-        env.busy(True, "Chocolatey wird gefragt ...")
+        owner = env.begin("Chocolatey wird gefragt ...")
+        if owner is None:
+            return
         env.root.update_idletasks()
         try:
             version, error = versioncheck.chocolatey_probe(
@@ -159,7 +165,7 @@ def show_check_url(env):
         except versioncheck.CheckError as exc:
             version, error, url, explanation = "", str(exc), "", ""
         finally:
-            env.busy(False, "Bereit.")
+            env.finish(owner)
 
         if error:
             show([])
@@ -215,7 +221,9 @@ def show_check_url(env):
             say("Adresse übernommen. Jetzt „Adresse prüfen“.")
             return
 
-        env.busy(True, "Manifest wird gelesen ...")
+        owner = env.begin("Manifest wird gelesen ...")
+        if owner is None:
+            return
         env.root.update_idletasks()
         try:
             data = versioncheck.evergreen_manifest(payload,
@@ -225,7 +233,7 @@ def show_check_url(env):
             say(str(exc))
             return
         finally:
-            env.busy(False, "Bereit.")
+            env.finish(owner)
         if not url:
             say(explanation)
             return
@@ -267,7 +275,9 @@ def show_check_url(env):
         if not specs["checkUrl"]:
             say("Erst eine Adresse eintragen oder eine Fundstelle wählen.")
             return
-        env.busy(True, "Adresse wird abgerufen ...")
+        owner = env.begin("Adresse wird abgerufen ...")
+        if owner is None:
+            return
         env.root.update_idletasks()
         try:
             response = ofwhttp.get_text(specs["checkUrl"],
@@ -276,7 +286,7 @@ def show_check_url(env):
             say(str(exc))
             return
         finally:
-            env.busy(False, "Bereit.")
+            env.finish(owner)
 
         candidates = versioncheck.json_selection(response)
         kind = "checkJson"
@@ -320,14 +330,29 @@ def show_check_url(env):
         else:
             json_var.set(path)
             xml_var.set("")
-        version, error = versioncheck.fetch_version(current_specs(),
-                                                    ofwhttp.load_config())
+        owner = env.begin("Version wird geprüft ...")
+        if owner is None:
+            return
+        try:
+            version, error = versioncheck.fetch_version(current_specs(),
+                                                        ofwhttp.load_config())
+        finally:
+            env.finish(owner)
         say("Ergebnis mit diesen Angaben: " + (version or error))
 
     fields.bind("<<ListboxSelect>>", field_choose)
     fields.pack(fill="both", expand=True, pady=(0, 6))
 
     def apply():
+        owner = env.begin("Prüfadresse wird übernommen ...")
+        if owner is None:
+            return
+        try:
+            apply_settings()
+        finally:
+            env.finish(owner)
+
+    def apply_settings():
         for key, variable in (("checkUrl", url_var),
                                      ("checkJson", json_var),
                                      ("checkXml", xml_var),

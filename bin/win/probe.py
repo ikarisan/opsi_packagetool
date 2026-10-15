@@ -29,6 +29,7 @@ import urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import inno  # noqa: E402
+import review  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -901,6 +902,9 @@ def probe_product(product_id):
         )
 
     source = cfg.get("source", {})
+    errors = review.configuration_errors(cfg)
+    if errors:
+        raise ProbeError("\n".join(errors))
     rel = source.get("installer")
     if not rel:
         raise ProbeError("In product.toml fehlt [source] installer.")

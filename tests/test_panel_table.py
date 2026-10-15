@@ -17,6 +17,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 def _load(name, file):
@@ -61,6 +62,13 @@ class ProductTableTest(unittest.TestCase):
         self._old_root = STATUS.ROOT
         STATUS.ROOT = self._folder
         self.addCleanup(setattr, STATUS, 'ROOT', self._old_root)
+        for module in (STATUS.review_mod, STATUS.versioncheck):
+            root_patch = patch.object(module, 'ROOT', self._folder)
+            root_patch.start()
+            self.addCleanup(root_patch.stop)
+        config_patch = patch.object(TABLE.ofwhttp, 'load_config', return_value={})
+        config_patch.start()
+        self.addCleanup(config_patch.stop)
 
         self.write('framework.toml',
                       '[framework]\nname = "Pruefung"\n\n'
@@ -91,9 +99,10 @@ class ProductTableTest(unittest.TestCase):
         self.write(os.path.join('products', name, 'files', name + '.msi'),
                       'x' * 2048)
         # Die Groesse muss zur Installerdatei passen, sonst steht in der
-        # Spalte probe.json "veraltet" und die Version bleibt leer.
+        # Spalte probe.json "veraltet". Auch der Analysename muss passen.
         self.write(os.path.join('products', name, 'probe.json'),
-                      '{"version": "%s", "size": 2048}' % version)
+                      '{"version": "%s", "size": 2048, "installer": "%s.msi"}'
+                      % (version, name))
 
     def lines(self):
         return list(self.table.tree.get_children(''))
@@ -120,6 +129,30 @@ class ProductTableTest(unittest.TestCase):
 
         self.assertEqual(self.column('alpha', 'server'), '')
         self.assertEqual(self.column('alpha', 'depot'), '')
+
+    def test_failed_refresh_keeps_server_rows_but_not_old_versions(self):
+        self.table.set_server_status(
+            [{'id': 'intern_gamma', 'version': '9.9', 'package_version': '1'}], [])
+        self.table.invalidate_server_status()
+        self.table.refresh()
+        row = STATUS.ONLY_SERVER + 'intern_gamma'
+        self.assertIn(row, self.lines())
+        self.assertEqual(self.column(row, 'depot'), '?')
+        self.assertEqual(self.column('alpha', 'depot'), '')
+
+    def test_failed_vendor_check_keeps_last_version_but_not_success_comparison(self):
+        self.write(os.path.join('products', 'alpha', 'check.json'),
+                   '{"version": "1.2", "error": "Timeout"}')
+        self.table.refresh()
+        self.assertEqual(self.column('alpha', 'vendor'), '1.2 ?')
+        self.assertEqual(self.column('alpha', 'vendor_local'), '?')
+
+    def test_invalid_boolean_is_visible_without_breaking_table_refresh(self):
+        self.write(os.path.join('products', 'alpha', 'product.toml'),
+                   '[product]\nlicenseRequired = "false"\n'
+                   '[source]\ntype = "msi"\ninstaller = "files/alpha.msi"\n')
+        self.table.refresh()
+        self.assertEqual(self.column('alpha', 'type'), 'product.toml fehlerhaft')
 
     # --- Serverstand -------------------------------------------------
 

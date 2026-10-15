@@ -593,10 +593,21 @@ class DialogWindowCase(unittest.TestCase):
         self.addCleanup(self.root.destroy)
         self.dialog = _load('panel_downloadurl', 'panel_downloadurl.py')
         self.states = []
+        self.owner = None
+        def begin(text):
+            if self.owner is not None:
+                return None
+            self.owner = object()
+            self.states.append(True)
+            return self.owner
+        def finish(owner, text="Bereit."):
+            self.assertIs(owner, self.owner)
+            self.owner = None
+            self.states.append(False)
         self.env = types.SimpleNamespace(
             root=self.root, selected_products=lambda: ['demo'],
             with_note=lambda widget, text: widget,
-            busy=lambda active, text: self.states.append(active),
+            begin=begin, finish=finish,
             emit=lambda text: self.emitted.append(text),
             refresh_tree=lambda: self.refreshed.append(True))
         self.emitted, self.refreshed = [], []
@@ -682,11 +693,12 @@ class DialogBackgroundTest(DialogWindowCase):
             self.button('Seite holen').invoke()
             self.button('Abbrechen').invoke()
             self.assertFalse(self.window.winfo_exists())
-            self.assertFalse(self.states[-1])
-            self.assertFalse(self.root.tk.call('after', 'info'))
+            self.assertTrue(self.states[-1])
+            self.assertTrue(self.root.tk.call('after', 'info'))
             gate.set()
             self.assertTrue(completed.wait(2))
-            self.root.update()
+            self.until(lambda: not self.states[-1])
+            self.assertFalse(self.root.tk.call('after', 'info'))
 
     def test_page_edit_discards_inflight_response(self):
         gate = threading.Event()

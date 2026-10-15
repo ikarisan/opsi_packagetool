@@ -563,7 +563,7 @@ def as_text(kind, value):
             return "ja"
         if value is False:
             return "nein"
-        return DEFAULT
+        return DEFAULT if value is None else repr(value)
     if value is None:
         return ""
     return str(value)
@@ -604,7 +604,9 @@ def from_text(kind, text):
             return True
         if text == "nein":
             return False
-        return None
+        if text in ("", DEFAULT):
+            return None
+        raise ReviewError("Erwartet werden ja, nein oder die Vorgabe, nicht " + repr(text))
     if kind == "zahl":
         return int(text) if text else None
     return text
@@ -1146,6 +1148,11 @@ def collect(product_id, new, old=None, new_created=None):
     """
     old = old or {}
     cfg = load_toml(product_id)
+    config_errors = configuration_errors(cfg)
+    if any(not isinstance(cfg.get(section, {}), dict) for section in (
+            "product", "source", "detect", "install", "uninstall",
+            "post", "cleanup", "package")):
+        raise ReviewError("\n".join(config_errors))
     product = cfg.get("product", {})
     source = cfg.get("source", {})
     detect = cfg.get("detect", {})
@@ -1207,6 +1214,9 @@ def collect(product_id, new, old=None, new_created=None):
 
     def report(level, text):
         findings.append({"level": level, "text": text})
+
+    for error in config_errors:
+        report(ERROR, error)
 
     # --- Version ------------------------------------------------------
     # Neue Produktversion: die Paketversion beginnt wieder bei 1. opsi
@@ -1343,8 +1353,18 @@ def collect(product_id, new, old=None, new_created=None):
     # "10.0.26200.8655" oder "26200" sich erst auf dem Client als falsch
     # zeigen wuerde - und dann als Fehlschlag nach dem Neustart.
     target = str(detect.get("targetBuild", "")).strip()
-    kb = str(detect.get("kb", "")).strip()
-    if type_spec(installer_type_effective).get("detect_mode") == "osbuild":
+    kb = str(detect.get("kb", "")).strip().upper()
+    rules = build_rules()
+    try:
+        detect_mode = rules.resolve_detect_mode(type_spec(installer_type_effective), detect)
+    except rules.BuildError as exc:
+        report(ERROR, str(exc))
+        detect_mode = None
+    except KeyError:
+        report(ERROR, "Installertyp unbekannt: bitte [source] type aus der "
+                      "Liste der unterstuetzten Installertypen waehlen.")
+        detect_mode = None
+    if detect_mode == "osbuild":
         if not target and not kb:
             report(ERROR, "Es fehlt die Angabe, woran der Client erkennt, ob das "
                           "Update schon drauf ist. Bei einem Kumulativupdate ist "
@@ -1363,7 +1383,10 @@ def collect(product_id, new, old=None, new_created=None):
         report(ERROR, "Die KB-Nummer '{0}' hat nicht die erwartete Form KB "
                       "gefolgt von Ziffern, z. B. KB5120708.".format(kb))
 
-    if target and kb:
+    if detect_mode == "kb" and not kb:
+        report(ERROR, 'Der Erkennungsweg ist "kb", aber [detect] kb fehlt.')
+
+    if target and kb and detect_mode == "osbuild":
         report(WARNING, "Es sind Ziel-Buildnummer und KB-Nummer eingetragen. Der "
                        "Client vergleicht dann die Buildnummer; die KB-Nummer "
                        "bleibt ungenutzt. Bei einem Kumulativupdate ist das "
@@ -1377,7 +1400,7 @@ def collect(product_id, new, old=None, new_created=None):
     # auffindbar". Das faellt sonst erst nach dem Ausrollen auf, und
     # dann bei allen gleichzeitig.
     installer_type_data = type_spec(installer_type_effective)
-    if (not installer_type_data.get("detect_mode")
+    if (detect_mode == ""
             # Der Typ weiss selbst, wie nachgesehen wird - ein Treiberpaket
             # im Treiberspeicher.
             and not installer_type_data.get("detect_command")
@@ -2528,6 +2551,17 @@ def set_blocks(product_id, name, entries, log=print):
         handle.write(text)
     log("  [[{0}]]: {1} Block/Bloecke (vorher {2})".format(name, len(new), len(old)))
     return True
+
+
+def build_rules():
+    if BUILD_DIR not in sys.path:
+        sys.path.insert(0, BUILD_DIR)
+    import generate
+    return generate
+
+
+def configuration_errors(cfg):
+    return build_rules().configuration_errors(cfg)
 
 
 def type_spec(installer_type):

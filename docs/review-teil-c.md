@@ -236,8 +236,13 @@ aus dieser Historie.
   Neue Tests: [test_import_safety.py](../tests/test_import_safety.py).
 - **Offen:** C6 ist nicht vollstaendig behoben: ungueltige neue Vorlagen
   werden vor Freigabe abgelehnt, aber noch nicht alle Namen automatisch
-  korrekt kodiert. C7/C8/C9 sowie gleichzeitige Bearbeitung desselben
+  korrekt kodiert. C7/C8 sowie gleichzeitige Bearbeitung desselben
   Produkts durch mehrere Prozesse bleiben offen.
+- **Zweite Tranche, C9:** CLI unterstuetzt --kb und uebernimmt KB-/Build-/Versions-
+  Metadaten nur aus der ausdruecklich zuerst genannten Zieldatei. Ein Checkpoint
+  fuellt keine fehlenden Zielangaben auf. Explizites --kb ohne --build unterdrueckt
+  eine abgeleitete Buildnummer. Gegenbeispiele und Abnahme stehen in
+  [test_preflight_safety.py](../tests/test_preflight_safety.py).
 
 ## Weitere Pruefergebnisse
 

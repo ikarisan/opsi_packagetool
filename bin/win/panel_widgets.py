@@ -15,6 +15,8 @@ sich dieses Modul auch dort einlesen, wo es keinen Bildschirm gibt.
 
 import os
 import sys
+import threading
+import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -970,7 +972,8 @@ class Env:
 
     root                Elternfenster fuer Toplevel und Meldungen
     emit(zeile)         eine Zeile ins Protokoll
-    busy(flag, text)    Knoepfe sperren oder freigeben
+    begin(text)         Auftrag reservieren; None, falls bereits beschaeftigt
+    finish(owner)       Abschluss mit Auftragskennung an den Hauptthread melden
     messages            Queue zum Hauptthread; Arbeitsthreads fassen
                         kein Widget an
     with_note(w, t)   Widget mit Blasenhilfe versehen, gibt w zurueck
@@ -980,13 +983,35 @@ class Env:
                         Schliessen
     """
 
-    def __init__(self, root, emit, busy, messages, with_note,
+    def __init__(self, root, emit, begin, finish, messages, with_note,
                  refresh_tree, selected_products, review_request):
         self.root = root
         self.emit = emit
-        self.busy = busy
+        self.begin = begin
+        self._finish = finish
         self.messages = messages
         self.with_note = with_note
         self.refresh_tree = refresh_tree
         self.selected_products = selected_products
         self.review_request = review_request
+
+    def finish(self, owner, text="Bereit."):
+        if threading.current_thread() is threading.main_thread():
+            return self._finish(owner, text)
+        self.messages.put(("done", owner, text))
+
+    def start(self, owner, work):
+        def run():
+            try:
+                work()
+            except Exception:
+                self.emit("FEHLER im Auftrag:\n" + traceback.format_exc())
+            finally:
+                self.finish(owner)
+        worker = threading.Thread(target=run, daemon=True)
+        try:
+            worker.start()
+        except Exception:
+            self.finish(owner)
+            raise
+        return worker

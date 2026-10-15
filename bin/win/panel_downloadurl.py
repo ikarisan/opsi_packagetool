@@ -269,7 +269,7 @@ def show_download_url(env):
         values["urlUnpack"] = unpack_var.get().strip()
         return values
 
-    def run(work, finished, label, valid=lambda: True, after_close=None):
+    def run(work, finished, label, valid=lambda: True, after_close=None, owner=None):
         """
         Laesst work() im Hintergrund laufen und ruft finished(ergebnis) im
         Tk-Faden - damit ein Abruf oder ein aufwendiger Ausdruck das Fenster
@@ -284,11 +284,14 @@ def show_download_url(env):
         """
         if task_state["running"] or task_state["closed"]:
             return
+        if owner is None:
+            owner = env.begin(label)
+            if owner is None:
+                return
         task_state["running"] = True
         task_state["survivor"] = after_close
         for button in action_buttons:
             button.state(["disabled"])
-        env.busy(True, label)
         completed = queue.Queue()
 
         def work_in_background():
@@ -299,21 +302,22 @@ def show_download_url(env):
 
         def poll():
             task_state["poll"] = None
-            if task_state["closed"] and after_close is None:
-                return
             try:
                 value, error = completed.get_nowait()
             except queue.Empty:
                 task_state["poll"] = env.root.after(30, poll)
                 return
-            if task_state["closed"]:
-                # Das Fenster ist weg: nichts mehr anfassen, was dazugehoert.
-                after_close(value, error)
-                return
             task_state["running"] = False
-            for button in action_buttons:
-                button.state(["!disabled"])
-            env.busy(False, "Bereit.")
+            if not task_state["closed"]:
+                for button in action_buttons:
+                    button.state(["!disabled"])
+            env.finish(owner)
+            if task_state["closed"]:
+                if after_close is not None:
+                    after_close(value, error)
+                elif error is not None:
+                    env.emit("FEHLER nach Dialogschluss: " + str(error))
+                return
             if valid():
                 if error is not None:
                     say("FEHLER: " + str(error))
@@ -323,7 +327,14 @@ def show_download_url(env):
                 task_state["pending"] = False
                 evaluate()
 
-        threading.Thread(target=work_in_background, daemon=True).start()
+        try:
+            threading.Thread(target=work_in_background, daemon=True).start()
+        except Exception:
+            task_state["running"] = False
+            for button in action_buttons:
+                button.state(["!disabled"])
+            env.finish(owner)
+            raise
         task_state["poll"] = env.root.after(30, poll)
 
     def close():
@@ -332,10 +343,6 @@ def show_download_url(env):
         task_state["closed"] = True
         if task_state["timer"] is not None:
             env.root.after_cancel(task_state["timer"])
-        if task_state["poll"] is not None and task_state["survivor"] is None:
-            env.root.after_cancel(task_state["poll"])
-        if task_state["running"]:
-            env.busy(False, "Bereit.")
         window.destroy()
 
     window.protocol("WM_DELETE_WINDOW", close)
@@ -481,11 +488,15 @@ def show_download_url(env):
         if problem:
             say(problem)
             return
+        owner = env.begin("Einstellungen werden geprüft ...")
+        if owner is None:
+            return
         try:
             for key, value in writes:
                 review_mod.set_value(toml_path, "source", key, value)
                 env.emit("  product.toml: [source] {0} = {1}".format(key, value or "(leer)"))
         except (OSError, review_mod.ReviewError) as exc:
+            env.finish(owner)
             say("FEHLER: " + str(exc))
             return
 
@@ -511,7 +522,7 @@ def show_download_url(env):
             report(outcome)
             close()
 
-        run(work, finished, "Einstellungen werden geprüft ...", after_close=report)
+        run(work, finished, "Einstellungen werden geprüft ...", after_close=report, owner=owner)
 
     regex_var.trace_add("write", evaluate)
     pick_var.trace_add("write", evaluate)

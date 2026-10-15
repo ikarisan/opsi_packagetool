@@ -12,7 +12,6 @@ darum.
 
 import os
 import sys
-import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -124,6 +123,9 @@ def show_new_package(env):
                 "Bitte eine Adresse eingeben oder eine Datei auswählen.",
                 parent=dialog)
             return
+        owner = env.begin("Neues Paket wird angelegt ...")
+        if owner is None:
+            return
         dialog.destroy()
 
         def work():
@@ -156,10 +158,8 @@ def show_new_package(env):
                         review_mod.write_changes(product, changed, env.emit)
             except Exception as exc:  # noqa: BLE001
                 env.emit("FEHLER: " + str(exc))
-            env.messages.put(("done", "Bereit."))
 
-        env.busy(True, "Neues Paket wird angelegt ...")
-        threading.Thread(target=work, daemon=True).start()
+        env.start(owner, work)
 
     env.with_note(ttk.Button(buttonbar, text="Anlegen", command=create),
                 "Legt das Produkt an, analysiert die Datei und öffnet danach das "

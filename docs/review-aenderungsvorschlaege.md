@@ -1,8 +1,8 @@
 # Review A bis E - Verifizierte Grundlagen und priorisierte Aenderungen
 
-> Aktualisierung am 15.10.2026: Erste priorisierte, lokal pruefbare Korrekturen
-> umgesetzt. Die zehn Aenderungspakete bleiben als Gesamtziel erhalten;
-> den erreichten Stand beschreibt die "Umsetzungsbilanz der ersten Tranche".
+> Aktualisierung am 15.10.2026: Erste und zweite Tranche umgesetzt.
+> Die zehn Aenderungspakete bleiben als Gesamtziel erhalten; den aktuellen Stand
+> beschreibt unten "Zweite Tranche: Auftragsbesitz, Vorpruefung und Teilzustaende".
 
 Stand: 15. Oktober 2026.
 
@@ -478,3 +478,65 @@ vollstaendiger unittest-discover-/Dokumentationsabgleich. Keine Panels,
 maintenance-Werkzeuge oder sync.ps1 gestartet, kein SSH/Netz und keine
 vertrauliche Konfiguration gelesen. Keine neuen Abhaengigkeiten, keine
 Produktformatumstellung, kein Commit.
+
+## Zweite Tranche: Auftragsbesitz, Vorpruefung und Teilzustaende
+
+Umfang nach Nutzerauswahl: Auftragsbesitz im Panel, gemeinsame fachliche
+Vorpruefung und korrekte Teil-/Unbekanntzustaende. Die Clientskript- und
+Neustartlogik bleibt unveraendert; keine produktiven Serveraktionen.
+
+- **Auftragsbesitz:** Alle schreibenden Dialogaktionen und asynchronen
+  Hauptfensterauftraege einschliesslich Start-Werkzeugabgleich erhalten eine
+  Auftragskennung. Nur deren Abschluss gibt die Oberflaeche frei. Fremde,
+  veraltete und kennungslose Abschlussmeldungen werden protokolliert verworfen.
+  Ein Threadstartfehler gibt den Besitzer ebenfalls frei. Nach Schliessen des
+  Download-Dialogs bleibt der Auftrag bis zum wirklichen Abschluss gesperrt.
+- **Gemeinsame Vorpruefung:** Generator, Review, Download und Analyse verwenden
+  dieselben Regeln fuer boolesche Konfigurationsfelder und Installerpfad-
+  Leerzeichen. Das Review nutzt den wirksamen Erkennungsmodus des Generators
+  und normalisiert KB-Nummern entsprechend. Die Uebersicht prueft Analysename
+  und Groesse; erforderliche Produktversionen werden nicht aus probe.json geraten.
+  Die MSU-CLI uebernimmt Erkennungs-/Versionsangaben nur aus der Zieldatei und
+  unterstuetzt explizites --kb, auch bei abweichender abgeleiteter Buildnummer.
+- **Teil-/Unbekanntzustaende:** Runner erfasst abgeschlossene Schritte,
+  unbearbeitete Produkte und moegliche Serveraenderung unabhaengig vom Gesamterfolg.
+  Die CLI liefert auch bei unbearbeiteten Produkten Exit 1. Nach Teilfehlern
+  wird der Serverstand neu gelesen; nach angefordertem Abbruch wird ohne
+  neue SSH-Verbindung der Cache als unbekannt markiert. Bekannte IDs bleiben
+  dabei erhalten, alte Versionsvergleiche nicht. Herstellerfehler werden
+  gesondert gezaehlt, die letzte bekannte Version bleibt mit Fragezeichen
+  sichtbar. Eine versionierte Download-Adresse ohne erfolgreichen
+  Herstellerabgleich wird nicht mehr als noch aktuell bezeichnet.
+
+**Belege:** Bisherige Originalfunktionen zeigten verlorene lokale Erfolge,
+falsche MSU-Erkennungsfehler, veraltete Analysen als aktuell, falsche
+Aktualitaetsmeldung und vermischte Ziel-/Checkpoint-Metadaten. Die entsprechenden
+Regressionstests scheiterten vor den Korrekturen und bestehen danach.
+Neue API-/Fehlerpfadtests pruefen daneben Auftragsbesitz, Abschlussqueue,
+Threadfehler und explizite Eingabeablehnung. Keine Netzverbindung oder echte
+Geheimkonfiguration war fuer diese Tests erforderlich.
+
+**Endpruefung der zweiten Tranche am 15.10.2026:**
+
+- Windows, Python 3.14: **670 Tests erfolgreich**, ohne Ueberspringen.
+  Darunter zehn isolierte Tk-Download-Dialogtests und 14 Tk-Tabellentests,
+  einschliesslich der sichtbaren Unbekanntzustaende. Kein Panelstart.
+- WSL Ubuntu 24.04.4, Python 3.12.3: **649 Testfaelle, 644 erfolgreich,
+  fuenf uebersprungen** (PowerShell/cmd.exe fehlen dort). Die drei
+  Bash-Buildtests liefen in Wegwerf-Repositories erfolgreich.
+- Auf beiden Systemen Generator-Selbsttest **12/12 Typen**, Exit 0.
+  Zusaetzlich Python-Syntaxpruefung der betroffenen Module und unter WSL
+  Bash-Syntaxpruefung. Es wurden gezielte Auswahlen, nicht die gesamte
+  unittest-discover-Suite ausgefuehrt.
+- **24 neue Regressionstests**, zusaetzlich angepasste bestehende
+  Dialog-/Tabellenfixtures. Netzwerkverbindungen und Lesen der echten
+  lokalen Geheimkonfiguration waren im Testprozess gesperrt. In dieser
+  Tranche keine SSH-Verbindung, keine neuen Abhaengigkeiten und keine
+  Produktdateien bearbeitet.
+
+**Verbleibend:** Abhaengigkeitsrichtung, Payload-Grenzen und weitere
+Generator-/Modellregeln sind damit nicht umfassend vereinheitlicht. D6/D7/D8
+(Sortierung, Logfehler, synchrone Pruefadresssuche), C6/C7/C8, konsistenter
+Archiv-Sync, Mehrprozesssperren und paralleles Einspielen bleiben offen.
+Ein isolierter opsi-Clienttest und eine vollstaendige Panelbedienung bleiben
+noetig. Dies ist keine Freigabe fuer produktive Installationen.

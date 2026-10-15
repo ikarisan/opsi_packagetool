@@ -1666,6 +1666,13 @@ Build-Metadaten hinter `+` in der Produktversion entfallen weiterhin bei der
 Bereinigung. Ungültige Endwerte brechen den Bau ab, ohne den letzten brauchbaren
 Build zu ersetzen.
 
+`product.licenseRequired`, `install.overinstall` und `uninstall.possible` erwarten
+echte TOML-Wahrheitswerte `true` oder `false`, keine Zeichenketten wie `"false"`.
+Äußere Leerzeichen in `source.installer` werden von Review, Download, Analyse und
+Bau einheitlich abgelehnt; Leerzeichen innerhalb eines Dateinamens bleiben erlaubt.
+Das Review berücksichtigt bei der Erkennung denselben wirksamen `detect.mode`
+wie der Generator, einschließlich KB-Erkennung und eigenem Versionsbefehl.
+
 | Feld | Bedeutung |
 |---|---|
 | `product.id` | opsi-Produkt-ID, muss dem Verzeichnisnamen entsprechen |
@@ -1921,6 +1928,18 @@ python bin\win\msuimport.py --list
 ```bash
 python bin\win\msuimport.py --produkt win11-25h2-cumulative D:\updates\lcu.msu
 ```
+
+Für ein KB-basiertes Update ohne Ziel-Buildnummer:
+
+```bash
+python bin\win\msuimport.py --produkt win11-dotnet --version 2026.10.15 --kb KB5120708 D:\updates\dotnet.msu
+```
+
+Die erste Datei ist das ausdrücklich gewählte Ziel, weitere Dateien sind
+Checkpoint-Updates. Abgeleitete Produktangaben stammen nur von dieser Zieldatei,
+nicht ersatzweise von einem Checkpoint. Fehlende Angaben müssen ausdrücklich
+übergeben werden. `--kb` ohne `--build` wählt KB-Erkennung statt einer abgeleiteten
+Buildnummer; ohne ausdrückliche Vorgabe wird die KB aus den Zielmetadaten übernommen.
 
 ```bash
 python bin\win\opsi_panel.py --cli --products 7zip --all-steps --publish

@@ -111,6 +111,8 @@ def run_gui():
         "worker": None,
         "runner": None,
         "busy": False,
+        "owner": None,
+        "cancelled": False,
     }
 
     # --- Kopfbereich -------------------------------------------------
@@ -322,8 +324,10 @@ def run_gui():
                 break
             if isinstance(line, tuple):
                 if line[0] == "done":
-                    busy(False, line[1])
-                    refresh_tree()
+                    if len(line) == 3:
+                        finish_task(line[1], line[2])
+                    else:
+                        emit("WARNUNG: Abschlussmeldung ohne Auftragskennung verworfen.")
                 elif line[0] == "transport":
                     # Nachgereicht von probe_environment(), sobald WSL
                     # geantwortet hat. Bis dahin steht "wird ermittelt ...".
@@ -381,6 +385,28 @@ def run_gui():
             state["idle_text"] = text
             status_var.set(text)
 
+    def begin_task(text):
+        if state["busy"] or state["owner"] is not None:
+            emit("Es läuft bereits eine Aufgabe.")
+            return None
+        owner = object()
+        state["owner"] = owner
+        state["cancelled"] = False
+        busy(True, text)
+        return owner
+
+    def finish_task(owner, text="Bereit."):
+        if owner is not state["owner"] or owner is None:
+            emit("WARNUNG: Fremde oder veraltete Abschlussmeldung verworfen.")
+            return False
+        state["owner"] = None
+        state["worker"] = None
+        state["runner"] = None
+        busy(False, text)
+        refresh_tree()
+        refresh_buttons()
+        return True
+
     def refresh_buttons(*_event):
         """
         Graut die Schritte aus, die ein lokales Produktverzeichnis
@@ -410,7 +436,7 @@ def run_gui():
     # haben, weil alle Teile beisammen sein muessen - emit, busy und
     # die Rueckrufe stehen oben.
     env = widgets_mod.Env(
-        root=root, emit=emit, busy=busy, messages=messages,
+        root=root, emit=emit, begin=begin_task, finish=finish_task, messages=messages,
         with_note=with_note, refresh_tree=refresh_tree,
         selected_products=selected_products,
         review_request=review_request)
@@ -449,21 +475,20 @@ def run_gui():
         runner = runner_mod.Runner(log=emit, bump=bump_var.get(),
                         properties=prop_var.get(), stop_on_error=stop_var.get(),
                         review_hook=review_request)
+        owner = begin_task("Läuft: " + ", ".join(
+            runner_mod.display_step_label(s) for s in steps))
+        if owner is None:
+            return
         state["runner"] = runner
-        busy(True, "Läuft: " + ", ".join(runner_mod.display_step_label(s) for s in steps))
 
         def work():
             # Die grobe Kennung fuers Protokoll; die einzelnen Schritte
             # setzen darunter ihre eigene (panel_runner._execute).
             logfile.set_action(steps[0] if len(steps) == 1 else "run")
             try:
-                ok, _failed = runner.run(products_to_run, list(steps))
+                runner.run(products_to_run, list(steps))
                 # Im selben Arbeitsfaden und vor "done": das anschliessende
                 # Auffrischen der Liste zeigt dann schon den neuen Stand.
-                if runner_mod.server_sync_needed(steps, ok) and not runner.stop_flag.is_set():
-                    fetch_server_status("nach " + ", ".join(
-                        runner_mod.display_step_label(s) for s in steps
-                        if s in runner_mod.STEPS_TOUCHING_SERVER))
                 if after is not None and not runner.stop_flag.is_set():
                     after(products_to_run)
             except Exception:  # noqa: BLE001 - nie stumm scheitern
@@ -471,12 +496,17 @@ def run_gui():
                 for line in traceback.format_exc().splitlines():
                     emit("  " + line)
             finally:
-                messages.put(("done", "Bereit."))
+                if runner_mod.server_sync_needed(
+                        steps, [], server_may_have_changed=runner.server_may_have_changed):
+                    if runner.stop_flag.is_set():
+                        mark_server_unknown("Abbruch nach moeglicher Serveraenderung")
+                    else:
+                        fetch_server_status("nach abgeschlossenem Lauf oder Teilfehler")
 
-        state["worker"] = threading.Thread(target=work, daemon=True)
-        state["worker"].start()
+        state["worker"] = env.start(owner, work)
 
     def do_cancel():
+        state["cancelled"] = True
         runner = state.get("runner")
         if runner:
             runner.stop_flag.set()
@@ -488,6 +518,9 @@ def run_gui():
         status_var.set("Abbruch angefordert ...")
 
     def do_test():
+        owner = begin_task("Verbindungstest läuft ...")
+        if owner is None:
+            return
         def work():
             logfile.set_action("conntest")
             emit("")
@@ -499,6 +532,8 @@ def run_gui():
                 emit("      SSH: in Ordnung")
             except Exception as exc:  # noqa: BLE001
                 emit("      SSH FEHLER: " + str(exc))
+            if state["cancelled"]:
+                return
             try:
                 proxy = ofwhttp.resolve_proxy(ofwhttp.load_config())
                 emit("[2/2] Internetzugang ueber: " + str(proxy))
@@ -507,15 +542,19 @@ def run_gui():
                 emit("      Internet: in Ordnung")
             except Exception as exc:  # noqa: BLE001
                 emit("      Internet FEHLER: " + str(exc))
-            messages.put(("done", "Bereit."))
 
-        busy(True, "Verbindungstest läuft ...")
-        threading.Thread(target=work, daemon=True).start()
+        env.start(owner, work)
 
     def do_new_package():
+        if state["busy"]:
+            emit("Es läuft bereits eine Aufgabe.")
+            return
         panel_package.show_new_package(env)
 
     def do_windows_update():
+        if state["busy"]:
+            emit("Es läuft bereits eine Aufgabe.")
+            return
         panel_msu.show_msu(env)
 
     def do_delete():
@@ -535,10 +574,14 @@ def run_gui():
                 "Server verschwinden sollen.")
             return
 
+        owner = begin_task("Serverbestand wird ermittelt ...")
+        if owner is None:
+            return
         def work():
             logfile.set_action("remove")
             emit("")
             emit("--- Auf dem Server löschen: " + ", ".join(selection))
+            changed = False
             try:
                 server = runner_mod.Runner(log=emit).server()
                 emit("Sehe nach, was auf dem Server liegt ...")
@@ -553,19 +596,27 @@ def run_gui():
                 response = delete_request(findings)
                 if response is None:
                     emit("Abgebrochen - es wurde nichts entfernt.")
-                    messages.put(("done", "Bereit."))
                     return
 
+                changed = True
                 server.product_remove(
                     status.depot_path(), status.product_prefix(), selection,
                     response["parts"], force=response["force"], log=emit)
                 emit("Fertig.")
             except Exception as exc:  # noqa: BLE001
                 emit("FEHLER: " + str(exc))
-            messages.put(("done", "Bereit."))
+            finally:
+                if changed:
+                    if state["cancelled"]:
+                        mark_server_unknown("Abbruch beim Entfernen")
+                    else:
+                        fetch_server_status("nach Entfernen oder Teilfehler")
 
-        busy(True, "Serverbestand wird ermittelt ...")
-        threading.Thread(target=work, daemon=True).start()
+        env.start(owner, work)
+
+    def mark_server_unknown(reason):
+        table.invalidate_server_status()
+        emit("WARNUNG: Serverstand unbekannt (" + reason + "); bitte erneut abrufen.")
 
     def fetch_server_status(trigger=""):
         """
@@ -624,6 +675,7 @@ def run_gui():
                      "die Liste enthaelt deshalb auch opsis eigene Produkte.")
         except Exception as exc:  # noqa: BLE001
             emit("FEHLER: " + str(exc))
+            mark_server_unknown("Abruf fehlgeschlagen")
 
     def do_server_status():
         """
@@ -633,13 +685,14 @@ def run_gui():
         benutzbar bleiben. Nach Hochladen, Bauen und Einspielen ruft
         start() dasselbe von selbst auf.
         """
+        owner = begin_task("Serverstand wird abgerufen ...")
+        if owner is None:
+            return
         def work():
             logfile.set_action("serverstatus")
             fetch_server_status()
-            messages.put(("done", "Bereit."))
 
-        busy(True, "Serverstand wird abgerufen ...")
-        threading.Thread(target=work, daemon=True).start()
+        env.start(owner, work)
 
     def do_versions_check():
         """
@@ -668,24 +721,16 @@ def run_gui():
                  + ", ".join(without_url))
 
         def summary(checked):
-            stale = []
-            for product_id in checked:
-                info = status.product_status(product_id)
-                char, _tag = status.comparison_vendor(
-                    info.get("vendor", ""), info.get("version", ""))
-                if char == status.V_NEWER[0]:
-                    stale.append("{0} ({1} -> {2})".format(
-                        product_id, info.get("version", "?"),
-                        info.get("vendor", "?")))
+            stale, current, unknown = status.vendor_summary(checked)
             emit("")
             with logfile.block():
                 if stale:
                     emit("{0} Produkt(e) veraltet:".format(len(stale)))
                     for line in stale:
                         emit("  " + line)
-                else:
-                    emit("Alle geprüften Produkte sind auf dem Stand des "
-                         "Herstellers.")
+                emit("{0} Produkt(e) ohne neueren Herstellerstand.".format(len(current)))
+                if unknown:
+                    emit("WARNUNG: Herstellerstand unbekannt: " + ", ".join(unknown))
 
         start(["check"], products=products, after=summary)
 
@@ -1003,8 +1048,12 @@ def run_gui():
         Server uneingeschraenkt benutzbar sein, und der Verbindungstest
         ist ein eigener Knopf.
         """
+        owner = begin_task("Server-Werkzeuge werden abgeglichen ...")
+        if owner is None:
+            return
         def work():
             logfile.set_action("toolsync")
+            transferring = False
             try:
                 runner = runner_mod.Runner(log=lambda _line: None)
                 server = runner.server()
@@ -1018,6 +1067,7 @@ def run_gui():
                 # Erst uebertragen, dann melden. Andernfalls stuende bei
                 # einem Abbruch eine Meldung im Protokoll ueber etwas,
                 # das gar nicht stattgefunden hat.
+                transferring = True
                 server.sync_tools(log=lambda _line: None, manifest=local)
 
                 emit("")
@@ -1034,10 +1084,12 @@ def run_gui():
                         for path in dropped:
                             emit("    entfaellt: " + path)
                 emit("")
-            except Exception:  # noqa: BLE001 - ohne Server bleibt es still
-                return
+            except Exception as exc:  # noqa: BLE001
+                if transferring:
+                    emit("FEHLER: Server-Werkzeugabgleich unvollstaendig: " + str(exc))
+                    emit("WARNUNG: Vor dem Bauen den Werkzeugabgleich erneut ausfuehren.")
 
-        threading.Thread(target=work, daemon=True).start()
+        env.start(owner, work)
 
     def ensure_start_geometry():
         """

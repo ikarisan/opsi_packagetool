@@ -498,6 +498,27 @@ def resolve_detect_mode(spec, detect):
     return mode
 
 
+def configuration_errors(cfg):
+    """Gemeinsame Vorpruefung fuer Bau, Review und Installerwerkzeuge."""
+    errors = []
+    for section in ("product", "source", "detect", "install", "uninstall",
+                    "post", "cleanup", "package"):
+        if not isinstance(cfg.get(section, {}), dict):
+            errors.append("[" + section + "] muss eine TOML-Tabelle sein.")
+    if errors:
+        return errors
+    for section, key in (("product", "licenseRequired"),
+                         ("install", "overinstall"), ("uninstall", "possible")):
+        values = cfg.get(section, {})
+        if key in values and not isinstance(values[key], bool):
+            errors.append("[{0}] {1} muss true oder false ohne Anfuehrungszeichen sein."
+                          .format(section, key))
+    installer = cfg.get("source", {}).get("installer", "")
+    if not isinstance(installer, str) or installer != installer.strip():
+        errors.append("[source] installer muss ein Text ohne aeussere Leerzeichen sein.")
+    return errors
+
+
 def resolve_overinstall(spec, install, uninstall_possible):
     """
     Wird beim Aktualisieren die Vorversion entfernt oder darueber
@@ -1560,6 +1581,9 @@ def _build(root, product_id, build_dir):
 
     toml_path = os.path.join(product_dir, "product.toml")
     cfg = load_toml(toml_path)
+    errors = configuration_errors(cfg)
+    if errors:
+        raise BuildError("\n".join(errors))
 
     product = cfg.get("product", {})
     source = cfg.get("source", {})
@@ -1615,7 +1639,7 @@ def _build(root, product_id, build_dir):
             "[[payload]]-Eintrag angegeben sein - sonst wuerde das Paket nichts tun."
         )
 
-    installer_rel = (source.get("installer") or "").strip()
+    installer_rel = source.get("installer") or ""
     installer_name = ""
     installer_path = ""
     if needs_installer:

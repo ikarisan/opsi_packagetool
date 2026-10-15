@@ -336,7 +336,16 @@ der Test sichert damit die zu enge Annahme hinter D3 ab.
   Sie fuehren Originalfunktionen beziehungsweise den echten HTTPS-Handler
   aus; nur Fenster-/Prozessgrenzen sind ersetzt. Tests:
   [test_panel_safety.py](../tests/test_panel_safety.py).
-- **Grenze:** Kein Panelimport/-start, kein echtes pythonw-Fenster und
-  keine Netzanfrage. Auftragstoken gegen fremdes done und bereits vorab
-  geoeffnete konkurrierende Dialoge sind noch nicht durchgaengig umgesetzt.
-  D3 bis D8 bleiben im urspruenglichen Umfang offen.
+- **Zweite Tranche:** D2 ist ueber Auftragskennungen abgesichert, einschliesslich
+  vorher geoeffneter Dialoge, Werkzeugabgleich und Threadstartfehler. Ein
+  geschlossener Download-Dialog gibt einen laufenden Auftrag nicht vorzeitig frei.
+  D3: moegliche Serveraenderung wird unabhaengig vom Gesamterfolg erfasst; nach
+  Abbruch wird der Cache ungueltig, nach Teilfehler neu abgefragt. D4: Hersteller-
+  Fehler und fehlende Antworten sind unbekannt, nicht aktuell. D5: lokale
+  Teilerfolge und unbearbeitete Produkte bleiben im Ergebnis/Protokoll sichtbar;
+  die CLI liefert bei unbearbeiteten Produkten keinen Erfolgscode.
+- **Nachpruefung:** Neben isolierten Originalfunktionen wurden die zehn bestehenden
+  Tk-Download-Dialogtests mit simulierten Abrufen unter Windows ausgefuehrt.
+  Kein Panelimport/-start, kein pythonw-Gesamtlauf und keine Netzanfrage in dieser
+  Tranche. D6/D7/D8 bleiben offen; insbesondere ist die Pruefadresssuche weiterhin
+  synchron und es gibt keine Mehrprozess-Logpruefung.

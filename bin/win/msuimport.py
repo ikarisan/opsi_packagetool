@@ -934,6 +934,8 @@ def main(argv):
                         help="Erscheinungsdatum als JJJJ.MM.TT")
     parser.add_argument("--build", default="",
                         help="Ziel-Buildnummer, z. B. 26200.8655")
+    parser.add_argument("--kb", default="",
+                        help="KB-Nummer fuer Updates ohne Ziel-Buildnummer")
     parser.add_argument("--manifest", default="",
                         help="Pfad zur manifest.json von win11-offline-updater")
     parser.add_argument("--list", action="store_true",
@@ -975,12 +977,13 @@ def main(argv):
             return 0
 
         index = manifest_index(path) if path else {}
-        default = suggestion(args.files, index)
+        target_info = knowledge_about(args.files[0], index)
         values = {
-            "product_id": args.product or default["product_id"],
-            "version": args.version or default["version"],
-            "build": args.build or default["build"],
-            "name": default["name"],
+            "product_id": args.product or target_info.get("product_id", ""),
+            "version": args.version or target_info.get("version", ""),
+            "build": args.build or ("" if args.kb else target_info.get("build", "")),
+            "kb": (args.kb or target_info.get("kb", "")).strip().upper(),
+            "name": target_info.get("name", ""),
             "description": "",
         }
         target = os.path.basename(args.files[0])
@@ -990,7 +993,7 @@ def main(argv):
 
         entries = []
         for pos, file in enumerate(args.files):
-            info = knowledge_about(file, index)
+            info = target_info if pos == 0 else knowledge_about(file, index)
             entries.append({
                 "source": file,
                 "name": os.path.basename(file),

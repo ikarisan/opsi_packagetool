@@ -39,6 +39,7 @@ import archive  # noqa: E402
 import downloadurl  # noqa: E402
 import ofwhttp  # noqa: E402
 import probe  # noqa: E402
+import review  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -98,6 +99,9 @@ def fetch_product(product_id, cfg=None, log=print, remember=True):
     """
     product = product_config(product_id)
     source = product.get("source", {})
+    errors = review.configuration_errors(product)
+    if errors:
+        raise FetchError("\n".join(errors))
     url = (source.get("url") or "").strip()
     rel = source.get("installer")
     resolve = downloadurl.has_rule(source)

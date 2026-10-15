@@ -463,6 +463,20 @@ und solche Sicherungen werden nicht mit übertragen; der Werkzeugmerkzettel blei
 Auch zurückgeholte Pakete werden erst nach vollständigem Empfang und erfolgreichem
 SSH-Ende freigegeben. Eine Prüfsummendatei allein gilt nicht als Paket.
 
+**Nur der aktive Auftrag darf das Panel wieder freigeben.** Jeder Auftrag bekommt
+eine eigene Kennung, auch der Werkzeugabgleich beim Start. Ein bereits geöffnetes
+Dialogfenster kann keinen zweiten Auftrag starten oder währenddessen Produktdaten
+schreiben. Wird ein Download-Dialog geschlossen, bleibt die Sperre bis zum Ende
+seiner laufenden Arbeit bestehen; verspätete Ergebnisse ändern das geschlossene
+Fenster nicht mehr.
+
+**Teilerfolge und unbekannte Stände bleiben sichtbar.** Das Protokoll nennt
+abgeschlossene Teilschritte und nicht mehr bearbeitete Produkte getrennt. Nach einem
+Server-Teilfehler wird der Stand erneut abgefragt. Bei einem Abbruch wird stattdessen
+ohne neue Verbindung der alte Stand als unbekannt markiert. Fehler bei der
+Herstellerprüfung zählen nicht als „aktuell“; eine letzte bekannte Version bleibt
+mit `?` gekennzeichnet sichtbar.
+
 **Was im Bestätigungsfenster steht, beschreibt der Feldkatalog `FIELDS` in `review.py` —
 einmal.** Er nennt je Feld die Sektion, die Art (`text`, `auswahl`, `zahl`, `liste`,
 `zeilen`, `features`, `ja_nein_leer`, `datei`), die Registerkarte im Fenster und bei Bedarf die Installertypen, zu

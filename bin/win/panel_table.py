@@ -474,3 +474,13 @@ class ProductTable:
         self.server = {p["id"]: p for p in products}
         self.home = {h["id"]: h for h in uploaded}
         self.queried = True
+
+    def invalidate_server_status(self):
+        """Alte Versionsvergleiche nach einem gescheiterten Abruf verwerfen."""
+        self.server = {key: dict(value, version="", package_version="",
+                                 problem="Serverstand unbekannt")
+                       for key, value in self.server.items()}
+        self.home = {key: dict(value, version="", package_version="", built=None,
+                               problem="Serverstand unbekannt")
+                     for key, value in self.home.items()}
+        self.queried = False

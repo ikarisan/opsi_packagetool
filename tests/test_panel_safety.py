@@ -10,17 +10,134 @@ from unittest.mock import Mock, patch
 from test_review import REVIEW
 
 import ofwhttp
+import panel_widgets
+import panel_table
+from test_depot_list import RUNNER
 
 
 class PanelSafetyTest(unittest.TestCase):
-    def functions(self, names, namespace):
-        path = os.path.join(os.path.dirname(REVIEW.__file__), "opsi_panel.py")
+    def functions(self, names, namespace, filename="opsi_panel.py"):
+        path = os.path.join(os.path.dirname(REVIEW.__file__), filename)
         with open(path, encoding="utf-8") as handle:
             tree = ast.parse(handle.read())
         nodes = [node for node in ast.walk(tree)
                  if isinstance(node, ast.FunctionDef) and node.name in names]
         exec(compile(ast.Module(body=nodes, type_ignores=[]), path, "exec"), namespace)
         return namespace
+
+    def test_only_owner_can_finish_and_new_task_cannot_replace_owner(self):
+        busy = Mock()
+        namespace = self.functions({"begin_task", "finish_task"}, {
+            "state": {"busy": False, "owner": None},
+            "busy": busy, "emit": Mock(), "refresh_tree": Mock(),
+            "refresh_buttons": Mock(),
+        })
+        owner = namespace["begin_task"]("Test")
+        self.assertIsNotNone(owner)
+        self.assertIsNone(namespace["begin_task"]("Anderer Auftrag"))
+        self.assertFalse(namespace["finish_task"](object(), "Fremd"))
+        self.assertIs(namespace["state"]["owner"], owner)
+        self.assertTrue(namespace["finish_task"](owner, "Fertig"))
+        next_owner = namespace["begin_task"]("Naechster Auftrag")
+        self.assertFalse(namespace["finish_task"](owner, "Spaet"))
+        self.assertIs(namespace["state"]["owner"], next_owner)
+        namespace["refresh_tree"].assert_called_once()
+
+    def test_done_message_passes_owner_not_just_status_text(self):
+        messages = queue.Queue()
+        owner = object()
+        messages.put(("done", owner, "Fertig"))
+        messages.put(("done", "Ohne Kennung"))
+        finish = Mock()
+        namespace = self.functions({"drain_messages"}, {
+            "queue": queue, "messages": messages, "finish_task": finish,
+            "emit": Mock(),
+        })
+        namespace["drain_messages"]()
+        finish.assert_called_once_with(owner, "Fertig")
+        namespace["emit"].assert_called_once()
+
+    def test_failed_or_cancelled_server_job_refreshes_or_invalidates_cache(self):
+        for cancelled in (False, True):
+            with self.subTest(cancelled=cancelled):
+                runner = types.SimpleNamespace(
+                    stop_flag=threading.Event(), server_may_have_changed=True,
+                    run=Mock(return_value=([], ["demo"])))
+                if cancelled:
+                    runner.stop_flag.set()
+                namespace = self.functions({"start"}, {
+                    "state": {"busy": False, "worker": None},
+                    "messagebox": Mock(), "runner_mod": types.SimpleNamespace(
+                        Runner=Mock(return_value=runner),
+                        display_step_label=RUNNER.display_step_label,
+                        server_sync_needed=RUNNER.server_sync_needed),
+                    "bump_var": Mock(), "prop_var": Mock(), "stop_var": Mock(),
+                    "begin_task": Mock(return_value=object()), "emit": Mock(),
+                    "review_request": Mock(), "logfile": Mock(),
+                    "env": types.SimpleNamespace(start=lambda owner, work: work()),
+                    "fetch_server_status": Mock(), "mark_server_unknown": Mock(),
+                })
+                namespace["start"](["publish"], products=["demo"])
+                if cancelled:
+                    namespace["mark_server_unknown"].assert_called_once()
+                    namespace["fetch_server_status"].assert_not_called()
+                else:
+                    namespace["fetch_server_status"].assert_called_once()
+                    namespace["mark_server_unknown"].assert_not_called()
+
+    def test_closed_download_dialog_keeps_owner_until_result_is_consumed(self):
+        owner = object()
+        env = types.SimpleNamespace(begin=Mock(return_value=owner), finish=Mock(),
+                                    emit=Mock(), root=Mock())
+        state = {"running": False, "closed": False, "timer": None,
+                 "poll": None, "pending": False, "survivor": None}
+        window = Mock()
+        namespace = self.functions({"run", "close"}, {
+            "queue": queue, "threading": threading, "env": env,
+            "task_state": state, "action_buttons": [], "window": window,
+        }, filename="panel_downloadurl.py")
+        with patch.object(threading, "Thread", side_effect=lambda target, **kw:
+                          types.SimpleNamespace(start=target)):
+            namespace["run"](lambda: "result", Mock(), "Test")
+        poll = env.root.after.call_args.args[1]
+        namespace["close"]()
+        env.finish.assert_not_called()
+        env.root.after_cancel.assert_not_called()
+        poll()
+        env.finish.assert_called_once_with(owner)
+
+    def test_worker_failure_and_start_failure_release_exact_owner(self):
+        for start_failure in (False, True):
+            with self.subTest(start_failure=start_failure):
+                messages = queue.Queue()
+                finish = Mock()
+                env = panel_widgets.Env(None, Mock(), Mock(), finish, messages,
+                                        Mock(), Mock(), Mock(), Mock())
+                owner = object()
+                work = Mock(side_effect=ValueError("Arbeit fehlgeschlagen"))
+                if start_failure:
+                    with patch.object(threading.Thread, "start", side_effect=RuntimeError("Thread")):
+                        with self.assertRaises(RuntimeError):
+                            env.start(owner, work)
+                    finish.assert_called_once_with(owner, "Bereit.")
+                    work.assert_not_called()
+                else:
+                    thread = env.start(owner, work)
+                    thread.join(5)
+                    self.assertFalse(thread.is_alive())
+                    self.assertEqual(messages.get_nowait(), ("done", owner, "Bereit."))
+                    env.emit.assert_called_once()
+
+    def test_failed_refresh_preserves_ids_but_invalidates_old_versions(self):
+        table = panel_table.ProductTable.__new__(panel_table.ProductTable)
+        table.server = {"demo": {"id": "demo", "version": "1", "package_version": "2"}}
+        table.home = {"demo": {"id": "demo", "version": "3", "built": "3-1"}}
+        table.queried = True
+        table.invalidate_server_status()
+        self.assertEqual(table.server["demo"]["version"], "")
+        self.assertEqual(table.home["demo"]["version"], "")
+        self.assertIsNone(table.home["demo"]["built"])
+        self.assertFalse(table.queried)
 
     def test_callback_failure_preserves_polling_and_worker_release(self):
         messages = queue.Queue()
