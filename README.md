@@ -448,6 +448,20 @@ gerade die erklärenden, die den Dateien ihren Wert geben. Geändert wird deshal
 die eine Zeile, samt Einrückung, Spaltenausrichtung und Kommentar am Zeilenende. Ein
 `# TODO`-Merkposten verschwindet dabei vollständig, sobald das Feld gefüllt ist — auch
 seine Fortsetzungszeilen, die sonst unter einem gesetzten Wert etwas Falsches behaupteten.
+Mehrzeilige Werte und Listen werden vollständig ersetzt. Vor dem atomaren Dateiaustausch
+wird die Ausgabe erneut geparst und mit der beabsichtigten Änderung verglichen:
+Fremde Werte dürfen sich nicht ändern. Nicht unterstützte Schreibweisen werden mit
+einem Fehler abgelehnt, statt die Originaldatei zu beschädigen. Aufräumpfade werden im
+Editor zeilenweise eingegeben, damit ein Komma Bestandteil eines Pfades bleiben kann.
+
+**Bau und MSU-Übernahme erhalten den bisherigen Stand bei Fehlern.** Der neue Stand wird
+in einem temporären Verzeichnis vorbereitet und erst nach erfolgreicher Erzeugung
+ausgetauscht. Scheitert auch die Wiederherstellung nach einem Austauschfehler, bleibt
+die Sicherung erhalten; die Fehlermeldung nennt ihren Pfad. Diese Sicherung vor einem
+erneuten Versuch prüfen und wiederherstellen. Temporäre `.ofw-*`-Arbeitsverzeichnisse
+und solche Sicherungen werden nicht mit übertragen; der Werkzeugmerkzettel bleibt enthalten.
+Auch zurückgeholte Pakete werden erst nach vollständigem Empfang und erfolgreichem
+SSH-Ende freigegeben. Eine Prüfsummendatei allein gilt nicht als Paket.
 
 **Was im Bestätigungsfenster steht, beschreibt der Feldkatalog `FIELDS` in `review.py` —
 einmal.** Er nennt je Feld die Sektion, die Art (`text`, `auswahl`, `zahl`, `liste`,

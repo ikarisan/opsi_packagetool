@@ -5,19 +5,13 @@ depot-list.py - listet die Produkte auf, die auf dem Depot liegen.
 Laeuft auf dem opsi-Server und gibt JSON auf stdout aus. Wird vom Panel
 ueber SSH aufgerufen ("Serverstand abrufen").
 
-Warum das Dateisystem und nicht opsi-package-manager -l:
+Versionen kommen aus opsi-cli package list; ohne funktionierende CLI
+wird ein Fehler gemeldet, nicht auf einen Dateisystemleser ausgewichen.
+Eine erfolgreiche leere Liste ist ein gueltiger Depotzustand.
 
-  * Es funktioniert auch dann, wenn der opsi-Dienst gerade nicht
-    erreichbar ist - die Depot-Freigabe ist das, was die Clients
-    tatsaechlich bekommen.
-  * Die Ausgabe ist JSON statt eines Textformats, das sich zwischen
-    opsi-Versionen aendern koennte.
-  * Das Datum gibt es ausschliesslich hier: opsis Datenmodell kennt zu
-    einem Produkt auf einem Depot nur productId, productType,
-    productVersion, packageVersion, depotId und locked - keinen
-    Zeitstempel. Das Aenderungsdatum des Produktverzeichnisses ist der
-    naechstliegende verlaessliche Ersatz und bedeutet: wann wurde das
-    Produkt zuletzt eingespielt.
+Das Datum wird im angegebenen Depotpfad ergaenzt, weil opsis Datenmodell
+keinen Einspielzeitstempel enthaelt. Nicht lesbare Zeitstempel werden als
+Warnung ausgegeben und verwerfen die vorhandenen Versionsangaben nicht.
 
 Aufruf:  python3 bin/build/depot-list.py <depot-pfad> [praefix]
 """
@@ -45,7 +39,7 @@ def fill_package_times(products, depot_path):
     Die CLI liefert je nach Serverversion zuweilen keinen Zeitstempel; auf
     dem Depot ist das Verzeichnis selbst aber der naechstliegende Wert.
     """
-    if not depot_path or not isinstance(products, list):
+    if not depot_path or not isinstance(products, list) or not products:
         return products
 
     with os.scandir(depot_path) as entries:
@@ -215,8 +209,6 @@ def read_opsi_cli_package_list(prefix=""):
     products = parse_opsi_cli_package_list(data)
     if prefix:
         products = [p for p in products if str(p["id"]).startswith(prefix)]
-    if products:
-        products = fill_package_times(products, "/var/lib/opsi/depot")
     return products, ""
 
 
@@ -428,33 +420,29 @@ def main(argv):
     prefix = argv[2] if len(argv) > 2 else ""
 
     products, problem = read_opsi_cli_package_list(prefix)
-    products = fill_package_times(products, depot)
-    if products:
+    if not problem:
+        warnings = []
+        try:
+            products = fill_package_times(products, depot)
+        except OSError as exc:
+            warnings.append("Depot-Zeitstempel nicht lesbar: " + str(exc))
         print(json.dumps({
             "depot": depot,
             "prefix": prefix,
             "user": getpass.getuser(),
             "products": products,
             "home": read_home(ROOT, prefix),
+            "warnings": warnings,
         }))
         return 0
 
     if problem:
         print(json.dumps({
-            "error": "Versionen konnten nicht via opsi-cli ermittelt werden: " + problem
-                     + "\nDer Server liefert keine Depot-Metadaten im lokalen Build-Layout "
-                     + "(kein /var/lib/opsi/depot/<produkt>/OPSI/).",
+            "error": "Versionen konnten nicht via opsi-cli ermittelt werden: " + problem,
             "products": [],
         }))
         return 1
 
-    print(json.dumps({
-        "error": "Versionen konnten nicht via opsi-cli ermittelt werden. "
-                 "Auf diesem Server ist kein produktives Depot-Layout mit "
-                 "OPSI/control.toml vorhanden.",
-        "products": [],
-    }))
-    return 1
 
 
 if __name__ == "__main__":

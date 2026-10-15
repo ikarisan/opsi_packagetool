@@ -94,7 +94,7 @@ def inventory(repo, depot, prefix, product_id):
 
 def is_valid_product_id(product_id):
     """Produkt-IDs duerfen weder Pfade noch Shell-Sonderzeichen enthalten."""
-    return bool(re.fullmatch(r"[a-z0-9][a-z0-9-]*", product_id))
+    return bool(re.fullmatch(r"[a-z0-9][a-z0-9._-]*", product_id))
 
 
 def clients_with_product(opsi_id):
@@ -143,9 +143,20 @@ def clients_with_product(opsi_id):
         return 0, [], "Die Antwort von opsi-cli war nicht lesbar"
 
     if isinstance(data, dict):
-        data = data.get("result") or data.get("data") or []
+        if data.get("error"):
+            return 0, [], "opsi-cli meldet einen Fehler: " + str(data["error"])
+        if "result" in data:
+            data = data["result"]
+        elif "data" in data:
+            data = data["data"]
+        else:
+            return 0, [], "Unerwartete Antwort von opsi-cli"
     if not isinstance(data, list):
         return 0, [], "Unerwartete Antwort von opsi-cli"
+    if any(not isinstance(entry, dict)
+           or not isinstance(entry.get("clientId"), str)
+           or not entry["clientId"].strip() for entry in data):
+        return 0, [], "Ungueltige Clienteintraege in der Antwort von opsi-cli"
 
     names = sorted({str(e.get("clientId", "")) for e in data
                     if isinstance(e, dict) and e.get("clientId")})
@@ -159,10 +170,12 @@ def remove_path(path, result):
         elif os.path.exists(path) or os.path.islink(path):
             os.remove(path)
         else:
-            return
+            return True
         result.append("entfernt: " + path)
+        return True
     except OSError as exc:
         result.append("FEHLER bei " + path + ": " + str(exc))
+        return False
 
 
 # opsi-package-manager ohne -q oder -v startet immer seine curses-
@@ -228,7 +241,8 @@ def main(argv):
     if invalid:
         sys.stderr.write(
             "Ungueltige Produkt-ID(s): {0}. Zulaessig sind Kleinbuchstaben, "
-            "Ziffern und Bindestriche.\n".format(", ".join(invalid)))
+            "Ziffern, Punkte, Bindestriche und Unterstriche; das erste Zeichen "
+            "muss ein Buchstabe oder eine Ziffer sein.\n".format(", ".join(invalid)))
         return 2
     # Keine Auswahl bedeutet: beides. Sonst waere ein vergessener
     # Schalter ein stilles Nichtstun.
@@ -268,6 +282,7 @@ def main(argv):
         return 1
 
     log = []
+    failed_paths = []
     for entry in findings:
         log.append("--- " + entry["product"])
         if only_depot and entry["in_depot"]:
@@ -287,8 +302,15 @@ def main(argv):
                 continue
             if part["kind"] in ("build", "paket") and not only_files:
                 continue
-            remove_path(part["path"], log)
+            if not remove_path(part["path"], log):
+                failed_paths.append(part["path"])
 
+    if failed_paths:
+        print(json.dumps({
+            "error": "Nicht vollstaendig entfernt: " + ", ".join(failed_paths),
+            "log": log, "products": findings,
+        }))
+        return 1
     print(json.dumps({"log": log, "products": findings}))
     return 0
 

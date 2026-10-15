@@ -16,6 +16,7 @@ panel_status.py; das Fenster baut opsi_panel.py.
 """
 
 import os
+import re
 import shlex
 import sys
 import threading
@@ -161,6 +162,13 @@ def display_step_hint(step):
     return STEP_HINTS[step]
 
 
+def _check_product_ids(products):
+    invalid = [value for value in products
+               if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", value)]
+    if invalid:
+        raise ValueError("Ungueltige Produkt-ID(s): " + ", ".join(invalid))
+
+
 def server_cleanup_command(product_id, remote_root):
     """
     Entfernt nur Server-Artefakte, nie den Source-Checkout in products/.
@@ -173,23 +181,23 @@ def server_cleanup_command(product_id, remote_root):
     remote_root = (remote_root or "").strip().rstrip("/")
     if not remote_root:
         raise ValueError("remote_root darf nicht leer sein")
+    _check_product_ids([product_id])
 
     product_prefix_value = status.product_prefix()
+    _check_product_ids([product_prefix_value + product_id])
     build_dir = remote_root + "/build/" + product_id
     dist_prefix = remote_root + "/dist/" + product_prefix_value + product_id + "_"
-    escaped_build = build_dir.replace('"', '\\"')
-    escaped_prefix = dist_prefix.replace('"', '\\"')
     return (
-        'rm -rf -- "{build_dir}"; '
-        'for path in "{dist_prefix}"*; do '
-        'if [ -e "$path" ]; then rm -rf -- "$path"; fi; '
-        'done; true'.format(build_dir=escaped_build, dist_prefix=escaped_prefix)
+        'rm -rf -- {build_dir} && '
+        'for path in {dist_prefix}*; do '
+        'if [ -e "$path" ]; then rm -rf -- "$path" || exit $?; fi; '
+        'done'.format(build_dir=shlex.quote(build_dir), dist_prefix=shlex.quote(dist_prefix))
     )
 
 
 def cleanup_command(products, remote_root):
     """Das Aufraeumen aller Produkte in EINEM Aufruf - siehe server_cleanup_command()."""
-    return "; ".join(server_cleanup_command(p, remote_root) for p in products)
+    return " && ".join(server_cleanup_command(p, remote_root) for p in products)
 
 
 # Letzte Zeile von opsi-build.sh: welche Produkte geklappt haben.
@@ -519,11 +527,13 @@ class Runner:
         self.log("--- " + STEP_LABELS["retrieve"] + ": " + ", ".join(products)
                  + " -> " + dest)
         fetched = server.fetch_packages_many(products, dest, log=self.log)
-        missing = [p for p in products if not fetched.get(p)]
+        complete = [p for p in products
+                    if any(name.endswith(".opsi") for name in fetched.get(p, []))]
+        missing = [p for p in products if p not in complete]
         if missing:
             self.log("Kein fertiges Paket auf dem Server fuer: " + ", ".join(missing)
                      + " - wurde '" + STEP_LABELS["build"] + "' schon ausgefuehrt?")
-        return [p for p in products if fetched.get(p)]
+        return complete
 
     def step_cleanup(self, products):
         """Raeumt die Server-Artefakte aller Produkte in EINER Verbindung auf."""
@@ -576,6 +586,7 @@ class Runner:
         Uebernommene erreichten den Server damit erst beim naechsten Mal -
         gebaut wurde bis dahin still der alte Stand.
         """
+        _check_product_ids(products)
         steps = [s for s in steps if s in ALL_STEPS or s in ("cleanup", "edit", "check")]
         if not products:
             self.log("Kein Produkt ausgewaehlt.")
@@ -832,6 +843,11 @@ def run_cli(args):
     if not products:
         sys.stderr.write(
             "Kein Produkt angegeben. --products <id[,id]> oder --all verwenden.\n")
+        return 2
+    try:
+        _check_product_ids(products)
+    except ValueError as exc:
+        sys.stderr.write(str(exc) + "\n")
         return 2
     if not steps:
         steps = list(DEFAULT_STEPS)

@@ -39,6 +39,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # wanderten sie bei jedem vollstaendigen Hochladen mit.
 ROOT_EXCLUDES = ("build", "dist", "logs")
 ANY_EXCLUDES = (".git", "__pycache__", ".vscode", ".pytest_cache")
+WORK_PREFIXES = (".ofw-edit-", ".ofw-build-", ".ofw-msu-", ".ofw-copy-", ".ofw-fetch-")
 EXCLUDES = ROOT_EXCLUDES + ANY_EXCLUDES
 
 # --- Werkzeuge auf dem Server ----------------------------------------
@@ -56,10 +57,14 @@ TOOL_PATHS = ("bin", "common", "framework.toml")
 TOOL_STAMP = ".ofw-tools.json"
 
 
+def _excluded_component(name):
+    return name in ANY_EXCLUDES or name.startswith(WORK_PREFIXES)
+
+
 def _tool_relevant(rel_path):
     """Ob eine Datei zu den Werkzeugen zaehlt."""
     parts = rel_path.replace("\\", "/").split("/")
-    if any(part in ANY_EXCLUDES for part in parts):
+    if any(_excluded_component(part) for part in parts):
         return False
     if parts[-1].endswith(".pyc"):
         return False
@@ -88,7 +93,7 @@ def tool_manifest(root=None):
                 manifest[entry] = hashlib.sha256(handle.read()).hexdigest()
             continue
         for dirpath, directories, names in os.walk(path):
-            directories[:] = [v for v in directories if v not in ANY_EXCLUDES]
+            directories[:] = [v for v in directories if not _excluded_component(v)]
             for name in names:
                 full = os.path.join(dirpath, name)
                 rel = os.path.relpath(full, base).replace(os.sep, "/")
@@ -274,7 +279,7 @@ def _repo_filter(wanted):
         parts = info.name.split("/")
         # ANY_EXCLUDES gelten ueberall, ROOT_EXCLUDES nur ganz oben -
         # sonst faellt bin/build/ mit heraus.
-        if any(part in ANY_EXCLUDES for part in parts):
+        if any(_excluded_component(part) for part in parts):
             return None
         if parts[0] in ROOT_EXCLUDES:
             return None
@@ -354,6 +359,9 @@ def rsync_command(source, staging_source, target, remote, ssh_remote):
         cmd.extend(["--exclude", "/" + name + "/"])
     for name in ANY_EXCLUDES:
         cmd.extend(["--exclude", name])
+    for prefix in WORK_PREFIXES:
+        cmd.extend(["--exclude", prefix + "*"])
+    cmd.extend(["--exclude", "/bin/win/config.toml"])
     cmd.extend(["-e", ssh_remote])
     cmd.extend(sources)
     cmd.append("{0}:{1}/".format(target, remote))
@@ -384,6 +392,7 @@ def unpack_packages(stream, dest_dir):
             parts = entry.name.split("/")
             if (not entry.isfile() or len(parts) != 3 or parts[0] != "build"
                     or parts[1] in ("", ".", "..")
+                    or "\\" in parts[2] or ":" in parts[2]
                     or not parts[2].endswith(PACKAGE_EXTENSIONS)):
                 continue
             source = tar.extractfile(entry)
@@ -653,7 +662,7 @@ class Server:
         """
         quiet = log or (lambda _line: None)
         code, output = self.ssh(
-            "cat {0}/{1} 2>/dev/null".format(self.remote, TOOL_STAMP),
+            "cat {0} 2>/dev/null".format(shlex.quote(self.remote + "/" + TOOL_STAMP)),
             log=quiet, check=False)
         if code != 0:
             return {}
@@ -808,8 +817,8 @@ class Server:
                       Leer, wenn das Skript auf dem Server noch die alte
                       Fassung ist.
         """
-        command = 'cd {0} && python3 bin/build/depot-list.py "{1}" "{2}"'.format(
-            self.remote, depot_path, prefix)
+        command = "cd {0} && python3 bin/build/depot-list.py {1} {2}".format(
+            shlex.quote(self.remote), shlex.quote(depot_path), shlex.quote(prefix))
         code, output = self.ssh(command, log=lambda _line: None, check=False)
 
         if code != 0:
@@ -833,6 +842,8 @@ class Server:
                     continue
                 if data.get("error"):
                     raise TransportError(data["error"])
+                for warning in data.get("warnings", []):
+                    log("WARNUNG: " + warning)
                 return data.get("products", []), data.get("home", [])
 
         raise TransportError(
@@ -860,9 +871,16 @@ class Server:
             line = line.strip()
             if line.startswith("{") and line.endswith("}"):
                 try:
-                    return json.loads(line)
+                    data = json.loads(line)
                 except ValueError:
                     continue
+                if not isinstance(data, dict):
+                    continue
+                if code != 0 and not data.get("error"):
+                    raise TransportError(
+                        "Serveraktion fehlgeschlagen (Rueckgabewert {0}):\n{1}".format(
+                            code, output.strip()[:500]))
+                return data
         if code != 0 and ("No such file" in output or "can't open file" in output):
             raise TransportError(
                 "Auf dem Server gibt es bin/build/product-remove.py noch "
@@ -907,6 +925,39 @@ class Server:
     # --- Uebertragung zurueck ----------------------------------------
 
     def fetch_packages_many(self, product_ids, dest_dir, log=print):
+        os.makedirs(dest_dir, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".ofw-fetch-", dir=dest_dir) as folder:
+            fetched = self._fetch_packages_many(product_ids, folder, log)
+            complete = {product: names for product, names in fetched.items()
+                        if any(name.endswith(".opsi") for name in names)}
+            backup = folder + ".previous"
+            os.makedirs(backup)
+            saved, published = [], []
+            try:
+                for names in complete.values():
+                    for name in names:
+                        target = os.path.join(dest_dir, name)
+                        if os.path.exists(target):
+                            os.replace(target, os.path.join(backup, name))
+                            saved.append(name)
+                        os.replace(os.path.join(folder, name), target)
+                        published.append(name)
+            except OSError:
+                try:
+                    for name in reversed(published):
+                        os.remove(os.path.join(dest_dir, name))
+                    for name in reversed(saved):
+                        os.replace(os.path.join(backup, name), os.path.join(dest_dir, name))
+                except OSError as exc:
+                    raise TransportError(
+                        "Pakete konnten nicht wiederhergestellt werden. "
+                        "Bisherige Dateien bleiben erhalten unter: " + backup) from exc
+                shutil.rmtree(backup)
+                raise
+            shutil.rmtree(backup)
+        return complete
+
+    def _fetch_packages_many(self, product_ids, dest_dir, log):
         """
         Holt .opsi, .opsi.md5 und .opsi.zsync aller Produkte zurueck. Alle
         drei, weil sie zusammengehoeren: ein .opsi ohne die beiden anderen
@@ -941,12 +992,18 @@ class Server:
                     fetched = unpack_packages(proc.stdout, dest_dir)
                 except tarfile.TarError as exc:
                     proc.kill()
+                    proc.wait()
                     raise TransportError(
-                        "Die Antwort des Servers war kein tar-Archiv ({0}). Gibt "
-                        "die Anmeldung dort Text aus, etwa aus ~/.bashrc?".format(exc))
+                        "Die Antwort des Servers war unvollstaendig oder kein "
+                        "tar-Archiv ({0}). Verbindung und Anmeldeausgabe pruefen.".format(exc))
+                except OSError as exc:
+                    proc.kill()
+                    proc.wait()
+                    raise TransportError("Paket konnte nicht geschrieben werden: " + str(exc)) from exc
                 proc.wait()
             finally:
                 CURRENT = None
+                proc.stdout.close()
             error_output.seek(0)
             error_text = error_output.read().decode("utf-8", "replace").strip()
         finally:
