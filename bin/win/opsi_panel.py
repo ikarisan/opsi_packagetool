@@ -110,6 +110,7 @@ def run_gui():
     state = {
         "worker": None,
         "runner": None,
+        "busy": False,
     }
 
     # --- Kopfbereich -------------------------------------------------
@@ -293,7 +294,22 @@ def run_gui():
         event.wait()
         return box["value"]
 
+    def report_callback_exception(exc_type, exc, tb):
+        details = "".join(traceback.format_exception(exc_type, exc, tb))
+        emit("FEHLER im Fenster:\n" + details)
+        messagebox.showerror("Fehler im Fenster", str(exc), parent=root)
+
+    root.report_callback_exception = report_callback_exception
+
     def drain():
+        try:
+            drain_messages()
+        except Exception:
+            root.report_callback_exception(*sys.exc_info())
+        finally:
+            root.after(120, drain)
+
+    def drain_messages():
         """
         Laeuft ausschliesslich im Tk-Hauptthread. Arbeitsthreads schieben
         nur Nachrichten in die Queue und fassen kein Widget an - Tk ist
@@ -333,7 +349,6 @@ def run_gui():
             tag = logfile.classify(line)
             log_widget.insert("end", line + "\n", tag)
             log_widget.see("end")
-        root.after(120, drain)
 
     def all_buttons(container):
         """Alle Buttons unterhalb eines Containers, beliebig tief."""
@@ -345,6 +360,7 @@ def run_gui():
         return found
 
     def busy(flag, text=None):
+        state["busy"] = flag
         # Die Schritt-Schaltflaechen liegen in verschachtelten Rahmen,
         # deshalb rekursiv suchen. Separatoren und Beschriftungen kennen
         # kein -state und werden ausgelassen.
@@ -372,7 +388,7 @@ def run_gui():
         Bei gemischter Auswahl bleiben sie bedienbar - die Server-Zeilen
         werden dann uebersprungen, statt die anderen Produkte zu blockieren.
         """
-        if state["worker"] and state["worker"].is_alive():
+        if state["busy"] or (state["worker"] and state["worker"].is_alive()):
             return
         lock = selection_only_server()
         for step in runner_mod.NEEDS_LOCAL:
@@ -406,7 +422,7 @@ def run_gui():
         after: laeuft im Arbeitsfaden nach dem Durchgang, fuer eine
         abschliessende Zeile im Protokoll.
         """
-        if state["worker"] and state["worker"].is_alive():
+        if state["busy"] or (state["worker"] and state["worker"].is_alive()):
             messagebox.showinfo("Läuft bereits",
                                 "Es läuft noch eine Aktion. Bitte abwarten "
                                 "oder abbrechen.")
@@ -674,9 +690,15 @@ def run_gui():
         start(["check"], products=products, after=summary)
 
     def do_check_url():
+        if state.get("busy", False):
+            emit("Es läuft bereits eine Aufgabe.")
+            return
         panel_checkurl.show_check_url(env)
 
     def do_download_url():
+        if state.get("busy", False):
+            emit("Es läuft bereits eine Aufgabe.")
+            return
         panel_downloadurl.show_download_url(env)
 
     def do_pubkey():
@@ -908,6 +930,8 @@ def run_gui():
     state["menu_entries"] = [
         (menu_product, "Neues Paket anlegen ..."),
         (menu_product, "MSU-Update verwalten ..."),
+        (menu_product, "Prüfadresse suchen ..."),
+        (menu_product, "Download-Adresse einrichten ..."),
         (menu_product, "Liste neu lesen"),
         (menu_server, "Verbindung testen"),
         (menu_server, "Public Key anzeigen"),

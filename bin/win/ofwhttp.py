@@ -141,6 +141,18 @@ class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         return redirected
 
 
+class ConfigProxyHandler(urllib.request.ProxyHandler):
+    def __init__(self, proxies=None, no_proxy=""):
+        self.no_proxy = no_proxy
+        super().__init__(proxies)
+
+    def proxy_open(self, req, proxy, type):
+        if self.no_proxy and urllib.request.proxy_bypass_environment(
+                req.host, {"no": self.no_proxy}):
+            return None
+        return super().proxy_open(req, proxy, type)
+
+
 def resolve_proxy(cfg=None):
     cfg = cfg if cfg is not None else load_config()
     section = cfg.get("proxy", {}) or {}
@@ -155,25 +167,23 @@ def resolve_proxy(cfg=None):
             mapping["https"] = https
         if http:
             mapping["http"] = http
-        if no_proxy:
-            mapping["no"] = no_proxy
-        return Proxy([urllib.request.ProxyHandler(mapping)],
+        return Proxy([ConfigProxyHandler(mapping, no_proxy)],
                      https or http, "config.toml")
 
     for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
         value = os.environ.get(name)
         if value:
             # ProxyHandler(None) laesst urllib die Umgebung selbst auswerten.
-            return Proxy([urllib.request.ProxyHandler()], value,
+            return Proxy([ConfigProxyHandler(no_proxy=no_proxy)], value,
                          "Umgebungsvariable " + name)
 
     system = urllib.request.getproxies()
     if system:
         shown = system.get("https") or system.get("http") or ""
-        return Proxy([urllib.request.ProxyHandler(system)], shown,
+        return Proxy([ConfigProxyHandler(system, no_proxy)], shown,
                      "Windows-Systemeinstellung")
 
-    return Proxy([urllib.request.ProxyHandler({})], "", "keine")
+    return Proxy([ConfigProxyHandler({}, no_proxy)], "", "keine")
 
 
 def build_opener(cfg=None):
