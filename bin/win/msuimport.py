@@ -38,12 +38,14 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if os.path.join(ROOT, "bin", "win") not in sys.path:
     sys.path.insert(0, os.path.join(ROOT, "bin", "win"))
 
 import ofwhttp  # noqa: E402
+import review  # noqa: E402
 
 
 class MsuError(Exception):
@@ -613,25 +615,21 @@ def copy(source, target, should_hash, log):
     size = os.path.getsize(source)
     log("  Kopiere {0} ({1:.2f} GB) ...".format(
         os.path.basename(target), size / 1073741824.0))
-    shutil.copyfile(source, target)
-
-    copied = os.path.getsize(target)
-    if copied != size:
-        os.remove(target)
-        raise MsuError(
-            "Die Kopie von " + os.path.basename(source) + " ist unvollstaendig: "
-            "{0} statt {1} Byte.".format(copied, size)
-        )
-    if not should_hash:
-        log("    Kein SHA256 bekannt - die Kopie bleibt ungeprueft.")
-        return
-    log("    Pruefe SHA256 ...")
-    try:
-        check_checksum(target, should_hash)
-    except MsuError:
-        os.remove(target)
-        raise
-    log("    SHA256 stimmt.")
+    with tempfile.TemporaryDirectory(prefix=".ofw-copy-", dir=os.path.dirname(target)) as folder:
+        staged = os.path.join(folder, "copy.msu")
+        shutil.copyfile(source, staged)
+        copied = os.path.getsize(staged)
+        if copied != size:
+            raise MsuError(
+                "Die Kopie von " + os.path.basename(source) + " ist unvollstaendig: "
+                "{0} statt {1} Byte.".format(copied, size))
+        if should_hash:
+            log("    Pruefe SHA256 ...")
+            check_checksum(staged, should_hash)
+            log("    SHA256 stimmt.")
+        else:
+            log("    Kein SHA256 bekannt - die Kopie bleibt ungeprueft.")
+        os.replace(staged, target)
 
 
 TEMPLATE = '''\
@@ -700,71 +698,87 @@ def refresh_toml(path, values, log):
     Update zu Update aendern. Prozessliste, Platzbedarf und Properties
     hat jemand bewusst eingestellt und bleiben unberuehrt.
     """
-    with io.open(path, encoding="utf-8") as handle:
-        lines = handle.read().split("\n")
     to_set = {
         ("source", "installer"): "files/" + values["file"],
         ("source", "version"): values["version"],
-    }
-    # Ziel-Buildnummer und KB-Nummer sind die beiden moeglichen
-    # Erkennungswege, und ein Produkt hat immer nur einen davon: ein
-    # Kumulativupdate aendert die Windows-Buildnummer, ein .NET-Rollup
-    # nicht. Ergaenzt wird deshalb nur, was in der Datei schon steht -
-    # was dort fehlt, fehlt mit Absicht.
-    optional = {
         ("detect", "targetBuild"): values.get("build", ""),
-        ("detect", "kb"): values.get("kb", ""),
+        ("detect", "kb"): "" if values.get("build") else values.get("kb", ""),
     }
-    section = ""
-    changed = []
-    for index, line in enumerate(lines):
-        header = re.match(r"^\s*\[([A-Za-z_.]+)\]\s*$", line)
-        if header:
-            section = header.group(1)
-            continue
-        match = re.match(r"^(\s*([A-Za-z_]+)\s*=\s*)", line)
-        if not match:
-            continue
-        key = (section, match.group(2))
-        if key in optional:
-            new = optional.pop(key)
-            if not new:
-                # Der Eintrag steht in der Datei, wir haben aber nichts
-                # dafuer. Stehen lassen statt leeren.
-                continue
-        elif key in to_set:
-            new = to_set.pop(key)
-        else:
-            continue
-        body = match.group(1) + '"' + new + '"'
-        # Kommentar hinter dem Wert erhalten, samt Ausrichtung.
-        comment = ""
-        if "#" in line:
-            before, _, to = line.partition("#")
-            if before.count('"') % 2 == 0:
-                comment = " " * max(len(before) - len(body), 3) + "#" + to
-        if lines[index] != body + comment:
-            changed.append(match.group(2) + " = " + new)
-        lines[index] = body + comment
-
-    if to_set:
-        missing = ", ".join(s + "." + k for s, k in sorted(to_set))
-        raise MsuError(
-            "In der vorhandenen product.toml fehlen die Eintraege: " + missing
-            + "\nSie muessen dort stehen, damit sie ersetzt werden koennen. "
-            "Entweder ergaenzen oder\ndie Datei loeschen und erneut "
-            "uebernehmen - dann wird sie neu angelegt."
-        )
-
-    with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write("\n".join(lines))
-    for text in changed:
-        log("  geaendert: " + text)
-    if not changed:
-        log("  product.toml war bereits auf diesem Stand.")
+    for (section, key), value in to_set.items():
+        kind = "text" if value else "ganzzahl"
+        review.set_value(path, section, key, value, kind)
+    log("  product.toml aktualisiert und geprueft.")
 
 
 def apply(product_id, entries, values, log=print):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", product_id):
+        raise MsuError("Ungueltige Produkt-ID: " + product_id)
+    if sum(bool(entry.get("target")) for entry in entries) != 1:
+        raise MsuError("Genau eine Datei muss als Ziel markiert sein.")
+    for entry in entries:
+        name = entry["name"]
+        if not name.lower().endswith(".msu") or "/" in name or "\\" in name:
+            raise MsuError("Ungueltiger MSU-Dateiname: " + name)
+    parent = os.path.join(ROOT, "products")
+    os.makedirs(parent, exist_ok=True)
+    product_dir = os.path.join(parent, product_id)
+    prepared = [dict(entry) for entry in entries]
+
+    def clone(source, target):
+        # Grosse unveraenderte Installer nicht noch einmal kopieren. copy()
+        # ersetzt Dateien atomar und schreibt nie in diese gemeinsamen Inodes.
+        if os.path.relpath(source, product_dir).split(os.sep)[0] == "files":
+            try:
+                os.link(source, target)
+                return target
+            except OSError as exc:
+                log("  Hardlink nicht moeglich; kopiere Datei: " + str(exc))
+        return shutil.copy2(source, target)
+
+    with tempfile.TemporaryDirectory(prefix=".ofw-msu-", dir=parent) as folder:
+        staged = os.path.join(folder, "new")
+        had_previous = os.path.exists(product_dir)
+        if had_previous:
+            shutil.copytree(product_dir, staged, copy_function=clone)
+        else:
+            os.makedirs(staged)
+        for entry in prepared:
+            source = entry.get("source")
+            if source and os.path.normcase(os.path.abspath(source)) == os.path.normcase(
+                    os.path.join(product_dir, "files", entry["name"])):
+                check_size(source, entry.get("size"))
+                check_checksum(source, entry.get("sha256"))
+                entry["source"] = ""
+        _apply(product_id, prepared, values, log, staged)
+        try:
+            with open(os.path.join(staged, "product.toml"), "rb") as handle:
+                review.tomllib.load(handle)
+        except review.tomllib.TOMLDecodeError as exc:
+            raise MsuError("product.toml wurde nicht uebernommen: " + str(exc)) from exc
+        backup = folder + ".previous"
+        if had_previous:
+            os.replace(product_dir, backup)
+        try:
+            os.replace(staged, product_dir)
+        except OSError:
+            if had_previous:
+                try:
+                    os.replace(backup, product_dir)
+                except OSError as exc:
+                    raise MsuError(
+                        "Produkt konnte nicht wiederhergestellt werden. "
+                        "Der bisherige Stand bleibt erhalten unter: " + backup) from exc
+            raise
+        if had_previous:
+            shutil.rmtree(backup)
+    for original, updated in zip(entries, prepared):
+        original.update({key: value for key, value in updated.items() if key != "source"})
+    log("Uebernommen: " + product_id + "  Version " + values["version"])
+    log("Naechste Schritte: Analysieren, Hochladen, Paket bauen.")
+    return product_id
+
+
+def _apply(product_id, entries, values, log, product_dir):
     """
     Bringt products/<id>/files/ auf genau den Stand, den "entries"
     beschreibt, und schreibt product.toml.
@@ -777,7 +791,6 @@ def apply(product_id, entries, values, log=print):
     ist wichtig: eine uebriggebliebene .msu vom Vormonat wuerde DISM als
     Checkpoint-Kandidaten heranziehen.
     """
-    product_dir = os.path.join(ROOT, "products", product_id)
     files_dir = os.path.join(product_dir, "files")
     toml_path = os.path.join(product_dir, "product.toml")
     new = not os.path.isfile(toml_path)
@@ -802,12 +815,6 @@ def apply(product_id, entries, values, log=print):
         target_path = os.path.join(files_dir, entry["name"])
         source = entry.get("source") or ""
         if not source:
-            continue
-        if (os.path.isfile(target_path)
-                and os.path.getsize(target_path) == os.path.getsize(source)
-                and os.path.abspath(source) != os.path.abspath(target_path)):
-            log("  " + entry["name"] + " liegt bereits in gleicher Groesse "
-                "vor - wird nicht erneut kopiert.")
             continue
         if os.path.abspath(source) == os.path.abspath(target_path):
             continue
@@ -906,14 +913,6 @@ def apply(product_id, entries, values, log=print):
                           entries)
     log("  version.json geschrieben (Pruefsummen, Groessen, Signaturstatus).")
 
-    log("")
-    if build:
-        log("Uebernommen: " + product_id + "  Version " + values["version"]
-            + ", Ziel-Build " + build)
-    else:
-        log("Uebernommen: " + product_id + "  Version " + values["version"]
-            + ", erkannt ueber " + kb)
-    log("Naechste Schritte: Analysieren, Hochladen, Paket bauen.")
     return product_id
 
 

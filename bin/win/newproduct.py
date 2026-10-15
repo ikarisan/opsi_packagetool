@@ -37,7 +37,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import archive                            # noqa: E402
 import ofwhttp                            # noqa: E402
 import probe as probe_mod                 # noqa: E402
-from review import known_installer_types  # noqa: E402
+from review import known_installer_types, toml_value  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -180,8 +180,8 @@ def estimated_space(size_bytes):
 # ---------------------------------------------------------------------
 
 def t(value):
-    """TOML-String mit verdoppelten Backslashes."""
-    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    """TOML-String mit derselben Kodierung wie beim Bearbeiten."""
+    return toml_value("text", str(value))
 
 
 def render_toml(product_id, data, installer_name, url, notes):
@@ -426,6 +426,7 @@ def create(product_id, source_kind, source_value, cfg=None, log=print):
 
     files_dir = os.path.join(product_dir, "files")
     notes = []
+    os.makedirs(product_dir)
     try:
         member = ""
         if is_archive:
