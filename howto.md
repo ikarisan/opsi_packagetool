@@ -1659,6 +1659,13 @@ Nachricht. Über TLS (RFC 5425) oder TCP mit *octet counting* ist das kein Thema
 
 ### 11.1 product.toml
 
+Die für opsi erzeugte Produktversion darf höchstens 32 Zeichen enthalten,
+die Paketversion höchstens 16; erlaubt sind jeweils Buchstaben, Ziffern und
+Punkte. Bindestrich und Unterstrich sind in diesen Versionswerten nicht erlaubt.
+Build-Metadaten hinter `+` in der Produktversion entfallen weiterhin bei der
+Bereinigung. Ungültige Endwerte brechen den Bau ab, ohne den letzten brauchbaren
+Build zu ersetzen.
+
 | Feld | Bedeutung |
 |---|---|
 | `product.id` | opsi-Produkt-ID, muss dem Verzeichnisnamen entsprechen |

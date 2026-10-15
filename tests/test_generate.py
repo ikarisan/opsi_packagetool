@@ -86,7 +86,8 @@ class VersionCleanUpTest(unittest.TestCase):
 
     def test_build_metadaten_fallen_weg(self):
         self.assertEqual(GEN.sanitize_version('1.3.315+420b08b2a9'), '1.3.315')
-        self.assertEqual(GEN.sanitize_version('1.2.3-beta+exp.sha.5114f85'), '1.2.3-beta')
+        with self.assertRaises(GEN.BuildError):
+            GEN.sanitize_version('1.2.3-beta+exp.sha.5114f85')
 
     def test_bisherige_regeln_bleiben(self):
         self.assertEqual(GEN.sanitize_version('115.0.1esr'), '115.0.1esr')
@@ -95,6 +96,12 @@ class VersionCleanUpTest(unittest.TestCase):
     def test_nur_metadaten_ist_ein_fehler(self):
         with self.assertRaises(GEN.BuildError):
             GEN.sanitize_version('+abc')
+
+    def test_unzulaessige_zeichen_und_laenge(self):
+        for value in ('1.2-rc1', '2024_01', 'a' * 33):
+            with self.subTest(value=value), self.assertRaises(GEN.BuildError):
+                GEN.sanitize_version(value)
+        self.assertEqual(GEN.sanitize_version('a' * 32), 'a' * 32)
 
 
 class RegistryEntriesTest(unittest.TestCase):
@@ -840,6 +847,62 @@ class DellBiosBuildTest(unittest.TestCase):
 
     def tearDown(self):
         self._folder.cleanup()
+
+    def test_spaeter_fehler_erhaelt_letzten_build(self):
+        previous = self.build('version = "1.0"\n')
+        path = os.path.join(self.product, 'product.toml')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write(self.TOML.format(version='version = "2.0"\n')
+                         + '\n[[post.registry]]\nkey = "ungueltig"\nname = "x"\nvalue = "y"\n')
+        with self.assertRaises(GEN.BuildError):
+            GEN.build(self.root, 'dell-bios-test')
+        built = os.path.join(self.root, 'build', 'dell-bios-test',
+                             'CLIENT_DATA', 'product.opsiinc')
+        with open(built, encoding='utf-8') as handle:
+            self.assertEqual(handle.read(), previous)
+
+    def test_ungueltige_paketversion_wird_abgelehnt(self):
+        for value in ("-7", "1_rc1", "1" * 17):
+            with self.subTest(value=value), self.assertRaises(GEN.BuildError):
+                self.build('version = "1.0"\n\n[package]\nversion = "' + value + '"\n')
+        self.build('version = "1.0"\n\n[package]\nversion = "' + "1" * 16 + '"\n')
+
+    def test_commit_fehler_stellt_vorherigen_build_wieder_her(self):
+        from unittest.mock import patch
+        previous = self.build('version = "1.0"\n')
+        final = os.path.join(self.root, "build", "dell-bios-test")
+        replace = os.replace
+
+        def fail_commit(source, target):
+            if os.path.basename(source) == "new" and target == final:
+                raise PermissionError("commit")
+            return replace(source, target)
+
+        with patch.object(GEN.os, "replace", side_effect=fail_commit):
+            with self.assertRaises(PermissionError):
+                self.build('version = "2.0"\n')
+        with open(os.path.join(final, "CLIENT_DATA", "product.opsiinc"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), previous)
+
+    def test_rollback_fehler_erhaelt_sicherung(self):
+        from unittest.mock import patch
+        previous = self.build('version = "1.0"\n')
+        parent = os.path.join(self.root, "build")
+        final = os.path.join(parent, "dell-bios-test")
+        replace = os.replace
+
+        def fail_commit_and_recovery(source, target):
+            if target == final:
+                raise PermissionError("commit or recovery")
+            return replace(source, target)
+
+        with patch.object(GEN.os, "replace", side_effect=fail_commit_and_recovery):
+            with self.assertRaisesRegex(GEN.BuildError, "bleibt erhalten unter"):
+                self.build('version = "2.0"\n')
+        backups = [os.path.join(parent, name) for name in os.listdir(parent) if name.endswith(".previous")]
+        self.assertEqual(len(backups), 1)
+        with open(os.path.join(backups[0], "CLIENT_DATA", "product.opsiinc"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), previous)
 
     def build(self, version_line):
         with open(os.path.join(self.product, 'product.toml'), 'w',

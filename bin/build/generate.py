@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import tomllib
 
 # =====================================================================
@@ -781,6 +782,10 @@ def sanitize_version(raw):
     clean = re.sub(r"\.{2,}", ".", clean)
     if not clean:
         raise BuildError("Die Produktversion ist nach der Bereinigung leer: " + str(raw))
+    if not re.fullmatch(r"[A-Za-z0-9.]{1,32}", clean):
+        raise BuildError(
+            "Ungueltige Produktversion: " + clean
+            + ". Erlaubt sind 1 bis 32 Buchstaben, Ziffern oder Punkte.")
     return clean
 
 
@@ -1520,6 +1525,35 @@ def normalize_processes(names):
 # ---------------------------------------------------------------------
 
 def build(root, product_id):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", product_id):
+        raise BuildError("Ungueltige Produkt-ID: " + product_id)
+    parent = os.path.join(root, "build")
+    os.makedirs(parent, exist_ok=True)
+    final = os.path.join(parent, product_id)
+    with tempfile.TemporaryDirectory(prefix=".ofw-build-", dir=parent) as folder:
+        staged = os.path.join(folder, "new")
+        _, version, package_version, warnings = _build(root, product_id, staged)
+        backup = folder + ".previous"
+        had_previous = os.path.exists(final)
+        if had_previous:
+            os.replace(final, backup)
+        try:
+            os.replace(staged, final)
+        except OSError:
+            if had_previous:
+                try:
+                    os.replace(backup, final)
+                except OSError as exc:
+                    raise BuildError(
+                        "Build konnte nicht wiederhergestellt werden. "
+                        "Der bisherige Build bleibt erhalten unter: " + backup) from exc
+            raise
+        if had_previous:
+            shutil.rmtree(backup)
+    return final, version, package_version, warnings
+
+
+def _build(root, product_id, build_dir):
     product_dir = os.path.join(root, "products", product_id)
     if not os.path.isdir(product_dir):
         raise BuildError("Kein Produktverzeichnis: " + product_dir)
@@ -1765,14 +1799,15 @@ def build(root, product_id):
         )
     version = sanitize_version(version)
     package_version = str(cfg.get("package", {}).get("version", 1))
+    if not re.fullmatch(r"[A-Za-z0-9.]{1,16}", package_version):
+        raise BuildError(
+            "Ungueltige package.version: " + package_version
+            + ". Erlaubt sind 1 bis 16 Buchstaben, Ziffern oder Punkte.")
 
     # --- MSI-ProductCode ---------------------------------------------
     product_code = detect.get("msiProductCode") or probe.get("product_code") or ""
 
     # --- Zielverzeichnis frisch anlegen -------------------------------
-    build_dir = os.path.join(root, "build", product_id)
-    if os.path.isdir(build_dir):
-        shutil.rmtree(build_dir)
     client_data = os.path.join(build_dir, "CLIENT_DATA")
     opsi_dir = os.path.join(build_dir, "OPSI")
     os.makedirs(os.path.join(client_data, "files"))
