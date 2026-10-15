@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-10-08T07:50:02",
-  "error": "Der Server bietet nichts an, was zu dieser Anfrage passt (406).\n  URL: https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'pdfxchangeeditor')%20and%20IsLatestVersion\n  Bei Abfragen nach einem Namen heisst das meist: Den gesuchten Eintrag\n  gibt es dort nicht. Die Chocolatey-Schnittstelle etwa antwortet so, wenn das\n  Paket unter diesem Namen nicht existiert.",
+  "checked_at": "2026-10-08T17:33:54",
+  "error": "",
   "url": "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'pdfxchangeeditor')%20and%20IsLatestVersion",
   "version": "11.1.0"
 }

@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-10-08T07:50:00",
+  "checked_at": "2026-10-08T17:29:06",
   "error": "",
   "url": "https://api.adoptium.net/v3/assets/latest/21/hotspot?os=windows&jvm_impl=hotspot",
   "version": "21.0.12.101"

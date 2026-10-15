@@ -28,6 +28,11 @@ transform = ""
 # beim naechsten Release des Herstellers tot. Abhilfe im Panel:
 # Produkt -> Download-Adresse einrichten (urlRegex).
 url       = "https://github.com/paintdotnet/release/releases/download/v5.1.12/paint.net.5.1.12.winmsi.x64.zip"
+checkUrl = "https://getpaint.net/updates/v9/manifest.os1000.x64.json"
+checkJson = "releases.0.display-name"
+checkXml = ""
+checkRegex = "\\d+(?:\\.\\d+)+"
+checkReplace = ""
 
 [detect]
 displayName    = "Paint.NET*"   # aus der MSI abgeleitet
