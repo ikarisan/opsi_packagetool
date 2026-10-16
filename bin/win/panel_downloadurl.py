@@ -22,15 +22,14 @@ ein Fenster zu oeffnen.
 """
 
 import os
-import queue
 import sys
-import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import downloadurl                   # noqa: E402
 import ofwhttp                       # noqa: E402
 import panel_status as status        # noqa: E402
+import panel_widgets                 # noqa: E402
 import review as review_mod          # noqa: E402
 import versioncheck                  # noqa: E402
 
@@ -253,8 +252,7 @@ def show_download_url(env):
     # Die einmal geholte Seite. Der Ausdruck wird gegen diesen Text
     # ausgewertet, solange sich die Seite nicht aendert.
     page_state = {"page": "", "origin": "", "version": "", "text": None}
-    task_state = {"running": False, "closed": False, "timer": None,
-                  "poll": None, "pending": False, "survivor": None}
+    task_state = {"timer": None, "pending": False}
     action_buttons = []
 
     def say(text):
@@ -269,78 +267,19 @@ def show_download_url(env):
         values["urlUnpack"] = unpack_var.get().strip()
         return values
 
-    def run(work, finished, label, valid=lambda: True, after_close=None, owner=None):
-        """
-        Laesst work() im Hintergrund laufen und ruft finished(ergebnis) im
-        Tk-Faden - damit ein Abruf oder ein aufwendiger Ausdruck das Fenster
-        nicht einfriert. Immer nur eine Aufgabe; die Knoepfe sind solange
-        gesperrt. valid() sagt, ob das Ergebnis noch zum Stand der Felder
-        passt; sonst wird es verworfen.
+    def resume_evaluation():
+        if task_state["pending"]:
+            task_state["pending"] = False
+            evaluate()
 
-        Wird das Fenster vorher geschlossen, verfaellt das Ergebnis - es sei
-        denn, after_close(ergebnis, fehler) will es trotzdem haben: nach
-        "Uebernehmen" ist product.toml schon geschrieben, und die Liste soll
-        den Probelauf auch dann zeigen.
-        """
-        if task_state["running"] or task_state["closed"]:
-            return
-        if owner is None:
-            owner = env.begin(label)
-            if owner is None:
-                return
-        task_state["running"] = True
-        task_state["survivor"] = after_close
-        for button in action_buttons:
-            button.state(["disabled"])
-        completed = queue.Queue()
-
-        def work_in_background():
-            try:
-                completed.put((work(), None))
-            except Exception as exc:
-                completed.put((None, exc))
-
-        def poll():
-            task_state["poll"] = None
-            try:
-                value, error = completed.get_nowait()
-            except queue.Empty:
-                task_state["poll"] = env.root.after(30, poll)
-                return
-            task_state["running"] = False
-            if not task_state["closed"]:
-                for button in action_buttons:
-                    button.state(["!disabled"])
-            env.finish(owner)
-            if task_state["closed"]:
-                if after_close is not None:
-                    after_close(value, error)
-                elif error is not None:
-                    env.emit("FEHLER nach Dialogschluss: " + str(error))
-                return
-            if valid():
-                if error is not None:
-                    say("FEHLER: " + str(error))
-                else:
-                    finished(value)
-            if task_state["pending"]:
-                task_state["pending"] = False
-                evaluate()
-
-        try:
-            threading.Thread(target=work_in_background, daemon=True).start()
-        except Exception:
-            task_state["running"] = False
-            for button in action_buttons:
-                button.state(["!disabled"])
-            env.finish(owner)
-            raise
-        task_state["poll"] = env.root.after(30, poll)
+    task = panel_widgets.DialogTask(env, say, action_buttons, idle=resume_evaluation,
+                                    log_action="downloadurl", product_id=product_id)
+    run = task.run
 
     def close():
-        if task_state["closed"]:
+        if task.closed:
             return
-        task_state["closed"] = True
+        task.closed = True
         if task_state["timer"] is not None:
             env.root.after_cancel(task_state["timer"])
         window.destroy()
@@ -362,14 +301,14 @@ def show_download_url(env):
         say("\n".join(lines))
 
     def evaluate(*_args):
-        if task_state["closed"] or page_state["text"] is None:
+        if task.closed or page_state["text"] is None:
             return
         if task_state["timer"] is not None:
             env.root.after_cancel(task_state["timer"])
 
         def start_evaluation():
             task_state["timer"] = None
-            if task_state["running"]:
+            if task.running:
                 task_state["pending"] = True
                 return
             if page_state["text"] is None:
@@ -394,12 +333,12 @@ def show_download_url(env):
         hint_label.configure(text=text, foreground="#b00020" if missing else "#555")
         possible = can_add_check(source, current_source())
         check_box.state(["!disabled"] if possible else ["disabled"])
-        if page_state["text"] is not None or task_state["running"]:
+        if page_state["text"] is not None or task.running:
             say("Die Seite hat sich geändert. „Seite holen“ lädt sie neu.")
         page_state.update(page="", origin="", version="", text=None)
 
     def fetch_page(then=None):
-        if task_state["running"] or task_state["closed"]:
+        if task.running or task.closed:
             return
         page_state.update(page="", origin="", version="", text=None)
         snapshot = current_source()
@@ -420,7 +359,7 @@ def show_download_url(env):
             page_state.update(page=found["page"], origin=found["origin"],
                               version=found["version"], text=found["text"])
             if then:
-                then()
+                env.root.after(0, then)
             else:
                 evaluate()
 
@@ -429,7 +368,7 @@ def show_download_url(env):
             lambda: downloadurl.effective_page(snapshot) == downloadurl.effective_page(current_source()))
 
     def insert_suggestion():
-        if task_state["running"] or task_state["closed"]:
+        if task.running or task.closed:
             return
         if not fixed:
             say("Kein Vorschlag möglich: Das Produkt hat keine feste Adresse "
@@ -462,7 +401,7 @@ def show_download_url(env):
             "Vorschlag wird ermittelt ...", lambda: cached == page_state)
 
     def check_address():
-        if task_state["running"] or task_state["closed"]:
+        if task.running or task.closed:
             return
         if page_state["text"] is None:
             fetch_page(check_address)
@@ -481,7 +420,7 @@ def show_download_url(env):
             lambda: snapshot == current_source() and cached == page_state)
 
     def apply():
-        if task_state["running"] or task_state["closed"]:
+        if task.running or task.closed:
             return
         with_check = bool(check_var.get()) and can_add_check(source, current_source())
         writes, problem = plan(source, current_source(), with_check)
@@ -494,7 +433,7 @@ def show_download_url(env):
         try:
             for key, value in writes:
                 review_mod.set_value(toml_path, "source", key, value)
-                env.emit("  product.toml: [source] {0} = {1}".format(key, value or "(leer)"))
+                task.emit("  product.toml: [source] {0} = {1}".format(key, value or "(leer)"))
         except (OSError, review_mod.ReviewError) as exc:
             env.finish(owner)
             say("FEHLER: " + str(exc))

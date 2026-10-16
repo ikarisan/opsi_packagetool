@@ -1,0 +1,389 @@
+import gc
+import re
+import threading
+import time
+import types
+import unittest
+from unittest.mock import Mock, patch
+
+from test_downloadurl import _load
+
+panel_checkurl = _load("panel_checkurl", "panel_checkurl.py")
+panel_downloadurl = _load("panel_downloadurl", "panel_downloadurl.py")
+panel_widgets = _load("panel_widgets", "panel_widgets.py")
+
+
+class DialogTestBase(unittest.TestCase):
+    open_dialog = staticmethod(panel_checkurl.show_check_url)
+
+    def setUp(self):
+        # Zyklische Tk-Dialogobjekte duerfen nicht im naechsten Worker finalisiert werden.
+        gc.collect()
+        self.addCleanup(gc.collect)
+        import tkinter as tk
+        from tkinter import ttk
+        self.tk, self.ttk = tk, ttk
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+        self.owner = None
+        self.started = []
+        self.finished = []
+        self.errors = []
+        self.root.report_callback_exception = lambda *error: self.errors.append(error)
+        self.env = types.SimpleNamespace(
+            root=self.root, selected_products=lambda: ["synthetic"],
+            begin=self.begin, finish=self.finish, emit=Mock(), refresh_tree=Mock(),
+            with_note=lambda widget, text: widget)
+        self.enterContext(patch.object(panel_checkurl.versioncheck, "read_source",
+                                      return_value={"checkUrl": "https://example.invalid/"}))
+        self.enterContext(patch.object(panel_checkurl.review_mod, "load_toml",
+                                      return_value={"product": {"name": "Synthetic"}}))
+        self.enterContext(patch.object(panel_checkurl.ofwhttp, "load_config", return_value={}))
+        self.write = self.enterContext(patch.object(panel_checkurl.review_mod, "set_value"))
+        self.probe = self.enterContext(patch.object(
+            panel_checkurl.versioncheck, "check", return_value={"version": "1.0", "error": ""}))
+        self.open_dialog(self.env)
+        self.window = next(w for w in self.root.winfo_children()
+                           if isinstance(w, tk.Toplevel))
+
+    def begin(self, text):
+        if self.owner is not None:
+            return None
+        self.owner = object()
+        self.started.append(self.owner)
+        return self.owner
+
+    def finish(self, owner):
+        self.assertIs(owner, self.owner)
+        self.finished.append(owner)
+        self.owner = None
+
+    def widgets(self, parent=None):
+        for widget in (self.window if parent is None else parent).winfo_children():
+            yield widget
+            yield from self.widgets(widget)
+
+    def button(self, text):
+        return next(w for w in self.widgets()
+                    if isinstance(w, self.ttk.Button) and w.cget("text") == text)
+
+    def pump(self, condition):
+        deadline = time.monotonic() + 3
+        while not condition() and time.monotonic() < deadline:
+            self.root.update()
+            time.sleep(0.002)
+        self.assertTrue(condition(), "Tk-Auftrag wurde nicht rechtzeitig verarbeitet")
+        self.assertEqual(self.errors, [])
+
+    def responsive(self, module, name, result, label=None, invoke=None, during=None):
+        started, release, heartbeat = threading.Event(), threading.Event(), threading.Event()
+        seen = []
+
+        def fetch(*args, **kwargs):
+            seen.append((threading.get_ident(), self.owner))
+            started.set()
+            if not release.wait(3):
+                raise TimeoutError("Test hat den Abruf nicht freigegeben")
+            return result
+
+        def unblock():
+            release.set()
+            if self.owner is not None:
+                self.pump(lambda: self.owner is None)
+
+        self.addCleanup(unblock)
+        self.enterContext(patch.object(module, name, side_effect=fetch))
+        self.root.after(0, heartbeat.set)
+        (invoke or self.button(label).invoke)()
+        self.pump(started.is_set)
+        self.assertIsNotNone(self.owner)
+        self.pump(heartbeat.is_set)
+        self.assertFalse(release.is_set())
+        self.assertNotEqual(seen[0][0], threading.get_ident())
+        self.assertIs(seen[0][1], self.owner)
+        if during is not None:
+            during()
+            self.assertIs(seen[0][1], self.owner)
+        release.set()
+        self.pump(lambda: self.owner is None)
+
+
+class CheckUrlDialogTest(DialogTestBase):
+    def test_evergreen_search_keeps_tk_responsive(self):
+        self.responsive(panel_checkurl.versioncheck, "evergreen_items",
+                        ["Synthetic"], "Evergreen")
+
+    def test_address_check_keeps_tk_responsive(self):
+        self.responsive(panel_checkurl.ofwhttp, "get_text",
+                        '{"version": "1.0"}', "Adresse pr\u00fcfen")
+
+    def test_apply_probe_keeps_tk_responsive_and_reports(self):
+        self.responsive(panel_checkurl.versioncheck, "check",
+                        {"version": "1.0", "error": ""}, "\u00dcbernehmen")
+        self.assertEqual(self.write.call_count, 5)
+        self.env.refresh_tree.assert_called_once()
+        self.assertFalse(self.window.winfo_exists())
+
+    def test_plaintext_fallback_keeps_same_owner_off_tk_thread(self):
+        owners = []
+
+        def fallback(*args, **kwargs):
+            owners.append((self.owner, threading.get_ident()))
+            return "1.0", ""
+
+        self.enterContext(patch.object(panel_checkurl.ofwhttp, "get_text",
+                                      return_value="version: 1.0"))
+        self.enterContext(patch.object(panel_checkurl.versioncheck, "fetch_version",
+                                      side_effect=fallback))
+        self.button("Adresse pr\u00fcfen").invoke()
+        owner = self.owner
+        self.pump(lambda: self.owner is None)
+        self.assertIsNotNone(owner)
+        self.assertEqual(len(owners), 1)
+        self.assertIs(owners[0][0], owner)
+        self.assertNotEqual(owners[0][1], threading.get_ident())
+
+    def test_github_search_keeps_tk_responsive(self):
+        self.responsive(panel_checkurl.versioncheck, "github_search",
+                        [("vendor/synthetic", 10, "Synthetic")], "GitHub")
+
+    def test_chocolatey_probe_keeps_tk_responsive(self):
+        self.enterContext(patch.object(panel_checkurl.versioncheck, "chocolatey_au_url",
+                                      return_value=("", "Keine AU-Adresse")))
+        self.responsive(panel_checkurl.versioncheck, "chocolatey_probe",
+                        ("1.0", ""), "Chocolatey")
+
+    def test_chocolatey_au_keeps_tk_responsive(self):
+        self.enterContext(patch.object(panel_checkurl.versioncheck, "chocolatey_probe",
+                                      return_value=("1.0", "")))
+        self.responsive(panel_checkurl.versioncheck, "chocolatey_au_url",
+                        ("https://example.invalid/version", "AU"), "Chocolatey")
+
+    def listboxes(self):
+        return [w for w in self.widgets() if isinstance(w, self.tk.Listbox)]
+
+    def select(self, widget, index=0):
+        widget.selection_clear(0, "end")
+        widget.selection_set(index)
+        # Windows liefert virtuelle Ereignisse nicht an zurueckgezogene Fenster.
+        callback = re.search(r"\[([^\s\]]+)", widget.bind("<<ListboxSelect>>"))
+        self.assertIsNotNone(callback)
+        widget.tk.call(callback.group(1))
+
+    def test_manifest_fetch_keeps_tk_responsive(self):
+        self.enterContext(patch.object(panel_checkurl.versioncheck, "evergreen_items",
+                                      return_value=["Synthetic"]))
+        self.button("Evergreen").invoke()
+        self.pump(lambda: self.owner is None)
+        selection = self.listboxes()[0]
+        self.enterContext(patch.object(panel_checkurl.versioncheck, "manifest_suggestion",
+                                      return_value=("https://example.invalid/new", "", "Manifest")))
+        self.responsive(panel_checkurl.versioncheck, "evergreen_manifest", {},
+                        invoke=lambda: self.select(selection))
+
+    def test_field_probe_keeps_tk_responsive(self):
+        self.enterContext(patch.object(panel_checkurl.ofwhttp, "get_text",
+                                      return_value='{"version": "1.0"}'))
+        self.button("Adresse pr\u00fcfen").invoke()
+        self.pump(lambda: self.owner is None)
+        fields = self.listboxes()[1]
+        self.assertEqual(fields.size(), 1)
+        self.responsive(panel_checkurl.versioncheck, "fetch_version", ("1.0", ""),
+                        invoke=lambda: self.select(fields))
+
+    def test_changed_fields_discard_late_response_even_when_restored(self):
+        fields = self.listboxes()[1]
+        url_label = next(w for w in self.widgets()
+                         if isinstance(w, self.ttk.Label) and w.cget("text") == "checkUrl")
+        entry = next(w for w in url_label.master.winfo_children()
+                     if isinstance(w, self.ttk.Entry))
+
+        def edit():
+            original = entry.get()
+            entry.delete(0, "end")
+            entry.insert(0, original)
+
+        self.responsive(panel_checkurl.ofwhttp, "get_text", '{"old": "1.0"}',
+                        "Adresse pr\u00fcfen", during=edit)
+        self.assertEqual(fields.size(), 0)
+        self.assertTrue(any("Veraltetes" in call.args[0]
+                            for call in self.env.emit.call_args_list))
+
+    def test_close_during_fetch_keeps_owner_until_completion(self):
+        self.responsive(panel_checkurl.ofwhttp, "get_text", '{"version": "1.0"}',
+                        "Adresse pr\u00fcfen",
+                        during=lambda: self.button("Abbrechen").invoke())
+        self.assertFalse(self.window.winfo_exists())
+        self.assertEqual(self.started, self.finished)
+
+    def test_destroy_during_fetch_keeps_owner_until_completion(self):
+        self.responsive(panel_checkurl.versioncheck, "evergreen_items", ["Synthetic"],
+                        "Evergreen", during=self.window.destroy)
+        self.assertEqual(self.started, self.finished)
+
+    def test_duplicate_actions_stay_disabled_until_result_consumed(self):
+        def duplicate():
+            for label in ("Evergreen", "GitHub", "Chocolatey",
+                          "Adresse pr\u00fcfen", "\u00dcbernehmen"):
+                button = self.button(label)
+                self.assertTrue(button.instate(["disabled"]))
+                button.invoke()
+            self.assertEqual(len(self.started), 1)
+
+        self.responsive(panel_checkurl.ofwhttp, "get_text", '{"version": "1.0"}',
+                        "Adresse pr\u00fcfen", during=duplicate)
+        self.assertFalse(self.button("Adresse pr\u00fcfen").instate(["disabled"]))
+        self.write.assert_not_called()
+
+    def test_worker_failure_is_visible_and_allows_retry(self):
+        fetch = self.enterContext(patch.object(
+            panel_checkurl.ofwhttp, "get_text",
+            side_effect=panel_checkurl.ofwhttp.DownloadError("synthetic offline")))
+        self.button("Adresse pr\u00fcfen").invoke()
+        self.pump(lambda: self.owner is None)
+        note = next(w for w in self.widgets() if isinstance(w, self.tk.Text))
+        self.assertIn("synthetic offline", note.get("1.0", "end"))
+        fetch.side_effect = None
+        fetch.return_value = '{"version": "1.0"}'
+        self.button("Adresse pr\u00fcfen").invoke()
+        self.pump(lambda: self.owner is None)
+        self.assertEqual(self.listboxes()[1].size(), 1)
+        self.assertEqual(self.started, self.finished)
+
+    def test_failed_probe_is_reported_after_apply_closed_dialog(self):
+        self.probe.side_effect = RuntimeError("synthetic probe failure")
+        self.button("\u00dcbernehmen").invoke()
+        self.assertFalse(self.window.winfo_exists())
+        self.pump(lambda: self.owner is None)
+        self.env.refresh_tree.assert_called_once()
+        self.assertTrue(any("synthetic probe failure" in call.args[0]
+                            for call in self.env.emit.call_args_list))
+
+    def test_save_failure_keeps_dialog_open_and_does_not_start_probe(self):
+        self.write.side_effect = panel_checkurl.review_mod.ReviewError("synthetic write failure")
+        self.button("\u00dcbernehmen").invoke()
+        self.assertIsNone(self.owner)
+        self.assertTrue(self.window.winfo_exists())
+        self.probe.assert_not_called()
+        self.assertTrue(any("synthetic write failure" in call.args[0]
+                            for call in self.env.emit.call_args_list))
+
+
+class DownloadUrlDialogTest(DialogTestBase):
+    open_dialog = staticmethod(panel_downloadurl.show_download_url)
+
+    def test_fetch_then_probe_starts_next_task_only_after_owner_release(self):
+        self.enterContext(patch.object(panel_downloadurl.downloadurl, "fetch_page",
+                                      return_value={
+                                          "text": "synthetic page", "version": "1.0", "error": "",
+                                          "page": "https://example.invalid/", "origin": "checkUrl"}))
+        self.enterContext(patch.object(panel_downloadurl.downloadurl, "evaluate",
+                                      return_value={"error": "", "url": "https://example.invalid/setup"}))
+        self.enterContext(patch.object(panel_downloadurl.downloadurl, "describe_probe",
+                                      return_value=["Synthetic probe successful"]))
+        owners = []
+
+        def probe(*args, **kwargs):
+            owners.append((self.owner, threading.get_ident()))
+            return {}
+
+        self.enterContext(patch.object(panel_downloadurl.ofwhttp, "probe_details", side_effect=probe))
+        self.button("Adresse ermitteln").invoke()
+        self.pump(lambda: bool(owners) and self.owner is None)
+        self.assertEqual(len(self.started), 2)
+        self.assertEqual(self.started, self.finished)
+        self.assertIs(owners[0][0], self.started[1])
+        self.assertNotEqual(owners[0][1], threading.get_ident())
+
+
+class DialogTaskTest(unittest.TestCase):
+    def setUp(self):
+        self.owner = object()
+        self.env = types.SimpleNamespace(
+            root=Mock(), begin=Mock(return_value=self.owner), finish=Mock(), emit=Mock())
+        self.say, self.finished, self.button = Mock(), Mock(), Mock()
+        self.task = panel_widgets.DialogTask(self.env, self.say, [self.button])
+        self.enterContext(patch.object(
+            panel_widgets.threading, "Thread",
+            side_effect=lambda target, **kwargs: types.SimpleNamespace(start=target)))
+
+    def poll(self):
+        self.env.root.after.call_args.args[1]()
+
+    def test_owner_is_held_through_result_callback(self):
+        def finished(value):
+            self.assertEqual(value, "result")
+            self.env.finish.assert_not_called()
+            self.assertTrue(self.task.running)
+        self.task.run(lambda: "result", finished, "Test")
+        self.env.finish.assert_not_called()
+        self.poll()
+        self.env.finish.assert_called_once_with(self.owner)
+        self.assertFalse(self.task.running)
+
+    def test_busy_closed_and_duplicate_tasks_do_not_start_work(self):
+        work = Mock()
+        self.env.begin.return_value = None
+        self.assertFalse(self.task.run(work, self.finished, "Busy"))
+        work.assert_not_called()
+        self.env.begin.return_value = self.owner
+        self.assertTrue(self.task.run(work, self.finished, "First"))
+        self.assertFalse(self.task.run(work, self.finished, "Duplicate"))
+        work.assert_called_once()
+        self.poll()
+        self.task.closed = True
+        self.assertFalse(self.task.run(work, self.finished, "Closed"))
+        work.assert_called_once()
+
+    def test_stale_error_is_logged_without_touching_result_widgets(self):
+        self.task.run(Mock(side_effect=ValueError("stale failure")), self.finished,
+                      "Test", valid=lambda: False)
+        self.poll()
+        self.say.assert_not_called()
+        self.finished.assert_not_called()
+        self.assertIn("stale failure", self.env.emit.call_args.args[0])
+        self.env.finish.assert_called_once_with(self.owner)
+
+    def test_callback_failure_still_releases_owner_and_restores_buttons(self):
+        self.task.run(lambda: "result", Mock(side_effect=ValueError("callback")), "Test")
+        with self.assertRaisesRegex(ValueError, "callback"):
+            self.poll()
+        self.env.finish.assert_called_once_with(self.owner)
+        self.button.state.assert_called_with(["!disabled"])
+        self.assertFalse(self.task.running)
+
+    def test_closed_error_is_logged_without_touching_destroyed_widgets(self):
+        self.task.run(Mock(side_effect=ValueError("closed failure")), self.finished, "Test")
+        self.task.closed = True
+        self.button.reset_mock()
+        self.poll()
+        self.button.state.assert_not_called()
+        self.finished.assert_not_called()
+        self.say.assert_not_called()
+        self.assertIn("closed failure", self.env.emit.call_args.args[0])
+        self.env.finish.assert_called_once_with(self.owner)
+
+    def test_closed_apply_report_uses_supplied_owner_before_release(self):
+        def report(value, error):
+            self.assertIsNone(value)
+            self.assertIsInstance(error, ValueError)
+            self.env.finish.assert_not_called()
+        self.task.run(Mock(side_effect=ValueError("probe")), self.finished,
+                      "Test", owner=self.owner, after_close=report)
+        self.task.closed = True
+        self.poll()
+        self.env.begin.assert_not_called()
+        self.env.finish.assert_called_once_with(self.owner)
+
+    def test_start_failure_is_logged_and_releases_owner(self):
+        self.env.root.after.reset_mock()
+        with patch.object(panel_widgets.threading, "Thread", return_value=types.SimpleNamespace(
+                start=Mock(side_effect=RuntimeError("start")))):
+            with self.assertRaisesRegex(RuntimeError, "start"):
+                self.task.run(Mock(), self.finished, "Test")
+        self.env.finish.assert_called_once_with(self.owner)
+        self.env.emit.assert_called_once()
+        self.env.root.after.assert_not_called()
+        self.button.state.assert_called_with(["!disabled"])
+        self.assertFalse(self.task.running)

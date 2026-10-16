@@ -2,6 +2,12 @@
 
 > Nachpruefung am 15.10.2026: Callback-/Menueschutz und no_proxy korrigiert.
 > Aktueller Stand im Abschnitt "Korrekturen und Nachpruefung".
+> Fortsetzung am 16.10.2026: D7/D8 ohne Codeaenderungen nachgeprueft;
+> aktuelle Belege und Praezisierungen stehen am Dateiende.
+> Danach am 16.10.2026 D8 auf Nutzerauftrag korrigiert; neuester Stand
+> in "Umsetzung von D8 am 16.10.2026".
+> Danach D7 auf Nutzerauftrag umgesetzt; aktueller Stand im Schlussabschnitt
+> "Umsetzung von D7 am 16.10.2026". Aeltere Offenmeldungen sind historisch.
 
 Stand: 15. Oktober 2026.
 
@@ -349,3 +355,272 @@ der Test sichert damit die zu enge Annahme hinter D3 ab.
   Kein Panelimport/-start, kein pythonw-Gesamtlauf und keine Netzanfrage in dieser
   Tranche. D6/D7/D8 bleiben offen; insbesondere ist die Pruefadresssuche weiterhin
   synchron und es gibt keine Mehrprozess-Logpruefung.
+
+## Fortsetzung am 16.10.2026: D7 und D8
+
+Keine neue Korrekturtranche. Anwendungscode und Repositorytests blieben
+unveraendert. Vollstaendige Belege, Vorschlaege und Abnahmekriterien stehen in
+der [aktuellen Gesamtbilanz](review-aenderungsvorschlaege.md#review-fortsetzung-offene-transfer--log--und-dialogbefunde).
+
+- **D7 [mittel] praezisiert:** Anders als im historischen Erstbefund
+  beschrieben, warnt das Hauptfenster bereits bei einer fehlenden Sitzung.
+  Der Aufrufer wurde gelesen, das Panel nicht gestartet. Offen bleiben
+  verschluckte spaetere Schreib-/Flushfehler und eine fehlende CLI-Startwarnung.
+  Neu reproduziert: Auch nach einem Fehler beim ersten Flush kann open_session
+  ein Session-Objekt liefern; die GUI-Pruefung auf None greift dann nicht.
+- **D7 Mehrprozessbeleg:** Zwei echte Python-Prozesse mit identischer
+  vorgegebener Sekunde wurden nach der Namenswahl synchronisiert. Beide
+  oeffneten dieselbe Logdatei: zwei Sitzungen, eine Datei. Keine echte
+  Rechteaenderung. Die kurzen Meldungen beider Prozesse blieben lesbar;
+  Datenverlust oder kaputte Langdatensaetze sind damit nicht bewiesen.
+- **D8 [hoch] jetzt laufzeitbestaetigt:** Echter isolierter Tk-Dialog mit
+  synthetischen Eingaben, ohne Panelstart. Evergreen, Adresspruefung und
+  Uebernahme-Probelauf wurden mit jeweils 80 ms verzoegerter Antwort
+  ausgefuehrt. Der Abruf lief jeweils im Tk-Thread, der Callback brauchte
+  mindestens 70 ms und ein faelliger 1-ms-Timer wurde erst danach verarbeitet.
+  Keine echte Netzabfrage oder Behauptung ueber reale Herstellerlatenz.
+- **D8 Besitzluecke:** Nach einer Klartextantwort erfolgt die zusaetzliche
+  fetch_version-Pruefung erst nach env.finish(owner). Beim zweiten Abruf
+  war in der Probe kein Besitzer mehr aktiv. Bei der spaeteren asynchronen
+  Umsetzung muss dieser zweite Abruf zum selben Auftrag gehoeren.
+- **Pruefung:** Zusammen mit E3 insgesamt 59 erfolgreiche Faelle:
+  48 vorhandene Tests und elf neue Belegproben im externen Sitzungsspeicher.
+  Diese neuen Proben bestaetigen bestehende Fehler; keine Behebung behauptet.
+  Netzwerk und echte Geheimkonfiguration waren gesperrt.
+
+## Umsetzung von D8 am 16.10.2026
+
+### Netzarbeit und Auftragsbesitz
+
+[panel_checkurl.py](../bin/win/panel_checkurl.py) fuehrt keine Netzabfrage
+mehr unmittelbar im Tk-Rueckruf aus. Die abgedeckten Wege sind:
+
+- Evergreen-Katalog und Suchauswertung;
+- GitHub-Suche;
+- Chocolatey-Paketabfrage und anschliessendes Lesen des AU-Skripts;
+- Auswahl und Abruf eines Evergreen-Manifests;
+- Adressabruf mit JSON-/XML-Feldauswahl; bei Klartext gehoert der zweite
+  fetch_version-Abruf zum selben, noch reservierten Auftrag;
+- Probelauf nach Anklicken eines JSON-/XML-Feldes;
+- Probelauf nach Speichern der Pruefeinstellungen.
+
+Feldwerte und Auswahl werden im Tk-Faden erfasst. Der Arbeitsthread
+erhaelt nur diese Werte, liest die Konfiguration und ruft die bestehenden
+Fach-/HTTP-Funktionen auf. Resultat oder Ausnahme reisen ueber eine
+Queue zurueck; ausschliesslich der Tk-Faden prueft Gueltigkeit,
+aktualisiert Widgets und gibt die genaue Auftragskennung frei.
+update_idletasks ist kein Ersatz fuer diese Trennung mehr.
+
+Hierzu wurde das vorhandene Hintergrund-/Queue-Muster aus
+[panel_downloadurl.py](../bin/win/panel_downloadurl.py) als gemeinsamer
+[DialogTask](../bin/win/panel_widgets.py) herausgeloest. Die Download-
+und Pruefadressdialoge verwenden denselben Helfer. Im Unterschied zum
+bisherigen lokalen Helfer wird der Besitzer erst nach Ergebnisrueckruf
+oder Fehlerbehandlung freigegeben, auch wenn der Ergebnisrueckruf wirft.
+Ein Folgeabruf im Download-Dialog wird ueber den naechsten Tk-Durchlauf
+gestartet, damit er erst nach Freigabe einen neuen Besitzer anfordert.
+
+### Eingabeaenderung, Dialogschluss und Fehler
+
+Aktionstasten bleiben bis zum konsumierten Abschluss gesperrt; ein
+fertiger Arbeitsthread allein erteilt noch keine Startfreigabe.
+Die Pruefadresssuche zaehlt jede Eingabeaenderung. Ein Ergebnis mit alter
+Revision wird verworfen und protokolliert, selbst wenn der Text inzwischen
+wieder dem Ausgangstext entspricht. Ein Manifest muss weiterhin zur
+ausgewaehlten Fundstelle passen.
+
+Abbrechen, Fensterschliesskreuz und externe Zerstoerung des Dialogfensters
+markieren ihn geschlossen. Noch ausstehende Such-/Pruefantworten werden
+nicht mehr angezeigt; die Queue wird ueber das Hauptfenster weiter
+abgeholt. Die Kennung bleibt bis zum Abschluss reserviert. Fehler nach
+Dialogschluss werden protokolliert, keine zerstoerten Widgets angesprochen.
+Arbeit-, Threadstart- und Ergebnisrueckruffehler lassen den Besitzer
+nicht dauerhaft gesperrt; Start-/Callbackfehler werden nicht verschluckt.
+
+Uebernehmen schreibt wie bisher die Einstellungen lokal und schliesst
+das Fenster; nur der bisher blockierende Probelauf ist nun asynchron.
+Dessen Ergebnis oder Fehler geht auch nach Dialogschluss ins Protokoll,
+die Produktliste wird aktualisiert. Fehler beim Schreiben werden explizit
+angezeigt und protokolliert; dann wird kein Probelauf gestartet.
+
+### Verifikation
+
+**314 gezielte Windows-Tests erfolgreich.** Darunter 24 neue Methoden
+in [test_panel_checkurl.py](../tests/test_panel_checkurl.py):
+16 Faelle mit echtem isoliertem Pruefadressdialog, ein Fall mit echtem
+Download-Dialog fuer den Folgeabruf sowie sieben gezielte Helferfaelle.
+Vier Kernregressionen scheiterten zuerst am vorherigen Code:
+Katalog, Adressabruf und Uebernahme blockierten den Tk-Faden; der
+Klartext-Zweitabruf lief nach Freigabe ohne Besitzer.
+
+Die neuen Faelle halten Antworten ueber Events explizit zurueck,
+pruefen Abrufe ausserhalb des Tk-Fadens und lassen waehrenddessen
+faellige Tk-Timer laufen. Das ist kein Vergleich geschaetzter
+Herstellerlatenzen. Alle oben aufgefuehrten Netzwege sind abgedeckt,
+ausserdem Eingaberevision einschliesslich Wiederherstellen des alten
+Textes, Doppelstart, Schliessen/Zerstoeren, Fehleranzeige mit Wiederholung,
+Speicherfehler und ein fehlgeschlagener Probelauf nach Dialogschluss.
+Arbeit, Auswertung und Auftragskennung sind getrennt geprueft.
+
+Die bestehenden Download-Dialogtests fuer spaete Ergebnisse,
+gewechselte Seite, fehlgeschlagenes Nachladen, Probelauf nach
+Dialogschluss und Regex-Zeitlimit blieben erfolgreich, ebenso
+Versions-, Panel-, Modul- und Transferregressionen. Der bereits
+vorhandene Download-Besitztest wurde auf den gemeinsamen Helfer umgestellt.
+
+**199 kopflose Testausfuehrungen unter WSL erfolgreich.** Der erste
+optionale WSL-Lauf hatte zehn Fehler ausschliesslich wegen dort fehlendem
+tkinter in bestehenden GUI-Tests. Keine Installation vorgenommen; die
+anschliessende Auswahl enthaelt nur kopflose Helfer-/Fachtests.
+Die echten GUI-Faelle wurden unter Windows erfolgreich ausgefuehrt.
+
+Pylance in den drei Anwendungsmodulen und dem neuen Testmodul ohne
+Fehler-/Warndiagnosen; nur Hinweise auf unbenutzte Parameter.
+Syntax neun betroffener/bisheriger Pythondateien und Beispiel-TOML
+erfolgreich geprueft. Ausfuehrung mit dem vorhandenen geschuetzten Treiber
+`files\validate_wsl_source.py` im Sitzungsordner
+`ea4f59cc-00bb-48eb-9a11-5ecbcac32389`; echte lokale Geheimkonfiguration
+und Python-Netzzugriff gesperrt. Die alten D8-Fehlerproben bleiben
+historische Nachweise, keine aktuelle Erfolgssuite.
+
+### Abschluss und Grenzen
+
+D8 ist korrigiert; die obigen Offenmeldungen beschreiben den historischen
+Stand. Schliessen ist kein harter HTTP-Abbruch: laufende Abfragen nutzen
+weiterhin die bisherigen Zeitlimits, solange bleibt der Auftrag reserviert.
+Keine Aenderung der allgemeinen TOML-Schreibsemantik oder anderer
+Reviewpakete. D7, E11 und Clientintegration bleiben offen.
+
+README und Anleitung erklaeren die neue Ausfuehrung und Schliesssemantik.
+Vorhandene Nutzer-/Produktaenderungen blieben unangetastet; kein
+Panel-/Starterstart, Server-/Herstellerzugriff, produktiver Sync, Build,
+Lesen der echten Geheimkonfiguration oder Commit.
+
+## Umsetzung von D7 am 16.10.2026
+
+Der Nutzer hat die vorgeschlagene Fehlerpolitik und die lesbare Anzeige
+freigegeben: Ein Dateilogfehler soll den Auftrag nicht abbrechen, aber niemals
+als weiterhin gesunde Protokollierung erscheinen. D7 ist in diesem Umfang
+umgesetzt.
+
+### Sitzungsdatei, Fehler und Aufbewahrung
+
+[logfile.py](../bin/win/logfile.py) fuehrt die Zustaende `active`, `failed`
+und `closed`. Auch das erste Schreiben und Flushen wird geprueft; ein dabei
+fehlgeschlagenes Log gilt nicht als erfolgreich geoeffnet.
+Anlege-, Schreib-, Flush- und Schliessfehler erzeugen einmal je betroffenem
+Log eine Meldung mit Ziel, Operation und Ursache. Weitere Schreibversuche
+auf dem fehlgeschlagenen Sink unterbleiben. Eine bewusste neue Sitzung
+nach dem Schliessen ist moeglich, kein stilles Wiedereroeffnen oder
+automatisches Ersatzlog.
+
+Dateinamen enthalten Mikrosekunden, PID und Zufallskennung; die Anlage erfolgt
+exklusiv mit begrenzter Kollisionswiederholung. Eine dauerhafte
+`.ofw-log.lock` serialisiert Reservierung und Rotation ueber Prozessgrenzen.
+Windows verwendet dafuer `msvcrt`, POSIX `flock`. Aktive Windows-Dateien werden
+ueber ihre fehlende Loeschfreigabe erkannt, ohne sie umzubenennen oder zu
+loeschen; POSIX-Sitzungen halten eine eigene Dateisperre.
+Damit bleiben auch bei `keep=0` alle aktiven Sitzungen erhalten.
+Standardmaessig werden je Praefix die juengsten 30 abgeschlossenen Sitzungen
+zusaetzlich zu aktiven Logs aufbewahrt. Nur bekannte regulaere Sitzungsdateien
+werden bereinigt; Fehler der Pflege werden gesondert gemeldet.
+Die Sperrdatei nicht manuell entfernen: Betriebssystem-Sperren werden
+auch nach einem Prozessabbruch freigegeben, ohne die Datei loeschen zu muessen.
+
+Der bisherige RFC-5424-Dateiaufbau einschliesslich Mehrzeilenrahmung bleibt
+erhalten. Zeit und Aktionskontext werden beim Erzeugen einer Meldung erfasst,
+nicht erst beim spaeteren Leeren der Tk-Warteschlange.
+
+### Panel, CLI und Starter
+
+[LogView](../bin/win/panel_widgets.py) buendelt lesbare Darstellung,
+Farben, Logzustand, Leeren und Export. Uhrzeit, Stufe und bekannter
+Produkt-/Aktionskontext stehen vor der Meldung; Folgezeilen sind ausgerichtet.
+Explizite Erfolgsmeldungen werden als Erfolg dargestellt, nicht beliebige
+unauffaellige Ausgaben pauschal als erfolgreich eingestuft.
+Der Runner setzt den bekannten Produktkontext und eine eindeutige abschliessende
+Ergebnisstufe; URL-Dialoge reichen ihren Kontext auch in Arbeit und Rueckruf
+weiter. Kontext wird anschliessend wiederhergestellt.
+
+[opsi_panel.py](../bin/win/opsi_panel.py) stellt den dauerhaften Logfehlerhinweis
+ausserhalb des einklappbaren Logbereichs dar. Die Anzeige und ihre Warteschlange
+funktionieren nach einem Dateifehler weiter; Hinweise werden direkt angezeigt,
+nicht erneut durch den fehlgeschlagenen Dateischreiber geschickt.
+Beim Fensterschluss werden neue Schliess-/Pflegefehler noch vor der Zerstoerung
+angezeigt. Der [CLI-Runner](../bin/win/panel_runner.py) und CLI-Einstieg melden
+Logfehler auf stderr, auch nach dem letzten Blockflush und Schliessen.
+Der fachliche Rueckgabecode bleibt von einem blossen Logfehler unveraendert.
+Der [Starter](../bin/win/opsi_panel.pyw) nimmt Logfehler in seinen Absturzbericht
+auf, ohne einen bekannten fehlgeschlagenen Sink erneut zu oeffnen.
+Seine schon bestehende temporaere Absturzbericht-Datei bleibt erhalten;
+sie ist kein neu eingefuehrtes Ersatzlog fuer den Normalbetrieb.
+
+Hochscrollen haelt die Leseposition bis zur Rueckkehr ganz ans Ende.
+"Anzeige leeren" entfernt weder das Sitzungslog noch den Fehlerhinweis.
+"Protokoll speichern" exportiert den aktuellen lesbaren Anzeigetext mit
+Dateiauswahl und eindeutigem Namensvorschlag, ohne vorhandene Dateien zu
+ueberschreiben. Abbruch erzeugt keinen Export; Fehler ergeben keine
+Erfolgsmeldung. Eine bei Schreibfehler nur teilweise entstandene Exportdatei
+kann fuer die Diagnose erhalten bleiben.
+
+### Nachweise und korrigierte Zwischenstaende
+
+**385 gezielte Windows-Tests erfolgreich**, darunter **31 neue D7-Methoden**
+in [test_log_reliability.py](../tests/test_log_reliability.py):
+26 kopflose Faelle und fuenf echte isolierte Tk-Faelle.
+Bestehende Log-, Dialog-, Panel-, Versions-, Server- und Transportregressionen
+bleiben erfolgreich. Die Auswahl fuehrt keine produktiven Auftraege aus.
+
+- Fehlerattrappen pruefen Oeffnen, erstes und spaeteres Schreiben/Flushen,
+  Schliessen, genau eine Meldung und unterbleibende Wiederholungen.
+  Auch die GUI-Nachrichten landen nach einem Dateifehler weiter in der Queue.
+- Zwei gleichzeitig laufende echte Python-Prozesse verwenden bei festgehaltener
+  gleicher Zeit verschiedene Dateien. Jeweils eigene 16-KB-Nachrichten bleiben
+  getrennt. Rotation mit null aufzubewahrenden Altlogs entfernt keine aktive
+  Datei. Ein eigener synthetischer Kindprozess wird gezielt beendet;
+  danach funktionieren Sperruebernahme und Bereinigung ohne manuelles
+  Entfernen einer vermeintlich veralteten Sperrdatei.
+- Rueckrufe, Kontextwiederherstellung, identischer fest vorgegebener Zeitstempel
+  in Datei und Queue, CLI-Ergebniscode, Schliesswarnung vor Fensterende,
+  Exportabbruch/-fehler/-erfolg und Starter-Fehlerbericht sind direkt geprueft.
+  Der Starter wurde dazu nicht gestartet; sein Loggingblock wird AST-isoliert
+  ausgefuehrt.
+- Echte Tk-Faelle pruefen Mehrzeilenansicht/Farben, fortgesetzte Anzeige nach
+  Fehler, dauerhaften Hinweis trotz Leeren, unveraendertes Sitzungslog,
+  Klartextexport ohne Ueberschreiben und Scrollposition.
+  Die Regression mit nur einer Zeile Abstand zum Ende eines 10.000-Zeilen-Logs
+  scheiterte zuerst am Schwellwert `.999`; Nachfuehren ist jetzt nur bei
+  vollstaendig erreichtem Ende erlaubt.
+
+Ein zwischenzeitlicher grosser Testlauf zeigte Tk-Variablenfinalisierung in einem
+Arbeitsthread und daraus folgende Zeitueberschreitungen. Die Arbeitshuelle
+haelt jetzt nur Arbeit, Queue und unveraenderliche Kontextwerte, nicht das
+GUI-Auftragsobjekt. Die zyklischen Tk-Testobjekte werden im Hauptfaden
+bereinigt; die abschliessenden Laeufe sind ohne diese Fehler erfolgreich.
+
+**265 kopflose WSL-Testausfuehrungen erfolgreich**, einschliesslich derselben
+Mehrprozessfaelle mit POSIX-Sperren. Tk ist dort nicht installiert; die echten
+GUI-Nachweise stammen aus Windows. Syntax von **15 Pythondateien** und
+Beispiel-TOML erfolgreich geprueft. Pylance in den untersuchten D7-Modulen
+ohne Fehler-/Warndiagnosen; Informationshinweise auf unbenutzte Parameter
+und plattformabhaengig unerreichbaren Code bleiben.
+Der geschuetzte Sitzungstreiber sperrt echte lokale Geheimkonfiguration
+und Python-Netzzugriff.
+
+### Grenzen und Abschluss
+
+Native Windows- und Linux/WSL-Sperren sind jeweils geprueft, nicht gemischte
+Windows-/WSL-Zugriffe auf ein gemeinsames Verzeichnis oder beliebige
+Netzdateisysteme. Flushen ersetzt kein `fsync` und garantiert keine
+Stromausfallsicherheit. Eine Groessenobergrenze wurde nicht eingefuehrt.
+Bei Dateiausfall ist die Anzeige nutzbar, aber kein Ersatz fuer ein
+vollstaendiges Sitzungslog; Export an einen beschreibbaren Ort bleibt
+eine bewusste Nutzeraktion.
+
+D7 ist abgeschlossen. E11, Clientintegration und die weiteren im
+[Review-Stand](review-stand.md) aufgefuehrten Befunde bleiben offen.
+README und Anleitung wurden aktualisiert. Keine neuen Abhaengigkeiten,
+kein Panel-/Starterstart, kein Server-/Herstellerzugriff, produktiver Sync,
+Build, Lesen der echten Geheimkonfiguration oder Commit.
+Vorhandene Nutzer-/Produktaenderungen und die bestehenden Dokumentloeschungen
+blieben unangetastet.

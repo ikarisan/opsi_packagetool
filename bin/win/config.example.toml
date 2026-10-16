@@ -52,6 +52,14 @@ address_family = "auto"
 # wenn WSL zwar da, das rsync darin aber unbrauchbar ist.
 transport = "auto"
 
+# Optionale lokale Quell-IP fuer SSH innerhalb von WSL (nur rsync).
+# Leer = Auswahl durch WSL. Hilft bei mehreren IP-Adressen auf derselben
+# Schnittstelle, wenn WSL sonst die falsche Absenderadresse verwendet.
+# Die Adresse muss in WSL vorhanden sein und zu address_family passen.
+# Keine automatische Adresswahl, keine Aenderung von Routen und kein sudo.
+# Beispiel: wsl_source_ip = "192.168.201.2"
+wsl_source_ip = ""
+
 # Nur fuer den rsync-Weg.
 #
 # Der private Schluessel liegt im Windows-Benutzerverzeichnis und
@@ -62,6 +70,8 @@ transport = "auto"
 #
 # Auf false setzen, wenn kein privater Schluessel in WSL liegen soll -
 # dann muss der Schluessel dort von Hand mit passenden Rechten liegen.
+# Der Verbindungstest kopiert keine Schluessel: bei true prueft er nur
+# eine schon vorbereitete WSL-Kopie und meldet, wenn diese fehlt.
 wsl_key_copy = true
 
 

@@ -3,6 +3,16 @@
 > Nachpruefung am 15.10.2026: Erste Transfer-/Loesch-/Abrufkorrekturen umgesetzt.
 > Aktueller Stand und eine Praezisierung des alten E5-Belegs im Abschnitt
 > "Korrekturen und Nachpruefung".
+> Fortsetzung am 16.10.2026: E3 ohne Codeaenderungen mit realem lokalem
+> Entpacken nachgeprueft; aktueller Beleg steht am Dateiende.
+> Anschliessend am 16.10.2026 auf Nutzerfreigabe lesende Serverinventur;
+> Umfang und Ergebnisse im Schlussabschnitt "Lesende Serverpruefung".
+> Nachtrag um 12:33 Uhr: WSL-Quelladressbindung erfolgreich geprueft;
+> siehe "WSL-Quelladressbindung", weiterhin ohne Code-/Routenaenderung.
+> Anschliessend auf ausdruecklichen Auftrag implementiert: wsl_source_ip
+> und separater WSL-Paneltest. Aktueller Umsetzungsstand am Dateiende.
+> Neuester Stand: E3 nach abgestimmtem Umfang korrigiert; siehe
+> "Umsetzung von E3 am 16.10.2026". Die alten E3-Belege bleiben historische Regressionen.
 
 Stand: 15. Oktober 2026.
 
@@ -498,3 +508,411 @@ Wichtige Aussagegrenzen:
 - **Offen:** E3 (vollstaendiger konsistenter Archivspiegel und entfernte
   Werkzeuge) und E11 (paralleles Einspielen) bleiben offen. Kein reales
   rsync/SSH, keine Paketinstallation oder Serverloeschung wurde ausgefuehrt.
+
+## Fortsetzung am 16.10.2026: E3
+
+**E3 [hoch] bleibt offen und ist jetzt auch am Auspackergebnis bestaetigt.**
+Die Originalfunktionen _sync_up_scp und sync_tools erzeugten Archive aus
+Wegwerfdaten. Statt SSH fuehrte die ersetzte Runnergrenze nur Windows-tar
+gegen ein lokales Wegwerfziel aus. Der unveraenderte erzeugte Remotebefehl
+endet weiterhin mit `tar xzf -`, ohne Loesch-/Spiegelschritt.
+
+Drei konkrete Ergebnisse:
+
+1. Ausgewaehltes Produkt: Nach dem Wechsel auf `new.msu` blieb `old.msu`
+   daneben erhalten.
+2. Nicht ausgewaehltes Produkt: Neue Metadaten fuer `new.msu` wurden
+   uebertragen, die Datei selbst nicht; die alte `old.msu` blieb liegen.
+3. Werkzeugabgleich: Ein lokal entferntes Werkzeug blieb im Ziel, obwohl
+   der neue Merkzettel beim Manifestvergleich keine Differenz mehr ergab.
+
+Die Generatorfolge ist weiterhin ein gelesener Pfad: Bei copy_source_dir
+werden alle unmittelbaren Dateien des Installerordners kopiert. Kein Paket
+und kein Installer wurden ausgefuehrt. Kein Server, Netz oder rsync, keine
+echte Geheimkonfiguration und kein Panel-/sync.ps1-Start.
+
+Keine Anwendungscode- oder Repositorytestaenderung. Die
+[aktuelle Gesamtbilanz](review-aenderungsvorschlaege.md#review-fortsetzung-offene-transfer--log--und-dialogbefunde)
+enthaelt die praezisierten Korrekturvorschlaege, Abnahmekriterien und den
+externen wiederholbaren Prueftreiber. Zusammen mit D7/D8: 59 erfolgreiche
+Prueffaelle, davon elf neue Belegproben fuer noch bestehende Fehler.
+
+## Lesende Serverpruefung am 16.10.2026
+
+Auf ausdruecklichen Nutzerauftrag, Abschluss der Inventur um 11:46 Uhr.
+Die vorherigen Aussagen "kein Serverzugriff" beziehen sich auf die jeweils
+beschriebenen frueheren Pruefphasen, nicht auf diese zusaetzliche Inventur.
+
+### Zugang, Pfade und Transferweg
+
+- Windows-OpenSSH erreichte `adminuser@192.168.201.6` mit dem bereits
+  vorhandenen Schluessel `~/.ssh/opsi_paketbau`. BatchMode aktiv,
+  Passwortanmeldung deaktiviert, StrictHostKeyChecking=yes und
+  UpdateHostKeys=no. Kein Lesen/Ausgeben von Schluesselinhalten durch den
+  Prueftreiber und keine Schluesselkopie nach WSL.
+- Nutzerangabe `remote_path = "opsi-framework"` wurde beim SSH-Start in
+  `/home/adminuser` als `/home/adminuser/opsi-framework` aufgeloest.
+- Repository und sein Buildverzeichnis vorhanden, `dist` dort nicht
+  vorhanden. Standarddepot `/var/lib/opsi/depot` und Paketablage
+  `/var/lib/opsi/repository` vorhanden; die aufgeloesten Pfade sind identisch.
+  Die Verzeichnisse sind fuer adminuser les- und laut access-Pruefung
+  schreibbar; keine Schreibprobe ausgefuehrt.
+- Im Buildverzeichnis 32 unmittelbare Unterverzeichnisse, im Depot 76
+  unmittelbare Unterverzeichnisse, in der Paketablage 46 unmittelbare
+  .opsi-Dateien. Das sind Dateisystemzahlen, **keine** erneut abgefragten
+  opsi-Produkt-/Clientzuordnungen.
+- Serverwerkzeuge: Python 3.12.3, GNU tar 1.35, rsync 3.2.7.
+  `/usr/bin/opsi-cli` und `/usr/bin/opsi-package-manager` vorhanden;
+  beide wurden nicht ausgefuehrt.
+
+**Aktuelle Betriebsgrenze:** Der Nutzer gab `transport = auto` an.
+Die Originalfunktion detect_mode waehlt auf diesem Arbeitsplatz `rsync`,
+weil WSL-rsync 3.4.1 verfuegbar ist. Ein gezielter TCP-Verbindungsversuch
+aus WSL zu `192.168.201.6:22` scheiterte mit Errno 113 / No route to host,
+eine spaetere Wiederholung mit Timeout nach fuenf Sekunden. Gleichzeitig
+funktionierten die Windows-SSH-Inventuren. Eine WSL-Routenabfrage lieferte
+einen Eintrag ueber eth1; deshalb keine Behauptung, dass nur ein fehlender
+Routingtabelleneintrag die Ursache sei. VPN-/Firewall-/WSL-Ursache nicht
+abschliessend diagnostiziert.
+
+Die Autoerkennung prueft nur die lokale Werkzeugverfuegbarkeit; sync_up
+wechselt nach einem rsync-Fehler nicht automatisch auf den Archivweg.
+Das ist eine bestaetigte aktuelle Transferhuerde, keine neue Manifestabweichung
+und kein durchgefuehrter fehlgeschlagener Sync. Vor kuenftigen Transfers
+entweder WSL-Verbindung beheben oder den Archivweg ausdruecklich waehlen.
+Noch keine Konfiguration oder Netzwerkeinstellung geaendert.
+
+### Werkzeugmerkzettel gegen wirklichen Bestand
+
+- `.ofw-tools.json` ist gueltiges JSON mit 44 gueltigen Pfad-/SHA-256-Eintraegen.
+- Alle 44 relevanten Dateien unter bin, common und framework.toml wurden
+  auf beiden Seiten tatsaechlich gehasht. Der lokale Erfassungssatz stimmt
+  zusaetzlich mit der Originalfunktion tool_manifest ueberein.
+- Lokal gegen Server, Merkzettel gegen Server und lokal gegen Merkzettel:
+  jeweils **null fehlende, null geaenderte und null zusaetzliche** Dateien.
+- Geheimkonfigurationen, Cache-/Arbeitsdateien und ausgeschlossene
+  Verzeichnisse gehoeren nicht zu diesem Vergleich. Kein Lesen lokaler oder
+  entfernter bin/win/config.toml. Keine uebersprungenen Symlinks und keine
+  Erfassungsfehler in den relevanten untersuchten Bereichen.
+
+Damit gibt es aktuell keinen Anlass, Werkzeuge auf Verdacht zu loeschen oder
+erneut zu uebertragen. Der bekannte E3-Fehler bei kuenftig entfallenen
+Werkzeugen bleibt durch die Offline-Probe belegt.
+
+### Produktquellen und moegliche Altdateien
+
+Lokal 39 Produktquellverzeichnisse, auf dem Server 33. Nur lokal vorhanden:
+`acrobat-reader`, `brother-pt-9700pc-driver`, `brother-ptouch-editor5`,
+`inkscape`, `paint.net`, `xca`. Keine nur serverseitigen Produkte.
+
+Bei 27 der 33 gemeinsamen Produkte unterscheiden sich product.toml und/oder
+probe.json im SHA-256-Vergleich. Bei 16 dieser 27 Produkte unterscheiden
+sich zusaetzlich die Groessen mindestens einer Payload-Datei unter gleichem
+Namen, etwa bei 7zip, Firefox und Git. Das beweist unterschiedliche
+Quellstaende, aber weder eine bestimmte Synchronisationshistorie noch
+fehlerhafte installierte Produkte.
+
+Unter allen 33 gemeinsamen Produkten sind die Payload-Dateinamen auf beiden
+Seiten gleich; keine nur serverseitigen oder nur lokalen Payload-Dateinamen.
+Alle auf dem Server deklarierten Installer existieren relativ zum jeweiligen
+Produktverzeichnis. Die erste Hilfsauswertung hatte faelschlich relativ zu
+files statt zum Produktverzeichnis geprueft; nach Abgleich mit Generator und
+Panel wurde der externe Prueftreiber korrigiert und die Inventur wiederholt.
+Es wurde **kein** tatsaechlich fehlender deklarierter Installer festgestellt.
+
+**Grenze:** Installerinhalte wurden nicht gelesen/gehasht. Namens-/Groessengleichheit
+beweist keine Inhaltsgleichheit; zusaetzliche MSUs waeren auch nicht ohne
+Pruefung ihrer Checkpointrolle als verwaist zu behandeln. Im aktuellen Bestand
+ist kein eindeutig loeschbarer E3-Altbestand nachgewiesen. Das hebt den
+reproduzierten Archivfehler nicht auf, sondern trennt Codefehler und
+momentanen produktiven Befund.
+
+### Nachweise und Schutzgrenzen
+
+Prueftreiber `files\inspect_review_server.py` und vollstaendiger
+JSON-Bestand `files\server_inventory_2026-10-16.json` liegen ausserhalb des
+Repositories im persistenten Copilot-Sitzungsordner
+`ea4f59cc-00bb-48eb-9a11-5ecbcac32389`. Der Treiber uebermittelt nur ein
+lesendes Pythonprogramm ueber SSH-stdin, mit `python3 -B -`; er legt keine
+Pruefdateien auf dem Server an. Die lokale Geheimkonfiguration ist durch
+einen Oeffnungsschutz gesperrt, entfernte Geheimkonfigurationen sind vor
+dem Dateilesen ausgeschlossen. SSH selbst nutzt nur den angegebenen
+vorhandenen Schluessel.
+
+Kein Sync, kein remote tar-Entpacken, kein Build, kein Installer, keine
+Paketmanager-/Dienstabfrage und keine ausdrueckliche entfernte
+Dateiaenderung. Keine weitere Code-/Repositorytestaenderung, keine neue
+Abhaengigkeit und kein Commit. Die Inventur ist kein atomarer Snapshot
+und keine Freigabe fuer produktive Transfers oder Installationen.
+
+## WSL-Quelladressbindung am 16.10.2026
+
+Nach dem Nutzerhinweis zur falschen Absenderadresse wurde der zuvor
+fehlgeschlagene WSL-Zugang gezielt weiter untersucht. Abschluss der
+reproduzierbaren Probe um 12:33 Uhr, keine Netzwerkkonfiguration geaendert.
+
+### Vergleich ohne und mit expliziter Quelle
+
+`ip -j -4 address show` zeigt auf eth1 die beiden globalen Adressen
+`10.10.0.2/16` und `192.168.201.2/24`. Die Standardauswahl von
+`ip -4 route get 192.168.201.6` ist `dev eth1 src 10.10.0.2`.
+Die Abfrage mit `from 192.168.201.2` verwendet ebenfalls eth1.
+
+| Probe | Ergebnis |
+|---|---|
+| Ungebundener TCP-Aufbau zu Server-Port 22 | Timeout nach rund vier Sekunden. |
+| `ping -I 192.168.201.2` zum Server | Zwei Antworten, kein Paketverlust. |
+| TCP mit source_address `192.168.201.2` | SSH-Banner nach rund 14 ms; lokale Socketadresse bestaetigt. |
+| WSL-SSH mit `-b 192.168.201.2` | Authentifizierter lesender Befehl als adminuser, Exit 0. |
+| WSL-rsync mit gebundenem SSH ueber `-e` | `--list-only` fuer `opsi-framework/.ofw-tools.json`, Exit 0. |
+
+Fuer SSH wurde der schon vorhandene
+`/home/shinji/.ssh/opsi-framework-opsi_paketbau` genutzt. Als read-only
+UserKnownHostsFile diente die bereits vorhandene Windows-known_hosts-Datei
+ueber ihren WSL-Pfad. StrictHostKeyChecking=yes und UpdateHostKeys=no;
+keine neue Vertrauensentscheidung, keine Schluesselkopie.
+
+Die Gegenprobe bestaetigt die Quelladressauswahl als konkrete
+Verbindungsursache in dieser Umgebung. Keine Behauptung, dass alle anderen
+WSL-Netzprobleme damit ausgeschlossen sind. Es wurde nur eine Datei
+aufgelistet, nicht uebertragen; dies ist kein erfolgreicher Repositorysync.
+Die Systemroute und das bisherige Panelverhalten sind unveraendert.
+
+### Empfohlene Umsetzung, noch nicht beauftragt oder implementiert
+
+**Explizite optionale Quell-IP statt automatischem sudo-route-Aufruf.**
+Der relevante Transport ist rsync **ueber SSH**, nicht der rsync-Daemon.
+Deshalb die Quelladresse am SSH-Kommando mit `-b` setzen, nicht allein mit
+rsync `--address`.
+
+Vorgeschlagene Konfiguration, derzeit noch ohne Wirkung im Anwendungscode:
+
+```toml
+[server]
+wsl_source_ip = "192.168.201.2"
+```
+
+- Fehlender/leerer Wert erhaelt die bisherige Quelladressauswahl.
+  Ein gesetzter Wert muss als IP-Literal validiert werden; ungueltiger
+  Typ, ungueltige IP, widersprechende address_family oder nicht verfuegbare
+  lokale WSL-Adresse muessen erklaert fehlschlagen, nicht still ignoriert werden.
+- Den Parameter nur fuer den WSL-SSH-Aufruf des rsync-Wegs verwenden.
+  Native Windows-SSH-/scp-Aufrufe und der Werkzeugabgleich per Archiv
+  bleiben unveraendert.
+- In _sync_up_rsync die SSH-Argumente strukturiert bilden und fuer den
+  rsync-Parameter `-e` shellgerecht quotieren. Quell-IP und vorhandener
+  Schluesselpfad muessen jeweils ein einzelnes Argument bleiben.
+- Den Panel-Verbindungstest mitziehen: Server.test prueft derzeit nur
+  natives SSH. Bei aktivem rsync muss der WSL-Weg einschliesslich
+  Quelladresse getrennt sichtbar geprueft werden, ohne Sync auszufuehren.
+  Ein erfolgreicher nativer Test darf keine WSL-Erreichbarkeit behaupten.
+- Die Behandlung von Hostschluesselvertrauen und bereits vorhandenen bzw.
+  noch nicht vorhandenen WSL-Schluesseln beim Test ausdruecklich beachten;
+  der erfolgreiche Nachweis nutzte vorhandene Dateien, nicht den
+  Schluesselkopierweg der Anwendung.
+
+Automatische Auswahl waere ein gesonderter zweiter Schritt. In diesem
+konkreten Fall ist `192.168.201.2/24` die eindeutige lokale Adresse im
+Zielsubnetz. Allgemein sind Hostnamen mit mehreren Zieladressen, mehrere
+gleich passende lokale Adressen, VPNs, geroutete Ziele und IPv6 zu behandeln.
+Ohne eindeutiges Ergebnis nicht raten oder eine globale Route ueberschreiben.
+Das Panel sollte nicht beim Start sudo aufrufen oder Routen anderer
+Programme veraendern; die nachgewiesen funktionierende Prozessbindung
+benoetigt das nicht.
+
+**Abnahme einer spaeteren Implementierung:** Ohne Parameter unveraenderte
+Befehle; mit Parameter genau ein `-b <IP>` nur im WSL-SSH-Aufruf.
+IP-/Familien-/Adressverfuegbarkeitsfehler, quotierter Schluesselpfad und
+Windows-/Archiv-Unveraendertheit gezielt testen. Der Panel-Verbindungstest
+muss native und WSL-Ergebnisse trennen. Anschliessend denselben
+authentifizierten WSL-SSH- und rsync-list-only-Nachweis erneut durchfuehren;
+ein schreibender Sync braucht weiter eine gesonderte Freigabe.
+
+### Nachweise
+
+`files\verify_wsl_source_binding.py` und
+`files\wsl_source_binding_2026-10-16.json` liegen im persistenten
+Copilot-Sitzungsordner `ea4f59cc-00bb-48eb-9a11-5ecbcac32389`.
+Keine Route oder Interfaceadresse geaendert, kein sudo, kein Panelstart,
+keine Geheimkonfiguration gelesen, kein produktiver Transfer und keine
+Anwendungscodeaenderung. Keine Dateien auf dem Server angelegt oder
+bewusst geaendert und kein Commit.
+
+## Umsetzung von wsl_source_ip am 16.10.2026
+
+Der vorstehende Vorschlag zur **expliziten optionalen** Quelladresse ist
+jetzt umgesetzt. Die dortigen Aussagen "noch nicht implementiert" beschreiben
+den damaligen Untersuchungsstand. Keine automatische Adresswahl und kein
+sudo-/Routeneingriff hinzugefuegt.
+
+- [transport.py](../bin/win/transport.py) validiert den Parameter als
+  IP-Literal, normalisiert ihn und lehnt einen Widerspruch zu address_family
+  ab. Vor einer gebundenen WSL-Verbindung wird die Adresse gegen die
+  lokalen WSL-Adressen geprueft. Falsches JSON, Fehler/Timeout der
+  Adressabfrage und eine fehlende Adresse fuehren zu TransportError.
+- Die gemeinsame WSL-SSH-Befehlsbildung fuegt genau ein `-b <IP>` hinzu
+  und wird fuer rsync und test_wsl verwendet. Der rsync-Parameter `-e`
+  wird aus der Argumentliste shellgerecht quotiert, auch bei Leerzeichen
+  im Schluesselpfad. Ohne Quelladresse keine zusaetzliche IP-Abfrage.
+- test_wsl prueft lokales rsync, authentifiziertes WSL-SSH und entferntes
+  rsync. Die WSL-Schluesselkopie wird beim Test nicht neu angelegt.
+  Eine fehlende vorbereitete Kopie ist ein erklaerter Fehler; die bisherige
+  Kopiervorbereitung beim echten Hochladen bleibt erhalten.
+- [Panel](../bin/win/opsi_panel.py): Bei rsync drei getrennte Phasen
+  Windows-SSH, WSL-SSH/rsync und Internet. Native und WSL-Pruefung liefern
+  unabhaengige Ergebnisse. Bei scp weiterhin zwei Phasen und keine
+  WSL-Abhaengigkeit. Abbruch wird vor Folgephasen beachtet.
+- [Beispielkonfiguration](../bin/win/config.example.toml),
+  [howto](../howto.md) und [README](../README.md) beschreiben die Option
+  und den erweiterten Test. Die echte Geheimkonfiguration blieb ungelesen
+  und unveraendert.
+
+**Pruefung:** 55 ausgewaehlte Tests erfolgreich, davon 22 neue Testmethoden
+in [test_transport.py](../tests/test_transport.py) und
+[test_panel_safety.py](../tests/test_panel_safety.py).
+Kernregressionen zuerst gegen den Altcode ausgefuehrt. Neben Fehlerpfaden
+auch leere Option, IP-Familienkonflikt, synthetische IPv6-Normalisierung,
+Quotierung, native Unveraendertheit, vorhandene/fehlende WSL-Kopie und
+getrennte Panelergebnisse geprueft. Kein ungeschuetzter Discovery-Lauf.
+
+**Live-Nachweis:** Original-Serverklasse mit expliziten, vom Nutzer schon
+bestaetigten Verbindungsdaten und wsl_source_ip `192.168.201.2`.
+test_wsl erfolgreich; anschliessend echte rsync-list-only-Abfrage des
+Werkzeugmerkzettels ueber die neue gemeinsame SSH-Befehlsbildung erfolgreich.
+Nur die Hostvertrauensoptionen wurden im externen Prueftreiber fuer diesen
+Nachweis auf strict=yes/update=no verschaerft; Bindungs-/Verbindungslogik
+nicht ersetzt. Kein Test des Schluesselkopierwegs, kein Panelstart, kein
+Internetzugriff und kein Sync. Keine Produkt- oder entfernte Dateiaenderung.
+
+Prueftreiber `files\validate_wsl_source.py` und
+`files\validate_wsl_application_live.py`, gespeicherter Live-Beleg
+`files\wsl_application_live_2026-10-16.json` im bestehenden
+Copilot-Sitzungsordner `ea4f59cc-00bb-48eb-9a11-5ecbcac32389`.
+E3 und die anderen offenen Reviewbefunde bleiben hiervon unberuehrt;
+kein Commit und keine Produktionsfreigabe.
+
+## Umsetzung von E3 am 16.10.2026
+
+### Vereinbarter Umfang und Umsetzung
+
+Der Nutzer hat vorab bestaetigt: ausgewaehlte Produktquellen komplett
+ersetzen, nur serverseitig vorhandene Produkte beim Vollabgleich erhalten
+und melden, sowie einen schreibenden Integrationstest ausschliesslich mit
+synthetischen Daten in einem isolierten Serververzeichnis erlauben.
+
+[transport.py](../bin/win/transport.py) packt jetzt ausschliesslich
+ausgewaehlte Produktbaeume, einschliesslich ihrer Metadaten. Das Archiv
+enthaelt zuerst den eigenstaendigen Empfaenger
+[archive_sync.py](../bin/build/archive_sync.py), danach einen versionierten
+Plan fuer Repository-/Werkzeugscope und Produktauswahl; der neue
+Werkzeugmerkzettel bleibt der letzte Eintrag. Ein kurzer Python-Bootstrap
+liest und startet den mitgelieferten Empfaenger ueber dieselbe SSH-Verbindung.
+Eine alte Serverinstallation braucht daher keine manuelle Vorinstallation
+des Empfaengers.
+
+Der Empfaenger:
+
+1. Nimmt eine exklusive Archiv-Sperre und entpackt in eine eigene
+   `.ofw-sync-*`-Arbeitskopie im Repository. Dadurch liegen Vorbereitung
+   und Sicherung auf dessen Dateisystem; Schreibrechte im Elternordner
+   werden nicht neu vorausgesetzt.
+2. Prueft Kontrollplan, sichere Pfade, erlaubte Dateitypen, Produktauswahl,
+   vollstaendigen Werkzeugbestand und SHA256-Werte. Doppelte Eintraege,
+   Traversal, Links und geschuetzte Zielbereiche werden abgelehnt. Der
+   gzip-Strom wird bis zum Ende gelesen, damit auch ein fehlender oder
+   falscher Trailer vor der Uebernahme scheitert.
+3. Ersetzt ausgewaehlte Produktordner als Ganzes. Alte Nutzdaten und
+   serverseitige Zusatzdateien innerhalb dieser Quellen entfallen;
+   nicht ausgewaehlte Produkte bleiben einschliesslich Metadaten unberuehrt.
+   Beim Vollabgleich bleiben nur serverseitig vorhandene Produktordner
+   erhalten und werden gemeldet.
+4. Entfernt entfallene Werkzeuge nur, wenn alter gueltiger Merkzettel und
+   alter tatsaechlicher Inhalt uebereinstimmen. Der Inhalt wird nach dem
+   Sichern vor dem Loesch-Commit erneut geprueft. Unbekannte Werkzeuge und
+   veraenderte Altwerkzeuge bleiben erhalten; Letztere werden gemeldet.
+   Ein fehlender alter Merkzettel erteilt keine Loeschfreigabe; ein
+   beschaedigter alter Merkzettel bricht ab.
+5. Sichert ausgetauschte Ziele durch Umbenennen, protokolliert jeden
+   Uebernahmeschritt und uebernimmt den Merkzettel zuletzt. Fehler loesen
+   Rollback aus. Scheitert auch dieser, bleiben Arbeitskopie und einzige
+   alte Sicherung erhalten; der Fehler nennt `Sicherung behalten:` und
+   den Pfad. Fremde Sperren werden nicht geloescht.
+
+Build-, Dist-/Paketablagen, Logs und echte lokale Geheimkonfiguration
+liegen ausserhalb des destruktiven Umfangs. Sonstige Repositorydateien
+werden aktualisiert, aber nicht allein wegen lokaler Abwesenheit geloescht.
+Symlinkziele und Datei-/Verzeichniswechsel werden vor der Uebernahme
+abgelehnt, nicht durch pauschales Loeschen fremder Inhalte behandelt.
+Auch der Werkzeugabgleich verwendet diesen Empfaenger; der rsync-Weg
+selbst wurde fuer E3 nicht geaendert.
+
+### Verifikation und erlaubter Server-Schreibtest
+
+**102 gezielte Windows-Tests erfolgreich**, ausgefuehrt mit dem bestehenden
+geschuetzten Prueftreiber: kein Zugriff auf die echte lokale Geheimdatei,
+keine Python-Netzverbindungen, kein Panel-/Starterlauf. Dazu **44
+Transport-/Archivtestausfuehrungen unter WSL erfolgreich**, als zweite
+Plattform, nicht als weitere eigenstaendige Testmethoden gezaehlt.
+Die Syntax von Empfaenger, Transport, Panel und den bisherigen
+WSL-Testmodulen sowie das TOML-Beispiel wurden geprueft. Pylance meldet
+fuer Empfaenger und Archivtestmodul keine Diagnosen; im Transport nur
+bereits vorhandene Hinweise auf unbenutzte Parameter.
+
+[test_transport_bundle.py](../tests/test_transport_bundle.py) enthaelt
+18 neue E3-Testmethoden. Der angepasste bestehende Produktauswahltest
+scheiterte zuerst am Altcode, weil unselektierte Metadaten noch im Archiv
+lagen. Ein neuer Commit-Test reproduzierte zunaechst den Verlust einer
+nach der Vorpruefung veraenderten Altwerkzeugdatei; die erneute Pruefung
+nach dem Sichern verhindert dies jetzt mit vollstaendigem Rollback.
+Weitere Faelle pruefen unveraenderte Fremd-/geschuetzte Bestandsdateien,
+Erstinstallation ohne Empfaenger, Voll-/Teil-/Werkzeugscope, fehlenden/
+falschen Merkzettel, falsche/duplizierte/geschuetzte Archivpfade,
+Symlinkmitglieder, Stagingfehler mit erfolgreichem Wiederholen,
+Dateitypkonflikte, Commit-Rollback, gescheiterten Rollback mit erhaltener
+Sicherung, bestehende Fremdsperre sowie echten Bootstrap im Kindprozess
+mit abgeschnittenem gzip-Trailer.
+
+**Letzter Live-Lauf: 16.10.2026, 13:12:42 bis 13:12:48 Uhr**, mit originaler
+Serverklasse und gepatchtem lokalem ROOT ausschliesslich fuer synthetische
+Quellen. Native Windows-SSH-Verbindung zu `192.168.201.6`, bestehender
+Schluessel/Hostvertrauen, zusaetzlich StrictHostKeyChecking=yes und
+UpdateHostKeys=no. Der Server fuehrte den mitgelieferten Empfaenger unter
+Python 3.12.3 aus. Alle sechs Faelle erfolgreich:
+
+- Teilabgleich ersetzt die ganze Quelle; anderes Produkt und geschuetzte
+  Daten bleiben unveraendert.
+- Werkzeugabgleich entfernt ein besitznachgewiesenes Altwerkzeug,
+  behaelt unbekanntes Werkzeug und alle Produkte.
+- Vollabgleich behaelt und meldet ein nur serverseitiges Produkt.
+- Falsches neues Manifest scheitert ohne Aenderung am bisherigen Stand.
+- Abgeschnittenes gzip scheitert vor der Uebernahme.
+- Symlinkziel wird abgelehnt; fremde Sentineldatei bleibt unveraendert.
+
+Isoliertes Verzeichnis `/home/adminuser/.ofw-e3-check-7d0w61f8` anhand eines
+eigenen Markers gezielt geloescht; anschliessend Existenz false bestaetigt.
+Auch vorherige Probedurchlaeufe wurden auf diese Weise bereinigt.
+Kein produktiver Werkzeug-/Produktabgleich, Paketbau, Einspielen, Panelstart
+oder Zugriff auf die echte lokale Geheimkonfiguration.
+
+Prueftreiber `files\validate_wsl_source.py` und
+`files\validate_archive_application_live.py`, letzter Live-Beleg
+`files\archive_application_live_2026-10-16.json` im bestehenden
+Copilot-Sitzungsordner `ea4f59cc-00bb-48eb-9a11-5ecbcac32389`.
+Die aelteren Offlinebelege mit erwarteten E3-Fehlerzustaenden bleiben
+historische Nachweise und sind keine aktuelle Erfolgssuite.
+
+### Abschluss und verbleibende Grenzen
+
+E3 ist im vereinbarten verwalteten Umfang behoben; die alten Befunde oben
+beschreiben nicht mehr den aktuellen Archivpfad. Die Produktentscheidung
+ist absichtlich kein universeller Repository-Loeschspiegel. Zusaetzlicher
+Speicher fuer neuen Stand und alte Sicherung ist erforderlich.
+
+Die Umbenennungen sind eine rueckrollbare Folge, keine stromausfallsichere
+Mehrdateientransaktion. `.ofw-sync-lock` serialisiert Archivempfaenger,
+nicht rsync, manuelle Schreiber oder paralleles Einspielen. Nach hartem
+Abbruch kann die Sperre verbleiben und muss nach Pruefung aktiver Prozesse
+und Sicherungen bewusst behandelt werden. Sicherungen nach gescheitertem
+Rollback nicht loeschen und vor einem weiteren Abgleich wiederherstellen.
+E11 bleibt offen; ebenso die anderen nicht beauftragten Reviewpunkte.
+Kein Commit und keine Produktionsfreigabe.

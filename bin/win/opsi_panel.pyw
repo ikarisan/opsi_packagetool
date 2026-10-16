@@ -37,9 +37,14 @@ except BaseException:  # noqa: BLE001 - hier endet sonst alles stumm
     try:
         import logfile
 
-        session = logfile.open_session()
+        session = logfile.session()
+        if session is None and logfile.failure() is None:
+            session = logfile.open_session()
         if session is not None:
             session.write(report, msgid="startup")
+        logfile.close()
+        for notice in logfile.take_notices():
+            report += "\n\n" + notice.describe()
     except Exception:  # noqa: BLE001 - hier darf nichts mehr scheitern
         pass
 

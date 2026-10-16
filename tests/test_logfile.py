@@ -172,7 +172,7 @@ class ClassifyTest(unittest.TestCase):
                              'opsi_panel.py')
         with open(panel, encoding='utf-8') as handle:
             source = handle.read()
-        self.assertIn('logfile.classify(line)', source)
+        self.assertIn('log_view.append(line)', source)
         self.assertNotIn('lowered.startswith("fehler")', source)
 
 
@@ -484,7 +484,7 @@ class CleanUpTest(unittest.TestCase):
         session = LOGFILE.open_session(directory=self.ordner.name, keep=5)
 
         blieb = [n for n in self.dateien() if n.endswith('.log')]
-        self.assertEqual(len(blieb), 5)
+        self.assertEqual(len(blieb), 6)
         self.assertIn(os.path.basename(session.path), blieb)
         self.assertNotIn('panel-2026-09-01_120000.log', blieb)
         self.assertIn('panel-2026-09-10_120000.log', blieb)

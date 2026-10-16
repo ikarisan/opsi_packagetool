@@ -15,6 +15,8 @@ Passworteingabe warten und die Aktion scheinbar haengen.
 """
 
 import hashlib
+import ipaddress
+import io
 import json
 import os
 import posixpath
@@ -39,7 +41,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # wanderten sie bei jedem vollstaendigen Hochladen mit.
 ROOT_EXCLUDES = ("build", "dist", "logs")
 ANY_EXCLUDES = (".git", "__pycache__", ".vscode", ".pytest_cache")
-WORK_PREFIXES = (".ofw-edit-", ".ofw-build-", ".ofw-msu-", ".ofw-copy-", ".ofw-fetch-")
+WORK_PREFIXES = (".ofw-edit-", ".ofw-build-", ".ofw-msu-", ".ofw-copy-", ".ofw-fetch-",
+                 ".ofw-sync-")
 EXCLUDES = ROOT_EXCLUDES + ANY_EXCLUDES
 
 # --- Werkzeuge auf dem Server ----------------------------------------
@@ -52,9 +55,25 @@ TOOL_PATHS = ("bin", "common", "framework.toml")
 
 # Merkzettel im Wurzelverzeichnis auf dem Server: welche Fassung der
 # Werkzeuge dort zuletzt abgelegt wurde. Er gehoert dem Server und liegt
-# nicht im Repository - deshalb nimmt ihn der rsync-Lauf von --delete
-# ausdruecklich aus.
+# nicht im Repository. Er reist im Archiv bzw. als zweite rsync-Quelle mit.
 TOOL_STAMP = ".ofw-tools.json"
+ARCHIVE_RECEIVER = ".ofw-archive-receiver.py"
+ARCHIVE_PLAN = ".ofw-archive-plan.json"
+ARCHIVE_BOOTSTRAP = """
+import gzip, json, sys, tarfile
+with gzip.GzipFile(fileobj=sys.stdin.buffer, mode="rb") as stream:
+    with tarfile.open(fileobj=stream, mode="r|") as archive:
+        first = archive.next()
+        if first is None or first.name != ".ofw-archive-receiver.py" or not first.isfile() or first.size > 65536:
+            raise ValueError("Archivempfaenger fehlt oder ist ungueltig.")
+        source = archive.extractfile(first)
+        if source is None:
+            raise ValueError("Archivempfaenger ist nicht lesbar.")
+        namespace = {"__name__": "ofw_archive_receiver"}
+        exec(compile(source.read(), first.name, "exec"), namespace)
+        result = namespace["receive"](archive, sys.argv[1])
+        print("Archivabgleich abgeschlossen: " + json.dumps(result, sort_keys=True))
+"""
 
 
 def _excluded_component(name):
@@ -285,52 +304,69 @@ def _repo_filter(wanted):
             return None
         if parts[-1] == "config.toml" and "win" in parts:
             return None  # lokale Zugangsdaten bleiben lokal
-        # Installerdateien nicht benoetigter Produkte weglassen - sonst
-        # wandern bei jedem Sync alle Installer erneut ueber die Leitung,
-        # auch die des 70-MB-Browsers.
-        if (wanted and len(parts) > 2 and parts[0] == "products"
-                and parts[2] == "files" and parts[1] not in wanted):
+        if parts[0] in ("bin", "common") and parts[-1].endswith(".pyc"):
+            return None
+        if len(parts) > 1 and parts[0] == "products" and parts[1] not in wanted:
             return None
         return info
     return skip
 
 
+def _add_json(tar, name, data):
+    content = json.dumps(data, sort_keys=True).encode("utf-8")
+    info = tarfile.TarInfo(name)
+    info.size = len(content)
+    info.mtime = time.time()
+    tar.addfile(info, io.BytesIO(content))
+
+
+def _archive_header(tar, scope, products=(), full=False):
+    receiver = os.path.join(os.path.dirname(__file__), "..", "build", "archive_sync.py")
+    tar.add(receiver, arcname=ARCHIVE_RECEIVER, recursive=False)
+    _add_json(tar, ARCHIVE_PLAN, {
+        "version": 1, "scope": scope, "products": sorted(products), "full": full,
+    })
+
+
 def _append_staging(tar, manifest):
-    """
-    Haengt den Merkzettel als LETZTEN Eintrag an. tar packt der Reihe nach
-    aus: bricht die Uebertragung ab, fehlt er also - und behauptet nie,
-    etwas liege auf dem Server, was dort gar nicht angekommen ist.
-    Frueher schrieb eine eigene SSH-Verbindung ihn hinterher.
-    """
-    folder = tempfile.mkdtemp(prefix="opsi-merkzettel-")
-    try:
-        path = os.path.join(folder, TOOL_STAMP)
-        with open(path, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(manifest, sort_keys=True))
-        tar.add(path, arcname=TOOL_STAMP)
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
+    """Merkzettel zuletzt; der Empfaenger prueft ihn vor dem Bestandscommit."""
+    _add_json(tar, TOOL_STAMP, manifest)
 
 
 def pack_repository(archive, wanted=None, manifest=None, root=None):
     """Das Repository als tar.gz fuer das Hochladen per scp, Merkzettel zuletzt."""
     root = root or ROOT
-    filter_ = _repo_filter(set(wanted or []))
+    selected = set(wanted or [])
+    full = not selected
+    if full:
+        products = os.path.join(root, "products")
+        if os.path.isdir(products):
+            selected = {entry.name for entry in os.scandir(products)
+                        if entry.is_dir() and not _excluded_component(entry.name)}
+    for product in selected:
+        path = os.path.join(root, "products", product)
+        if (not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", product)
+                or os.path.islink(path) or not os.path.isdir(path)):
+            raise TransportError("Ungueltige oder fehlende Produktquelle fuer Archivabgleich: " + product)
+    filter_ = _repo_filter(selected)
+    manifest = manifest if manifest is not None else tool_manifest(root)
     # Nur schwach komprimieren: Installer sind bereits gepackt, hoehere
     # Stufen kosten viel Zeit und bringen nichts.
     with tarfile.open(archive, "w:gz", compresslevel=1) as tar:
+        _archive_header(tar, "repository", selected, full)
         for entry in sorted(os.listdir(root)):
-            if entry in ROOT_EXCLUDES or entry in ANY_EXCLUDES or entry == TOOL_STAMP:
+            if (entry in ROOT_EXCLUDES or entry in ANY_EXCLUDES
+                    or entry in (TOOL_STAMP, ARCHIVE_RECEIVER, ARCHIVE_PLAN)):
                 continue
             tar.add(os.path.join(root, entry), arcname=entry, filter=filter_)
-        if manifest is not None:
-            _append_staging(tar, manifest)
+        _append_staging(tar, manifest)
 
 
 def pack_tools(archive, manifest, root=None):
     """Nur die Werkzeuge (bin/, common/, framework.toml), Merkzettel zuletzt."""
     root = root or ROOT
     with tarfile.open(archive, "w:gz", compresslevel=1) as tar:
+        _archive_header(tar, "tools")
         for entry in TOOL_PATHS:
             path = os.path.join(root, entry)
             if os.path.exists(path):
@@ -435,6 +471,22 @@ class Server:
                 "Zulaessig sind auto, ipv4 und ipv6.".format(family)
             )
         self.family_flag = {"ipv4": "-4", "ipv6": "-6"}.get(family, "")
+
+        source_ip = section.get("wsl_source_ip", "")
+        if not isinstance(source_ip, str):
+            raise TransportError("[server] wsl_source_ip muss eine IP-Adresse als Text sein.")
+        self.wsl_source_ip = source_ip.strip()
+        if self.wsl_source_ip:
+            try:
+                address = ipaddress.ip_address(self.wsl_source_ip)
+            except ValueError as exc:
+                raise TransportError(
+                    "Ungueltige IP-Adresse fuer [server] wsl_source_ip: " + self.wsl_source_ip
+                ) from exc
+            if family != "auto" and family != "ipv" + str(address.version):
+                raise TransportError(
+                    "[server] wsl_source_ip widerspricht address_family = " + family)
+            self.wsl_source_ip = str(address)
 
         # [server] transport = auto | rsync | scp
         # "auto" ist die Vorgabe. Festlegen ist nuetzlich, wenn WSL zwar
@@ -638,9 +690,8 @@ class Server:
     def sync_up(self, log=print, products=None):
         """
         products: Liste der Produkte, die gebaut werden sollen. Nur der
-        scp-Weg wertet sie aus - er laesst dann die Installerdateien der
-        uebrigen Produkte weg, weil er anders als rsync jedes Mal alles
-        vollstaendig uebertragen wuerde. rsync gleicht ohnehin nur
+        scp-Weg wertet sie aus - er laesst dann die uebrigen Produktquellen
+        einschliesslich ihrer Metadaten unangetastet. rsync gleicht ohnehin nur
         Unterschiede ab und bekommt deshalb das ganze Repository.
         """
         # Ein vollstaendiges Hochladen erneuert auch die Werkzeuge. Der
@@ -680,9 +731,9 @@ class Server:
         return {}
 
     def _unpack_from_stdin(self):
-        """Der Befehl, der ein tar.gz von der Standardeingabe im Repository auspackt."""
+        """Startet den mitgelieferten Empfaenger, unabhaengig vom alten Servercode."""
         return self.ssh_base() + [
-            "mkdir -p {0} && cd {0} && tar xzf -".format(shlex.quote(self.remote))]
+            shlex.join(["python3", "-B", "-c", ARCHIVE_BOOTSTRAP, self.remote])]
 
     def sync_tools(self, log=print, manifest=None):
         """
@@ -692,11 +743,9 @@ class Server:
         rund 1 MB bringt der Delta-Abgleich nichts, und ein einziger Weg
         ist einer weniger, der schiefgehen kann.
 
-        In EINER Verbindung: das Archiv geht ueber die Standardeingabe des
-        Aufrufs, der es auspackt. Frueher waren es vier - mkdir, scp, tar
-        und der Merkzettel. Der steckt jetzt als letzter Eintrag im Archiv
-        und kommt damit erst nach allem anderen an, siehe
-        _append_staging().
+        In EINER Verbindung: der mitgelieferte Empfaenger bereitet zuerst
+        alles vor und prueft den Merkzettel. Erst danach werden Dateien
+        uebernommen und nachweislich eigene entfallene Werkzeuge entfernt.
         """
         manifest = manifest if manifest is not None else tool_manifest()
         temp_dir = tempfile.mkdtemp(prefix="opsi-tools-")
@@ -708,7 +757,7 @@ class Server:
             shutil.rmtree(temp_dir, ignore_errors=True)
         return True
 
-    def _wsl_identity(self, log):
+    def _wsl_identity(self, log, *, prepare=True):
         """
         Der private Schluessel liegt im Windows-Benutzerverzeichnis. Ueber
         /mnt/c sieht WSL ihn als 0777, und OpenSSH verweigert grundsaetzlich
@@ -719,7 +768,8 @@ class Server:
         Deshalb wird der Schluessel bei jedem Sync in das Dateisystem der
         WSL-Instanz kopiert, wo sich 0600 setzen laesst. Der Inhalt geht
         ueber die Standardeingabe, damit er nicht in der Prozessliste
-        auftaucht. Abschaltbar ueber [server] wsl_key_copy = false.
+        auftaucht.         Abschaltbar ueber [server] wsl_key_copy = false. Der Verbindungstest
+        nutzt mit prepare=False nur einen bereits vorbereiteten Schluessel.
         """
         if not os.path.isfile(self.identity):
             return None
@@ -733,6 +783,17 @@ class Server:
         if not home:
             raise TransportError("Das WSL-Benutzerverzeichnis war nicht ermittelbar.")
         target = home + "/.ssh/opsi-framework-" + os.path.basename(self.identity)
+
+        if not prepare:
+            result = subprocess.run(
+                ["wsl", "-e", "test", "-r", target], capture_output=True,
+                timeout=25, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+            if result.returncode != 0:
+                raise TransportError(
+                    "Der vorbereitete WSL-Schluessel fehlt oder ist nicht lesbar:\n  "
+                    + target + "\nDer Verbindungstest kopiert keine Schluessel. "
+                    "Vorhandenen WSL-Schluessel bereitstellen oder transport = \"scp\" verwenden.")
+            return target
 
         with open(self.identity, "rb") as handle:
             key_bytes = handle.read()
@@ -751,15 +812,62 @@ class Server:
         log("SSH-Schluessel nach WSL gespiegelt (0600): " + target)
         return target
 
+    def _check_wsl_source_ip(self):
+        if not self.wsl_source_ip:
+            return
+        try:
+            result = subprocess.run(
+                ["wsl", "-e", "ip", "-j", "address", "show"],
+                capture_output=True, text=True, timeout=25,
+                stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise TransportError("WSL-IP-Adressen konnten nicht abgefragt werden: " + str(exc)) from exc
+        if result.returncode != 0:
+            raise TransportError(
+                "WSL-IP-Adressen konnten nicht abgefragt werden:\n  " + result.stderr.strip())
+        try:
+            interfaces = json.loads(result.stdout)
+            if not isinstance(interfaces, list):
+                raise ValueError("keine Schnittstellenliste")
+            addresses = set()
+            for interface in interfaces:
+                if not isinstance(interface, dict) or not isinstance(interface.get("addr_info"), list):
+                    raise ValueError("ungueltige Schnittstellenangaben")
+                for info in interface["addr_info"]:
+                    if not isinstance(info, dict) or not isinstance(info.get("local"), str):
+                        raise ValueError("ungueltige Adressangaben")
+                    addresses.add(str(ipaddress.ip_address(info["local"])))
+        except (ValueError, TypeError) as exc:
+            raise TransportError("Ungueltige Antwort der WSL-IP-Abfrage: " + str(exc)) from exc
+        if self.wsl_source_ip not in addresses:
+            raise TransportError(
+                "[server] wsl_source_ip ist in WSL nicht vorhanden: " + self.wsl_source_ip)
+
+    def _wsl_ssh_base(self, log, *, prepare_identity=True):
+        self._check_wsl_source_ip()
+        cmd = ["ssh"]
+        if self.family_flag:
+            cmd.append(self.family_flag)
+        cmd.extend(SSH_OPTIONS)
+        if self.wsl_source_ip:
+            cmd.extend(["-b", self.wsl_source_ip])
+            log("WSL-Quelladresse: " + self.wsl_source_ip)
+        identity = self._wsl_identity(log, prepare=prepare_identity)
+        if identity:
+            cmd.extend(["-i", identity])
+        return cmd
+
+    def test_wsl(self, log=print):
+        """Prueft WSL-SSH und das entfernte rsync, ohne Schluesselkopie oder Sync."""
+        run(["wsl", "-e", "rsync", "--version"], log=log)
+        cmd = self._wsl_ssh_base(log, prepare_identity=False)
+        run(["wsl", "-e", *cmd, self.target,
+             "printf 'WSL-SSH verbunden\\n'; command -v rsync"], log=log)
+        return True
+
     def _sync_up_rsync(self, log, manifest):
         source = to_wsl_path(ROOT)
-        identity = self._wsl_identity(log)
-        ssh_remote = "ssh"
-        if self.family_flag:
-            ssh_remote += " " + self.family_flag
-        ssh_remote += " " + " ".join(SSH_OPTIONS)
-        if identity:
-            ssh_remote += " -i " + identity
+        ssh_remote = shlex.join(self._wsl_ssh_base(log))
         staging = tempfile.mkdtemp(prefix="opsi-merkzettel-")
         try:
             with open(os.path.join(staging, TOOL_STAMP), "w",
@@ -780,7 +888,7 @@ class Server:
         """
         wanted = set(products or [])
         if wanted:
-            log("Packe das Repository (Installerdateien nur fuer: "
+            log("Packe das Repository (Produktquellen nur fuer: "
                 + ", ".join(sorted(wanted)) + ") ...")
         else:
             log("Packe das Repository ...")

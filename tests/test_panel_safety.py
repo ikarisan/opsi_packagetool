@@ -89,16 +89,16 @@ class PanelSafetyTest(unittest.TestCase):
         owner = object()
         env = types.SimpleNamespace(begin=Mock(return_value=owner), finish=Mock(),
                                     emit=Mock(), root=Mock())
-        state = {"running": False, "closed": False, "timer": None,
-                 "poll": None, "pending": False, "survivor": None}
+        state = {"timer": None, "pending": False}
+        task = panel_widgets.DialogTask(env, Mock(), [])
         window = Mock()
-        namespace = self.functions({"run", "close"}, {
-            "queue": queue, "threading": threading, "env": env,
-            "task_state": state, "action_buttons": [], "window": window,
+        namespace = self.functions({"close"}, {
+            "task": task, "env": env,
+            "task_state": state, "window": window,
         }, filename="panel_downloadurl.py")
         with patch.object(threading, "Thread", side_effect=lambda target, **kw:
                           types.SimpleNamespace(start=target)):
-            namespace["run"](lambda: "result", Mock(), "Test")
+            task.run(lambda: "result", Mock(), "Test")
         poll = env.root.after.call_args.args[1]
         namespace["close"]()
         env.finish.assert_not_called()
@@ -147,6 +147,7 @@ class PanelSafetyTest(unittest.TestCase):
         namespace = self.functions({"drain", "drain_messages"}, {
             "queue": queue, "messages": messages, "root": root, "sys": sys,
             "panel_review": types.SimpleNamespace(show_review=Mock(side_effect=ValueError("dialog"))),
+            "log_view": Mock(),
         })
         try:
             namespace["drain"]()
@@ -168,6 +169,56 @@ class PanelSafetyTest(unittest.TestCase):
                 })
                 namespace[name]()
                 dialog.assert_not_called()
+
+    def connection_test(self, mode, native_error=None, wsl_error=None, cancelled=False):
+        server = types.SimpleNamespace(
+            mode=mode, target="opsi@server",
+            test=Mock(side_effect=native_error), test_wsl=Mock(side_effect=wsl_error))
+        http = types.SimpleNamespace(
+            load_config=Mock(return_value={}), resolve_proxy=Mock(return_value="direct"),
+            resolve_final_url=Mock())
+        emit = Mock()
+        owner = object()
+        env = types.SimpleNamespace(start=Mock(side_effect=lambda owner, work: work()))
+        namespace = self.functions({"do_test"}, {
+            "begin_task": Mock(return_value=owner), "state": {"cancelled": cancelled},
+            "env": env, "emit": emit, "logfile": Mock(), "ofwhttp": http,
+            "runner_mod": types.SimpleNamespace(Runner=Mock(
+                return_value=types.SimpleNamespace(server=Mock(return_value=server)))),
+        })
+        namespace["do_test"]()
+        return server, http, [call.args[0] for call in emit.call_args_list]
+
+    def test_connection_checks_wsl_separately_for_rsync(self):
+        server, http, lines = self.connection_test("rsync")
+        server.test.assert_called_once()
+        server.test_wsl.assert_called_once()
+        http.resolve_final_url.assert_called_once()
+        self.assertTrue(any("[2/3]" in line and "WSL" in line for line in lines))
+        self.assertTrue(any("[3/3]" in line for line in lines))
+
+    def test_connection_does_not_require_wsl_for_archive_mode(self):
+        server, http, lines = self.connection_test("scp")
+        server.test.assert_called_once()
+        server.test_wsl.assert_not_called()
+        http.resolve_final_url.assert_called_once()
+        self.assertFalse(any("WSL" in line for line in lines))
+
+    def test_wsl_connection_failure_is_visible_and_does_not_hide_native_result(self):
+        server, http, lines = self.connection_test("rsync", wsl_error=ValueError("source unavailable"))
+        server.test.assert_called_once()
+        self.assertTrue(any("WSL" in line and "FEHLER" in line for line in lines))
+        self.assertFalse(any("WSL-SSH/rsync: in Ordnung" in line for line in lines))
+        http.resolve_final_url.assert_called_once()
+
+    def test_native_failure_does_not_skip_independent_wsl_check(self):
+        server, _, _ = self.connection_test("rsync", native_error=ValueError("native failed"))
+        server.test_wsl.assert_called_once()
+
+    def test_cancelled_connection_check_does_not_start_wsl_or_internet(self):
+        server, http, _ = self.connection_test("rsync", cancelled=True)
+        server.test_wsl.assert_not_called()
+        http.resolve_final_url.assert_not_called()
 
 
 class ConfigProxySafetyTest(unittest.TestCase):

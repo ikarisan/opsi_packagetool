@@ -14,6 +14,7 @@ sich dieses Modul auch dort einlesen, wo es keinen Bildschirm gibt.
 """
 
 import os
+import queue
 import sys
 import threading
 import traceback
@@ -21,6 +22,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import review as review_mod      # noqa: E402
+import logfile                   # noqa: E402
 
 
 def on_change(variable, callback):
@@ -954,6 +956,128 @@ def image_for_product(tk, path):
 # =====================================================================
 # Was ein Dialog vom Hauptfenster braucht
 # =====================================================================
+
+class LogView:
+    """Lesbare Anzeige; Dateiausfaelle werden nie in denselben Sink zurueckgeschickt."""
+
+    def __init__(self, widget, indicator):
+        self.widget = widget
+        self.indicator = indicator
+        for tag, color in (("warn", "#b06000"), ("error", "#a00000"),
+                           ("head", "#00468c"), ("ok", "#187020")):
+            widget.tag_configure(tag, foreground=color)
+
+    def append(self, value):
+        record = value if isinstance(value, logfile.Entry) else logfile.entry(value)
+        follow = self.widget.yview()[1] >= 1.0
+        self.widget.insert("end", logfile.display(record), record.tag)
+        if follow:
+            self.widget.see("end")
+
+    def refresh_status(self):
+        problem = logfile.failure()
+        session = logfile.session()
+        if problem is not None:
+            self.indicator.configure(text=problem.describe(), foreground="#a00000")
+        elif session is not None and session.state == "active":
+            self.indicator.configure(text="Dateiprotokoll aktiv: " + session.path,
+                                     foreground="#187020")
+        else:
+            self.indicator.configure(text="Dateiprotokoll geschlossen.", foreground="#555555")
+        for notice in logfile.take_notices():
+            self.append(logfile.Entry(notice.describe(), notice.when, "logging", ""))
+
+    def clear(self):
+        self.widget.delete("1.0", "end")
+
+    def export(self, path):
+        self.refresh_status()
+        with open(path, "x", encoding="utf-8", newline="\n") as handle:
+            handle.write(self.widget.get("1.0", "end-1c"))
+
+
+class DialogTask:
+    """Ein Dialogauftrag; Arbeit ohne Tk, Ergebnis und Abschluss im Tk-Faden."""
+
+    def __init__(self, env, say, buttons, idle=None, *, log_action=None, product_id=None):
+        self.env = env
+        self.say = say
+        self.buttons = buttons
+        self.idle = idle
+        self.running = False
+        self.closed = False
+        self.log_action = log_action or logfile.current_action()
+        self.product_id = (product_id if product_id is not None
+                           else logfile.current_product())
+
+    def _call(self, callback, *args):
+        with logfile.action(self.log_action), logfile.product(self.product_id):
+            return callback(*args)
+
+    def emit(self, line):
+        self._call(self.env.emit, line)
+
+    def run(self, work, finished, label, valid=lambda: True, after_close=None, owner=None):
+        if self.running or self.closed:
+            return False
+        if owner is None:
+            owner = self.env.begin(label)
+            if owner is None:
+                return False
+        self.running = True
+        for button in self.buttons:
+            button.state(["disabled"])
+        completed = queue.Queue()
+        log_action, product_id = self.log_action, self.product_id
+
+        def background():
+            try:
+                with logfile.action(log_action), logfile.product(product_id):
+                    completed.put((work(), None))
+            except Exception as exc:
+                completed.put((None, exc))
+
+        def poll():
+            try:
+                value, error = completed.get_nowait()
+            except queue.Empty:
+                self.env.root.after(30, poll)
+                return
+            try:
+                if self.closed:
+                    if after_close is not None:
+                        self._call(after_close, value, error)
+                    elif error is not None:
+                        self.emit("FEHLER nach Dialogschluss: " + str(error))
+                elif not valid():
+                    self.emit("Veraltetes Dialogergebnis verworfen."
+                              + (" FEHLER: " + str(error) if error is not None else ""))
+                elif error is not None:
+                    self.say("FEHLER: " + str(error))
+                    self.emit("FEHLER im Dialogauftrag: " + str(error))
+                else:
+                    self._call(finished, value)
+            finally:
+                self.running = False
+                if not self.closed:
+                    for button in self.buttons:
+                        button.state(["!disabled"])
+                self.env.finish(owner)
+                if not self.closed and self.idle is not None:
+                    self.idle()
+
+        try:
+            threading.Thread(target=background, daemon=True).start()
+        except Exception as exc:
+            self.running = False
+            for button in self.buttons:
+                button.state(["!disabled"])
+            self.emit("FEHLER beim Start des Dialogauftrags: " + str(exc))
+            self.env.finish(owner)
+            raise
+        self.env.root.after(30, poll)
+        return True
+
 
 class Env:
     """

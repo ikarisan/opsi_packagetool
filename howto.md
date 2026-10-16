@@ -115,6 +115,14 @@ identity_file = "~/.ssh/opsi_paketbau"
 
 Die Datei steht in `.gitignore` und bleibt lokal.
 
+**Optionale WSL-Quelladresse.** Hat WSL mehrere lokale IP-Adressen und verwendet
+zum Server die falsche, unter `[server]` beispielsweise
+`wsl_source_ip = "192.168.201.2"` setzen. Die Adresse muss in WSL vorhanden sein
+und zu einem expliziten `address_family` passen. Leer oder nicht gesetzt bleibt
+die Auswahl bei WSL. Die Option bindet nur SSH fuer den WSL-rsync-Weg;
+Windows-SSH und der Archivweg bleiben unveraendert. Keine Routen werden geaendert
+und kein sudo wird aufgerufen. Die lokalen Adressen zeigt `wsl -e ip -j address show`.
+
 ### 2.4 Proxy — nur falls nötig
 
 **Normalerweise ist hier nichts zu tun.** Der Download liest den Windows-Systemproxy aus
@@ -168,14 +176,25 @@ und für alles, wobei man die Ausgabe mitlesen will.
 
 Im Menü *Server* → *Public Key anzeigen* → Schlüssel kopieren → auf dem Server in
 `~/.ssh/authorized_keys` eintragen. Dann *Server* → *Verbindung testen*. Es müssen
-**beide** Zeilen in Ordnung sein:
+Windows-SSH und Internetzugang in Ordnung sein; beim rsync-Weg wird
+zusaetzlich WSL-SSH samt lokalem und entferntem rsync geprueft:
 
 ```
-[1/2] SSH nach opsiadmin@opsi.firma.lan
-      SSH: in Ordnung
-[2/2] Internetzugang ueber: Direktverbindung ohne Proxy
+[1/3] Windows-SSH nach opsiadmin@opsi.firma.lan
+      Windows-SSH: in Ordnung
+[2/3] WSL-SSH fuer rsync nach opsiadmin@opsi.firma.lan
+      WSL-SSH/rsync: in Ordnung
+[3/3] Internetzugang ueber: Direktverbindung ohne Proxy
       Internet: in Ordnung
 ```
+
+Beim Archivweg entfaellt die WSL-Pruefung, und es bleiben zwei Schritte.
+Ein erfolgreicher Windows-SSH-Test allein beweist keine WSL-Erreichbarkeit.
+Der WSL-Test kopiert keine Schluessel und startet keinen Sync. Bei
+`wsl_key_copy = true` muss die WSL-Kopie schon vorhanden sein; fehlt sie,
+meldet der Test das ausdruecklich. Der bestehende Hochladeweg bereitet die
+Kopie weiterhin vor. WSL-Hostschluessel werden wie beim Hochladen nach der
+bestehenden SSH-Vertrauensregel behandelt.
 
 Meldet SSH sofort einen Fehler statt zu hängen, ist das Absicht: es wird bewusst nie nach
 einem Passwort gefragt. Fast immer fehlt dann nur der Schlüssel auf dem Server.
@@ -820,6 +839,46 @@ auf dem Server geklappt haben, meldet
 Mit *bei Fehler ganz abbrechen* hört es nach dem ersten fehlgeschlagenen Produkt auf; die
 übrigen gelten dann als fehlgeschlagen.
 
+**Archiv-Sync ist kein blosses Darueberentpacken mehr.** Das gilt fuer den
+Archivtransport (`scp`) und den Werkzeugabgleich beim Panelstart. Der
+Python-Empfaenger reist im Archiv mit; auf dem Server muss keine neue Datei vorab
+installiert werden. Er prueft den vollstaendigen gzip-Strom, erlaubte Pfade und den
+neuen Werkzeugmerkzettel, bevor er vorbereitete Dateien uebernimmt.
+
+- Jede ausgewaehlte Produktquelle wird **komplett ersetzt**. Auch nur auf dem
+  Server liegende Dateien innerhalb dieses Produktordners werden entfernt.
+- Nicht ausgewaehlte Produktordner bleiben samt Metadaten unveraendert.
+  Ein vollstaendiger Archiv-Sync behaelt Produkte, die nur auf dem Server
+  vorhanden sind, und meldet sie im Protokoll.
+- Entfallene Werkzeuge werden nur entfernt, wenn sie im bisherigen gueltigen
+  Merkzettel stehen und ihr tatsaechlicher Inhalt noch dessen SHA256 entspricht.
+  Eine nochmalige Pruefung der zurueckgesicherten Datei sichert den Loesch-Commit ab.
+  Unbekannte Werkzeuge bleiben erhalten; veraenderte Altwerkzeuge werden mit
+  Warnung behalten. Ohne alten Merkzettel gibt es keine Loeschfreigabe; ein
+  beschaedigter alter Merkzettel bricht den Abgleich ab.
+- Andere mitgelieferte Repositorydateien werden aktualisiert, aber nicht bei
+  lokaler Abwesenheit pauschal geloescht. Das ist kein universeller
+  Repositoryspiegel. Buildausgaben, Paketablagen, Logs und die lokale
+  Geheimkonfiguration bleiben ausserhalb dieses Loeschumfangs.
+
+Vorbereitung und Ruecksicherung liegen unter `.ofw-sync-*` im entfernten
+Repository: **zusaetzlichen freien Platz fuer den neuen Stand und die alten
+ausgetauschten Dateien einplanen**. Der bisherige Stand wird bei einem
+Uebernahmefehler zurueckgespielt; der neue Werkzeugmerkzettel kommt zuletzt.
+Misslingt auch die Wiederherstellung, meldet der Fehler `Sicherung behalten:`
+mit dem aufbewahrten Verzeichnis. Dieses nicht loeschen und vor einem neuen
+Sync den alten Stand daraus wiederherstellen.
+
+Die Sperre `.ofw-sync-lock` verhindert zwei gleichzeitige Archivempfaenger.
+Nach einem Prozessabbruch kann sie stehenbleiben: erst aktive Abgleiche
+ausschliessen und Sicherungen pruefen, dann eine verwaiste Sperre gezielt
+entfernen. Es gibt keine automatische Freigabe. Die Uebernahme ist nicht
+stromausfallsicher ueber alle Dateien hinweg und sperrt weder rsync noch
+manuelle Schreibzugriffe oder paralleles Einspielen. Solche Schreiblaeufe
+nicht gleichzeitig ausfuehren. Symlinkziele und Datei-/Verzeichniskonflikte
+werden vor der Uebernahme abgelehnt, nicht durch Loeschen aufgeloest.
+Die rsync-Spiegelregeln selbst wurden hierdurch nicht geaendert.
+
 **Properties beim Einspielen** ist `opsi-package-manager -p` und betrifft die
 **Vorgabewerte der Properties auf dem Depot** — nicht die Werte, die du in configed einem
 Client oder einer Gruppe gegeben hast; die bleiben immer.
@@ -912,6 +971,22 @@ suchen …* mit **drei Fundstellen**. Keine davon kennt alles, deshalb alle drei
 
 Nach der Auswahl holt *Adresse prüfen* die Antwort und stellt die in Frage kommenden Felder
 zur Wahl — für JSON und für XML —, damit der Pfad nicht geraten werden muss.
+
+Alle Netzabfragen dieses Fensters laufen im Hintergrund, auch das Lesen eines
+Evergreen-Manifests, die Pruefung des angeklickten Felds und der Probelauf nach
+*Uebernehmen*. Waehrend einer Anfrage sind die Aktionstasten gesperrt; das
+Fenster bleibt bedienbar. Aenderst du Eingabefelder, wird die ausstehende
+Antwort nicht mehr eingesetzt, selbst wenn du den alten Text wiederherstellst.
+Dann die Suche oder Pruefung erneut starten.
+
+*Abbrechen* und das Fensterschliesskreuz schliessen den Dialog und verwerfen
+noch nicht uebernommene Ergebnisse. Ein laufender HTTP-Aufruf wird dabei
+nicht hart beendet; er nutzt weiterhin seine bisherigen Zeitlimits. Bis
+sein Abschluss verarbeitet ist, bleibt der Panelauftrag reserviert.
+*Uebernehmen* speichert dagegen die Einstellungen und schliesst das Fenster
+wie bisher. Der anschliessende Probelauf laeuft im Hintergrund weiter:
+Erfolg oder Fehler erscheinen im Protokoll, die Produktliste wird aktualisiert.
+Dialogschliessen macht bereits gespeicherte Einstellungen nicht rueckgaengig.
 
 Eine vierte Fundstelle hat keinen Knopf, weil sie sich nicht durchsuchen lässt, aber zweimal
 geholfen hat: **[endoflife.date](https://endoflife.date)** führt je Produkt die aktuellen
@@ -1590,6 +1665,12 @@ Rückfrage.
 | SSH-Fehler sofort, ohne Passwortfrage | Public Key nicht auf dem Server | Menü *Server* → *Public Key anzeigen* |
 | Jeder Schritt dauert ~15 s, funktioniert aber | Servername loest auf eine unerreichbare IPv6-Adresse auf | `address_family = "ipv4"` in `config.toml`; der Verbindungstest weist darauf hin |
 | `rsync: connection unexpectedly closed`, Code 255 | Schluesselrechte: WSL sieht Windows-Dateien als 0777 | wird automatisch behoben (`wsl_key_copy`); sonst `transport = "scp"` |
+| Windows-SSH funktioniert, WSL meldet Timeout oder `Destination Host Unreachable` | WSL waehlt bei mehreren lokalen IPs die falsche Quelladresse | Adressen mit `wsl -e ip -j address show` pruefen; passende lokale IP unter `[server] wsl_source_ip` setzen, dann Verbindungstest wiederholen |
+| `wsl_source_ip ist in WSL nicht vorhanden` | Adresse ist nicht mehr zugewiesen oder stammt nur aus Windows | Aktuelle WSL-Adresse eintragen oder Option leeren; keine automatische Ersatzadresse |
+| `Der vorbereitete WSL-Schluessel fehlt` beim Verbindungstest | Noch keine lesbare WSL-Kopie bei `wsl_key_copy = true` | Vorhandenen WSL-Schluessel bereitstellen oder Archivweg waehlen; der Test selbst kopiert keine Schluessel |
+| Archiv-Sync meldet eine bestehende `.ofw-sync-lock` | Ein Archivempfaenger laeuft noch oder wurde hart abgebrochen | Erst laufenden Abgleich und `.ofw-sync-*`-Sicherungen pruefen; nur eine nachweislich verwaiste Sperre entfernen |
+| Archiv-Sync meldet `Sicherung behalten:` | Uebernahme und anschliessende Wiederherstellung sind fehlgeschlagen | Angegebenes Verzeichnis erhalten, Ursache beheben und alten Stand aus `previous` wiederherstellen; vorher keinen neuen Sync starten |
+| Archiv-Sync lehnt Merkzettel, Symlink oder Dateitypkonflikt ab | Besitznachweis oder sicherer Zielpfad fehlt | Alten Stand pruefen und Konflikt gezielt klaeren; nicht blind den Merkzettel oder unbekannte Dateien loeschen |
 | `Service address undefined` beim Publish | opsi-Dienst nicht erreichbar bzw. Benutzer nicht angemeldet | auf dem Server `opsi-package-manager` einmal von Hand pruefen |
 | `Auf dem Server gibt es bin/build/... noch nicht` | die Werkzeuge sind noch nicht auf dem Server, etwa weil beim Start des Panels keine Verbindung bestand | Panel neu starten oder einmal *Hochladen* |
 | `opsi-build.sh hat keine Ergebniszeile geliefert` | auf dem Server liegt eine andere Fassung des Skripts, oder es ist vorher abgebrochen | Panel neu starten oder einmal *Hochladen*; sonst die Zeilen darüber im Protokoll |
@@ -1607,8 +1688,8 @@ Rückfrage.
 | Installer | `c:\opsi.org\log\<produkt>.installer.log` (Client) | Rohausgabe von msiexec bzw. dem Setup |
 | Windows-Servicing | `c:\windows\logs\cbs\cbs.log` (Client) | nur bei `msu`: warum ein Update nicht angewendet wurde |
 | Serverausgabe | Panel-Protokoll, Menü *Datei* → *Protokoll speichern* | Build und Publish |
-| Panel selbst | `logs/panel-<zeitpunkt>.log`, eine Datei je Sitzung | alles, was im Protokollfenster stand — mit Zeitstempel |
-| Geplante Aufgabe | `logs/cli-<zeitpunkt>.log` | was ein `--cli`-Lauf getan hat |
+| Panel selbst | `logs/panel-<zeitpunkt>-<pid>-<kennung>.log`, eine Datei je Sitzung | Ablaufmeldungen im RFC-5424-Format, unabhängig vom Leeren der Anzeige |
+| Geplante Aufgabe | `logs/cli-<zeitpunkt>-<pid>-<kennung>.log` | was ein `--cli`-Lauf getan hat |
 
 Bei einem Fehlschlag hängt das Paket die letzten 60 Zeilen des Installer-Logs von selbst
 ins opsi-Log. Du musst dich in aller Regel **nicht** auf den Client verbinden.
@@ -1625,8 +1706,50 @@ RFC 5424:
 
 Vorn die Priorität (`<131>` Fehler, `<132>` Warnung, `<133>` Abschnitt, `<134>` normal),
 dann Zeitpunkt, Rechner, Anwendung und Prozess-ID, danach die **Aktion** — dieselben
-Namen wie bei `--steps`. Die jüngsten 30 Dateien bleiben liegen, ältere räumt das Panel
-beim Start weg. Zu finden über Menü *Datei* → *Protokollordner öffnen*.
+Namen wie bei `--steps`. Zu finden über Menü *Datei* → *Protokollordner öffnen*.
+
+**Sitzungen und Aufbewahrung.** Namen enthalten Mikrosekunden, Prozess-ID und eine
+Zufallskennung; die Datei wird exklusiv neu angelegt, nicht an ein vorhandenes Log
+angehängt. Je `panel`-/`cli`-Präfix bleiben die jüngsten **30 abgeschlossenen Sitzungen
+plus alle aktiven Sitzungen** liegen. Beim Öffnen und Schließen wird aufgeräumt;
+unbekannte Dateien werden nicht entfernt. Fehler bei dieser Pflege werden gemeldet.
+Die kleine Datei `.ofw-log.lock` koordiniert Anlage und Rotation zwischen Prozessen:
+**nicht manuell löschen.** Das Betriebssystem gibt die Sperre auch bei einem
+Prozessabbruch frei; die Datei selbst darf liegen bleiben.
+
+**Lesbare Anzeige und Export.** Das Panel zeigt Uhrzeit, Stufe und bekannten
+Produkt-/Aktionskontext. Mehrzeilige Meldungen bleiben ausgerichtet; Erfolg,
+Warnung und Fehler sind farblich unterscheidbar. Beim Hochscrollen wird das
+automatische Nachführen angehalten, auch wenn man nur eine Zeile über dem Ende
+steht. Erst ganz unten folgt die Anzeige wieder neuen Meldungen.
+*Anzeige leeren* entfernt ausschließlich den sichtbaren Text, nicht die
+Sitzungsdatei und nicht einen bestehenden Logfehler.
+
+*Datei* → *Protokoll speichern* öffnet eine Dateiauswahl mit einem eindeutigen
+Vorschlag `panel-export-<zeitpunkt>-<pid>-<kennung>.txt`. Exportiert wird der
+aktuelle lesbare Anzeigetext, nicht das RFC-5424-Sitzungslog; bereits geleerter
+Text ist nur noch in der Sitzungsdatei enthalten. Vorhandene Exportdateien werden
+nicht überschrieben. Bei einem Exportfehler erscheint keine Erfolgsmeldung;
+gegebenenfalls bleibt eine unvollständige Zieldatei zurück.
+
+**Wenn das Dateilog ausfällt.** Die Sitzung hat einen expliziten Zustand:
+aktiv, fehlgeschlagen oder geschlossen. Fehler beim Anlegen, ersten oder späteren
+Schreiben/Flushen und Schließen werden mit Ziel und Ursache gemeldet, einmal je
+betroffenem Log. Der Hinweis steht im Panel dauerhaft außerhalb des einklappbaren
+Logbereichs; beim Schließen werden neu entstandene Fehler noch vor dem
+Fensterende angezeigt. CLI-Läufe melden sie auf stderr.
+Ein Logfehler allein bricht den Auftrag nicht ab und ändert dessen Ergebniscode
+nicht. Die Anzeige läuft weiter, aber die Dateiprotokollierung ist ab dem Fehler
+nicht mehr verlässlich. Es gibt weder einen stillen Wiederholungsversuch noch
+eine automatisch angelegte Ersatzdatei. Hinweise benutzen nicht erneut den
+defekten Dateischreiber. Sichere bei Bedarf die Anzeige über *Protokoll speichern*
+an einem anderen beschreibbaren Ort und behebe Rechte- oder Speicherplatzprobleme
+vor einer neuen Sitzung.
+
+Die Prozesssperren sind unter nativem Windows und unter Linux/WSL getrennt geprüft.
+Gleichzeitiger Zugriff von Windows und WSL auf dasselbe Verzeichnis sowie beliebige
+Netzdateisysteme sind damit nicht zertifiziert. `flush()` ist keine
+Stromausfallsicherung durch `fsync`; eine Größenobergrenze pro Log wurde nicht ergänzt.
 
 **Mehrzeilige Meldungen.** Was zusammengehört, steht als ein Satz mit Folgezeilen da —
 eine Produktliste wiederholt nicht 26-mal denselben Kopf:

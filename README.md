@@ -371,14 +371,35 @@ nur Umgebungsvariablen aus und würde einen gesetzten Systemproxy ignorieren.
 TTY; ohne diese Optionen würde `ssh` unsichtbar auf eine Passworteingabe warten und die
 Aktion schiene zu hängen. So kommt sofort eine lesbare Meldung.
 
+**Optionale Quelladresse nur fuer WSL-rsync.** `[server] wsl_source_ip` bindet
+den SSH-Aufruf innerhalb von WSL an eine vorhandene lokale IP-Adresse. Leer
+bleibt die Betriebssystemauswahl; Routen und native Windows-Verbindungen
+werden nicht veraendert. Der Panel-Verbindungstest prueft bei rsync Windows-SSH
+und WSL-SSH getrennt, einschliesslich der lokalen und entfernten rsync-Werkzeuge.
+Er startet keinen Sync und kopiert keine Schluessel. Details stehen in
+[howto.md](howto.md#23-konfiguration-anlegen).
+
 **Eine SSH-Verbindung je Phase, nicht je Produkt.** Hochladen, Bauen und Einspielen, Abholen
 und Aufräumen laufen für alle ausgewählten Produkte jeweils in einem Aufruf. Eine offene
 Verbindung wiederzuverwenden (`ControlMaster`) kann das Windows-OpenSSH nicht — deshalb
 wird gebündelt: das Archiv geht über die Standardeingabe der Verbindung, die es auspackt,
 die Pakete kommen als tar-Strom zurück, und `opsi-build.sh` bekommt alle Produkte auf einmal
 und meldet in seiner letzten Zeile (`OFW-ERGEBNIS erfolgreich=… fehlgeschlagen=…`), welche
-geklappt haben. Der Merkzettel der Werkzeuge reist als letzter Archiveintrag bzw. mit
-`rsync --delay-updates` mit und kommt so nie vor dem an, was er beschreibt.
+geklappt haben. Beim Archivweg prueft der mitgelieferte Python-Empfaenger erst den
+vollstaendigen gzip-Strom und den Werkzeugbestand in einem Arbeitsverzeichnis im
+Repository. Danach uebernimmt er den Stand mit Ruecksicherung bei Schreibfehlern;
+der Werkzeugmerkzettel kommt zuletzt. rsync verwendet weiterhin `--delay-updates`.
+
+**Archiv-Sync ersetzt ausgewaehlte Produktquellen vollstaendig.** Alte und nur auf dem
+Server vorhandene Dateien innerhalb dieser Produktordner entfallen. Nicht ausgewaehlte
+Produkte bleiben einschliesslich ihrer Metadaten unveraendert. Beim vollstaendigen
+Archiv-Sync bleiben nur auf dem Server vorhandene Produkte erhalten und werden gemeldet.
+Entfallene Werkzeuge werden nur entfernt, wenn ihr Inhalt noch zum bisherigen gueltigen
+Merkzettel passt; unbekannte oder serverseitig veraenderte Werkzeuge bleiben erhalten.
+Andere Repositorydateien werden aktualisiert, aber nicht pauschal gespiegelt oder
+geloescht. Buildausgaben, Paketablagen, Logs und die lokale Geheimkonfiguration sind
+nicht Teil dieses Loeschumfangs. Details zu Sicherungen und Sperren stehen in
+[howto.md](howto.md#4-eine-neue-version-einspielen).
 
 **Die Paketversion wird lokal erhöht, vor dem Hochladen.** `opsi-build.sh --bump` ändert
 nur die Kopie auf dem Server, und das nächste Hochladen überschriebe sie wieder. Ein Lauf
@@ -388,7 +409,9 @@ Server im selben Lauf.
 
 **Das Panel gleicht beim Start die Werkzeuge ab.** `bin/`, `common/` und `framework.toml`
 gehen auf den Server, sobald sie sich vom dortigen Merkzettel unterscheiden — Produkte
-nicht. *Paket bauen* und *Serverstand abrufen* führen Skripte aus diesem Repository auf dem
+nicht. Auch dieser Archivabgleich entfernt unveraenderte, laut bisherigem Merkzettel
+entfallene Werkzeuge; lokal auf dem Server angepasste Altwerkzeuge werden mit Warnung
+behalten. *Paket bauen* und *Serverstand abrufen* führen Skripte aus diesem Repository auf dem
 Server aus; eine ältere Fassung dort liefe still mit falschem Ergebnis. Ohne
 Serververbindung bleibt der Abgleich stumm.
 
@@ -399,6 +422,23 @@ nur der Platzhalter), sonst `git` selbst — als einzige Quelle mit dem Hinweis 
 Änderungen —, sonst die Dateien unter `.git` (`HEAD`, `refs/`, `packed-refs`) auf einem
 Rechner ohne git. Fehlt alles, steht nur die Version da. Die git-Aufrufe laufen mit
 `CREATE_NO_WINDOW`, sonst blitzten unter `pythonw` Konsolenfenster auf.
+
+**Das Panel-Protokoll trennt Anzeige und Sitzungsdatei.** Die Anzeige enthält Uhrzeit,
+Stufe und bekannten Produkt-/Aktionskontext; Folgezeilen bleiben ausgerichtet.
+Wer nach oben scrollt, behält seine Leseposition, bis er wieder ganz unten ist.
+*Anzeige leeren* leert nur die Anzeige. *Protokoll speichern* exportiert den aktuellen
+lesbaren Anzeigetext über eine Dateiauswahl mit eindeutigem Namensvorschlag;
+vorhandene Dateien werden nicht überschrieben. Die Sitzungsdateien bleiben im
+bisherigen RFC-5424-Format.
+
+Jede Sitzung reserviert ihre Datei exklusiv. Je `panel`-/`cli`-Präfix bleiben
+30 abgeschlossene Logs plus alle aktiven Sitzungen erhalten. Ein Fehler beim Anlegen,
+Schreiben, Flushen oder Schließen wird sichtbar: im Panel mit dauerhaftem Hinweis
+außerhalb des einklappbaren Logbereichs, bei CLI-Läufen auf stderr. Der Auftrag läuft
+deshalb weiter; der defekte Dateischreiber wird nicht still erneut geöffnet oder durch
+eine scheinbar lückenlose Ersatzdatei ersetzt. Die Anzeige bleibt nutzbar.
+Einzelheiten zu Export, Sperrdatei und Grenzen stehen in
+[howto.md](howto.md#10-wenn-etwas-schiefgeht).
 
 **Die Oberfläche fasst kein Widget aus einem Arbeitsthread an.** Arbeitsthreads schieben
 ausschließlich Nachrichten in eine `queue.Queue`; ein `after`-Ticker im Hauptthread leert
@@ -553,6 +593,14 @@ die Wahl dem Benutzer. Eine eigene Liste zu pflegen wäre dieselbe Arbeit noch e
 schlechter gepflegt. Fällt eine der drei aus, wird von Hand eingetragen; keine davon ist
 Voraussetzung für irgendetwas.
 
+Die Suche, das Lesen eines Manifests, die Adress-/Feldpruefung und der Probelauf
+nach dem Uebernehmen laufen im Hintergrund. Die Aktionstasten sind waehrenddessen
+gesperrt; bearbeitete Felder machen ausstehende Such-/Pruefergebnisse ungueltig.
+Dialogschliessen verwirft diese Antworten, beendet aber keinen laufenden HTTP-Aufruf.
+Der Auftrag bleibt bis zum verarbeiteten Abschluss reserviert. Bereits uebernommene
+Einstellungen bleiben gespeichert; ihr Probelauf meldet das Ergebnis auch nach
+Dialogschluss im Protokoll und aktualisiert die Produktliste.
+
 **Die Herstellerversion wird gespeichert, nicht abgefragt, wenn man sie braucht.** Das
 Framework arbeitet an zwei Stellen: dort, wo es Internet gibt, und dort, wo der opsi-Server
 steht. Nur am ersten Ort lässt sich beim Hersteller nachfragen, sichtbar sein muss die
@@ -615,6 +663,7 @@ python -m unittest discover -s tests
 |---|---|
 | `test_generate.py` | Typtabelle, `$`-Invariante, Blöcke, eigene Properties und `property_args`, Inno-Aufgaben, Abbruchpfade des Baus |
 | `test_versioncheck.py` | Auswertung der Herstellerauskunft in JSON, XML und Rohtext (Pfad, Ausdruck, Ersatz, Grenzfälle), `check.json` über einen Fehlschlag hinweg, die drei Fundstellen für die Prüfadresse, Vergleich Hersteller gegen lokal, der Versionsvorschlag bei festgeschriebener Version |
+| `test_panel_checkurl.py` | Asynchrone Pruefadresssuche mit echtem isoliertem Tk, alle Netzpfade, veraltete Antworten, Dialogschluss, Fehler und Auftragsbesitz; gemeinsamer Dialoghelfer und Folgeaufruf des Download-Dialogs |
 | `test_downloadurl.py` | Die Download-Adresse: `urlRegex` an GitHub-JSON und HTML, `highest`, der eine Ablauf `resolve()` (Seite aus `urlPage` oder `checkUrl`, `{version}`, keine doppelte Anfrage, Regel ohne Seite), Vorschläge für Seite und Ausdruck, `check()` mit und ohne Prüfadresse, die Spalte URL samt Erklärungen, *Von URL laden* ohne stilles Ausweichen, die Entscheidungen des Dialogs (`prefill`, `page_hint`, `plan`) |
 | `test_archive.py` | Der Installer im ZIP-Archiv: Auswahl ohne Raten, `urlUnpack`, blankes ZIP gegen EXE mit Entpacker, Auspacken genau ans Ziel; *Von URL laden* und *Neues Paket anlegen* mit einem Archiv |
 | `test_probe.py` | Typerkennung in beiden Kodierungen, Blockgrenze, Version aus dem Namen beim Hersteller (an echten Installernamen, in beide Richtungen) und der gemerkte Quellname |
@@ -624,7 +673,8 @@ python -m unittest discover -s tests
 | `test_msuimport.py` | Begleitdateien, Quellenreihenfolge, Prüfsummen |
 | `test_ofwhttp.py` | Der Dateiname, den ein Server beim Ausliefern nennt: Content-Disposition, Zieladresse, Prozentkodierung; gzip-komprimierte Antworten |
 | `test_logfile.py` | Das Protokoll in `logs/`: Datensätze nach RFC 5424, Schweregrad und Einstufung, Blöcke, Aktionskennung je Faden, Aufbewahrung |
-| `test_transport.py`, `test_transport_bundle.py` | Aufruf zum Entfernen, Merkzettel als letzter Archiveintrag, rsync-Befehl, Auspacken der zurückgeholten Pakete |
+| [test_log_reliability.py](tests/test_log_reliability.py) | Fehlerzustände und Warnwege, exklusive Sitzungen in echten Parallelprozessen, aktive Logs bei Rotation und Prozessabbruch, lesbare Anzeige/Export, Kontext, CLI-/Starterpfade und echtes isoliertes Tk einschließlich Scrollposition |
+| `test_transport.py`, `test_transport_bundle.py` | WSL-Quelladressbindung, Aufruf zum Entfernen, Archiv-Snapshot mit Besitzpruefung und Rollback, Merkzettel zuletzt, rsync-Befehl, Auspacken der zurückgeholten Pakete |
 | `test_depot_list.py` | Serverstand, gebaute Pakete, Versionsvergleich und Sortierung der Vergleichszeichen; aus dem Panel Ablauf eines Laufs, Paketversion, Serverabgleich und Werkzeugabgleich; *Version anzeigen* ohne git, aus `.git` und aus einem Archiv |
 | `test_product_remove.py` | Sperren beim Löschen, Aufruf von `opsi-package-manager` |
 | `test_opsi_build.py` | `opsi-build.sh` mit `--no-package` in einem Wegwerf-Repository, sofern `bash` und `python3` vorhanden sind |

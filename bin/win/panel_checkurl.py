@@ -13,12 +13,12 @@ den Angaben kommt, die es braucht.
 
 import os
 import sys
-import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ofwhttp                       # noqa: E402
 import panel_status as status        # noqa: E402
+import panel_widgets                 # noqa: E402
 import review as review_mod          # noqa: E402
 import versioncheck                  # noqa: E402
 
@@ -107,91 +107,102 @@ def show_check_url(env):
         for display, _kind, _payload in entries:
             selection.insert("end", display)
 
+    action_buttons = []
+    task = panel_widgets.DialogTask(env, say, action_buttons,
+                                    log_action="checkurl", product_id=product_id)
+    revision = 0
+
+    def changed(*_args):
+        nonlocal revision
+        revision += 1
+
+    for variable in (search_var, url_var, json_var, xml_var, regex_var, replacement_var):
+        variable.trace_add("write", changed)
+
+    def run(work, finished, label, valid=lambda: True):
+        snapshot = revision
+        return task.run(work, finished, label,
+                        valid=lambda: revision == snapshot and valid())
+
+    def close():
+        if task.closed:
+            return
+        task.closed = True
+        window.destroy()
+
+    window.protocol("WM_DELETE_WINDOW", close)
+    window.bind("<Destroy>", lambda event: close() if event.widget == window else None)
+
     def evergreen_search():
         term = search_var.get().strip()
-        owner = env.begin("Katalog wird gelesen ...")
-        if owner is None:
-            return
-        env.root.update_idletasks()
-        try:
+
+        def work():
             names = versioncheck.evergreen_items(ofwhttp.load_config())
-        except versioncheck.CheckError as exc:
-            say(str(exc))
-            return
-        finally:
-            env.finish(owner)
-        match = versioncheck.evergreen_search(names, term)
-        if not match:
-            match = versioncheck.evergreen_suggestions(
-                names, product_id, display_name)
-        show([("Evergreen: " + name, "evergreen", name) for name in match[:60]])
-        say("{0} Manifeste im Katalog, {1} passen zu „{2}“.".format(
-            len(names), len(match), term)
-            if match else
-            "Nichts gefunden. Kürzeren Suchbegriff versuchen - oder GitHub "
-            "bzw. Chocolatey, die kennen anderes.")
+            match = versioncheck.evergreen_search(names, term)
+            if not match:
+                match = versioncheck.evergreen_suggestions(names, product_id, display_name)
+            return names, match
+
+        def finished(result):
+            names, match = result
+            show([("Evergreen: " + name, "evergreen", name) for name in match[:60]])
+            say("{0} Manifeste im Katalog, {1} passen zu „{2}“.".format(
+                len(names), len(match), term)
+                if match else
+                "Nichts gefunden. Kürzeren Suchbegriff versuchen - oder GitHub "
+                "bzw. Chocolatey, die kennen anderes.")
+
+        run(work, finished, "Katalog wird gelesen ...")
 
     def github_search():
         term = search_var.get().strip()
-        owner = env.begin("GitHub wird gefragt ...")
-        if owner is None:
-            return
-        env.root.update_idletasks()
-        try:
-            match = versioncheck.github_search(term, ofwhttp.load_config())
-        except versioncheck.CheckError as exc:
-            say(str(exc))
-            return
-        finally:
-            env.finish(owner)
-        show([("GitHub: {0}  ({1} Sterne) {2}".format(
-            full, stars, description[:60]), "github", full)
-            for full, stars, description in match])
-        say("Nach Sternen sortiert - der gesuchte Hersteller ist fast immer "
-             "das bekannteste Repository dieses Namens. Ohne Anmeldung sind "
-             "zehn Suchen je Minute erlaubt.")
+
+        def finished(match):
+            show([("GitHub: {0}  ({1} Sterne) {2}".format(
+                full, stars, description[:60]), "github", full)
+                for full, stars, description in match])
+            say("Nach Sternen sortiert - der gesuchte Hersteller ist fast immer "
+                "das bekannteste Repository dieses Namens. Ohne Anmeldung sind "
+                "zehn Suchen je Minute erlaubt.")
+
+        run(lambda: versioncheck.github_search(term, ofwhttp.load_config()),
+            finished, "GitHub wird gefragt ...")
 
     def chocolatey_search():
         package = search_var.get().strip().lower().replace(" ", "")
-        owner = env.begin("Chocolatey wird gefragt ...")
-        if owner is None:
-            return
-        env.root.update_idletasks()
-        try:
+        def work():
+            cfg = ofwhttp.load_config()
             version, error = versioncheck.chocolatey_probe(
-                package, ofwhttp.load_config())
+                package, cfg)
             url, explanation = versioncheck.chocolatey_au_url(
-                package, ofwhttp.load_config())
-        except versioncheck.CheckError as exc:
-            version, error, url, explanation = "", str(exc), "", ""
-        finally:
-            env.finish(owner)
+                package, cfg)
+            return version, error, url, explanation
 
-        if error:
-            show([])
-            say(error)
-            return
+        def finished(result):
+            version, error, url, explanation = result
+            if error:
+                show([])
+                say(error)
+                return
+            new = [("Chocolatey: {0} meldet {1}".format(package, version),
+                    "chocolatey", package)]
+            if url:
+                new.append(("Chocolatey-AU verweist auf: " + url, "adresse", url))
+            show(new)
+            say("Chocolatey kennt „{0}“ mit der Version {1}.\n\n".format(package, version)
+                + (explanation or "Das AU-Skript nennt eine Auskunft, die sich "
+                   "direkt abfragen lässt - meist die bessere Wahl, weil sie "
+                   "vom Hersteller selbst kommt."))
 
-        new = [("Chocolatey: {0} meldet {1}".format(package, version),
-                 "chocolatey", package)]
-        if url:
-            new.append(("Chocolatey-AU verweist auf: " + url,
-                         "adresse", url))
-        show(new)
-        say("Chocolatey kennt „{0}“ mit der Version {1}.\n\n".format(
-            package, version)
-            + (explanation or "Das AU-Skript nennt eine Auskunft, die sich "
-               "direkt abfragen lässt - meist die bessere Wahl, weil sie "
-               "vom Hersteller selbst kommt."))
+        run(work, finished, "Chocolatey wird gefragt ...")
 
     button_line = ttk.Frame(search_line)
     button_line.pack(side="left")
-    ttk.Button(button_line, text="Evergreen",
-               command=evergreen_search).pack(side="left")
-    ttk.Button(button_line, text="GitHub",
-               command=github_search).pack(side="left", padx=4)
-    ttk.Button(button_line, text="Chocolatey",
-               command=chocolatey_search).pack(side="left")
+    for text, command in (("Evergreen", evergreen_search), ("GitHub", github_search),
+                          ("Chocolatey", chocolatey_search)):
+        button = ttk.Button(button_line, text=text, command=command)
+        button.pack(side="left", padx=4 if text == "GitHub" else 0)
+        action_buttons.append(button)
 
     def set_value(values):
         url_var.set(values.get("url", ""))
@@ -203,7 +214,7 @@ def show_check_url(env):
             replacement_var.set(values.get("replace", ""))
 
     def entry_choose(_event=None):
-        if not selection.curselection():
+        if task.running or task.closed or not selection.curselection():
             return
         _display, kind, payload = entries[selection.curselection()[0]]
         if kind == "github":
@@ -221,28 +232,27 @@ def show_check_url(env):
             say("Adresse übernommen. Jetzt „Adresse prüfen“.")
             return
 
-        owner = env.begin("Manifest wird gelesen ...")
-        if owner is None:
-            return
-        env.root.update_idletasks()
-        try:
-            data = versioncheck.evergreen_manifest(payload,
-                                                    ofwhttp.load_config())
-            url, expression, explanation = versioncheck.manifest_suggestion(data)
-        except versioncheck.CheckError as exc:
-            say(str(exc))
-            return
-        finally:
-            env.finish(owner)
-        if not url:
-            say(explanation)
-            return
-        set_value({"url": url, "json": json_var.get().strip(), "xml": "",
-               "regex": expression, "replace": replacement_var.get().strip()})
-        say("Aus " + payload + ": " + url
-             + ("\nAusdruck aus dem Manifest übernommen: " + expression
-                if expression else "")
-             + "\n\nJetzt „Adresse prüfen“ - daraus ergibt sich das Feld.")
+        specs = current_specs()
+        selected = selection.curselection()
+
+        def work():
+            data = versioncheck.evergreen_manifest(payload, ofwhttp.load_config())
+            return versioncheck.manifest_suggestion(data)
+
+        def finished(result):
+            url, expression, explanation = result
+            if not url:
+                say(explanation)
+                return
+            set_value({"url": url, "json": specs["checkJson"], "xml": "",
+                       "regex": expression, "replace": specs["checkReplace"]})
+            say("Aus " + payload + ": " + url
+                + ("\nAusdruck aus dem Manifest übernommen: " + expression
+                   if expression else "")
+                + "\n\nJetzt „Adresse prüfen“ - daraus ergibt sich das Feld.")
+
+        run(work, finished, "Manifest wird gelesen ...",
+            valid=lambda: selection.curselection() == selected)
 
     selection.bind("<<ListboxSelect>>", entry_choose)
 
@@ -275,51 +285,43 @@ def show_check_url(env):
         if not specs["checkUrl"]:
             say("Erst eine Adresse eintragen oder eine Fundstelle wählen.")
             return
-        owner = env.begin("Adresse wird abgerufen ...")
-        if owner is None:
-            return
-        env.root.update_idletasks()
-        try:
-            response = ofwhttp.get_text(specs["checkUrl"],
-                                       cfg=ofwhttp.load_config())
-        except ofwhttp.DownloadError as exc:
-            say(str(exc))
-            return
-        finally:
-            env.finish(owner)
 
-        candidates = versioncheck.json_selection(response)
-        kind = "checkJson"
-        if not candidates:
-            candidates = versioncheck.xml_selection(response)
-            kind = "checkXml"
-        fields.delete(0, "end")
-        for path, value in candidates:
-            fields.insert("end", "{0} = {1}".format(path, value))
+        def work():
+            cfg = ofwhttp.load_config()
+            response = ofwhttp.get_text(specs["checkUrl"], cfg=cfg)
+            candidates = versioncheck.json_selection(response)
+            kind = "checkJson"
+            if not candidates:
+                candidates = versioncheck.xml_selection(response)
+                kind = "checkXml"
+            version, error = ("", "") if candidates else versioncheck.fetch_version(specs, cfg=cfg)
+            return response, candidates, kind, version or error
 
-        if not candidates:
-            # Weder JSON noch XML: YAML, eine Zeile Text, irgendetwas.
-            # Dafuer gibt es keinen Pfad - dann macht es der Ausdruck.
-            version, error = versioncheck.fetch_version(specs,
-                                                        ofwhttp.load_config())
-            say("Die Antwort ist weder JSON noch XML - etwa YAML oder eine "
-                 "Zeile Text. Dann bleiben checkJson und checkXml leer, und "
-                 "checkRegex holt die Version heraus, zum Beispiel "
-                 "version:\\s*\"?([0-9.]+)\n\n"
-                 "Anfang der Antwort: " + versioncheck.short(response, 200)
-                 + "\n\nErgebnis mit den jetzigen Angaben: "
-                 + (version or error))
-            return
-        say("Aus der Antwort ({0}): unten das Feld anklicken, in dem die "
-             "Version steht. Steht dort mehr als die Version (etwa "
-             "„140.16.0esr“), gehört ein checkRegex wie ([0-9.]+) dazu. "
-             "Steckt das Störende mitten in der Nummer "
-             "(„2.55.0.windows.5“), fängt der Ausdruck zwei Gruppen ein "
-             "und checkReplace setzt sie mit \\1.\\2 wieder zusammen."
-             .format(kind))
+        def finished(result):
+            response, candidates, kind, outcome = result
+            fields.delete(0, "end")
+            for path, value in candidates:
+                fields.insert("end", "{0} = {1}".format(path, value))
+            if not candidates:
+                say("Die Antwort ist weder JSON noch XML - etwa YAML oder eine "
+                    "Zeile Text. Dann bleiben checkJson und checkXml leer, und "
+                    "checkRegex holt die Version heraus, zum Beispiel "
+                    "version:\\s*\"?([0-9.]+)\n\n"
+                    "Anfang der Antwort: " + versioncheck.short(response, 200)
+                    + "\n\nErgebnis mit den jetzigen Angaben: " + outcome)
+                return
+            say("Aus der Antwort ({0}): unten das Feld anklicken, in dem die "
+                "Version steht. Steht dort mehr als die Version (etwa "
+                "„140.16.0esr“), gehört ein checkRegex wie ([0-9.]+) dazu. "
+                "Steckt das Störende mitten in der Nummer "
+                "(„2.55.0.windows.5“), fängt der Ausdruck zwei Gruppen ein "
+                "und checkReplace setzt sie mit \\1.\\2 wieder zusammen."
+                .format(kind))
+
+        run(work, finished, "Adresse wird abgerufen ...")
 
     def field_choose(_event=None):
-        if not fields.curselection():
+        if task.running or task.closed or not fields.curselection():
             return
         path = fields.get(fields.curselection()[0]).split(" = ")[0]
         # Welches der beiden Felder gemeint ist, entscheidet die Form
@@ -330,61 +332,52 @@ def show_check_url(env):
         else:
             json_var.set(path)
             xml_var.set("")
-        owner = env.begin("Version wird geprüft ...")
-        if owner is None:
-            return
-        try:
-            version, error = versioncheck.fetch_version(current_specs(),
-                                                        ofwhttp.load_config())
-        finally:
-            env.finish(owner)
-        say("Ergebnis mit diesen Angaben: " + (version or error))
+        specs = current_specs()
+        run(lambda: versioncheck.fetch_version(specs, ofwhttp.load_config()),
+            lambda result: say("Ergebnis mit diesen Angaben: " + (result[0] or result[1])),
+            "Version wird geprüft ...")
 
     fields.bind("<<ListboxSelect>>", field_choose)
     fields.pack(fill="both", expand=True, pady=(0, 6))
 
     def apply():
+        if task.running or task.closed:
+            return
         owner = env.begin("Prüfadresse wird übernommen ...")
         if owner is None:
             return
         try:
-            apply_settings()
-        finally:
+            for key, value in current_specs().items():
+                review_mod.set_value(toml_path, "source", key, value)
+                task.emit("  product.toml: [source] {0} = \"{1}\"".format(key, value))
+        except (OSError, review_mod.ReviewError) as exc:
+            say("FEHLER: " + str(exc))
+            task.emit("FEHLER beim Uebernehmen der Pruefadresse: " + str(exc))
             env.finish(owner)
+            return
 
-    def apply_settings():
-        for key, variable in (("checkUrl", url_var),
-                                     ("checkJson", json_var),
-                                     ("checkXml", xml_var),
-                                     ("checkRegex", regex_var),
-                                     ("checkReplace", replacement_var)):
-            value = variable.get().strip()
-            review_mod.set_value(toml_path, "source", key, value)
-            env.emit("  product.toml: [source] {0} = \"{1}\"".format(key, value))
-        window.destroy()
-        # Gleich einmal ausfuehren: so steht das Ergebnis sofort in der
-        # Spalte, und eine unpassende Angabe faellt jetzt auf und nicht
-        # erst beim naechsten Sammellauf.
-        try:
-            result = versioncheck.check(product_id, cfg=ofwhttp.load_config())
-        except versioncheck.CheckError as exc:
-            env.emit("  " + str(exc))
-            result = None
-        if result and result["error"]:
-            env.emit("  Probelauf fehlgeschlagen: " + versioncheck.short(
-                result["error"]))
-        elif result:
-            env.emit("  Probelauf: Hersteller meldet " + result["version"])
-        env.refresh_tree()
+        def report(result, error=None):
+            if error is not None:
+                env.emit("  Probelauf fehlgeschlagen: " + str(error))
+            elif result and result["error"]:
+                env.emit("  Probelauf fehlgeschlagen: " + versioncheck.short(result["error"]))
+            elif result:
+                env.emit("  Probelauf: Hersteller meldet " + result["version"])
+            env.refresh_tree()
+
+        task.run(lambda: versioncheck.check(product_id, cfg=ofwhttp.load_config()),
+                 report, "Prüfadresse wird übernommen ...", after_close=report, owner=owner)
+        close()
 
     buttons = ttk.Frame(frame)
     buttons.pack(fill="x")
-    ttk.Button(buttons, text="Adresse prüfen",
-               command=url_check).pack(side="left")
-    ttk.Button(buttons, text="Übernehmen",
-               command=apply).pack(side="right")
+    for text, command, side in (("Adresse prüfen", url_check, "left"),
+                                 ("Übernehmen", apply, "right")):
+        button = ttk.Button(buttons, text=text, command=command)
+        button.pack(side=side)
+        action_buttons.append(button)
     ttk.Button(buttons, text="Abbrechen",
-               command=window.destroy).pack(side="right", padx=6)
+               command=close).pack(side="right", padx=6)
 
     # Erster Vorschlag ohne Zutun: Steht in [source] url eine
     # github.com-Adresse, ist das Repository damit schon bekannt.

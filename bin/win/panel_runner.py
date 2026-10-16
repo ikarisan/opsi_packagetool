@@ -651,8 +651,9 @@ class Runner:
                 continue
             if not local and not bump:
                 continue
-            self._header(product_id, "auf diesem Rechner")
-            success, cancelled = self._execute(product_id, local, bump)
+            with logfile.product(product_id):
+                self._header(product_id, "auf diesem Rechner")
+                success, cancelled = self._execute(product_id, local, bump)
             if success:
                 local_successes.append(product_id)
             if not success:
@@ -819,6 +820,12 @@ class Runner:
                          " (" + ", ".join(failed) + ")" if failed else "",
                          len(self.unprocessed)))
             self.log("=" * 67)
+        if failed:
+            self.log("FEHLER: Lauf mit fehlgeschlagenen Produkten abgeschlossen.")
+        elif self.unprocessed:
+            self.log("WARNUNG: Lauf beendet, nicht alle Produkte wurden bearbeitet.")
+        elif ok:
+            self.log("OK: Lauf erfolgreich abgeschlossen.")
         return ok, failed
 
 
@@ -908,9 +915,11 @@ def run_cli(args):
     def report(line):
         print(line, flush=True)
         logfile.write(line)
+        logfile.report_notices(sys.stderr)
 
     with logfile.action("cli"):
         runner = Runner(log=report, bump=bump,
                         properties=properties, stop_on_error=stop_on_error)
         _ok, failed = runner.run(products, steps)
+    logfile.report_notices(sys.stderr)
     return 1 if failed or runner.unprocessed else 0

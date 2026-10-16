@@ -582,6 +582,9 @@ class DialogWindowCase(unittest.TestCase):
     SOURCE = {'urlPage': API, 'urlRegex': '"(https://[^" ]+)"'}
 
     def setUp(self):
+        import gc
+        gc.collect()
+        self.addCleanup(gc.collect)
         import tkinter as tk
         from tkinter import ttk
         self.tk, self.ttk = tk, ttk

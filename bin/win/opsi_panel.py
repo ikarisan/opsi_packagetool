@@ -196,6 +196,9 @@ def run_gui():
     # --- Protokoll ---------------------------------------------------
     log_frame = ttk.LabelFrame(bottom, text="Protokoll", padding=(6, 4))
     log_frame.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+    log_indicator = ttk.Label(root, text="Dateiprotokoll wird geprueft ...",
+                              wraplength=1100, justify="left")
+    log_indicator.pack(fill="x", side="bottom", padx=10, pady=(0, 4))
     log_box = ttk.Frame(log_frame)
     log_box.pack(fill="both", expand=True)
 
@@ -211,6 +214,9 @@ def run_gui():
     log_y.pack(side="right", fill="y")
     log_x.pack(side="bottom", fill="x")
     log_widget.pack(side="left", fill="both", expand=True)
+    log_view = widgets_mod.LogView(log_widget, log_indicator)
+    log_controls = ttk.Frame(log_frame)
+    log_controls.pack(fill="x", pady=(4, 0))
 
     wrap_var = tk.BooleanVar(value=False)
 
@@ -225,16 +231,14 @@ def run_gui():
                 log_x.pack(side="bottom", fill="x")
 
     wrap = ttk.Checkbutton(
-        log_frame,
+        log_controls,
         text="Zeilen umbrechen",
         variable=wrap_var,
         command=set_log_wrap,
     )
-    wrap.pack(anchor="e", pady=(4, 0))
-
-    log_widget.tag_configure("warn", foreground="#b06000")
-    log_widget.tag_configure("error", foreground="#a00000")
-    log_widget.tag_configure("head", foreground="#00468c")
+    wrap.pack(side="left")
+    ttk.Button(log_controls, text="Anzeige leeren",
+               command=log_view.clear).pack(side="right")
 
     status_var = tk.StringVar(value="Bereit.")
     ttk.Label(root, textvariable=status_var, relief="sunken",
@@ -271,7 +275,7 @@ def run_gui():
         # Entstehungszeit entspricht und die Zeile einen Absturz ueberlebt
         # - drain() laeuft erst 120 ms spaeter, und waehrend eines
         # Bestaetigungsfensters minutenlang gar nicht.
-        line = str(line)
+        line = logfile.entry(line)
         with logfile.LOCK:
             logfile.write(line)
             messages.put(line)
@@ -309,7 +313,10 @@ def run_gui():
         except Exception:
             root.report_callback_exception(*sys.exc_info())
         finally:
-            root.after(120, drain)
+            try:
+                log_view.refresh_status()
+            finally:
+                root.after(120, drain)
 
     def drain_messages():
         """
@@ -348,11 +355,7 @@ def run_gui():
                     finally:
                         event.set()
                 continue
-            # Dieselbe Einstufung, die in der Logdatei den Schweregrad
-            # bestimmt - eine Regel, zwei Verbraucher.
-            tag = logfile.classify(line)
-            log_widget.insert("end", line + "\n", tag)
-            log_widget.see("end")
+            log_view.append(line)
 
     def all_buttons(container):
         """Alle Buttons unterhalb eines Containers, beliebig tief."""
@@ -525,18 +528,30 @@ def run_gui():
             logfile.set_action("conntest")
             emit("")
             emit("--- Verbindungstest")
+            server = None
+            test_count = 2
             try:
                 server = runner_mod.Runner(log=emit).server()
-                emit("[1/2] SSH nach " + server.target)
+                test_count = 3 if server.mode == "rsync" else 2
+                emit("[1/{0}] Windows-SSH nach ".format(test_count) + server.target)
                 server.test(log=emit)
-                emit("      SSH: in Ordnung")
+                emit("      Windows-SSH: in Ordnung")
             except Exception as exc:  # noqa: BLE001
-                emit("      SSH FEHLER: " + str(exc))
+                emit("      Windows-SSH FEHLER: " + str(exc))
+            if state["cancelled"]:
+                return
+            if server is not None and server.mode == "rsync":
+                try:
+                    emit("[2/3] WSL-SSH fuer rsync nach " + server.target)
+                    server.test_wsl(log=emit)
+                    emit("      WSL-SSH/rsync: in Ordnung")
+                except Exception as exc:  # noqa: BLE001
+                    emit("      WSL-SSH/rsync FEHLER: " + str(exc))
             if state["cancelled"]:
                 return
             try:
                 proxy = ofwhttp.resolve_proxy(ofwhttp.load_config())
-                emit("[2/2] Internetzugang ueber: " + str(proxy))
+                emit("[{0}/{0}] Internetzugang ueber: ".format(test_count) + str(proxy))
                 ofwhttp.resolve_final_url("https://www.7-zip.org/",
                                           ofwhttp.load_config())
                 emit("      Internet: in Ordnung")
@@ -769,13 +784,20 @@ def run_gui():
                     "kann.").pack(pady=(0, 8))
 
     def save_log():
-        # Die Abschrift dessen, was im Fenster steht - zum Weitergeben.
-        # Daneben liegt die Sitzungsdatei im Syslog-Format, die ohnehin
-        # laufend mitschreibt; beides im selben Ordner.
-        path = os.path.join(logfile.logs_dir(), "panel-log.txt")
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(log_widget.get("1.0", "end"))
+        path = filedialog.asksaveasfilename(
+            parent=root, title="Protokoll exportieren",
+            initialdir=logfile.logs_dir(), initialfile=logfile.export_name(),
+            defaultextension=".txt", filetypes=[("Klartext", "*.txt")],
+            confirmoverwrite=False)
+        if not path:
+            return
+        try:
+            log_view.export(path)
+        except OSError as exc:
+            messagebox.showerror("Protokollexport",
+                                 "Export nicht abgeschlossen:\n" + path + "\n\n" + str(exc),
+                                 parent=root)
+            return
         status_var.set("Protokoll gespeichert: " + path)
 
     def open_logs_dir():
@@ -791,6 +813,17 @@ def run_gui():
             messagebox.showerror("Protokollordner",
                                  "Der Ordner lässt sich nicht öffnen:\n"
                                  + path + "\n\n" + str(exc), parent=root)
+
+    def close_panel():
+        logfile.close()
+        notices = logfile.take_notices()
+        if notices:
+            messagebox.showwarning("Dateiprotokoll",
+                                   "\n\n".join(notice.describe() for notice in notices),
+                                   parent=root)
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", close_panel)
 
     new_package = ttk.Button(buttons, text="Neues Paket anlegen",
                              command=do_new_package)
@@ -925,7 +958,7 @@ def run_gui():
     menu_file.add_command(label="Protokoll speichern", command=save_log)
     menu_file.add_command(label="Protokollordner öffnen", command=open_logs_dir)
     menu_file.add_separator()
-    menu_file.add_command(label="Beenden", command=root.destroy)
+    menu_file.add_command(label="Beenden", command=close_panel)
     menubar.add_cascade(label="Datei", menu=menu_file)
 
     menu_product = tk.Menu(menubar, tearoff=0)
@@ -1114,11 +1147,8 @@ def run_gui():
     emit("Produkte oben auswählen (Mehrfachauswahl mit Strg), dann einen "
          "Schritt oder 'Alles ausführen'.")
     session = logfile.session()
-    if session is not None:
+    if session is not None and session.state == "active":
         emit("Protokoll dieser Sitzung: " + session.path)
-    else:
-        emit("WARNUNG: Das Protokoll lässt sich nicht mitschreiben - "
-             + logfile.logs_dir() + " ist nicht beschreibbar.")
     emit("")
     drain()
     root.mainloop()
@@ -1139,10 +1169,13 @@ def main(argv):
     logfile.open_session(prefix="cli" if headless else "panel")
     try:
         if headless:
+            logfile.report_notices(sys.stderr)
             return runner_mod.run_cli(argv[1:])
         return run_gui()
     finally:
         logfile.close()
+        if headless:
+            logfile.report_notices(sys.stderr)
 
 
 if __name__ == "__main__":

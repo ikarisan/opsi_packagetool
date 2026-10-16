@@ -3,6 +3,22 @@
 > Aktualisierung am 15.10.2026: Erste und zweite Tranche umgesetzt.
 > Die zehn Aenderungspakete bleiben als Gesamtziel erhalten; den aktuellen Stand
 > beschreibt unten "Zweite Tranche: Auftragsbesitz, Vorpruefung und Teilzustaende".
+> Fortsetzung am 16.10.2026: E3, D7 und D8 offline nachgeprueft, ohne
+> Codekorrekturen. Neuester Stand im Schlussabschnitt
+> "Review-Fortsetzung: offene Transfer-, Log- und Dialogbefunde".
+> Danach lesende Serverinventur auf Nutzerfreigabe, ebenfalls am 16.10.2026;
+> siehe Schlussabschnitt "Lesende Serverpruefung".
+> Nachtrag um 12:33 Uhr: Ursache der WSL-Verbindungsstoerung durch
+> erfolgreiche SSH-Quelladressbindung eingegrenzt; siehe Schlussabschnitt
+> "WSL-Quelladressbindung".
+> Aktuell danach umgesetzt: explizites wsl_source_ip und separater
+> Panel-WSL-Verbindungstest; Umsetzungsbilanz am Dateiende.
+> Neuester Stand: E3 nach vereinbarter Loesch-/Erhaltungsregel umgesetzt;
+> siehe "Umsetzung von E3" am Dateiende. Aeltere Offenmeldungen sind historisch.
+> Danach umgesetzt: D8 asynchrone Pruefadresssuche mit gemeinsamem
+> Dialoghelfer; neuester Stand im Schlussabschnitt "Umsetzung von D8".
+> Danach D7 verlaessliche Sitzungslogs und lesbare Anzeige auf Nutzerauftrag
+> umgesetzt; aktueller Stand im Schlussabschnitt "Umsetzung von D7".
 
 Stand: 15. Oktober 2026.
 
@@ -540,3 +556,430 @@ Generator-/Modellregeln sind damit nicht umfassend vereinheitlicht. D6/D7/D8
 Archiv-Sync, Mehrprozesssperren und paralleles Einspielen bleiben offen.
 Ein isolierter opsi-Clienttest und eine vollstaendige Panelbedienung bleiben
 noetig. Dies ist keine Freigabe fuer produktive Installationen.
+
+## Review-Fortsetzung: offene Transfer-, Log- und Dialogbefunde
+
+Stand: 16.10.2026, Ausgangscommit `9dd9097`, Branch `code-review`.
+Nach Nutzerauswahl wurden offene Befunde weiter verifiziert und dokumentiert,
+**noch keine Anwendungscode- oder Testaenderungen im Repository vorgenommen**.
+Die folgenden Punkte ersetzen fuer E3/D7/D8 die bisherige Belegstaerke und
+praezisieren die Vorschlaege; sie sind keine dritte Korrekturtranche.
+
+### E3 [hoch]: inkonsistenter Archivbestand bestaetigt
+
+Originalfunktionen aus [transport.py](../bin/win/transport.py) wurden gegen
+synthetische Quell- und Zielverzeichnisse ausgefuehrt. Nur die SSH-/Runnergrenze
+wurde ersetzt; das erzeugte Archiv wurde mit Windows-tar wirklich ausgepackt.
+Der erzeugte Remotebefehl endet weiterhin mit `tar xzf -`, ohne
+Bestandsabgleich.
+
+| Fall | Beobachtetes Ergebnis nach erfolgreichem Funktionsabschluss |
+|---|---|
+| Ausgewaehltes Produkt enthaelt nur noch `new.msu`, Ziel enthaelt `old.msu` | Im Ziel liegen anschliessend **beide** Dateien. |
+| Nicht ausgewaehltes Produkt wechselt von `old.msu` auf `new.msu` | Seine neue product.toml wird uebertragen, die neue MSU nicht; die alte MSU bleibt. |
+| Ein Werkzeug ist lokal entfallen | Es bleibt im Ziel, obwohl der neue Werkzeugmerkzettel vollstaendigen Gleichstand meldet. |
+
+Damit ist nicht nur die Archivauswahl, sondern auch das lokale
+Auspackergebnis nachgewiesen. Der [Generator](../bin/build/generate.py)
+kopiert bei `copy_source_dir` weiterhin alle unmittelbaren Dateien des
+Installerordners; diese Folgewirkung wurde gelesen, kein Paket gebaut.
+Ein echter Remote-/rsync-Lauf wurde nicht ausgefuehrt.
+
+**Praezisierter Aenderungsvorschlag zu Paket 4/8:**
+
+- Den Umfang eines Archivauftrags ausdruecklich festlegen: ausgewahlte
+  Produktquellen zusammenhaengend aktualisieren, nicht ausgewaehlte Quellen
+  einschliesslich Metadaten unangetastet lassen. Ein Vollabgleich muss auch
+  lokal entfallene Produkte behandeln; dessen Loeschpolitik vor Umsetzung
+  gesondert festlegen.
+- Neue Produktquellen zunaechst getrennt vollstaendig vorbereiten und pruefen;
+  erst danach den verwalteten Zielbestand austauschen. Kein pauschales
+  Loeschen der Repositorywurzel. Build-/Depot-/Logbestand und lokale
+  Geheimkonfiguration bleiben ausserhalb des Loeschumfangs.
+- Entfallene Werkzeuge nur anhand eines validierten bisherigen
+  Besitznachweises entfernen. Bei fehlendem/ungueltigem Merkzettel ist die
+  Behandlung vorhandener unbekannter Dateien eine ausdrueckliche Entscheidung,
+  kein Anlass zum rekursiven Entfernen ganzer Werkzeugordner.
+- Den neuen Merkzettel erst nach erfolgreichem Bestandscommit veroeffentlichen.
+  "Letzter Archiveintrag" allein beweist keinen Spiegel und keine vollstaendige
+  Transaktion. Bei Austausch-/Rollbackfehlern Fehler melden und die letzte
+  brauchbare Sicherung erhalten.
+
+**Abnahme:** Nach erfolgreichem Teilabgleich enthaelt das ausgewaehlte Produkt
+genau seinen neuen verwalteten Quellbestand; ein nicht ausgewaehltes Produkt
+bleibt bytegleich. Ein entferntes, nachweislich verwaltetes Werkzeug fehlt
+anschliessend tatsaechlich. Fehler beim Entpacken oder Commit duerfen keinen
+neuen Gleichstandsmerkzettel fuer einen Mischstand erzeugen. Neben den
+Erfolgsfaellen auch unbekannte Zieldateien und Wiederherstellungsfehler testen.
+
+### D7 [mittel]: Logausfall genauer abgegrenzt, Mehrprozesskollision bestaetigt
+
+Der historische Satz, die GUI ignoriere ein fehlgeschlagenes Oeffnen generell,
+ist zu weit gefasst: Das
+[Hauptfenster](../bin/win/opsi_panel.py) zeigt bereits eine Warnung, wenn
+`logfile.session()` nach dem Start `None` ist. Das wurde am Aufrufer gelesen;
+das Panel wurde nicht gestartet. Pylance-Referenzen bestaetigen die beiden
+open_session-Aufrufe in run_gui und main.
+
+Weiterhin durch Originalfunktionen reproduziert:
+
+- Ein spaeterer `flush()`-Fehler wird von
+  [Session.write](../bin/win/logfile.py) verschluckt. Es gibt weder eine
+  Ausnahme noch eine Konsolenmeldung; die API bietet keinen Fehlerzustand
+  fuer den Aufrufer.
+- Scheitert schon das erste `flush()` der Sitzungsbeginn-Zeile, gibt
+  open_session trotzdem ein Session-Objekt zurueck. Die vorhandene
+  GUI-Pruefung auf `None` erkennt diesen Fall deshalb nicht.
+- Der unveraendert aus dem AST isolierte CLI-Einstieg wertet ein `None` von
+  open_session nicht aus und startet den Runner ohne Logwarnung. Der Runner
+  war hier eine Attrappe; dies ist kein CLI-Produktauftrag.
+- **Zwei echte Python-Prozesse** waehlen bei derselben vorgegebenen Sekunde
+  denselben freien Namen. Eine Barriere zwischen Namenswahl und Oeffnen
+  erzwingt die Konkurrenz: zwei Sitzungen, aber nur eine Logdatei. Der
+  Thread-Lock schuetzt diese Prozessgrenze nicht.
+
+Im Mehrprozessversuch blieben beide kurzen Kindprozessmeldungen lesbar.
+Bewiesen ist die fehlende Sitzungstrennung, **nicht** beschaedigter Inhalt
+oder Datenverlust durch verschachtelte Schreibvorgaenge. Verhalten bei langen
+konkurrierenden Datensaetzen und Rotation aktiver Dateien bleibt ungeprueft.
+
+**Praezisierter Aenderungsvorschlag zu Paket 9:**
+
+- Erstes Oeffnen und erster Schreib-/Flushfehler muessen unterscheidbar und
+  fuer GUI wie CLI sichtbar sein. Einmal pro betroffenem Sitzungslog Ziel,
+  Fehler und Abhilfe melden; nicht ueber denselben defekten Dateisink erneut
+  protokollieren. Die vorhandene GUI-Startwarnung erhalten, nicht verdoppeln.
+- Nach einem Schreibausfall kein weiterhin gesund erscheinendes
+  Session-Objekt als Nachweis erfolgreicher Protokollierung behandeln.
+  Ob ein Auftrag ohne Dateiprotokoll weiterlaufen darf, vor Umsetzung festlegen.
+- Dateinamen exklusiv reservieren, beispielsweise mit exklusivem Oeffnen und
+  einem prozessbezogenen Suffix mit Kollisionswiederholung. Eine vorangestellte
+  exists-Pruefung oder nur ein PID-Suffix ohne exklusive Anlage reicht nicht
+  als Besitznachweis.
+
+**Abnahme:** PermissionError beim Anlegen und OSError beim ersten wie spaeteren
+Flush erzeugen jeweils genau eine sichtbare Meldung pro betroffenem Log.
+Auch ohne stderr im GUI-Betrieb muss sie erreichbar sein. Zwei zeitgleich
+startende Prozesse muessen zwei getrennte Sitzungsdateien mit jeweils nur
+ihren eigenen Meldungen erhalten; bestehende Logs duerfen nicht
+ueberschrieben werden. Rotationsverhalten separat gegen aktive Sitzungen pruefen.
+
+### D8 [hoch]: Tk-Blockierung jetzt im isolierten Dialog reproduziert
+
+Der echte [Pruefadressdialog](../bin/win/panel_checkurl.py) wurde unter Windows
+mit zurueckgezogenem Tk-Hauptfenster und synthetischem Produkt geoeffnet, ohne
+Import oder Start des Panels. Konfiguration und Netzantworten waren Attrappen;
+alle echten Netzwerkverbindungen waren gesperrt.
+
+Bei Evergreen-Suche, "Adresse pruefen" und dem Probelauf nach "Uebernehmen"
+verzoegerte die Antwortattrappe um 80 ms. Alle drei Aufrufe liefen nachweislich
+auf demselben Thread wie der Buttonaufruf; die Rueckkehr dauerte jeweils
+mindestens 70 ms. Ein zuvor auf 1 ms eingeplanter Tk-Timer lief erst **nach**
+der Rueckkehr. Damit ist die Blockierung nicht mehr nur aus dem Kontrollfluss
+abgeleitet. Die Verzogerung ist eine kontrollierte Testeingabe, keine gemessene
+Herstellerlatenz und keine allgemeine Panel-Performancemessung.
+
+**Zusaetzlicher Teilbefund innerhalb D8:** Ist die Antwort weder JSON noch XML,
+ruft url_check nach dem `finally: env.finish(owner)` nochmals fetch_version
+auf. Die Originalfunktion wurde mit Klartextantwort ausgefuehrt: Beim zweiten
+Abruf war kein Auftragsbesitzer mehr aktiv. Die Auftragskennung der zweiten
+Tranche behebt also nicht diesen gesamten Dialogablauf. Keine neue unabhaengige
+Fehlernummer und kein Nachweis eines tatsaechlich konkurrierenden GUI-Auftrags.
+
+GitHub-/Chocolatey-Suche, Evergreen-Manifestauswahl und field_choose enthalten
+ebenfalls synchrone Abrufe; diese weiteren Wege wurden gelesen, nicht einzeln
+mit der Timerprobe ausgefuehrt.
+
+**Praezisierter Aenderungsvorschlag zu Paket 7:**
+
+- Vorhandenes Hintergrund-/Queue-Muster des Download-Dialogs wiederverwenden.
+  Alle Eingaben im Tk-Thread erfassen, im Worker nur Daten/Fehler liefern und
+  Widgets ausschliesslich bei der Ergebnisabholung im Tk-Thread aendern.
+- Alle Abrufwege einschliesslich Klartext-Nachpruefung und Probelauf erfassen,
+  nicht nur die drei Suchbuttons. Den Besitz bis zum tatsaechlichen Ende der
+  gesamten jeweiligen Aktion halten.
+- Doppelklicks und Aktionen aus bereits geoeffneten Dialogen abweisen.
+  Geschlossene Dialoge und mittlerweile geaenderte Eingaben duerfen keine
+  veralteten Ergebnisse uebernehmen. Ein Dialogschluss beendet nicht automatisch
+  den noch laufenden Auftrag.
+- Ein Timeout oder Worker-/Threadstartfehler muss den richtigen Besitzer
+  freigeben und sichtbar werden, ohne geschlossene Widgets anzusprechen.
+
+**Abnahme:** Bei kuenstlich verzoegerten Antworten laeuft ein Tk-Timer bereits
+waehrend der laufenden Aktion; die Abrufe laufen nicht im Tk-Thread. Pro Aktion
+hoechstens ein Worker, einschliesslich des Klartext-Fallbacks nur eine
+Besitzfreigabe am Ende. Alle Such-/Auswahl-/Pruefwege, Dialogschluss,
+Eingabeaenderung, Timeout und Threadstartfehler gezielt pruefen. Eine vollstaendige
+Panelbedienung bleibt eine getrennte Integrationspruefung.
+
+### Pruefumfang und Wiederholung
+
+- **59 Prueffaelle erfolgreich, keine Skips**, Windows, Python 3.14.7.
+  Davon 48 vorhandene Tests aus
+  [test_transport_bundle.py](../tests/test_transport_bundle.py) und
+  [test_logfile.py](../tests/test_logfile.py), sowie elf neue isolierte
+  Belegproben ausserhalb des Repositories.
+- Die elf Belegproben erwarten gezielt den beobachteten **Fehlerzustand**.
+  Ihr Erfolg ist keine Fehlerkorrektur und kein Ersatz fuer spaetere
+  Regressionstests mit dem gewuenschten Verhalten.
+- Der wiederholbare Prueftreiber liegt im persistenten Copilot-Sitzungsordner
+  `ea4f59cc-00bb-48eb-9a11-5ecbcac32389`, unter
+  `files\verify_remaining_review.py`. Aufruf aus der Repositorywurzel:
+  `python -B <Sitzungsordner>\files\verify_remaining_review.py`.
+  Er sperrt Netzverbindungen und Lesen der echten Geheimkonfiguration.
+  Kindprozesse verwenden denselben Schutz; ihre Logs und alle entpackten
+  Archive liegen ausschliesslich in anschliessend entfernten Wegwerfverzeichnissen.
+- Kein Serverzugriff, kein rsync-/WSL-Lauf, kein Paketbau und kein Installer.
+  Kein Panel-/Starter-/sync.ps1-/maintenance-Start, keine Produktdateiaenderung,
+  keine neue Abhaengigkeit und kein Commit. Der verifizierte Stand der beiden
+  Korrekturtranchen bleibt unveraendert; weitere offene Befunde wurden in
+  dieser Fortsetzung nicht neu geprueft.
+
+## Lesende Serverpruefung am 16.10.2026
+
+Auf gesonderten Auftrag wurde `192.168.201.6` ausschliesslich lesend
+inventarisiert, Abschluss um 11:46 Uhr. Keine neue Korrekturtranche und keine
+Schreibfreigabe. Die Aussagen ueber fehlenden Serverzugriff weiter oben
+beschreiben die vorherigen jeweiligen Pruefphasen.
+
+**Fakten, die das weitere Vorgehen bestimmen:**
+
+1. **Zugang und Pfade bestaetigt:** Windows-SSH als adminuser funktioniert.
+   Repository `/home/adminuser/opsi-framework`, Build darunter, Depot
+   `/var/lib/opsi/depot` und Paketablage `/var/lib/opsi/repository` vorhanden.
+   Server: Python 3.12.3, GNU tar 1.35, rsync 3.2.7; opsi-Werkzeuge vorhanden,
+   nicht ausgefuehrt.
+2. **Werkzeuge bereits konsistent:** Alle 44 relevanten Werkzeugdateien,
+   lokales Manifest und entfernter Werkzeugmerkzettel stimmen per SHA-256
+   vollstaendig ueberein. Kein nachgewiesener unbekannter/entfallener
+   Werkzeugbestand, daher kein berechtigter Loesch- oder Uebertragungsanlass.
+3. **Produktquellen nicht gleichgezogen:** Lokal 39, Server 33 Quellen;
+   bei 27 gemeinsamen Produkten abweichende Metadaten, darunter 16 mit
+   geaenderten Payload-Dateigroessen. Sechs Produkte sind nur lokal vorhanden.
+   Das ist keine Aussage ueber den installierten Depot-/Clientstand.
+4. **E3 nicht als momentaner Altbestand nachgewiesen:** Unter den 33 gemeinsamen
+   Produkten keine zusaetzlichen oder fehlenden Payload-Dateinamen; alle
+   deklarierten Installer auf dem Server vorhanden. Keine Installerinhalte
+   gehasht und keine automatische Verwaistheitsbehauptung. Die Offline-Belege
+   fuer den Codefehler bleiben unveraendert gueltig.
+5. **auto aktuell kein verifizierter funktionierender Transferweg:**
+   Die Originalerkennung waehlt rsync bei verfuegbarem WSL-rsync 3.4.1,
+   obwohl die WSL-Verbindung zum Server-Port 22 mit No route to host bzw.
+   Timeout scheiterte. Windows-SSH funktioniert. Die Erkennung testet keine
+   Erreichbarkeit, sync_up hat keinen automatischen Archiv-Fallback.
+
+**Naechster sinnvoller Schritt:** Zunaechst den E3-Umfang fuer Teilabgleich,
+Vollabgleich und unbekannte Zieldateien festlegen. Anschliessend offline
+korrigieren und erst nach eigener Schreibfreigabe mit Wegwerfdaten in einem
+isolierten Serververzeichnis pruefen. Vor einem Transfer entweder die
+WSL-Erreichbarkeit klaeren oder den Archivweg ausdruecklich waehlen; eine
+funktionierende Windows-SSH-Anmeldung allein ist noch kein Archivtransfertest.
+Keine Konfiguration auf Verdacht aendern und nicht die 27 Quellabweichungen
+ungefragt durch einen Vollsync beseitigen.
+
+Vollstaendige Ergebnisse, Vergleichsgrenzen und Nachweisdateien:
+[Teil E](review-teil-e.md#lesende-serverpruefung-am-16102026).
+Die echte Geheimkonfiguration blieb ungelesen. Keine Serverdateien
+ausdruecklich angelegt, geaendert oder geloescht; kein Sync, Build oder
+Paketmanagerlauf. Keine Codeaenderung und kein Commit.
+
+## WSL-Quelladressbindung am 16.10.2026
+
+Der Nutzerhinweis zur falschen Absenderadresse wurde direkt verifiziert.
+WSL waehlt zum Server `192.168.201.6` standardmaessig `10.10.0.2`,
+obwohl eth1 auch `192.168.201.2/24` traegt. Ohne Bindung weiterhin
+TCP-Timeout; mit Quelle `192.168.201.2` funktionieren Ping, TCP,
+authentifiziertes WSL-SSH und eine echte rsync-Dateiauflistung.
+Die erfolgreiche Bindung wurde mit `ssh -b` im rsync-Parameter `-e`
+nachgewiesen, ohne globale Routen zu aendern.
+
+**Empfehlung vor E3-Transfertests:** Einen optionalen Parameter
+`[server] wsl_source_ip` einfuehren, zunaechst explizit statt automatisch.
+Er soll nur WSL-SSH fuer rsync beeinflussen; fehlend/leer behaelt das
+bisherige Verhalten. IP-Literal, lokale Verfuegbarkeit in WSL und
+address_family-Konsistenz pruefen, Fehler sichtbar melden und SSH-Argumente
+fuer `-e` korrekt quotieren. Native Windows-SSH-/scp-Aufrufe nicht veraendern.
+
+Der Verbindungstest muss den tatsaechlich gewaehlten WSL-Weg gesondert
+pruefen; derzeit testet Server.test nur natives SSH. Das ist fuer einen
+belastbaren Nachweis ebenso wichtig wie das zusaetzliche `-b` beim Sync.
+Ein automatischer sudo-route-Aufruf beim Panelstart ist nicht noetig und
+wuerde Netzverhalten anderer Programme beeinflussen.
+
+Automatische Adresswahl anhand Zielhost und lokalen WSL-Netzen kann spaeter
+getrennt entschieden werden. Mehrdeutige Adressen, Hostnamen, geroutete
+Ziele und IPv6 duerfen nicht durch eine geratene Quell-IP verdeckt werden.
+Die konkrete neue Option und diese Automatik sind **noch nicht implementiert**.
+
+Details, Abnahmekriterien und reproduzierbare Nachweise:
+[Teil E](review-teil-e.md#wsl-quelladressbindung-am-16102026).
+Kein sudo, keine Routen-/Konfigurationsaenderung, kein Upload/Download oder
+Repositorysync. Nur vorhandene Schluessel-/Hostvertrauensdateien genutzt;
+keine Geheimkonfiguration gelesen. Anwendungscode und Repositorytests
+unveraendert.
+
+## Umsetzung der expliziten WSL-Quelladresse
+
+Am 16.10.2026 auf ausdruecklichen Auftrag implementiert:
+
+- Optionales `[server] wsl_source_ip`, leer/nicht gesetzt ohne Verhaltenswechsel.
+  IP- und Familienvalidierung sowie Pruefung auf lokale Verfuegbarkeit in WSL.
+- Gemeinsame, korrekt quotierte WSL-SSH-Befehlsbildung mit `-b` fuer
+  rsync und Verbindungstest. Native Windows-Verbindungen unveraendert.
+- Separater WSL-Paneltest bei rsync, einschliesslich lokalem und entferntem
+  rsync. Kein Sync, keine Schluesselkopie durch den Test. Fehler bleiben
+  sichtbar, auch wenn Windows-SSH erfolgreich ist.
+- Beispielkonfiguration, Anleitung und README aktualisiert; keine automatische
+  Adresswahl und keine Routen-/sudo-Aktion.
+
+**Nachgewiesen:** 55 gezielte Tests erfolgreich, darunter 22 neue Methoden.
+Authentifiziertes WSL-SSH und echte rsync-Dateiauflistung ueber den neuen
+Anwendungscode mit `192.168.201.2` erfolgreich, ohne schreibenden Transfer.
+Die echte lokale Geheimkonfiguration wurde nicht gelesen oder geaendert;
+der Nutzer muss den neuen Parameter dort selbst aktivieren. Die bisherigen
+Vorschlagsabschnitte sind historisch und keine Aussage, dass diese explizite
+Option weiterhin fehlt.
+
+Details, Grenzen und Nachweisdateien:
+[Teil E](review-teil-e.md#umsetzung-von-wsl_source_ip-am-16102026).
+E3 bleibt offen; kein neuer Werkzeugabgleich, kein Build oder Panelstart
+und kein Commit.
+
+## Umsetzung von E3
+
+Am 16.10.2026 nach ausdruecklichem Auftrag und vorab bestaetigter Fachentscheidung:
+
+- Ganze ausgewaehlte Produktquellen ersetzen, nicht nur ihre Nutzdaten
+  ueberlagern. Nicht ausgewaehlte Metadaten und Nutzdaten bleiben zusammen.
+- Nur auf dem Server vorhandene Produkte beim Vollabgleich erhalten und
+  sichtbar melden, nicht still loeschen.
+- Den neuen Python-Empfaenger direkt im Archiv mitliefern, damit kein
+  vorheriger Werkzeugabgleich gegen einen alten Serverstand erforderlich ist.
+- gzip vollstaendig lesen und Pfade/Produktscope/Werkzeugmanifest pruefen,
+  bevor vorbereitete Dateien uebernommen werden.
+- Alte verwaltete Werkzeuge nur mit gueltigem Besitznachweis und passendem
+  bisherigen Hash entfernen; den Hash nach dem Sichern erneut pruefen.
+  Unbekannte und serverseitig veraenderte Altwerkzeuge behalten.
+- Alten Bestand fuer Rollback sichern, neuen Merkzettel zuletzt uebernehmen.
+  Eine gescheiterte Wiederherstellung bewahrt ihre Sicherung mit deutlicher
+  Pfadmeldung; keine stillen Aufraeumfehler.
+- Arbeitskopie und exklusive Archiv-Sperre innerhalb des Repositorys anlegen,
+  ohne neue Schreibrechte im Elternverzeichnis vorauszusetzen.
+
+Umsetzung in [transport.py](../bin/win/transport.py) und
+[archive_sync.py](../bin/build/archive_sync.py), Regressionen in
+[test_transport_bundle.py](../tests/test_transport_bundle.py).
+**102 gezielte Windows-Tests und 44 zusaetzliche WSL-Testausfuehrungen
+erfolgreich**, darunter 18 neue E3-Methoden. Der bestehende Test gegen
+mitgesendete unselektierte Metadaten und der Test gegen eine nach der
+Vorpruefung veraenderte Altwerkzeugdatei schlugen vor der jeweiligen Korrektur
+fehl. Staging-, Commit- und Rollbackfehler, Besitzgrenzen, Alt-/Neuinstallation,
+Dateitypkonflikte und beschaedigte Archivstroeme sind abgedeckt.
+
+**Sechs echte Serverfaelle mit synthetischen Daten erfolgreich**; zuletzt
+13:12:42 bis 13:12:48 Uhr auf `192.168.201.6`. Teil-, Werkzeug- und
+Vollabgleich sowie falsches Manifest, abgeschnittenes gzip und Symlinkziel.
+Das freigegebene isolierte Testverzeichnis wurde gezielt entfernt und seine
+Abwesenheit verifiziert. Produktives Repository und Paketablagen unberuehrt;
+kein Panelstart, Build, Geheimkonfigurationszugriff oder Commit.
+
+E3 ist damit im vereinbarten Umfang behoben. Sonstige Repositorydateien
+sind kein allgemeiner Loeschspiegel; rsync bleibt unveraendert. Stromausfall,
+rsync/manuelle Parallelschreiber und E11 werden nicht durch die
+Archiv-Sperre geloest. D7/D8 und die uebrigen offenen Pakete bleiben offen.
+Bedienung und Wiederherstellungsgrenzen in [howto.md](../howto.md), genauer
+Nachweis in [Teil E](review-teil-e.md#umsetzung-von-e3-am-16102026).
+
+## Umsetzung von D8
+
+Am 16.10.2026 nach Nutzerauftrag umgesetzt:
+
+- Alle Netzpfade der Pruefadresssuche arbeiten im Hintergrund:
+  Evergreen-Katalog und -Manifest, GitHub, Chocolatey-Paket und AU-Skript,
+  Adressantwort, Klartext-Zweitabruf, Feldpruefung und Uebernahme-Probelauf.
+- Den bisherigen Download-Dialogmechanismus als gemeinsamen
+  [DialogTask](../bin/win/panel_widgets.py) herausgeloest. Ergebnisse,
+  Widgetzugriffe und Besitzfreigabe bleiben im Tk-Faden; der Besitzer
+  bleibt bis zum Ende der Ergebnisverarbeitung reserviert.
+- Aktionstasten gegen Doppelstart sperren, Eingaben im Tk-Faden erfassen
+  und spaete Ergebnisse bei jeder zwischenzeitlichen Eingabeaenderung
+  verwerfen. Dialogschluss behaelt den Besitzer bis zum Abschluss,
+  fasst aber keine zerstoerten Dialogwidgets mehr an.
+- Bereits gespeicherte Einstellungen nicht als abgebrochen ausgeben:
+  deren Probelauf meldet auch nach Dialogschluss Ergebnis oder Fehler
+  und aktualisiert die Liste.
+- Den Folgeabruf des Download-Dialogs nach Seite-holen erst nach der
+  Freigabe des vorherigen Besitzers starten.
+
+**Nachweis:** 314 gezielte Windows-Tests erfolgreich, darunter 24 neue
+Methoden in [test_panel_checkurl.py](../tests/test_panel_checkurl.py):
+17 echte isolierte Tk-Dialogfaelle und sieben Helferfaelle. Vier
+Kernregressionen zuerst fehlschlagend gegen den vorherigen Code.
+Keine realen Herstelleranfragen: blockierte Antwortattrappen,
+Threadidentitaet, faellige Tk-Timer, Auftragskennungen, veraltete Antworten,
+Schliessen, Arbeit-/Start-/Callbackfehler und Wiederholung direkt geprueft.
+Bestehende Versions-, Download-, Panel- und Transferfaelle weiterhin gruen.
+
+199 kopflose WSL-Testausfuehrungen ebenfalls erfolgreich. Der erste
+optionale WSL-Lauf konnte zehn vorhandene Tk-Faelle wegen fehlendem
+tkinter nicht ausfuehren; danach ausschliesslich die dort ausfuehrbare
+kopflose Auswahl geprueft. Die GUI-Nachweise stammen aus Windows;
+keine Abhaengigkeit nachinstalliert.
+
+D8 ist damit korrigiert. Dialogschliessen beendet laufende HTTP-Aufrufe
+nicht hart; deren bisherige Zeitlimits gelten weiter. TOML-Schreibsemantik
+und andere Reviewpakete wurden nicht erweitert. D7, E11 und
+Clientintegration bleiben offen. Keine Produkt-/Geheimkonfigurationsaenderung,
+kein Serverzugriff, Panelstart, Sync, Build oder Commit.
+Details in [Teil D](review-teil-d.md#umsetzung-von-d8-am-16102026).
+
+## Umsetzung von D7 am 16.10.2026
+
+Die vorgeschlagene Fehlerpolitik wurde vom Nutzer freigegeben und umgesetzt:
+Ein Logfehler allein beendet keinen Auftrag. Er wird sichtbar, ohne einen
+weiterhin gesunden Dateischreiber vorzutaeuschen oder unbemerkt eine
+Ersatzdatei anzulegen.
+
+- [logfile.py](../bin/win/logfile.py) unterscheidet aktive, fehlgeschlagene und
+  geschlossene Sitzungen. Auch erster Schreib-/Flushfehler und Schliessfehler
+  werden erfasst; einmal je betroffenem Log werden Ziel und Ursache gemeldet.
+  Ein fehlgeschlagener Sink wird nicht still erneut geoeffnet.
+- Exklusive Dateianlage mit Mikrosekunden, PID und Zufallskennung verhindert
+  gemeinsame Sitzungsdateien. Eine OS-Sperre koordiniert Anlage und Rotation.
+  Je Praefix bleiben 30 abgeschlossene Sitzungen plus alle aktiven Logs
+  erhalten; Pflegefehler werden gemeldet. Die dauerhafte `.ofw-log.lock`
+  nicht manuell loeschen; ihre Sperre wird bei Prozessende freigegeben.
+- Das Panel behaelt einen dauerhaften Fehlerhinweis ausserhalb des
+  einklappbaren Logbereichs und zeigt weiter Meldungen. CLI meldet auf stderr,
+  ohne das fachliche Auftragsergebnis zu aendern. Hinweise benutzen nicht
+  erneut den fehlgeschlagenen Sink; der Starter wiederholt einen bekannten
+  fehlgeschlagenen Oeffnungsversuch auch im Absturzpfad nicht.
+- [LogView](../bin/win/panel_widgets.py) stellt Zeit, Stufe und bekannten
+  Produkt-/Aktionskontext mit ausgerichteten Folgezeilen dar.
+  Hochscrollen pausiert das Nachfuehren bis zum vollstaendig erreichten Ende.
+  Leeren betrifft nur die Anzeige, nicht Datei oder Fehlerhinweis.
+- Der Klartextexport verwendet Dateiauswahl und eindeutigen Namensvorschlag,
+  verweigert Ueberschreiben und meldet Fehler statt Erfolg.
+  Das RFC-5424-Sitzungsformat bleibt erhalten.
+
+**Nachweis:** 385 gezielte Windows-Tests und 265 kopflose WSL-Ausfuehrungen
+erfolgreich. 31 neue D7-Methoden umfassen fuenf echte isolierte Tk-Faelle und
+26 kopflose Faelle. Echte gleichzeitige Prozesse mit 16-KB-Meldungen,
+aktive Logs bei `keep=0`, Prozessabbruch/Sperrfreigabe sowie Anlege-, Schreib-,
+Flush-, Schliess- und Exportfehler wurden geprueft. Die Ein-Zeilen-
+Scrollregression am Ende von 10.000 Zeilen scheiterte zuerst und ist korrigiert.
+Eine zwischenzeitliche Tk-Finalisierung im Arbeitsthread wurde durch eine
+GUI-freie Arbeitshuelle und Hauptfadenbereinigung zyklischer Testobjekte
+behoben. Die abschliessenden Laeufe sind erfolgreich.
+Syntax von 15 Pythondateien und Beispiel-TOML geprueft.
+
+D7 ist im vereinbarten Umfang abgeschlossen. Windows- und POSIX-Sperren sind
+getrennt geprueft, nicht gemischte Zugriffe oder beliebige Netzdateisysteme.
+Kein `fsync`-/Stromausfallversprechen, keine neue Groessenobergrenze.
+Die bestehende temporaere Starter-Absturzdatei bleibt unveraendert als
+Sonderpfad erhalten, kein neues normales Ersatzlog. E11, Clientintegration
+und weitere im [Review-Stand](review-stand.md) genannte Befunde bleiben offen.
+Keine neuen Abhaengigkeiten, Nutzer-/Produktaenderungen, Geheimkonfigurations-
+zugriffe, Serveraktionen, Panel-/Starterstarts, produktiven Syncs, Builds
+oder Commits durch dieses Arbeitspaket.
+Details in [Teil D](review-teil-d.md#umsetzung-von-d7-am-16102026).
