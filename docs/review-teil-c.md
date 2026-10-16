@@ -667,3 +667,22 @@ Details zur gemeinsamen Schreibabsicherung und ihren Grenzen in
 [Teil A](review-teil-a.md#gemeinsame-toml-schreibabsicherung-am-16102026).
 Keine echten MSUs gehasht oder kopiert, keine echten Produktdateien
 veraendert und kein produktiver Panel-/Serverstart.
+
+## Nutzer-Liveabgleich nach C8 am 16.10.2026
+
+Das Nutzerlog von 18:33 bis 18:34 zeigt die erfolgreiche Uebernahme des
+Oktoberziels inklusive SHA256-Pruefung. Die danach ausschliesslich
+lesend geprueften gespeicherten Metadaten sind konsistent:
+KB5127648 / 2026.10.13 / 26200.9711 / Oktober-Beschreibung.
+Die KB-Warnung beim Oeffnen betraf den vorherigen Septemberbestand.
+Keine erneute MSU-Pruefsummenberechnung oder Produktdateiaenderung durch
+den Assistenten.
+
+Die nachfolgende Fehlermeldung kam aus dem separaten Analysedurchgang:
+bewusstes Ueberspringen und technische Fehler wurden gemeinsam gezaehlt.
+Die Uebernahme wurde dadurch nicht rueckgaengig gemacht.
+MSUs haben ausserdem absichtlich keine Dateiversion; angezeigt wird jetzt
+das konfigurierte Paketdatum. Beide Anzeigen wurden nach Nutzerfreigabe
+korrigiert, ohne uebersprungene Produkte weiterzuverarbeiten.
+Nachweise und Grenzen in
+[Teil D](review-teil-d.md#analyseanzeigen-und-ueberspringen-am-16102026).

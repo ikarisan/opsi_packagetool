@@ -968,6 +968,16 @@ def probe_product(product_id):
     return data, write_probe(product_id, data)
 
 
+def version_message(data):
+    if data.get("detected_type") == "msu":
+        date = data.get("version_override", "")
+        if not date:
+            return "WARNUNG: MSU-Paketdatum fehlt in [source] version."
+        return "Paketdatum: {0}   [source.version; MSU ohne Dateiversion]".format(date)
+    return "Version : {0}   [{1}]".format(
+        data.get("version") or "NICHT ERMITTELBAR", data.get("version_source", ""))
+
+
 def main(argv):
     ids = argv[1:]
     if not ids:
@@ -992,8 +1002,7 @@ def main(argv):
             continue
 
         print("  Datei          : {0} ({1} Byte)".format(data["installer"], data["size"]))
-        print("  Version        : {0}   [{1}]".format(
-            data.get("version") or "NICHT ERMITTELBAR", data.get("version_source", "")))
+        print("  " + version_message(data))
         if data.get("version_from_name"):
             print("  Im Dateinamen  : {0}   [{1}]".format(
                 data["version_from_name"], data["version_from_name_source"]))
@@ -1031,7 +1040,9 @@ def main(argv):
         if data.get("version_trusted", True) and data.get("version_note"):
             print("")
             print("  Hinweis: " + data["version_note"])
-        if not data.get("version_trusted", True):
+        if data.get("detected_type") == "msu":
+            print("  Hinweis: " + data.get("version_note", "MSU ohne Dateiversion."))
+        elif not data.get("version_trusted", True):
             override = data.get("version_override", "")
             print("")
             print("  WARNUNG: " + data.get("version_note", ""))

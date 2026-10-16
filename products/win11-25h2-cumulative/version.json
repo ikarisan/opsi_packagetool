@@ -1,17 +1,24 @@
 {
-  "kb": "KB5121003",
-  "releaseDate": "2026-09-14",
-  "targetBuild": "26200.9457",
+  "kb": "KB5127648",
+  "releaseDate": "2026-10-13",
+  "targetBuild": "26200.9711",
   "name": "Kumulatives Update 25H2 (LCU+SSU)",
-  "description": "September 14, 2026—KB5129195 (OS Builds 26200.9457 and 26100.9457) Out-of-band",
+  "description": "October 13, 2026—KB5127648 (OS Builds 26300.9711, 26200.9711 and 26100.9711)",
   "productId": "win11-25h2-cumulative",
   "files": [
     {
-      "name": "windows11.0-kb5129195-x64.msu",
+      "name": "windows11.0-kb5127648-x64.msu",
       "target": true,
-      "sha256": "B33FF7AAB5BBBBB73867F3F5C2F492FE97C0129B96AA1941BC270610D7876DFA",
-      "size": 4639422594,
-      "signature": "Valid / Microsoft"
+      "sha256": "8A1067C763121953876E2E0DCBF5E2C5832545A44EF6BABA362938287E05FCFB",
+      "size": 4775050195,
+      "signature": "Valid / Microsoft",
+      "metadata": {
+        "kb": "KB5127648",
+        "releaseDate": "2026-10-13",
+        "targetBuild": "26200.9711",
+        "name": "Kumulatives Update 25H2 (LCU+SSU)",
+        "description": "October 13, 2026—KB5127648 (OS Builds 26300.9711, 26200.9711 and 26100.9711)"
+      }
     }
   ]
 }

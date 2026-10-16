@@ -23,6 +23,8 @@
 > aktueller Stand im Schlussabschnitt "Umsetzung von C8".
 > Anschliessend gemeinsame Produkt-TOML-Schreibabsicherung einschliesslich
 > C6 umgesetzt; neuester Stand im Schlussabschnitt "TOML-Schreibwege".
+> Danach Analyseanzeigen und bewusstes Ueberspringen korrigiert;
+> neuester Nachtrag im Schlussabschnitt "Analyseanzeigen und Ueberspringen".
 
 Stand: 15. Oktober 2026.
 
@@ -1064,3 +1066,23 @@ keine Transaktion ueber den gesamten Dialog, keine Mehrprozesssperre.
 Bemerkte Dateiaenderungen beim Vorbereiten werden abgefangen, das letzte
 Zeitfenster zum Austausch bleibt ohne Sperre. C7, Generatorregeln,
 Clientintegration und niedrig priorisiertes E11 bleiben offen.
+
+## Analyseanzeigen und Ueberspringen am 16.10.2026
+
+Der Nutzer-Liveabgleich bestaetigt die konsistente C8-Uebernahme:
+KB5127648 / Datum 2026.10.13 / Build 26200.9711 / Oktober-Beschreibung.
+Der spaetere Fehlerabschluss war kein MSU-Importfehler: Das Analysefenster
+wurde verworfen, was der Runner bislang als fehlgeschlagen zaehlte.
+
+Auf Nutzerfreigabe getrennte Skip-Zaehlung und gemeinsame MSU-Datumsanzeige
+in Panel und Probe-CLI umgesetzt. Uebersprungene Produkte bleiben strikt
+von allen Folgephasen ausgeschlossen. Echte Dialogfehler werden an den
+Worker weitergereicht und bleiben Fehler. Bereits gespeicherte Daten
+werden durch Ueberspringen nicht zurueckgerollt.
+
+227 gezielte Windows-Tests und 218 kopflose WSL-Ausfuehrungen erfolgreich;
+zehn neue Methoden, zwei direkt verwandte bestehende Regressionen
+angepasst. Syntax 29 Pythondateien und Beispiel-TOML erfolgreich.
+Keine echten Produktdateiaenderungen, Geheimkonfigurationszugriffe oder
+produktiven Aktionen durch den Assistenten. Einzelheiten in
+[Teil D](review-teil-d.md#analyseanzeigen-und-ueberspringen-am-16102026).

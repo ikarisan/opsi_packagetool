@@ -181,6 +181,19 @@ Das ist der Weg, den du jeden Monat gehst.
 5. **Übernehmen**.
 6. Haken *Paketversion beim Hochladen erhöhen* setzen, dann *Hochladen* → *Paket bauen*.
 
+Wenn du anschließend **Analysieren** startest, zeigt das Protokoll bei einer MSU
+das **Paketdatum aus `[source] version`**. Eine MSU enthält keine auslesbare
+EXE-/MSI-Dateiversion; das ist kein Analysefehler. Fehlt das konfigurierte Datum,
+wird es ausdrücklich gemeldet.
+
+Im Analysefenster bedeutet **Übernehmen und weiter** auch ohne Änderungen:
+bestätigen und fortfahren. **Dieses Produkt überspringen** oder das Schließkreuz
+beendet die weiteren Schritte für dieses Produkt. Die Abschlussmeldung zählt das
+getrennt als *übersprungen*, nicht als technischen Fehler. Die bereits mit
+**Übernehmen** gespeicherte MSU-Verwaltung und geschriebene Analyse bleiben bestehen.
+Eine KB-Warnung beim Öffnen des MSU-Dialogs bezog sich auf dessen damalige
+Vorbelegung; sie besagt nicht, dass die spätere Übernahme gescheitert ist.
+
 ### Was ersetzt wird und was bleibt
 
 Bei einem vorhandenen Produkt schreibt das Werkzeug **nur drei Einträge** neu:

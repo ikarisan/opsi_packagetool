@@ -280,6 +280,7 @@ class Runner:
         self.server_may_have_changed = False
         self.completed_steps = {}
         self.unprocessed = []
+        self.skipped = []
 
     # --- Hilfen ------------------------------------------------------
 
@@ -337,8 +338,7 @@ class Runner:
         # geaendert hat.
         before = review_mod.load_probe(product_id)
         data, out_path = probe_mod.probe_product(product_id)
-        self.log("  Version : {0}   [{1}]".format(
-            data.get("version") or "NICHT ERMITTELBAR", data.get("version_source", "")))
+        self.log("  " + probe_mod.version_message(data))
         if data.get("version_from_name"):
             self.log("  Im Namen: {0}   [{1}]".format(
                 data["version_from_name"], data["version_from_name_source"]))
@@ -578,7 +578,8 @@ class Runner:
     def run(self, products, steps):
         """
         Fuehrt steps fuer jedes Produkt aus.
-        Rueckgabe: (erfolgreiche, fehlgeschlagene)
+        Rueckgabe: (erfolgreiche, fehlgeschlagene). Bewusst uebersprungene
+        Produkte stehen getrennt in self.skipped und laufen nicht weiter.
 
         Die Reihenfolge ist fest, egal wie steps sortiert ist:
 
@@ -613,6 +614,7 @@ class Runner:
         self.server_may_have_changed = False
         self.completed_steps = {}
         self.unprocessed = []
+        self.skipped = []
         started = time.time()
         with logfile.block():
             self.log("=" * 67)
@@ -656,12 +658,12 @@ class Runner:
                 success, cancelled = self._execute(product_id, local, bump)
             if success:
                 local_successes.append(product_id)
-            if not success:
+            if not success and product_id not in self.skipped:
                 failed.append(product_id)
             if cancelled:
                 break
 
-        remaining = [p for p in products if p not in failed]
+        remaining = [p for p in products if p not in failed and p not in self.skipped]
         if cancelled:
             self.unprocessed = [p for p in products if p not in visited]
             if not removed and "sync" not in steps:
@@ -786,7 +788,9 @@ class Runner:
                 status.bump_package_version(product_id, log=self.log)
             return True, False
         except Skipped:
-            self.log("Verworfen - weiter mit dem naechsten Produkt.")
+            if product_id not in self.skipped:
+                self.skipped.append(product_id)
+            self.log("Bewusst uebersprungen - keine weiteren Schritte fuer dieses Produkt.")
             return False, False
         except Stopped:
             self.log("Abgebrochen.")
@@ -813,17 +817,21 @@ class Runner:
                 self.log("Nicht mehr bearbeitet: " + ", ".join(self.unprocessed))
             self.log("=" * 67)
             self.log("Fertig nach {0} s: {1} erfolgreich{2}, {3} fehlgeschlagen{4}, "
-                     "{5} nicht bearbeitet"
+                     "{5} uebersprungen{6}, {7} nicht bearbeitet"
                      .format(
                          seconds, len(ok), " (" + ", ".join(ok) + ")" if ok else "",
                          len(failed),
                          " (" + ", ".join(failed) + ")" if failed else "",
+                         len(self.skipped),
+                         " (" + ", ".join(self.skipped) + ")" if self.skipped else "",
                          len(self.unprocessed)))
             self.log("=" * 67)
         if failed:
             self.log("FEHLER: Lauf mit fehlgeschlagenen Produkten abgeschlossen.")
         elif self.unprocessed:
             self.log("WARNUNG: Lauf beendet, nicht alle Produkte wurden bearbeitet.")
+        elif self.skipped:
+            self.log("Hinweis: Lauf mit bewusst uebersprungenen Produkten abgeschlossen.")
         elif ok:
             self.log("OK: Lauf erfolgreich abgeschlossen.")
         return ok, failed
@@ -922,4 +930,4 @@ def run_cli(args):
                         properties=properties, stop_on_error=stop_on_error)
         _ok, failed = runner.run(products, steps)
     logfile.report_notices(sys.stderr)
-    return 1 if failed or runner.unprocessed else 0
+    return 1 if failed or runner.unprocessed or runner.skipped else 0

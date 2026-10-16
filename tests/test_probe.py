@@ -10,10 +10,12 @@ leeres Feld: "Typ konnte nicht erkannt werden".
 """
 
 import importlib.util
+import io
 import os
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 MODULE_PATH = os.path.join(os.path.dirname(__file__), '..', 'bin', 'win',
@@ -146,6 +148,45 @@ class ExtensionTest(unittest.TestCase):
             path = _file(tmpdir, _utf16('Inno Setup'), 'x.msu')
 
             self.assertEqual(PROBE.detect_type(path), 'msu')
+
+
+class MsuLogTest(unittest.TestCase):
+    def data(self, date="2026.10.13"):
+        return dict(PROBE.probe_msu("windows11.0-kb5127648-x64.msu"),
+                    version_override=date, installer="windows11.0-kb5127648-x64.msu",
+                    size=10)
+
+    def test_summary_uses_configured_date_without_claiming_file_version(self):
+        data = self.data()
+        message = PROBE.version_message(data)
+        self.assertIn("Paketdatum", message)
+        self.assertIn("2026.10.13", message)
+        self.assertIn("source.version", message)
+        self.assertNotIn("NICHT ERMITTELBAR", message)
+        self.assertEqual(data["version"], "")
+        self.assertFalse(data["version_trusted"])
+
+    def test_missing_msu_date_is_explicit_warning(self):
+        message = PROBE.version_message(self.data(""))
+        self.assertIn("WARNUNG", message)
+        self.assertIn("source", message)
+        self.assertNotIn("2026.", message)
+
+    def test_normal_file_version_message_is_unchanged(self):
+        self.assertEqual(PROBE.version_message({
+            "detected_type": "msi", "version": "1.2", "version_source": "ProductVersion"}),
+            "Version : 1.2   [ProductVersion]")
+
+    def test_cli_msu_date_is_not_reported_as_failed_version_detection(self):
+        output = io.StringIO()
+        with patch.object(PROBE, "probe_product", return_value=(self.data(), "synthetic")), \
+                patch("sys.stdout", output):
+            self.assertEqual(PROBE.main(["probe.py", "synthetic"]), 0)
+        text = output.getvalue()
+        self.assertIn("Paketdatum", text)
+        self.assertIn("2026.10.13", text)
+        self.assertNotIn("NICHT ERMITTELBAR", text)
+        self.assertNotIn("WARNUNG", text)
 
 
 class PriorityTest(unittest.TestCase):

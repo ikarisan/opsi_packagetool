@@ -1,9 +1,40 @@
 # Review-Stand und Einstieg fuer die Fortsetzung
 
-Stand: 16.10.2026, Produkt-TOML-Schreibwege einschliesslich C6 und Shell --bump abgesichert.
+Stand: 16.10.2026, Analyseanzeigen und bewusstes Ueberspringen nach MSU-Liveabgleich korrigiert.
 Arbeitsbranch: `code-review`. Kein Push und keine Produktionsfreigabe.
 
-## Aktuell umgesetzt: gemeinsame Produkt-TOML-Schreibabsicherung
+## Aktuell umgesetzt: Analyseanzeigen und bewusstes Ueberspringen
+
+Der Nutzer-Liveabgleich bestaetigt C8: KB5127648 / 2026.10.13 /
+26200.9711 / Oktober-Beschreibung sind konsistent gespeichert.
+Die erste KB-Warnung betraf die Vorbelegung vor Uebernahme; deren Erfolg
+wurde durch das spaetere Verwerfen im Analysefenster nicht zurueckgesetzt.
+
+Auf Nutzerfreigabe protokollieren Panel und Probe-CLI fuer MSUs jetzt
+das konfigurierte Paketdatum statt "NICHT ERMITTELBAR" fuer eine
+nicht vorhandene Dateiversion. Fehlendes Datum bleibt ausdruecklich
+gemeldet; die rohe Analyseversion wird nicht erfunden.
+Bewusst uebersprungene Produkte erscheinen getrennt von Fehlern in
+`Runner.skipped` und der Abschlussmeldung. Kein Bump, Upload, Build,
+Einspielen, Abholen oder Cleanup fuer diese Produkte.
+Die Rueckgabe `(ok, failed)` bleibt erhalten; `failed` enthaelt keine
+bewussten Skips mehr. Die CLI meldet einen solchen unvollstaendigen
+Durchgang weiterhin nicht als vollstaendigen Erfolg.
+Technische Dialogfehler werden an den Worker weitergegeben und bleiben
+Fehler; sie werden nicht als bewusste Benutzerentscheidung kaschiert.
+
+**Verifikation:** 227 gezielte Windows-Tests und 218 kopflose
+WSL-Ausfuehrungen erfolgreich, zehn neue Methoden und zwei direkt
+verwandte bestehende Regressionen. Vorherige Anzeigen-/Statusfehler
+zuerst reproduziert. Syntax 29 Pythondateien und Beispiel-TOML
+erfolgreich. Nur synthetische Tests; echte Produktmetadaten ausschliesslich
+lesend abgeglichen, keine echten MSUs kopiert/gehasht oder Produktdateien
+geaendert. Keine Geheimkonfiguration gelesen oder produktiven Aktionen
+durch den Assistenten. Details in
+[Teil D](review-teil-d.md#analyseanzeigen-und-ueberspringen-am-16102026).
+Vor dem Nachtest Panel neu starten.
+
+## Zuvor umgesetzt: gemeinsame Produkt-TOML-Schreibabsicherung
 
 Einzelwerte, Abhaengigkeiten und Array-Tabellen in
 [review.py](../bin/win/review.py) verwenden denselben semantisch geprueften

@@ -298,6 +298,8 @@ def run_gui():
         box = {"value": None}
         messages.put(("review", check_result, event, box))
         event.wait()
+        if "error" in box:
+            raise box["error"]
         return box["value"]
 
     def report_callback_exception(exc_type, exc, tb):
@@ -352,6 +354,9 @@ def run_gui():
                     _tag, check_result, event, box = line
                     try:
                         box["value"] = panel_review.show_review(root, check_result)
+                    except Exception as error:
+                        box["error"] = error
+                        raise
                     finally:
                         event.set()
                 continue

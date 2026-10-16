@@ -409,6 +409,9 @@ Server im selben Lauf.
 Panel und Shell verwenden für das Erhöhen dieselbe geprüfte Schreiblogik.
 Kann `--bump` die Paketversion nicht sicher erhöhen, wird dieses Produkt als
 fehlgeschlagen gemeldet und nicht gebaut; es wird nicht nur gewarnt und weitergemacht.
+Bewusst im Analysefenster übersprungene Produkte werden getrennt von Fehlern
+gezählt und bleiben von allen weiteren Schritten ausgeschlossen. Das macht
+bereits gespeicherte Produkt- oder Analysedaten nicht rückgängig.
 
 **Das Panel gleicht beim Start die Werkzeuge ab.** `bin/`, `common/` und `framework.toml`
 gehen auf den Server, sobald sie sich vom dortigen Merkzettel unterscheiden — Produkte
@@ -724,6 +727,9 @@ oder gleichrangigen Kandidaten beziehungsweise verschiedenen Buildreihen ist
 *Als Ziel markieren* erforderlich. Dateigröße und numerische KB-Reihenfolge entscheiden
 nicht. Manuelle Eingaben bleiben erhalten; bekannte Widersprüche sperren die Übernahme.
 Dateibezogene Angaben bleiben auch nach Speichern und Wiederöffnen erhalten.
+Beim Analysieren einer MSU wird das konfigurierte Paketdatum angezeigt:
+Die Datei enthält keine EXE-/MSI-Dateiversion. Ein fehlendes Paketdatum wird
+weiterhin ausdrücklich gemeldet.
 Wer daran arbeitet, sollte zuerst
 [docs/windows-updates.md](docs/windows-updates.md) lesen — dort steht, warum DISM und
 nicht `wusa` und warum der Patchstand aus `CurrentBuild`+`UBR` kommt und nicht aus `LCUVer`.

@@ -8,6 +8,8 @@
 > in "Umsetzung von D8 am 16.10.2026".
 > Danach D7 auf Nutzerauftrag umgesetzt; aktueller Stand im Schlussabschnitt
 > "Umsetzung von D7 am 16.10.2026". Aeltere Offenmeldungen sind historisch.
+> Anschliessend Analyseanzeigen und bewusstes Ueberspringen auf Nutzerauftrag
+> korrigiert; neuester Stand im Schlussabschnitt "Analyseanzeigen und Ueberspringen".
 
 Stand: 15. Oktober 2026.
 
@@ -624,3 +626,73 @@ kein Panel-/Starterstart, kein Server-/Herstellerzugriff, produktiver Sync,
 Build, Lesen der echten Geheimkonfiguration oder Commit.
 Vorhandene Nutzer-/Produktaenderungen und die bestehenden Dokumentloeschungen
 blieben unangetastet.
+
+## Analyseanzeigen und Ueberspringen am 16.10.2026
+
+Der Nutzer meldete einen erfolgreichen MSU-Import, anschliessend
+"Version: NICHT ERMITTELBAR", "Verworfen" und einen fehlgeschlagenen Lauf.
+Die aktuelle Produktkonfiguration und Metadaten wurden ausschliesslich
+lesend geprueft: Ziel KB5127648, Datum 2026.10.13, Build 26200.9711
+und Oktober-Beschreibung sind konsistent gespeichert. Die erste KB-Warnung
+bezog sich auf den alten Stand vor dieser Uebernahme.
+
+Der Ablauf war unabhaengig davon reproduzierbar: MSUs liefern absichtlich
+keine Dateiversion; das Paketdatum kommt aus der Konfiguration.
+Ueberspringen/Schliesskreuz liefert im Analysefenster `None`.
+Der Runner klassifizierte dies bisher wie einen Fehler. Die konkrete
+Klickfolge ist aus dem Log nicht unterscheidbar; beide Wege haben dieselbe
+Wirkung. Ein bestehender Test bestaetigte die bisherige Fehlerzaehlung.
+
+Auf ausdrueckliche Nutzerfreigabe korrigiert:
+
+- [probe.py](../bin/win/probe.py) liefert die gemeinsame Versionsmeldung
+  fuer Panel und Probe-CLI. MSU: Paketdatum aus `version_override`,
+  kenntlich als `[source] version` statt vermeintlicher Dateiversion.
+  Fehlendes Datum bleibt eine Warnung; rohe Analyseversion bleibt leer
+  und `version_trusted` bleibt falsch. Andere Dateiversionen unveraendert.
+- [panel_runner.py](../bin/win/panel_runner.py) fuehrt bewusst ausgelassene
+  Produkte in `Runner.skipped`, getrennt von Fehlern und nicht bearbeiteten
+  Produkten. Die Rueckgabe bleibt `(ok, failed)`; `failed` enthaelt nur
+  echte Fehler. Uebersprungene werden aus allen Folgephasen ausgeschlossen:
+  kein Bump, Sync, Build, Einspielen, Abholen oder Cleanup. Andere Produkte
+  laufen auch bei gesetztem Stop-bei-Fehler weiter. Der Schluss zeigt
+  eigene Anzahl/IDs statt eines roten Fehlerabschlusses.
+- Die CLI meldet einen unvollstaendigen Durchgang mit uebersprungenen
+  Produkten weiterhin nicht als vollstaendigen Erfolg (Exit 1).
+  Ohne grafischen Review-Hook wird regulaer keine Benutzereingabe erwartet.
+- Ein technischer Review-Dialogfehler wird vom Tk-Hauptthread an den
+  wartenden Worker weitergegeben und dort als Fehler behandelt, statt wie
+  ein bewusstes Verwerfen auszusehen. Das Ereignis wird auch dann gesetzt;
+  die bestehende GUI-Fehleranzeige und weitere Queue-Abfrage bleiben erhalten.
+- Der Dialoghinweis erklaert: Ueberspringen nimmt bereits gespeicherte
+  Produkt-/Analysedaten nicht zurueck. Ohne Aenderungswunsch trotzdem
+  "Uebernehmen und weiter" waehlen, wenn das Produkt weiterlaufen soll.
+
+### Verifikation
+
+**227 gezielte Windows-Tests und 218 kopflose WSL-Ausfuehrungen erfolgreich.**
+Zehn neue Methoden und zwei unmittelbar verwandte bestehende
+Verhaltensregressionen in
+[test_depot_list.py](../tests/test_depot_list.py),
+[test_probe.py](../tests/test_probe.py) und
+[test_panel_safety.py](../tests/test_panel_safety.py).
+Versionsanzeige, bisherige Fehlerzaehlung und fehlende Dialogfehlerweitergabe
+zuerst am alten Code reproduziert; anschliessend erfolgreiche Regression.
+Der vorhandene CLI-Logausfalltest erhielt das neue explizite Statusfeld.
+
+Geprueft: nur uebersprungene Produkte ohne Serveraktionen, gemischter Lauf
+mit Erfolg/Skip beziehungsweise echtem Fehler/Skip, Stop-bei-Fehler,
+Wiederverwendung des Runners, unveraenderte Paketversion fuer Skip,
+CLI-Ergebnis, MSU mit/ohne Datum, normale Dateiversion und Callbackfehler
+ohne wartenden Worker haengenzulassen. Syntax von 29 Pythondateien
+und Beispiel-TOML erfolgreich; Pylance fuer die geaenderten
+Funktionsmodule ohne Fehler-/Warndiagnosen, nur Informationshinweise.
+Im bestehenden Testmodul `test_panel_safety.py` bleiben drei
+`reportMissingImports` fuer unveraenderte dynamisch erreichbare
+Panelimporte; die geschuetzten Testlaeufe loesen diese Importe korrekt auf.
+
+Keine echten Produkt-/MSU-Dateien veraendert, keine echte MSU erneut
+gehasht oder kopiert, keine Geheimkonfiguration gelesen, kein produktiver
+Panel-/Serverstart, Sync, Build oder Commit durch den Assistenten.
+Keine neuen Abhaengigkeiten. Das Panel muss fuer den neuen Code neu
+gestartet werden. D6 und die uebrigen offenen Reviewpunkte bleiben offen.

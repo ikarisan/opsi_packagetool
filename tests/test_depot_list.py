@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 
 MODULE_PATH = os.path.join(os.path.dirname(__file__), '..', 'bin', 'build', 'depot-list.py')
@@ -728,6 +729,14 @@ class RunnerFlowTest(unittest.TestCase):
             self.assertEqual(RUNNER.run_cli(
                 ['--products', 'a,b', '--steps', 'build']), 1)
 
+    def test_cli_skipped_products_do_not_return_complete_success(self):
+        runner = self.runner(bump=False)
+        runner.skipped = ['a']
+        with patch.object(RUNNER, 'Runner', return_value=runner), \
+                patch.object(runner, 'run', return_value=([], [])):
+            self.assertEqual(RUNNER.run_cli(
+                ['--products', 'a', '--steps', 'probe']), 1)
+
     def test_bearbeiten_laeuft_lokal_ohne_server(self):
         """'Paket bearbeiten' oeffnet nur das Fenster - kein Hochladen, kein Bauen."""
         runner = self.runner(bump=True)
@@ -863,6 +872,7 @@ class RunnerFlowTest(unittest.TestCase):
 
     def test_verworfenes_produkt_wird_weder_erhoeht_noch_gebaut(self):
         runner = self.runner(bump=True)
+        runner.stop_on_error = True
 
         def probe(pid):
             if pid == 'a':
@@ -872,11 +882,66 @@ class RunnerFlowTest(unittest.TestCase):
         ok, failed = runner.run(['a', 'b'], list(RUNNER.DEFAULT_STEPS))
 
         self.assertEqual((self.package_version('a'), self.package_version('b')), (4, 5))
-        self.assertEqual((ok, failed), (['b'], ['a']))
+        self.assertEqual((ok, failed), (['b'], []))
+        self.assertEqual(runner.skipped, ['a'])
         sync = [e for e in self.log if e[0] == 'sync'][0]
         self.assertEqual(sync[1], ('b',))
         self.assertFalse([e for e in self.log
                           if e[0] == 'ssh' and "opsi-build.sh a" in e[1]])
+
+    def test_skipped_only_run_has_no_error_and_no_followup_actions(self):
+        runner = self.runner(bump=True)
+        lines = []
+        runner.log = lines.append
+        runner.stop_on_error = True
+        runner.step_probe = Mock(side_effect=RUNNER.Skipped())
+        ok, failed = runner.run(['a'], ['probe', 'sync', 'build', 'publish',
+                                        'retrieve', 'cleanup'])
+        self.assertEqual((ok, failed), ([], []))
+        self.assertEqual(runner.skipped, ['a'])
+        self.assertEqual(self.package_version('a'), 4)
+        self.assertEqual(self.log, [])
+        self.assertFalse(runner.server_may_have_changed)
+        self.assertTrue(any('1 uebersprungen (a)' in line for line in lines), lines)
+        self.assertFalse(any(line.startswith(('FEHLER', 'OK:')) for line in lines), lines)
+
+    def test_real_error_remains_failed_next_to_skipped_product(self):
+        runner = self.runner(bump=False)
+        lines = []
+        runner.log = lines.append
+
+        def probe(pid):
+            if pid == 'a':
+                raise RUNNER.Skipped()
+            raise ValueError('echter Fehler')
+
+        runner.step_probe = probe
+        self.assertEqual(runner.run(['a', 'b'], ['probe']), ([], ['b']))
+        self.assertEqual(runner.skipped, ['a'])
+        self.assertTrue(any('Lauf mit fehlgeschlagenen Produkten' in line for line in lines))
+
+    def test_skip_state_is_reset_for_next_run(self):
+        runner = self.runner(bump=False)
+        runner.step_probe = Mock(side_effect=RUNNER.Skipped())
+        runner.run(['a'], ['probe'])
+        runner.step_probe = Mock()
+        self.assertEqual(runner.run(['a'], ['probe']), (['a'], []))
+        self.assertEqual(runner.skipped, [])
+
+    def test_msu_probe_logs_configured_date_instead_of_missing_file_version(self):
+        runner = self.runner(bump=False)
+        lines = []
+        runner.log = lines.append
+        data = {'detected_type': 'msu', 'version': '', 'version_trusted': False,
+                'version_override': '2026.10.13'}
+        with patch.object(RUNNER.review_mod, 'needs_installer', return_value=True), \
+                patch.object(RUNNER.review_mod, 'load_probe', return_value={}), \
+                patch.object(RUNNER.probe_mod, 'probe_product', return_value=(data, 'synthetic')), \
+                patch.object(runner, 'check_result_before_create'):
+            RUNNER.Runner.step_probe(runner, 'a')
+        self.assertTrue(any('Paketdatum' in line and '2026.10.13' in line
+                            and 'source.version' in line for line in lines), lines)
+        self.assertFalse(any('NICHT ERMITTELBAR' in line for line in lines), lines)
 
     def load_returns(self, runner, result):
         def fetch(pid):

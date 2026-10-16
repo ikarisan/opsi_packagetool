@@ -142,7 +142,8 @@ class PanelSafetyTest(unittest.TestCase):
     def test_callback_failure_preserves_polling_and_worker_release(self):
         messages = queue.Queue()
         event = threading.Event()
-        messages.put(("review", {}, event, {}))
+        box = {}
+        messages.put(("review", {}, event, box))
         root = types.SimpleNamespace(after=Mock(), report_callback_exception=Mock())
         namespace = self.functions({"drain", "drain_messages"}, {
             "queue": queue, "messages": messages, "root": root, "sys": sys,
@@ -154,8 +155,24 @@ class PanelSafetyTest(unittest.TestCase):
         except ValueError:
             pass
         self.assertTrue(event.is_set())
+        self.assertIsInstance(box.get("error"), ValueError)
         root.after.assert_called_once_with(120, namespace["drain"])
         root.report_callback_exception.assert_called_once()
+
+    def test_review_request_propagates_dialog_error_instead_of_skipping(self):
+        error = ValueError("dialog")
+        event = Mock()
+
+        def answer(message):
+            message[3]["error"] = error
+
+        namespace = self.functions({"review_request"}, {
+            "threading": types.SimpleNamespace(Event=Mock(return_value=event)),
+            "messages": types.SimpleNamespace(put=Mock(side_effect=answer)),
+        })
+        with self.assertRaisesRegex(ValueError, "dialog"):
+            namespace["review_request"]({})
+        event.wait.assert_called_once()
 
     def test_address_dialogs_do_not_start_while_busy(self):
         for name, module_name, method in (

@@ -26,15 +26,15 @@ version = 6
 
 [source]
 type      = "msu"
-installer = "files/windows11.0-kb5129195-x64.msu"
+installer = "files/windows11.0-kb5127648-x64.msu"
 # Erscheinungsdatum des Updates. Das ist es, was opsi zwischen zwei
 # Ausgaben vergleicht - die Datei selbst traegt keine Version.
-version   = "2026.09.14"
+version   = "2026.10.13"
 
 [detect]
 # Buildnummer, die das Update hinterlaesst. Der Client vergleicht sie
 # vorher (ist das Update noetig?) und nachher (ist es angekommen?).
-targetBuild = "26200.9457"
+targetBuild = "26200.9711"
 
 [install]
 exitCodesOk       = [0]

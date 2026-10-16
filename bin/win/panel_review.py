@@ -162,7 +162,8 @@ def show_review(parent, check_result):
     widgets_mod.note(ttk.Button(buttons, text="Dieses Produkt überspringen", command=cancel),
             "Verwirft alle Änderungen in diesem Fenster. Für dieses Produkt "
             "entfallen die weiteren Schritte des laufenden Durchgangs; andere "
-            "ausgewählte Produkte laufen weiter.").pack(side="right")
+            "ausgewählte Produkte laufen weiter. Bereits gespeicherte Produkt- "
+            "und Analysedaten bleiben erhalten.").pack(side="right")
     widgets_mod.note(ttk.Button(buttons, text="Übernehmen und weiter", command=apply),
             "Prüft alle Angaben und schreibt die geänderten in product.toml. "
             "Bei einem Widerspruch bleibt das Fenster offen, und der Grund "

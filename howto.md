@@ -705,6 +705,14 @@ Darunter stehen die **Befunde**. Interessant sind nicht Versionssprünge, sonder
 
 *Dieses Produkt überspringen* verwirft nur dieses eine Produkt; sind mehrere ausgewählt,
 läuft es mit dem nächsten weiter.
+Das Schließkreuz hat dieselbe Wirkung. In der Abschlussmeldung stehen solche
+Produkte getrennt als *übersprungen*, nicht als technische Fehler. Sie werden in
+diesem Durchgang weder hochgeladen noch gebaut, eingespielt, abgeholt oder aufgeräumt;
+auch ihre Paketversion wird nicht erhöht. Bereits gespeicherte Produktdaten,
+eine zuvor übernommene MSU und die geschriebene Analyse bleiben erhalten.
+Wenn du ohne Änderungen fortfahren willst, trotzdem *Übernehmen und weiter* wählen.
+Technische Fehler beim Öffnen des Fensters gelten weiterhin als Fehler, nicht als
+bewusstes Überspringen.
 
 Im kopflosen Betrieb (`--cli`) erscheint kein Fenster — dort dürfte nichts auf eine
 Eingabe warten. Dieselben Befunde landen aber im Protokoll, und die harten Fälle

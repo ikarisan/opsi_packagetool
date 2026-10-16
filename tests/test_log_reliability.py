@@ -385,7 +385,7 @@ class LogEntryPointTest(unittest.TestCase):
                 log("first")
                 log("second")
                 return ["synthetic"], []
-            return types.SimpleNamespace(run=run, unprocessed=[])
+            return types.SimpleNamespace(run=run, unprocessed=[], skipped=[])
 
         with patch.object(RUNNER, "Runner", side_effect=construct), \
                 patch.object(sys, "stdout", stdout), patch.object(sys, "stderr", stderr):
