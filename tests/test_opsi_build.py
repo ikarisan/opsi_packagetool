@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 
@@ -104,6 +105,50 @@ class OpsiBuildResultTest(unittest.TestCase):
         self.assertEqual(result, ['OFW-ERGEBNIS erfolgreich= fehlgeschlagen=kaputt'],
                          run.stdout + run.stderr)
         self.assertNotIn('Produkt: gut', run.stdout)
+
+    def package(self, text):
+        path = os.path.join(self.root, 'products', 'gut', 'product.toml')
+        with open(path, 'w', encoding='utf-8', newline='') as handle:
+            handle.write(text)
+        return path
+
+    def test_bump_handles_commented_header_quoted_key_and_crlf(self):
+        text = TOML.format('gut').replace('\n', '\r\n')
+        path = self.package(text + '[package] # Paket\r\n"version" = 4 # bleibt')
+        run, result, _ = self.build('--bump', 'gut')
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        with open(path, 'rb') as handle:
+            actual = handle.read()
+        self.assertEqual(tomllib.loads(actual.decode())['package']['version'], 5)
+        self.assertTrue(actual.endswith(b'# bleibt'))
+        self.assertNotIn(b'\n', actual.replace(b'\r\n', b''))
+        self.assertIn('erfolgreich=gut fehlgeschlagen=', result[0])
+
+    def test_bump_changes_real_package_not_embedded_example(self):
+        text = TOML.format('gut').replace('[product]', (
+            '[product]\nadvice = \'\'\'\n[package]\nversion = 90\n\'\'\''))
+        path = self.package(text + '\n[package]\nversion = 4\n')
+        run, _, _ = self.build('--bump', 'gut')
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        with open(path, 'rb') as handle:
+            actual = tomllib.load(handle)
+        expected = tomllib.loads(text + '\n[package]\nversion = 4\n')
+        expected['package']['version'] = 5
+        self.assertEqual(actual, expected)
+
+    def test_invalid_bump_blocks_generation_and_preserves_file(self):
+        for package in ('', '\n[package]\nversion = true\n',
+                        '\n[package]\nversion = 1.5\n',
+                        '\n[package]\nversion = "kein integer"\n'):
+            with self.subTest(package=package):
+                text = TOML.format('gut') + package
+                path = self.package(text)
+                run, result, _ = self.build('--bump', 'gut')
+                self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertEqual(result, ['OFW-ERGEBNIS erfolgreich= fehlgeschlagen=gut'])
+                with open(path, encoding='utf-8', newline='') as handle:
+                    self.assertEqual(handle.read(), text)
+                self.assertFalse(os.path.exists(os.path.join(self.root, 'build', 'gut')))
 
 
 if __name__ == '__main__':

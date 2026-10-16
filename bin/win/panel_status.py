@@ -923,15 +923,4 @@ def bump_package_version(product_id, log=print):
     unveraendert.
     """
     path = os.path.join(ROOT, "products", product_id, "product.toml")
-    with open(path, "rb") as handle:
-        previous = tomllib.load(handle).get("package", {}).get("version")
-    if isinstance(previous, str) and previous.strip().isdigit():
-        previous = int(previous)
-    if isinstance(previous, bool) or not isinstance(previous, int):
-        log("  WARNUNG: in product.toml steht keine ganzzahlige [package] "
-            "version ({0!r}) - nicht erhoeht.".format(previous))
-        return None
-    new = previous + 1
-    review_mod.set_value(path, "package", "version", new, kind="zahl")
-    log("  Paketversion {0} -> {1} (lokal in product.toml)".format(previous, new))
-    return new
+    return review_mod.bump_package_version(path, log)

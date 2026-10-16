@@ -21,6 +21,28 @@ class ImportSafetyTest(unittest.TestCase):
         value = "Name\nmit\bSteuerzeichen\x7f"
         self.assertEqual(tomllib.loads("value = " + mod.t(value))["value"], value)
 
+    def test_newproduct_comment_metadata_cannot_create_toml_values(self):
+        mod = self.load_newproduct()
+        value = "Hinweis\ninjected = true #"
+        base = {"detected_type": "msi"}
+        expected = tomllib.loads(mod.render_toml("demo", base, "setup.msi", "", []))
+        for changes, notes in (
+                ({"version": value}, []),
+                ({"version_trusted": False, "version_note": value}, []),
+                ({"version_trusted": False, "version_from_name": value,
+                  "version_from_name_source": value}, []),
+                ({"features": [{"name": value}]}, []),
+                ({}, [value])):
+            with self.subTest(changes=changes, notes=notes):
+                text = mod.render_toml("demo", dict(base, **changes), "setup.msi", "", notes)
+                self.assertEqual(tomllib.loads(text), expected)
+
+    def test_newproduct_rejects_invalid_rendering_before_returning_toml(self):
+        mod = self.load_newproduct()
+        with patch.object(mod, "t", return_value='"unvollstaendig'):
+            with self.assertRaises(mod.NewProductError):
+                mod.render_toml("demo", {"detected_type": "msi"}, "setup.msi", "", [])
+
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)

@@ -722,7 +722,7 @@ def copy(source, target, should_hash, log):
 
 TEMPLATE = '''\
 # =====================================================================
-# {name}
+# {title}
 # ---------------------------------------------------------------------
 # Angelegt von bin/win/msuimport.py. Beim naechsten Update erneut
 # uebernehmen: dann werden installer, version und targetBuild
@@ -733,25 +733,25 @@ TEMPLATE = '''\
 # =====================================================================
 
 [product]
-id              = "{pid}"
-name            = "{name}"
-description     = "{description}"
+id              = {pid}
+name            = {name}
+description     = {description}
 advice          = """Spielt das Update offline per DISM ein.
 Es wirkt erst nach einem Neustart - bis dahin ist der Client NICHT gepatcht.
 Nach dem Neustart laeuft dieses Paket noch einmal und prueft die Buildnummer nach."""
 priority        = 0
 licenseRequired = false
-min_os_build    = "{min_build}"
+min_os_build    = {min_build}
 
 [package]
 version = 1
 
 [source]
 type      = "msu"
-installer = "files/{file}"
+installer = {installer}
 # Erscheinungsdatum des Updates. Das ist es, was opsi zwischen zwei
 # Ausgaben vergleicht - die Datei selbst traegt keine Version.
-version   = "{version}"
+version   = {version}
 
 [detect]
 {detection}
@@ -971,7 +971,7 @@ def _apply(product_id, entries, values, log, product_dir):
             "vergleicht sie\n"
             "# vorher (ist das Update noetig?) und nachher (ist es "
             "angekommen?).\n"
-            'targetBuild = "' + build + '"'
+            "targetBuild = " + review.toml_value("text", build)
         )
     else:
         detection = (
@@ -979,13 +979,13 @@ def _apply(product_id, entries, values, log, product_dir):
             "wird es\n"
             "# daran, ob DISM das Paket mit dieser KB-Nummer als installiert "
             "fuehrt.\n"
-            'kb = "' + kb + '"'
+            "kb = " + review.toml_value("text", kb)
         )
 
     template_values = {
         "pid": product_id,
         "name": values.get("name") or product_id,
-        "description": str(values.get("description", "")).replace('"', "'"),
+        "description": str(values.get("description", "")),
         "file": target_file,
         "version": values["version"],
         "build": build,
@@ -1000,8 +1000,18 @@ def _apply(product_id, entries, values, log, product_dir):
     }
 
     if new:
+        encoded = dict(template_values)
+        encoded["title"] = review.toml_value("text", template_values["name"])[1:-1]
+        encoded["installer"] = review.toml_value("text", "files/" + target_file)
+        for key in ("pid", "name", "description", "min_build", "version"):
+            encoded[key] = review.toml_value("text", template_values[key])
+        text = TEMPLATE.format(**encoded)
+        try:
+            review.tomllib.loads(text)
+        except review.tomllib.TOMLDecodeError as error:
+            raise MsuError("Die MSU-Vorlage ergibt kein gueltiges TOML: " + str(error)) from error
         with io.open(toml_path, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(TEMPLATE.format(**template_values))
+            handle.write(text)
         log("  product.toml angelegt.")
     else:
         refresh_toml(toml_path, template_values, log)

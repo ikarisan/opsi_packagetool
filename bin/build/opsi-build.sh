@@ -138,20 +138,23 @@ for PID in "${PRODUCTS[@]}"; do
 		fi
 	else
 		if [ "$BUMP" -eq 1 ]; then
-			python3 - "$ROOT/products/$PID/product.toml" <<-'PYEOF'
-				import re, sys
-				path = sys.argv[1]
-				text = open(path, encoding="utf-8").read()
-				def bump(match):
-				    return "{0}{1}".format(match.group(1), int(match.group(2)) + 1)
-				new, n = re.subn(r"(\[package\][^\[]*?version\s*=\s*)(\d+)", bump, text,
-				                 count=1, flags=re.S)
-				if n:
-				    open(path, "w", encoding="utf-8", newline="\n").write(new)
-				    print("  Paketversion erhoeht.")
-				else:
-				    print("  WARNUNG: [package] version nicht gefunden, nicht erhoeht.")
+			if ! python3 - "$ROOT" "$PID" <<-'PYEOF'
+				import os, sys
+				sys.path.insert(0, os.path.join(sys.argv[1], "bin", "win"))
+				import review
+				try:
+				    version = review.bump_package_version(
+				        os.path.join(sys.argv[1], "products", sys.argv[2], "product.toml"))
+				except (OSError, ValueError, review.ReviewError) as error:
+				    print("Paketversion nicht erhoeht: " + str(error), file=sys.stderr)
+				    sys.exit(1)
+				if version is None:
+				    sys.exit(1)
 			PYEOF
+			then
+				FAILED+=("$PID")
+				continue
+			fi
 		fi
 
 		# --- Quellverzeichnis erzeugen -----------------------------

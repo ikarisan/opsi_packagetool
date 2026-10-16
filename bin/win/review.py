@@ -1077,10 +1077,9 @@ def toml_value(kind, value):
         text = "" if value is None else str(value)
         if "\n" not in text:
             return _toml_string(text)
-        # Mehrzeiliger TOML-String. Ein Zeilenumbruch direkt nach den
-        # oeffnenden Anfuehrungszeichen entfiele beim Lesen - deshalb
-        # beginnt der Text gleich dahinter, wie in den Vorlagen.
-        inner = text.replace("\\", "\\\\").replace('"', '\\"')
+        inner = "\n".join(_toml_string(line)[1:-1] for line in text.split("\n"))
+        if inner.startswith("\n"):
+            inner = "\\n" + inner[1:]
         return '"""' + inner + '"""'
     if kind == "umgebung":
         if not value:
@@ -1842,6 +1841,14 @@ def load_dependencies(product_id):
     return load_toml(product_id).get("dependency", [])
 
 
+def _simple_dependency(dep):
+    return (isinstance(dep, dict)
+            and not set(dep) - {"requiredProduct", "requiredAction", *DEP_DEFAULT}
+            and isinstance(dep.get("requiredProduct", ""), str)
+            and dep.get("requiredAction", "") == ""
+            and all(dep.get(key, default) == default for key, default in DEP_DEFAULT.items()))
+
+
 def dependency_simple(product_id):
     """
     Ob die Abhaengigkeiten dieses Produkts von der Oberflaeche bearbeitet
@@ -1857,11 +1864,8 @@ def dependency_simple(product_id):
     """
     targets = []
     for dep in load_dependencies(product_id):
-        if dep.get("requiredAction"):
+        if not _simple_dependency(dep):
             return False, []
-        for key, default in DEP_DEFAULT.items():
-            if dep.get(key, default) != default:
-                return False, []
         target = (dep.get("requiredProduct") or "").strip()
         if target:
             targets.append(target)
@@ -1882,35 +1886,6 @@ def other_products(product_id):
 DEP_MARKER = "# Voraussetzung fuer dieses Paket."
 
 
-def _remove_a_dependency_block(lines):
-    """
-    Entfernt den ersten [[dependency]]-Block aus der Zeilenliste.
-    Rueckgabe: (lines, gefunden)
-    """
-    start = None
-    for index, line in enumerate(lines):
-        if line.strip() == "[[dependency]]":
-            start = index
-            break
-    if start is None:
-        return lines, False
-
-    end = start + 1
-    while end < len(lines) and not lines[end].lstrip().startswith("["):
-        end += 1
-    # angehaengte Leerzeilen gehoeren noch zum Block
-    while end > start + 1 and not lines[end - 1].strip():
-        end -= 1
-    # Kommentarzeilen unmittelbar oberhalb ebenfalls - sonst blieben
-    # Waisen stehen, die auf einen nicht mehr vorhandenen Block zeigen.
-    while start > 0 and lines[start - 1].lstrip().startswith("#"):
-        start -= 1
-    rest = lines[end:]
-    while rest and not rest[0].strip():
-        rest.pop(0)
-    return lines[:start] + rest, True
-
-
 def set_dependencies(product_id, targets, log=print):
     """
     Schreibt die Abhaengigkeiten neu: alle vorhandenen Bloecke weg, fuer
@@ -1921,13 +1896,26 @@ def set_dependencies(product_id, targets, log=print):
     allerdings ueber mehrere Zeilen, deshalb der eigene Weg.
     """
     path = os.path.join(product_path(product_id), "product.toml")
-    with io.open(path, encoding="utf-8") as handle:
-        lines = handle.read().splitlines()
-
-    while True:
-        lines, found = _remove_a_dependency_block(lines)
-        if not found:
-            break
+    with io.open(path, encoding="utf-8", newline="") as handle:
+        original = handle.read()
+    cfg = tomllib.loads(original)
+    old = cfg.get("dependency", [])
+    if not isinstance(old, list) or any(not _simple_dependency(dep) for dep in old):
+        raise ReviewError("Komplexe Abhaengigkeiten bitte direkt in product.toml bearbeiten; "
+                          "die einfache Produktliste wuerde Angaben verlieren.")
+    targets = list(targets)
+    if any(not isinstance(target, str) or not target.strip() for target in targets):
+        raise ReviewError("Jede Abhaengigkeit muss einen nichtleeren Produktnamen enthalten.")
+    if targets == [dep.get("requiredProduct", "") for dep in old]:
+        return False
+    lines = original.splitlines()
+    ranges = _block_ranges(lines, "dependency")
+    if len(ranges) != len(old):
+        raise ReviewError("Die TOML-Schreibweise der Abhaengigkeiten kann nicht sicher "
+                          "bearbeitet werden; product.toml bleibt unveraendert.")
+    target_index = ranges[0][0] if ranges else len(lines)
+    for beginning, _header, end in reversed(ranges):
+        del lines[beginning:end]
 
     if targets:
         block = [
@@ -1938,24 +1926,26 @@ def set_dependencies(product_id, targets, log=print):
         for target in targets:
             block += [
                 "[[dependency]]",
-                'requiredProduct = "' + target + '"',
+                "requiredProduct = " + _toml_string(target),
                 'action          = "setup"',
                 'requiredStatus  = "installed"',
                 'requirementType = "before"',
                 "",
             ]
-        # Vor [package] einsortieren, sonst ans Ende. [package] steht in
-        # allen Vorlagen direkt hinter [product] und ist damit eine
-        # verlaessliche Marke.
-        target_index = len(lines)
-        for index, line in enumerate(lines):
-            if line.strip() == "[package]":
-                target_index = index
-                break
+        if not ranges and target_index and lines[-1].strip():
+            block.insert(0, "")
+        if target_index == len(lines):
+            while block and not block[-1].strip():
+                block.pop()
         lines = lines[:target_index] + block + lines[target_index:]
 
-    with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write("\n".join(lines).rstrip("\n") + "\n")
+    expected = copy.deepcopy(cfg)
+    if targets:
+        expected["dependency"] = [dict(DEP_DEFAULT, requiredProduct=target)
+                                  for target in targets]
+    else:
+        expected.pop("dependency", None)
+    _write_toml(path, original, _join_toml_lines(lines, original), expected)
     log("  Abhaengigkeiten: " + (", ".join(targets) if targets else "keine"))
     return True
 
@@ -2299,11 +2289,12 @@ def _toml_block_value(value):
     text = str(value)
     if "\n" in text:
         # Literal: im PowerShell-Text bleiben \ und " so, wie sie dastehen.
-        if "'''" not in text:
+        if "'''" not in text and not any(
+                (ord(char) < 32 and char not in "\n\t") or char == "\x7f"
+                for char in text):
             return "'''\n" + text + "'''"
-        inner = text.replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
-        return '"""\n' + inner + '"""'
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\t", "\\t") + '"'
+        return toml_value("mehrzeilig", text)
+    return _toml_string(text)
 
 
 def render_block(name, entry):
@@ -2453,17 +2444,17 @@ def _anchor(lines, name):
 
 def _without_blocks(cfg, name):
     """Eine tiefe Kopie ohne die Bloecke dieser Art - fuer den Vergleich."""
-    copy = json.loads(json.dumps(cfg, default=str))
-    node = copy
+    result = copy.deepcopy(cfg)
+    node = result
     parts = name.split(".")
     for part in parts[:-1]:
         node = node.get(part, {})
     if isinstance(node, dict):
         node.pop(parts[-1], None)
     # Eine durch das Entfernen leer gewordene Tabelle [pre] zaehlt nicht.
-    if len(parts) > 1 and copy.get(parts[0]) == {}:
-        copy.pop(parts[0])
-    return copy
+    if len(parts) > 1 and result.get(parts[0]) == {}:
+        result.pop(parts[0])
+    return result
 
 
 def set_blocks(product_id, name, entries, log=print):
@@ -2483,7 +2474,7 @@ def set_blocks(product_id, name, entries, log=print):
     war, und es gibt einen ReviewError.
     """
     path = os.path.join(product_path(product_id), "product.toml")
-    with io.open(path, encoding="utf-8") as handle:
+    with io.open(path, encoding="utf-8", newline="") as handle:
         original = handle.read()
     lines = original.splitlines()
     cfg = tomllib.loads(original)
@@ -2537,7 +2528,7 @@ def set_blocks(product_id, name, entries, log=print):
                 indent.pop()
         lines[target:target] = indent
 
-    text = "\n".join(lines) + "\n"
+    text = _join_toml_lines(lines, original)
     try:
         checked = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
@@ -2547,8 +2538,7 @@ def set_blocks(product_id, name, entries, log=print):
             _without_blocks(cfg, name):
         raise ReviewError("[[{0}]]: das Ergebnis stimmt nicht mit der Eingabe ueberein - "
                           "product.toml bleibt unveraendert.".format(name))
-    with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(text)
+    _write_toml(path, original, text, checked)
     log("  [[{0}]]: {1} Block/Bloecke (vorher {2})".format(name, len(new), len(old)))
     return True
 
@@ -2750,6 +2740,50 @@ def _end_multiline(lines, index):
     return None
 
 
+def _join_toml_lines(lines, original):
+    newline = "\r\n" if "\r\n" in original else "\n"
+    return newline.join(lines) + (newline if not original or original.endswith("\n") else "")
+
+
+def _write_toml(path, original, result, expected):
+    try:
+        actual = tomllib.loads(result)
+    except tomllib.TOMLDecodeError as exc:
+        raise ReviewError("Aenderung nicht uebernommen: " + str(exc)) from exc
+    if actual != expected:
+        raise ReviewError(
+            "Aenderung nicht uebernommen: Die TOML-Schreibweise konnte "
+            "nicht ohne Aenderung anderer Werte bearbeitet werden.")
+    with tempfile.TemporaryDirectory(
+            prefix=".ofw-edit-", dir=os.path.dirname(os.path.abspath(path))) as folder:
+        staged = os.path.join(folder, "product.toml")
+        with io.open(staged, "w", encoding="utf-8", newline="") as handle:
+            handle.write(result)
+        shutil.copymode(path, staged)
+        with io.open(path, encoding="utf-8", newline="") as handle:
+            if handle.read() != original:
+                raise ReviewError("product.toml wurde zwischenzeitlich geaendert; "
+                                  "bitte neu laden.")
+        os.replace(staged, path)
+
+
+def bump_package_version(path, log=print):
+    with open(path, "rb") as handle:
+        cfg = tomllib.load(handle)
+    package = cfg.get("package", {})
+    previous = package.get("version") if isinstance(package, dict) else None
+    if isinstance(previous, str) and re.fullmatch(r"[0-9]+", previous.strip()):
+        previous = int(previous)
+    if isinstance(previous, bool) or not isinstance(previous, int):
+        log("  WARNUNG: in product.toml steht keine ganzzahlige [package] "
+            "version ({0!r}) - nicht erhoeht.".format(previous))
+        return None
+    new = previous + 1
+    set_value(path, "package", "version", new, kind="zahl")
+    log("  Paketversion {0} -> {1} (in product.toml)".format(previous, new))
+    return new
+
+
 def set_value(path, section, key, value, kind="text"):
     """
     Aendert einen einzelnen Wert in einer TOML-Datei, zeilenweise.
@@ -2776,11 +2810,11 @@ def set_value(path, section, key, value, kind="text"):
     with io.open(path, encoding="utf-8", newline="") as handle:
         original = handle.read()
     try:
-        expected = copy.deepcopy(tomllib.loads(original))
+        cfg = tomllib.loads(original)
+        expected = copy.deepcopy(cfg)
     except tomllib.TOMLDecodeError as exc:
         raise ReviewError("product.toml ist ungueltig: " + str(exc)) from exc
     lines = original.splitlines()
-    newline = "\r\n" if "\r\n" in original else "\n"
     target = "[" + section + "]"
     in_section = False
     section_found = False
@@ -2800,24 +2834,7 @@ def set_value(path, section, key, value, kind="text"):
             "value = " + value_text)["value"]
 
     def write():
-        result = newline.join(lines)
-        if not original or original.endswith("\n"):
-            result += newline
-        try:
-            actual = tomllib.loads(result)
-        except tomllib.TOMLDecodeError as exc:
-            raise ReviewError("Aenderung nicht uebernommen: " + str(exc)) from exc
-        if actual != expected:
-            raise ReviewError(
-                "Aenderung nicht uebernommen: Die TOML-Schreibweise konnte "
-                "nicht ohne Aenderung anderer Werte bearbeitet werden.")
-        with tempfile.TemporaryDirectory(
-                prefix=".ofw-edit-", dir=os.path.dirname(os.path.abspath(path))) as folder:
-            staged = os.path.join(folder, "product.toml")
-            with io.open(staged, "w", encoding="utf-8", newline="") as handle:
-                handle.write(result)
-            shutil.copymode(path, staged)
-            os.replace(staged, path)
+        _write_toml(path, original, _join_toml_lines(lines, original), expected)
 
     skip_until = -1
     for index, line in enumerate(lines):
@@ -2900,6 +2917,9 @@ def set_value(path, section, key, value, kind="text"):
 
     # Der Schluessel steht noch nicht in der Datei.
     if remove:
+        if expected != cfg:
+            raise ReviewError("Der Schluessel konnte nicht sicher entfernt werden; "
+                              "product.toml bleibt unveraendert.")
         return True          # nichts zu entfernen ist auch ein Erfolg
 
     if last_line_of_section >= 0:

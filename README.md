@@ -406,6 +406,9 @@ nur die Kopie auf dem Server, und das nächste Hochladen überschriebe sie wiede
 hält außerdem eine feste Reihenfolge ein: erst alles auf dem Windows-Rechner für alle
 Produkte, dann einmal hochladen, dann der Server. So erreicht eine gerade geladene Datei den
 Server im selben Lauf.
+Panel und Shell verwenden für das Erhöhen dieselbe geprüfte Schreiblogik.
+Kann `--bump` die Paketversion nicht sicher erhöhen, wird dieses Produkt als
+fehlgeschlagen gemeldet und nicht gebaut; es wird nicht nur gewarnt und weitergemacht.
 
 **Das Panel gleicht beim Start die Werkzeuge ab.** `bin/`, `common/` und `framework.toml`
 gehen auf den Server, sobald sie sich vom dortigen Merkzettel unterscheiden — Produkte
@@ -493,6 +496,14 @@ wird die Ausgabe erneut geparst und mit der beabsichtigten Änderung verglichen:
 Fremde Werte dürfen sich nicht ändern. Nicht unterstützte Schreibweisen werden mit
 einem Fehler abgelehnt, statt die Originaldatei zu beschädigen. Aufräumpfade werden im
 Editor zeilenweise eingegeben, damit ein Komma Bestandteil eines Pfades bleiben kann.
+Derselbe atomare Schreibkern schützt auch Abhängigkeiten und Array-Tabellen.
+CRLF und ein fehlender abschließender Zeilenumbruch bleiben erhalten.
+Komplexe oder unbekannte Abhängigkeitsfelder sperren die einfache Produktliste,
+damit keine Angaben verloren gehen. Eine während der Vorbereitung bemerkte
+Dateiänderung wird nicht überschrieben; das ersetzt aber keine Mehrprozesssperre.
+Die MSU-Neuanlage verwendet dieselbe Stringkodierung, und beide Produktvorlagen
+werden vor dem Schreiben geparst. Analysehinweise bleiben Kommentare, auch wenn
+sie Zeilenumbrüche enthalten.
 
 **Bau und MSU-Übernahme erhalten den bisherigen Stand bei Fehlern.** Der neue Stand wird
 in einem temporären Verzeichnis vorbereitet und erst nach erfolgreicher Erzeugung
@@ -670,6 +681,8 @@ python -m unittest discover -s tests
 | `test_driverpackage.py` | Der Typ `treiberpaket` von vorn bis hinten: Typtabelle, ein ganzer Bau, das Lesen der `.inf` (Version, Geräte, Katalog), das Erkennen eines ZIP-Archivs mit Entpacker, Anlegen eines Produkts aus einem Ordner, Befunde im Fenster |
 | `test_inno.py` | Setup-Typen, Komponenten und Aufgaben aus im Test erzeugten Setups, dazu echte Installer, sofern sie vorliegen |
 | `test_review.py` | Befunde, Feldkatalog, Zurückschreiben einzelner Zeilen und ganzer Blöcke, Merkposten, Vorschau des Aufrufs, Bildgröße; dazu Stellen der opsi-Skripte (Installer-Log, Erkennungswege, Dell-BIOS) |
+| [test_review_safety.py](tests/test_review_safety.py) | Semantisch geprüfte atomare TOML-Änderungen, Abhängigkeiten, Blockeditor, Kodierung, Zeilenenden und simulierte Schreib-/Austauschkonflikte |
+| [test_import_safety.py](tests/test_import_safety.py) | Transaktionale MSU-Übernahme und sichere Produktvorlagen einschließlich Analysekommentaren |
 | `test_msuimport.py` | Begleitdateien, Quellenreihenfolge, Prüfsummen |
 | [test_panel_msu.py](tests/test_panel_msu.py) | Zielgebundene MSU-Angaben, sichere Build-Automatik, Checkpoints, manuelle Konflikte, Speichern/Wiederladen und echte isolierte Tk-Dialoge |
 | `test_ofwhttp.py` | Der Dateiname, den ein Server beim Ausliefern nennt: Content-Disposition, Zieladresse, Prozentkodierung; gzip-komprimierte Antworten |
@@ -678,7 +691,7 @@ python -m unittest discover -s tests
 | `test_transport.py`, `test_transport_bundle.py` | WSL-Quelladressbindung, Aufruf zum Entfernen, Archiv-Snapshot mit Besitzpruefung und Rollback, Merkzettel zuletzt, rsync-Befehl, Auspacken der zurückgeholten Pakete |
 | `test_depot_list.py` | Serverstand, gebaute Pakete, Versionsvergleich und Sortierung der Vergleichszeichen; aus dem Panel Ablauf eines Laufs, Paketversion, Serverabgleich und Werkzeugabgleich; *Version anzeigen* ohne git, aus `.git` und aus einem Archiv |
 | `test_product_remove.py` | Sperren beim Löschen, Aufruf von `opsi-package-manager` |
-| `test_opsi_build.py` | `opsi-build.sh` mit `--no-package` in einem Wegwerf-Repository, sofern `bash` und `python3` vorhanden sind |
+| `test_opsi_build.py` | `opsi-build.sh` mit `--no-package` in einem Wegwerf-Repository; Ergebniszeile und sicherer `--bump`, sofern `bash` und `python3` vorhanden sind |
 | `test_panel_table.py` | Die Produktliste an einem echten Tk-Baum im versteckten Fenster: Zeilen aus `products/`, Vergleichszeichen, Sortierung, Zeilen nur vom Server, Auswahl |
 | `test_panel_module.py` | Die Aufteilung selbst: kein Modul holt `tkinter` beim Import, der kopflose Kern kennt es gar nicht, kein Dialog importiert das Fenster, keine Funktion vergibt einen Modulnamen |
 

@@ -6,6 +6,8 @@
 > Am 16.10.2026 wurde C8 auf Nutzerauftrag korrigiert; neuester Stand im
 > Schlussabschnitt "Umsetzung von C8 am 16.10.2026". Aeltere Offenmeldungen
 > und Fehlerablaeufe bleiben als historische Nachweise erhalten.
+> Anschliessend C6 und die Produktvorlagen abgesichert; aktueller Stand
+> im Schlussabschnitt "Korrektur von C6 und Vorlagenabsicherung".
 
 Stand: 15. Oktober 2026.
 
@@ -623,8 +625,9 @@ Python-Netzzugriff. Kein Tk unter WSL nachinstalliert.
 
 ### Abschluss und Grenzen
 
-C8 ist im vereinbarten Umfang korrigiert. C6/C7, E11 und Clientintegration
-bleiben offen. Die notwendige Checkpoint-Kette wird nicht aus KB-Nummern
+C8 ist im vereinbarten Umfang korrigiert. Zu diesem Zwischenstand blieben
+C6/C7, E11 und Clientintegration offen; C6 siehe folgenden Nachtrag.
+Die notwendige Checkpoint-Kette wird nicht aus KB-Nummern
 erraten oder automatisch nachgeladen; der Nutzer stellt die passenden
 Voraussetzungen zusammen. Keine neue SHA256-Pflicht, Datumsheuristik oder
 Mehrprozesssperre. Keine Abhaengigkeit hinzugefuegt, kein produktiver
@@ -632,3 +635,35 @@ Panel-/Starterstart durch den Assistenten, kein Serverzugriff, Sync, Build
 oder Commit. README, Anleitung und Reviewstatus sind aktualisiert.
 Nach einem Codeupdate muss das Panel neu gestartet werden; ein bereits
 geoeffneter Dialog verwendet weiterhin den zuvor geladenen Code.
+
+## Korrektur von C6 und Vorlagenabsicherung am 16.10.2026
+
+Die MSU-Neuanlage in [msuimport.py](../bin/win/msuimport.py) kodiert
+Produktname, Beschreibung, Quelldateipfad, Datum und Erkennungswerte
+mit dem vorhandenen TOML-Stringencoder. Die Beschreibung wird nicht mehr
+durch Ersetzen von Anfuehrungszeichen veraendert. Auch die Ueberschrift
+bleibt ein Kommentar bei mehrzeiligen Namen. Die fertige Vorlage wird
+vor dem Schreiben geparst; die bestehende transaktionale Produktuebernahme
+bleibt erhalten.
+
+[newproduct.py](../bin/win/newproduct.py) verwendet fuer Datenwerte bereits
+denselben Encoder und validiert nun zusaetzlich das fertige Dokument.
+Dynamische Analysehinweise, Versionsvorschlaege und Featurelisten in
+Kommentaren werden ebenfalls kodiert. Ein zuerst fehlschlagender Test
+zeigte, dass ein Zeilenumbruch dort vorher echte TOML-Zuweisungen erzeugte;
+ein weiterer belegte die fehlende Vorlagenvalidierung. Die Korrektur
+betrifft die Darstellung, nicht die Fachbewertung der Analysevorschlaege.
+
+C6 ist korrigiert, C7 bleibt offen. Nachweis: echte synthetische
+MSU-Neuanlage mit Anfuehrungszeichen, Backslashes, Zeilenumbruechen und
+Steuerzeichen erhaelt Name und Beschreibung exakt. Fuenf Varianten
+mehrzeiliger Analysekommentare aendern keine Produktwerte; absichtlich
+fehlerhafte Ausgabe wird vor Rueckgabe abgelehnt.
+Gesamtnachweise dieser Tranche: 474 gezielte Windows-Tests erfolgreich,
+344 WSL-Ausfuehrungen erfolgreich und drei Tk-Faelle dort uebersprungen,
+einschliesslich sechs Shelltests in Wegwerf-Repositories.
+Syntax 25 Pythondateien, Beispiel-TOML und Shellsyntax erfolgreich.
+Details zur gemeinsamen Schreibabsicherung und ihren Grenzen in
+[Teil A](review-teil-a.md#gemeinsame-toml-schreibabsicherung-am-16102026).
+Keine echten MSUs gehasht oder kopiert, keine echten Produktdateien
+veraendert und kein produktiver Panel-/Serverstart.

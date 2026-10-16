@@ -3,6 +3,8 @@
 > Nachpruefung am 15.10.2026: Erste priorisierte Korrekturen umgesetzt.
 > Der urspruengliche Befundstand folgt unten; den aktuellen Stand beschreibt
 > der Abschnitt "Korrekturen und Nachpruefung".
+> Am 16.10.2026 wurden die verbliebenen Produkt-TOML-Schreibwege abgesichert;
+> aktueller Nachtrag im Schlussabschnitt "Gemeinsame TOML-Schreibabsicherung".
 
 Stand: 2026-10-15. Lesende Untersuchung; keine Programm- oder Produktdateien
 geaendert. Dieser Bericht wurde anschliessend auf ausdruecklichen Wunsch angelegt.
@@ -344,6 +346,78 @@ den dafuer vorgesehenen Folgeteilen vorbehalten.
   aeusserer Installerpfad-Leerzeichen sowie Analysevergleich nach Name und
   Groesse. Pflichtversionen stammen nicht ersatzweise aus der Analyse.
   Regressionen: [test_preflight_safety.py](../tests/test_preflight_safety.py).
-- **Offen:** Weitere TOML-Schreibwege wie set_dependencies und
-  Shell --bump sowie eine vollstaendige Syntaxunterstuetzung. Die gemeinsame
-  Pruefung ersetzt keine Mehrprozess-Schreibsperre.
+- **Damals offen:** Weitere TOML-Schreibwege wie set_dependencies und
+  Shell --bump; diese sind im folgenden Nachtrag abgesichert. Vollstaendige
+  Syntaxunterstuetzung und eine Mehrprozess-Schreibsperre bleiben ausgenommen.
+
+## Gemeinsame TOML-Schreibabsicherung am 16.10.2026
+
+Der bereits gepruefte Einzelwert-Schreibkern in
+[review.py](../bin/win/review.py) wird jetzt auch fuer Abhaengigkeiten und
+Array-Tabellen verwendet: Ausgabe vollstaendig parsen, beabsichtigte Semantik
+gegenpruefen, temporaer auf demselben Dateisystem schreiben, Dateimodus
+uebernehmen und erst dann atomar ersetzen. Bemerkte zwischenzeitliche
+Dateiaenderungen blockieren die Uebernahme. Staging-/Austauschfehler lassen
+das Original erhalten, temporaere Dateien werden bereinigt.
+Nicht zuordenbares Entfernen eines vorhandenen Schluessels wird ebenfalls
+abgelehnt, statt Erfolg zu melden und den alten Wert stehenzulassen.
+
+Der Abhaengigkeitsschreiber verwendet die vorhandene Zuordnung vollstaendiger
+TOML-Bloecke statt rohem Zeilensuchen. Eingebettete Beispiele und kommentierte
+Ueberschriften sind regressionsgeprueft. Komplexe oder unbekannte Felder
+sperren schon die einfache Auswahl und werden im Schreibkern nochmals
+abgelehnt. Nicht sicher zuordenbare Schreibweisen bleiben mit explizitem
+Fehler unveraendert. Unveraenderte Auswahlen werden nicht neu formatiert.
+CRLF und fehlender abschliessender Umbruch bleiben auch bei Blockaenderungen
+erhalten. Der semantische Vergleich bewahrt native TOML-Datentypen, statt
+Datumswerte fuer den Vergleich in JSON-Strings umzuwandeln.
+
+Mehrzeilige Texte und Blockwerte verwenden dieselbe Stringkodierung wie
+Einzelwerte, einschliesslich Steuerzeichen, fuehrendem Zeilenumbruch,
+Backslashes und Anfuehrungszeichen. Die bisherige lesbare Literalform
+fuer geeignete mehrzeilige Skripte bleibt erhalten.
+
+[panel_status.py](../bin/win/panel_status.py) und
+[opsi-build.sh](../bin/build/opsi-build.sh) nutzen dieselbe kopflose
+Paketversionsfunktion in `review.py`. Das Modul ist bereits Bestandteil der
+uebertragenen Werkzeuge; keine neue Serverabhaengigkeit oder Installation.
+Ganzzahlige Strings bleiben wie im Panel unterstuetzt, boolesche und
+gebrochene Werte sind keine Paketversion. Ein gescheiterter Shell-Bump
+markiert das Produkt als fehlgeschlagen und verhindert dessen Generatorstart.
+Ohne `--bump` bleibt das bisherige Verhalten erhalten.
+
+C6 MSU-Vorlage ist ebenfalls korrigiert, siehe
+[Teil C](review-teil-c.md#korrektur-von-c6-und-vorlagenabsicherung-am-16102026).
+Die allgemeine Produktneuanlage validiert ihre Ausgabe vor der Rueckgabe;
+Analysewerte in Kommentaren werden kodiert, damit Zeilenumbrueche weder
+neue Zuweisungen erzeugen noch das Dokument beschaedigen.
+
+### Nachweise und Grenzen
+
+29 neue Testmethoden in [test_review_safety.py](../tests/test_review_safety.py),
+[test_import_safety.py](../tests/test_import_safety.py) und
+[test_opsi_build.py](../tests/test_opsi_build.py).
+19 davon zuerst am jeweils vorherigen Code fehlschlagend reproduziert.
+Abschliessend **474 gezielte Windows-Tests erfolgreich; unter WSL 347
+Tests erfasst, davon 344 ausgefuehrt und erfolgreich, drei Tk-Faelle
+erwartungsgemaess uebersprungen**. Darunter sechs echte Shell-Laeufe in
+Wegwerf-Repositories mit synthetischen Produkten, ohne Paketieren oder
+Veroeffentlichen. Die Zahlen sind gezielte Auswahlen, keine vollstaendige
+Testsuite und nicht zu vorherigen Tranchensummen zu addieren.
+
+Syntax von 25 Pythondateien und Beispiel-TOML sowie `bash -n` erfolgreich.
+Pylance-Syntaxpruefung aller vier geaenderten Anwendungsmodule erfolgreich;
+sechs aufgeloeste Einzelwert-Aufrufe und der aufgeloeste Panel-Bump-Aufruf
+signaturkompatibel. Der dynamische Shell-Aufruf ist durch die Shelltests
+abgedeckt. Keine Typfehler; `review.py` meldet weiterhin 14
+`reportMissingImports` fuer vorhandene dynamische `generate`-Importe,
+die nicht Teil dieser Korrektur sind. Sonst nur Informationshinweise.
+
+Nicht versprochen sind ein beliebiger TOML-Formatierer, vollstaendige
+Editierbarkeit jeder gueltigen Syntax, eine Transaktion ueber alle Felder
+eines Dialogs oder eine echte Mehrprozesssperre. Der Inhaltsvergleich vor
+dem Austausch schliesst das verbleibende Zeitfenster ohne Sperre nicht.
+Generatorausgaben und deren noch offene Fachbefunde bleiben eine eigene
+Tranche. Keine echten Produktdateien geaendert oder Geheimkonfiguration
+gelesen; keine produktiven Panel-/Serveraktionen, Abhaengigkeiten
+oder Commits.

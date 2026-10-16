@@ -30,6 +30,7 @@ import os
 import re
 import shutil
 import sys
+import tomllib
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -184,6 +185,10 @@ def t(value):
     return toml_value("text", str(value))
 
 
+def _comment(value):
+    return t(value)[1:-1]
+
+
 def render_toml(product_id, data, installer_name, url, notes):
     is_msi = installer_name.lower().endswith(".msi")
     name = base_name(data.get("product_name", "")) or product_id
@@ -245,7 +250,7 @@ def render_toml(product_id, data, installer_name, url, notes):
         lines.append("                 # Windows-Update traegt keine eigene Version.")
     elif data.get("version_trusted", True):
         lines.append('version   = ""   # leer = Wert aus probe.json ('
-                      + str(data.get("version", "?")) + ")")
+                      + _comment(data.get("version", "?")) + ")")
     else:
         # Die Datei gibt nichts Brauchbares her. Dann bleibt der Name,
         # unter dem der Hersteller sie ausliefert - probe.py legt die
@@ -253,13 +258,14 @@ def render_toml(product_id, data, installer_name, url, notes):
         # nicht im Wert: eingetragen wird sie erst nach dem Nachsehen
         # beim Hersteller.
         lines.append('version   = ""   # TODO: die aus der Datei gelesene Version')
-        lines.append("                 # " + str(data.get("version_note", "")))
+        lines.append("                 # " + _comment(data.get("version_note", "")))
         lines.append("                 # ist unbrauchbar. Echte Version eintragen,")
         lines.append("                 # sonst bricht der Build ab.")
         if data.get("version_from_name"):
             lines.append("                 # Vorschlag aus dem Namen beim Hersteller")
             lines.append("                 # ({0}): {1}".format(
-                data.get("version_from_name_source", ""), data["version_from_name"]))
+                _comment(data.get("version_from_name_source", "")),
+                _comment(data["version_from_name"])))
 
     lines.append('transform = ""')
     if url:
@@ -312,7 +318,7 @@ def render_toml(product_id, data, installer_name, url, notes):
     else:
         lines.append("msiProperties     = []")
     if features:
-        lines.append("# In der MSI vorhandene Features: " + ", ".join(features))
+        lines.append("# In der MSI vorhandene Features: " + _comment(", ".join(features)))
         lines.append("# Leere Liste bedeutet: der Standardumfang des Installers.")
     lines.append("addLocal          = []")
     if installer_type == "generic":
@@ -384,9 +390,15 @@ def render_toml(product_id, data, installer_name, url, notes):
     ]
 
     for note in notes:
-        lines.insert(6, "# HINWEIS: " + note)
+        lines.insert(6, "# HINWEIS: " + _comment(note))
 
-    return "\n".join(lines) + "\n"
+    text = "\n".join(lines) + "\n"
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise NewProductError("Die Produktvorlage ergibt kein gueltiges TOML: "
+                              + str(error)) from error
+    return text
 
 
 # ---------------------------------------------------------------------

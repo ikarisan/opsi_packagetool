@@ -1,9 +1,44 @@
 # Review-Stand und Einstieg fuer die Fortsetzung
 
-Stand: 16.10.2026, C8 zielgebundene MSU-Angaben und sichere Zielauswahl umgesetzt und geprueft.
+Stand: 16.10.2026, Produkt-TOML-Schreibwege einschliesslich C6 und Shell --bump abgesichert.
 Arbeitsbranch: `code-review`. Kein Push und keine Produktionsfreigabe.
 
-## Aktuell umgesetzt: C8 zielgebundene MSU-Angaben und sichere Zielauswahl
+## Aktuell umgesetzt: gemeinsame Produkt-TOML-Schreibabsicherung
+
+Einzelwerte, Abhaengigkeiten und Array-Tabellen in
+[review.py](../bin/win/review.py) verwenden denselben semantisch geprueften
+atomaren Austausch. Fremde Werte duerfen sich nicht aendern.
+Nicht sicher editierbare Schreibweisen werden explizit abgelehnt.
+Das gilt auch fuer Entfernen: kein Erfolg bei unveraendertem altem Wert.
+Komplexe/unbekannte Abhaengigkeiten sperren die einfache Produktliste.
+Eingebettete Beispiele, Kommentare, CRLF und fehlender Schlussumbruch
+sind regressionsgeprueft. Staging-/Austauschfehler erhalten das Original.
+
+Panel und [opsi-build.sh](../bin/build/opsi-build.sh) verwenden dieselbe
+Paketversionsfunktion. Bei fehlender ganzzahliger Version oder
+Schreibfehler scheitert `--bump` fuer dieses Produkt vor dem Generatorstart.
+C6 ist korrigiert: sichere MSU-Stringkodierung ohne Beschreibungsverlust.
+Beide Produktvorlagen werden vor Schreiben geparst; mehrzeilige
+Analysehinweise bleiben Kommentare statt neuer TOML-Zuweisungen.
+
+**Verifikation:** 474 gezielte Windows-Tests erfolgreich. Unter WSL
+347 Tests erfasst, davon 344 erfolgreich ausgefuehrt und drei Tk-Faelle
+erwartungsgemaess uebersprungen. Darunter sechs echte Shelltests in
+Wegwerf-Repositories. 29 neue Methoden, 19 zuerst fehlschlagend
+reproduziert. Syntax 25 Pythondateien, Beispiel-TOML und Shellsyntax
+erfolgreich. Pylance ohne Typfehler; vorhandene dynamische `generate`-
+Importwarnungen in `review.py` bleiben separat.
+
+Keine echten Produktdateien geaendert, Geheimkonfiguration gelesen,
+produktiven Panel-/Serveraktionen oder neuen Abhaengigkeiten.
+Kein Commit. Die gemeinsame Atomaritaet gilt je Schreiboperation,
+nicht fuer einen ganzen Dialog oder mehrere Prozesse. Bemerkte
+zwischenzeitliche Dateiaenderungen blockieren die Uebernahme, ersetzen
+aber keine Sperre. Details und verbleibende Grenzen in
+[Teil A](review-teil-a.md#gemeinsame-toml-schreibabsicherung-am-16102026)
+und [Teil C](review-teil-c.md#korrektur-von-c6-und-vorlagenabsicherung-am-16102026).
+
+## Zuvor umgesetzt: C8 zielgebundene MSU-Angaben und sichere Zielauswahl
 
 Die vom Nutzer freigegebene sichere Automatik waehlt nur eindeutig hoehere
 Builds derselben Reihe automatisch als Ziel. Aeltere Checkpoints aendern
@@ -485,8 +520,8 @@ keine Aussage, dass alle anderen Erstbefunde bereits behoben sind.
 |---|---|
 | Client, Teil B | Installation, Erkennung, Neustartfortsetzung und Deinstallation brauchen isolierte opsi-Clienttests. Der Nutzer kann diese aktuell nicht bereitstellen; Clientskripte blieben unveraendert. Insbesondere B1-B6/B12 nicht als behoben markieren. |
 | Weitere Modell-/Generatorregeln | Unter anderem Abhaengigkeitsrichtung B9, Herstellerargumentparser B10, opsi-Literale B11 und externe Payloadquelle B13; noch keine umfassende gemeinsame Fachvalidierung. |
-| Weitere TOML-Schreibwege | Unter anderem `set_dependencies` und Shell-`--bump`; nicht jede gueltige TOML-Schreibweise ist editierbar. Echte Mehrprozesssperren fehlen. |
-| MSU/Produktanlage, Teil C | C6 unvollstaendige Vorlagenkodierung mit sicherer Ablehnung, C7 veraltete Herkunft bei gleicher Groesse bleiben offen. C8 Zielwahl, zielgebundene Angaben und Speicherkonsistenz sind wie oben beschrieben korrigiert. |
+| TOML, verbleibende Grenzen | Produkt-Schreibwege einschliesslich `set_dependencies`, Blockeditor und Shell-`--bump` abgesichert. Nicht jede gueltige Syntax ist editierbar; sichere Ablehnung bleibt beabsichtigt. Keine Ganzdialog-Transaktion oder echte Mehrprozesssperre. |
+| MSU/Produktanlage, Teil C | C7 veraltete Herkunft bei gleicher Groesse bleibt offen. C6 Vorlagenkodierung und C8 Zielwahl, zielgebundene Angaben und Speicherkonsistenz sind korrigiert. |
 | Panel, Teil D | D6 Sortierung bleibt offen. D7 Logausfall/Mehrprozesslogs und D8 sind wie oben beschrieben korrigiert. |
 | Server, Teil E | E11 paralleles Einspielen nicht korrigiert, auf Nutzerentscheidung niedrig priorisiert: gleichzeitige Panel-/CLI-Auftraege sind im vorgesehenen Betrieb sehr unwahrscheinlich. E3 im oben vereinbarten Archivumfang behoben, aber keine prozess-/transportuebergreifende Schreibsperre. |
 | Gesamtpruefung | Vollstaendige Panelbedienung, produktive Transfer-/Buildablaeufe, Clientintegration und vollstaendiger Dokumentationsabgleich stehen aus. |

@@ -21,6 +21,8 @@
 > umgesetzt; aktueller Stand im Schlussabschnitt "Umsetzung von D7".
 > Danach C8 zielgebundene MSU-Angaben und sichere Zielauswahl umgesetzt;
 > aktueller Stand im Schlussabschnitt "Umsetzung von C8".
+> Anschliessend gemeinsame Produkt-TOML-Schreibabsicherung einschliesslich
+> C6 umgesetzt; neuester Stand im Schlussabschnitt "TOML-Schreibwege".
 
 Stand: 15. Oktober 2026.
 
@@ -1016,9 +1018,49 @@ KB5127648 / 2026.10.13 / 26200.9711 und Oktober-Beschreibung ohne
 Speicherung oder Hashen der echten MSU verifiziert.
 Syntax 19 Pythondateien und Beispiel-TOML erfolgreich.
 
-C8 ist korrigiert; C6/C7, niedrig priorisiertes E11 und Clientintegration
-bleiben offen. Keine neuen Abhaengigkeiten, Produktdateiaenderungen,
+C8 ist korrigiert; zu diesem Zwischenstand blieben C6/C7, niedrig
+priorisiertes E11 und Clientintegration offen. C6 siehe folgenden Nachtrag.
+Keine neuen Abhaengigkeiten, Produktdateiaenderungen,
 Geheimkonfigurationszugriffe, Serveraktionen, produktiven Panelstarts,
 Syncs, Builds oder Commits durch den Assistenten. Details und die
 historische Fehlerkette in
 [Teil C](review-teil-c.md#umsetzung-von-c8-am-16102026).
+
+## TOML-Schreibwege am 16.10.2026
+
+Der vorhandene semantisch gepruefte atomare Schreibkern wird jetzt von
+Einzelwerten, Abhaengigkeiten und Array-Tabellen gemeinsam verwendet.
+Keine rohen Abhaengigkeits-Loeschschleifen oder direkten Originalschreibungen
+mehr. Eingebettete Beispiele bleiben erhalten; kommentierte Blockkoepfe
+werden beruecksichtigt. Unbekannte/komplexe Abhaengigkeiten sind fuer die
+einfache Liste gesperrt. Nicht sicher editierbare Schreibweisen werden
+vor Austausch abgelehnt. CRLF und fehlender Schlussumbruch bleiben erhalten.
+Auch beim Entfernen eines nicht sicher zuordenbaren Schluessels gibt es
+keinen scheinbaren Erfolg bei unveraendertem Wert mehr.
+
+Panel und Shell teilen die Paketversionslogik. `--bump` aendert nicht
+mehr versehentlich Beispieltext oder Teile einer Dezimalzahl.
+Fehlt eine ganzzahlige Version oder scheitert die Aenderung, wird fuer
+dieses Produkt kein Build gestartet und der Ergebnisstatus ist fehlgeschlagen.
+Die weiterhin rein serverseitige Wirkung der Option bleibt unveraendert.
+`review.py` ist bereits Teil der uebertragenen Werkzeuge.
+
+C6 ist korrigiert: MSU-Vorlage kodiert Strings korrekt und bewahrt die
+Beschreibung. Beide Produktneuanlagen validieren ihre Ausgabe vor Schreiben;
+Analysehinweise bleiben auch bei Zeilenumbruechen Kommentare.
+Einzelheiten in [Teil A](review-teil-a.md#gemeinsame-toml-schreibabsicherung-am-16102026)
+und [Teil C](review-teil-c.md#korrektur-von-c6-und-vorlagenabsicherung-am-16102026).
+
+**Verifikation:** 29 neue Testmethoden, 19 davon zuerst fehlschlagend.
+474 gezielte Windows-Tests erfolgreich; 344 WSL-Testausfuehrungen
+erfolgreich, drei Tk-Faelle dort uebersprungen. Einschliesslich sechs
+echten Shellskript-Tests ausschliesslich in synthetischen Wegwerf-Repositories.
+Syntax von 25 Pythondateien, Beispiel-TOML und Shellsyntax erfolgreich.
+Keine produktiven Aktionen, echten Produktdateiaenderungen, Zugriffe
+auf Geheimkonfiguration, neuen Abhaengigkeiten oder Commits.
+
+Weitere Grenzen bleiben explizit: kein universeller TOML-Formatierer,
+keine Transaktion ueber den gesamten Dialog, keine Mehrprozesssperre.
+Bemerkte Dateiaenderungen beim Vorbereiten werden abgefangen, das letzte
+Zeitfenster zum Austausch bleibt ohne Sperre. C7, Generatorregeln,
+Clientintegration und niedrig priorisiertes E11 bleiben offen.

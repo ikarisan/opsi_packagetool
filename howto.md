@@ -1300,6 +1300,11 @@ beliebiger Anzahl. Weicht eine Abhängigkeit davon ab (`requiredAction`,
 `requirementType = "after"`, `action = "uninstall"`), zeigt das Fenster **alle** nur an und
 rührt sie nicht an — eine bloße Produktliste würde beim Speichern sonst die Feinheiten
 verlieren. Diese Fälle bleiben Handarbeit in `product.toml`.
+Auch zusätzliche unbekannte Felder sperren die einfache Liste. Beim Speichern
+werden eingebettete TOML-Beispiele nicht als echte Abhängigkeiten behandelt.
+Die Änderung wird vollständig geparst und semantisch geprüft, bevor eine temporäre
+Datei das Original atomar ersetzt. Eine nicht sicher bearbeitbare Schreibweise
+wird ausdrücklich abgelehnt; dann die Datei von Hand bearbeiten.
 
 Steht eine Abhängigkeit auf einem Produkt, das es im Repository nicht gibt, weist das
 Fenster in Rot darauf hin: beim Übernehmen ginge dieser Eintrag verloren. Für ein
@@ -2086,6 +2091,12 @@ python bin\win\opsi_panel.py --cli --products 7zip --all-steps --publish
 Direkt auf dem Server. `--bump` gibt es dort auch, es erhöht aber nur die Kopie auf dem
 Server — das nächste Hochladen aus dem Panel überschreibt sie wieder. Die letzte Zeile
 (`OFW-ERGEBNIS erfolgreich=… fehlgeschlagen=…`) ist für das Panel bestimmt.
+Panel und Shell verwenden dieselbe geprüfte Paketversionslogik. Auch eine
+ganzzahlige Zeichenkette wie `version = "4"` wird unterstützt und als Zahl `5`
+zurückgeschrieben. Fehlt eine ganzzahlige Paketversion oder kann die Schreibweise
+nicht sicher geändert werden, meldet `--bump` das Produkt als fehlgeschlagen und
+startet dafür keinen Build. Kommentare, CRLF und ein fehlender abschließender
+Zeilenumbruch bleiben erhalten; Beispieltext mit `[package]` wird nicht geändert.
 
 ```bash
 python -m unittest discover -s tests
