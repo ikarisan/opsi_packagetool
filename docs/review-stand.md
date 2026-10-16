@@ -1,9 +1,44 @@
 # Review-Stand und Einstieg fuer die Fortsetzung
 
-Stand: 16.10.2026, D7 verlaessliche Sitzungslogs und lesbare Anzeige umgesetzt und geprueft.
+Stand: 16.10.2026, C8 zielgebundene MSU-Angaben und sichere Zielauswahl umgesetzt und geprueft.
 Arbeitsbranch: `code-review`. Kein Push und keine Produktionsfreigabe.
 
-## Aktuell umgesetzt: D7 verlaessliche Sitzungslogs und lesbare Anzeige
+## Aktuell umgesetzt: C8 zielgebundene MSU-Angaben und sichere Zielauswahl
+
+Die vom Nutzer freigegebene sichere Automatik waehlt nur eindeutig hoehere
+Builds derselben Reihe automatisch als Ziel. Aeltere Checkpoints aendern
+es nicht; unbekannte/gleichrangige Kandidaten und andere Buildreihen
+verlangen eine bewusste Wahl. Eine einzelne Datei ohne weitere Kandidaten
+ist eindeutig. Keine Auswahl nach Dateigroesse oder numerischer KB.
+
+[panel_msu.py](../bin/win/panel_msu.py) bindet KB, Build, Datum und
+Update-Beschreibung gemeinsam an die Zieldatei. Automatische Angaben
+wechseln vollstaendig; manuelle Eingaben bleiben erhalten und bekannte
+Konflikte sperren Uebernehmen. Fehlende Werte kommen nicht aus fremden
+Updates. [msuimport.py](../bin/win/msuimport.py) prueft vor Dateiaenderungen
+und beim Metadatenschreiben ebenfalls. Die CLI fuehrt die Zielbeschreibung
+mit. Optionale Dateimetadaten erhalten die Zuordnung beim Wiederladen
+und spaeteren Zielwechsel. Ein veralteter gespeicherter KB-Wert wird im
+Dialog mit Warnung korrigiert, nicht ungefragt auf der Platte.
+Selbst gepflegte `[product] description` bleibt unangetastet.
+
+**Verifikation:** 470 gezielte Windows-Tests und 346 kopflose WSL-Ausfuehrungen
+erfolgreich. 37 neue Methoden, darunter vier echte isolierte Tk-Faelle.
+Sechs Kernregressionen zuerst fehlschlagend; beide Bedienreihenfolgen,
+Checkpoints, manuelle Konflikte, KB-only-Erkennung, Speichern/Wiederladen
+und Ablehnung widerspruechlicher Daten geprueft. Das echte Oktoberbeispiel
+liefert jetzt KB5127648 / 2026.10.13 / 26200.9711 und seine
+Oktober-Beschreibung ohne Speicherung der Produktdateien.
+Syntax von 19 Pythondateien und Beispiel-TOML erfolgreich.
+
+C8 ist im vereinbarten Umfang korrigiert. Kein produktiver Panel-/Starterstart
+durch den Assistenten, kein Serverzugriff, produktiver Sync, Build,
+Geheimkonfigurationslesen, neue Abhaengigkeit oder Commit.
+Echte Produktdateien und fremde Aenderungen bleiben erhalten.
+Details einschliesslich der historischen Fehlerkette in
+[Teil C](review-teil-c.md#umsetzung-von-c8-am-16102026).
+
+## Zuvor umgesetzt: D7 verlaessliche Sitzungslogs und lesbare Anzeige
 
 Die vereinbarte Fehlerpolitik ist umgesetzt: Ein Logfehler allein bricht keinen
 Auftrag ab. [logfile.py](../bin/win/logfile.py) unterscheidet aktive,
@@ -451,15 +486,42 @@ keine Aussage, dass alle anderen Erstbefunde bereits behoben sind.
 | Client, Teil B | Installation, Erkennung, Neustartfortsetzung und Deinstallation brauchen isolierte opsi-Clienttests. Der Nutzer kann diese aktuell nicht bereitstellen; Clientskripte blieben unveraendert. Insbesondere B1-B6/B12 nicht als behoben markieren. |
 | Weitere Modell-/Generatorregeln | Unter anderem Abhaengigkeitsrichtung B9, Herstellerargumentparser B10, opsi-Literale B11 und externe Payloadquelle B13; noch keine umfassende gemeinsame Fachvalidierung. |
 | Weitere TOML-Schreibwege | Unter anderem `set_dependencies` und Shell-`--bump`; nicht jede gueltige TOML-Schreibweise ist editierbar. Echte Mehrprozesssperren fehlen. |
-| MSU/Produktanlage, Teil C | C6 unvollstaendige Vorlagenkodierung mit sicherer Ablehnung, C7 veraltete Herkunft bei gleicher Groesse, C8 GUI-Zielraten. CLI-Zielzuordnung wurde korrigiert, GUI-Zielraten nicht. |
+| MSU/Produktanlage, Teil C | C6 unvollstaendige Vorlagenkodierung mit sicherer Ablehnung, C7 veraltete Herkunft bei gleicher Groesse bleiben offen. C8 Zielwahl, zielgebundene Angaben und Speicherkonsistenz sind wie oben beschrieben korrigiert. |
 | Panel, Teil D | D6 Sortierung bleibt offen. D7 Logausfall/Mehrprozesslogs und D8 sind wie oben beschrieben korrigiert. |
-| Server, Teil E | E11 paralleles Einspielen nicht korrigiert. E3 im oben vereinbarten Archivumfang behoben, aber keine prozess-/transportuebergreifende Schreibsperre. |
+| Server, Teil E | E11 paralleles Einspielen nicht korrigiert, auf Nutzerentscheidung niedrig priorisiert: gleichzeitige Panel-/CLI-Auftraege sind im vorgesehenen Betrieb sehr unwahrscheinlich. E3 im oben vereinbarten Archivumfang behoben, aber keine prozess-/transportuebergreifende Schreibsperre. |
 | Gesamtpruefung | Vollstaendige Panelbedienung, produktive Transfer-/Buildablaeufe, Clientintegration und vollstaendiger Dokumentationsabgleich stehen aus. |
 
-Ein sinnvolles naechstes, ohne Client moegliches Arbeitspaket ist
-sicheres paralleles Einspielen (E11).
-Vor einer Umsetzung Umfang und gewuenschtes Verhalten festlegen; bei
-Serveraktionen eine gesonderte Freigabe einholen.
+Priorisierung durch den Nutzer am 16.10.2026: C8 MSU-Zielauswahl hat Vorrang
+vor E11. E11 bleibt offen, wird wegen der geringen erwarteten Parallelitaet
+aber zurueckgestellt. Zielwahl und Bindung der Formularwerte an genau
+diese Datei wurden inzwischen gemeinsam vereinbart und umgesetzt.
+Dateierstellungsdatum und SHA256 wurden als moegliche Ergaenzung angesprochen,
+nicht als bereits beschlossene Implementierung. MSU-SHA256 aus Begleitdaten
+wird schon geprueft; ein Hash belegt Dateiinhalte, nicht die Zielrolle.
+Details und Abgrenzung zu C7 in [Teil C](review-teil-c.md).
+Die folgenden Nachweise beschreiben den Stand vor der C8-Korrektur:
+Das konkrete Nutzerbeispiel KB5129195 mit Build 26200.9457 und falscher
+Formular-KB KB5121003 ist inzwischen anhand lokaler Produktmetadaten und
+AST-isolierter Originalfunktionen bestaetigt. Die damalige Pruefung lehnt
+diesen Mischstand nicht ab. Ein synthetisch hinzugefuegter aelterer
+Checkpoint-Kandidat ersetzt ausserdem das bisherige Ziel automatisch.
+Keine Produkt-/Anwendungsaenderung durch diese Nachpruefung.
+Die historische Metadatenkette ist nun ebenfalls reproduziert: Commit
+`432c8bc` vom 16.09.2026 enthaelt erstmals den versionierten Wechsel auf
+KB5129195 bei beibehaltener KB5121003. Mit den damaligen Originalfunktionen
+erzeugt "neue MSU hinzufuegen, dann alte entfernen" genau dasselbe
+vollstaendige JSON; die umgekehrte Reihenfolge erzeugt die korrekte KB.
+Speichern und Wiederladen sowie beide Reihenfolgen wurden isoliert geprueft.
+Die tatsaechliche historische Klickfolge ist mangels passender Logs nicht
+bewiesen. Ablauf und Nachweis stehen in Teil C; die anschliessende
+Korrektur ist oben beschrieben.
+Ein anschliessender Nutzer-Liveabgleich mit dem Oktoberziel KB5127648
+bestaetigt den damaligen Fehler: Datum/Build wechseln korrekt auf
+2026.10.13 / 26200.9711, die KB dagegen auf die vorherige MSU KB5129195.
+Originalfunktionen vor der Korrektur reproduzieren diese Werte exakt und behalten
+zusaetzlich die alte Beschreibung. Die neue Readme enthaelt korrekte
+Zielangaben; die gespeicherten Produktdateien blieben unveraendert.
+Bei Serveraktionen weiterhin eine gesonderte Freigabe einholen.
 
 ## Unveraenderte Arbeitsgrenzen
 

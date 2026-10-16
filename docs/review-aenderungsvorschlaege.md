@@ -19,6 +19,8 @@
 > Dialoghelfer; neuester Stand im Schlussabschnitt "Umsetzung von D8".
 > Danach D7 verlaessliche Sitzungslogs und lesbare Anzeige auf Nutzerauftrag
 > umgesetzt; aktueller Stand im Schlussabschnitt "Umsetzung von D7".
+> Danach C8 zielgebundene MSU-Angaben und sichere Zielauswahl umgesetzt;
+> aktueller Stand im Schlussabschnitt "Umsetzung von C8".
 
 Stand: 15. Oktober 2026.
 
@@ -983,3 +985,40 @@ Keine neuen Abhaengigkeiten, Nutzer-/Produktaenderungen, Geheimkonfigurations-
 zugriffe, Serveraktionen, Panel-/Starterstarts, produktiven Syncs, Builds
 oder Commits durch dieses Arbeitspaket.
 Details in [Teil D](review-teil-d.md#umsetzung-von-d7-am-16102026).
+
+## Umsetzung von C8 am 16.10.2026
+
+Die vom Nutzer freigegebene sichere Automatik ist umgesetzt: Nur
+eindeutig hoehere Builds derselben Reihe wechseln das Ziel; aeltere
+Checkpoints nicht. Unbekannte/gleichrangige Kandidaten oder andere
+Buildreihen verlangen eine bewusste Auswahl. Eine einzelne Datei ohne
+weitere Kandidaten ist eindeutig. Groesse und KB-Reihenfolge entscheiden
+nicht.
+
+KB, Build, Datum und Update-Beschreibung werden gemeinsam an das
+markierte Ziel gebunden. Automatische Werte wechseln vollstaendig,
+fehlende Werte werden nicht aus anderen Updates ergaenzt. Manuelle
+Eingaben bleiben erhalten; bekannte Konflikte sperren Uebernehmen.
+Vorhandene selbst gepflegte Produktbeschreibung bleibt unangetastet.
+Importkern und Metadatenschreiber pruefen ebenfalls; die CLI fuehrt die
+Zielbeschreibung mit. Dateimetadaten bleiben optional je Dateieintrag
+gespeichert, damit Wiederladen und Zielwechsel auf Checkpoints konsistent
+bleiben. Veraltete gespeicherte KB-Vorbelegung wird im Dialog mit Warnung
+korrigiert, nicht ungefragt in echten Produktdateien.
+
+**Nachweis:** 470 gezielte Windows-Tests und 346 kopflose WSL-Ausfuehrungen
+erfolgreich, darunter 37 neue Methoden mit vier echten isolierten Tk-Faellen.
+Sechs Kernregressionen zuerst fehlschlagend; zusaetzliche Backend-KB-only-
+Regression korrigiert. Beide Bedienreihenfolgen, Checkpoints, Konflikte,
+Erkennungswechsel und echtes Speichern/Wiederladen synthetischer Produkte
+geprueft. Mit den echten lokalen Oktober-Begleitdaten ebenfalls
+KB5127648 / 2026.10.13 / 26200.9711 und Oktober-Beschreibung ohne
+Speicherung oder Hashen der echten MSU verifiziert.
+Syntax 19 Pythondateien und Beispiel-TOML erfolgreich.
+
+C8 ist korrigiert; C6/C7, niedrig priorisiertes E11 und Clientintegration
+bleiben offen. Keine neuen Abhaengigkeiten, Produktdateiaenderungen,
+Geheimkonfigurationszugriffe, Serveraktionen, produktiven Panelstarts,
+Syncs, Builds oder Commits durch den Assistenten. Details und die
+historische Fehlerkette in
+[Teil C](review-teil-c.md#umsetzung-von-c8-am-16102026).

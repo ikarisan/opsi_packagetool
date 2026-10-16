@@ -217,9 +217,10 @@ class CheckResultTest(unittest.TestCase):
         dieses Update gar nicht anfasst.
         """
         values = dict(self.BASE, build='', kb='KB5120708')
+        target = 'windows11.0-kb5120708-x64.msu'
 
         self.assertEqual(
-            MSU.check(values, ['/pfad/' + MSU_NAME], MSU_NAME), [])
+            MSU.check(values, ['/pfad/' + target], target), [])
 
     def test_ohne_build_und_ohne_kb_bleibt_es_ein_fehler(self):
         values = dict(self.BASE, build='', kb='')

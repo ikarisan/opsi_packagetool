@@ -191,27 +191,44 @@ def read_version_json(folder, file_name):
     if not isinstance(data, dict):
         return {}
 
-    info = {
+    records = [entry for entry in data.get("files") or [] if isinstance(entry, dict)]
+    record = next((entry for entry in records
+                   if str(entry.get("name", "")).lower() == file_name.lower()), None)
+    if records and record is None:
+        return {}
+    if record is not None:
+        is_target = record.get("target")
+        if is_target is None:
+            is_target = not any(entry.get("target") for entry in records) and (
+                len(records) == 1 or data.get("kb") == kb_from_file_name(file_name))
+        data = dict(data) if is_target else {}
+        metadata = record.get("metadata")
+        if metadata is None:
+            metadata = {}
+        if not isinstance(metadata, dict):
+            raise MsuError("Ungueltige Dateimetadaten fuer " + file_name + " in " + path)
+        data.update(metadata)
+    info = json_metadata(data)
+    info.update({
+        "sha256": str((record or {}).get("sha256") or "").upper(),
+        "size": (record or {}).get("size"),
+        "signature": str((record or {}).get("signature") or ""),
+        "origin": "version.json",
+    })
+    return info
+
+
+def json_metadata(data):
+    if not isinstance(data, dict):
+        raise MsuError("Dateimetadaten muessen ein JSON-Objekt sein.")
+    return {
         "kb": str(data.get("kb") or ""),
         "version": date_as_version(data.get("releaseDate")),
         "build": str(data.get("targetBuild") or ""),
         "name": str(data.get("name") or ""),
         "description": str(data.get("description") or ""),
         "product_id": str(data.get("productId") or ""),
-        "sha256": "",
-        "size": None,
-        "signature": "",
-        "origin": "version.json",
     }
-    for file in data.get("files") or []:
-        if not isinstance(file, dict):
-            continue
-        if str(file.get("name", "")).lower() == file_name.lower():
-            info["sha256"] = str(file.get("sha256") or "").upper()
-            info["size"] = file.get("size")
-            info["signature"] = str(file.get("signature") or "")
-            break
-    return info
 
 
 def read_readme(folder, file_name):
@@ -255,10 +272,13 @@ def read_readme(folder, file_name):
         info["kb"] = fields.get("KB", "")
 
     # Dateitabelle "| Datei | Groesse | SHA256 | Signatur |"
+    rows = []
     for line in lines:
         columns = [s.strip() for s in line.strip().strip("|").split("|")]
-        if len(columns) < 4:
+        if len(columns) < 4 or not columns[0].lower().endswith(".msu"):
             continue
+        rows.append(columns)
+    for columns in rows:
         if columns[0].lower() != file_name.lower():
             continue
         try:
@@ -268,6 +288,9 @@ def read_readme(folder, file_name):
         info["sha256"] = columns[2].strip("` ").upper()
         info["signature"] = columns[3]
         break
+    else:
+        if rows:
+            return {}
 
     # Changelog: der Absatz unter der letzten Ueberschrift.
     paragraph = []
@@ -283,6 +306,10 @@ def read_readme(folder, file_name):
         if line.strip():
             paragraph.append(line.strip())
     info["description"] = " ".join(paragraph)
+    file_kb = kb_from_file_name(file_name)
+    if len(rows) > 1 and file_kb and info["kb"] != file_kb:
+        info = {key: info[key] for key in ("sha256", "size", "signature", "origin")}
+        info["kb"] = file_kb
     return info
 
 
@@ -301,6 +328,12 @@ def write_version_json(product_dir, values, entries):
     Produkt ein zweites Mal geoeffnet wird - dort ist die Datei ja
     "liegt bereits im Produkt" und bringt nichts Neues mit.
     """
+    target_entry = next((entry for entry in entries if entry.get("target")), {})
+    target = target_entry.get("name", "")
+    errors = target_errors(values, target, target_entry.get("info") or {})
+    if errors:
+        raise MsuError("\n".join(errors))
+    kb = kb_from_file_name(target) or values.get("kb", "")
     path = os.path.join(product_dir, "version.json")
     before = {}
     if os.path.isfile(path):
@@ -322,19 +355,25 @@ def write_version_json(product_dir, values, entries):
             value = entry.get(source) or old.get(field)
             if value not in ("", None):
                 record[field] = value
+        metadata = entry.get("info") or {}
+        if entry.get("target"):
+            metadata = dict(values, kb=kb)
+        if metadata:
+            record["metadata"] = {
+                "kb": metadata.get("kb", ""),
+                "releaseDate": metadata.get("version", "").replace(".", "-"),
+                "targetBuild": metadata.get("build", ""),
+                "name": metadata.get("name", ""),
+                "description": metadata.get("description", ""),
+            }
+        elif old.get("metadata"):
+            record["metadata"] = old["metadata"]
         files.append(record)
 
     # Die KB-Nummer steht im Dateinamen der Zieldatei. Sie von dort zu
     # nehmen ist kein Raten - sie IST die Kennung des Updates. Damit
     # bleibt das Feld auch dann gefuellt, wenn die Datei laengst im
     # Produkt liegt und keine Begleitdatei mehr daneben steht.
-    kb = values.get("kb", "")
-    if not kb:
-        for entry in entries:
-            if entry.get("target"):
-                kb = kb_from_file_name(entry["name"])
-                break
-
     content = {
         "kb": kb,
         "releaseDate": str(values.get("version", "")).replace(".", "-"),
@@ -398,6 +437,37 @@ def known_product(product_id, root=None):
     return info
 
 
+def product_file_info(known, name, target):
+    record = known["files"].get(name.lower(), {})
+    metadata = record.get("metadata")
+    info = json_metadata({} if metadata is None else metadata)
+    if name == target:
+        info.update({key: known.get(key, "")
+                     for key in ("version", "build", "kb", "name", "description")})
+    info["kb"] = kb_from_file_name(name) or info.get("kb", "")
+    info["origin"] = "produkt"
+    return info
+
+
+def choose_target(files, current, added):
+    candidates = list(dict.fromkeys(([current] if current in files else []) + added))
+    if current not in files:
+        candidates = list(files)
+    if len(candidates) == 1:
+        return candidates[0]
+    builds = {}
+    for name in candidates:
+        build = str(files[name].get("info", {}).get("build", ""))
+        if not BUILD_FORM.fullmatch(build):
+            return ""
+        builds[name] = tuple(int(part) for part in build.split("."))
+    if not builds or len({build[0] for build in builds.values()}) != 1:
+        return ""
+    highest = max(builds.values())
+    winners = [name for name, build in builds.items() if build == highest]
+    return winners[0] if len(winners) == 1 else ""
+
+
 def companion_info(path):
     """
     Was neben einer .msu ueber sie bekannt ist, in der Reihenfolge des
@@ -459,29 +529,50 @@ def knowledge_about(path, index):
     return info
 
 
+def metadata_errors(target, info):
+    expected = kb_from_file_name(target)
+    kb = str(info.get("kb", "")).strip().upper()
+    if expected and kb and expected != kb:
+        return ["Die Begleitdaten von " + target + " nennen " + kb
+                + ", der Dateiname aber " + expected + "."]
+    return []
+
+
+def target_errors(values, target, info):
+    errors = metadata_errors(target, info)
+    expected = kb_from_file_name(target) or str(info.get("kb", "")).strip().upper()
+    kb = str(values.get("kb", "")).strip().upper()
+    if expected and kb and kb != expected:
+        errors.append("Die KB-Nummer " + kb + " passt nicht zur Zieldatei "
+                      + target + " (" + expected + ").")
+    for field, label in (("version", "Erscheinungsdatum"), ("build", "Ziel-Buildnummer"),
+                         ("description", "Beschreibung")):
+        expected_value = str(info.get(field, "")).strip()
+        actual = str(values.get(field, "")).strip()
+        if expected_value and actual != expected_value:
+            errors.append(label + " passt nicht zur Zieldatei " + target
+                          + ": erwartet " + expected_value + ", eingetragen "
+                          + (actual or "(leer)") + ".")
+    return errors
+
+
 def suggestion(files, index):
     """
     Fuellt aus, was sich ohne Raten ausfuellen laesst.
 
-    files: Liste absoluter Pfade. Rueckgabe enthaelt zusaetzlich
+    files: Zieldatei zuerst, danach Checkpoints. Rueckgabe enthaelt zusaetzlich
     "sources": je Feld, woher der Wert stammt - damit die Oberflaeche
     anzeigen kann, was gesichert ist und was jemand eingetippt hat.
     """
-    values = {"version": "", "build": "", "name": "", "product_id": ""}
-    sources = {}
-    for path in files:
-        info = knowledge_about(path, index)
-        if not info:
-            continue
-        for field in ("version", "build", "name", "product_id"):
-            if not values[field] and info.get(field):
-                values[field] = info[field]
-                sources[field] = info.get("origin", "")
-    values["sources"] = sources
+    info = knowledge_about(files[0], index) if files else {}
+    values = {field: info.get(field, "") for field in
+              ("version", "build", "kb", "name", "product_id", "description")}
+    values["sources"] = {field: info.get("origin", "") for field, value in values.items()
+                         if value}
     return values
 
 
-def check(values, files, target, target_build=""):
+def check(values, files, target, target_build="", target_info=None):
     """
     Liste von Klartextfehlern; leer bedeutet: kann uebernommen werden.
 
@@ -533,13 +624,10 @@ def check(values, files, target, target_build=""):
             "<Build>.<Revision>, z. B. 26200.8655." + note
         )
 
-    if target_build and build and target_build != build:
-        error.append(
-            "Die als Ziel markierte Datei (" + str(target) + ") gehoert laut "
-            "ihrer Begleitdatei zu Build " + target_build + ", eingetragen ist "
-            "aber " + build + ". Entweder ist die falsche Datei als Ziel "
-            "markiert oder die Buildnummer stimmt nicht."
-        )
+    info = dict(target_info or {})
+    if target_build:
+        info["build"] = target_build
+    error.extend(target_errors(values, target, info))
 
     pid = str(values.get("product_id", "")).strip()
     if not pid:
@@ -715,10 +803,21 @@ def apply(product_id, entries, values, log=print):
         raise MsuError("Ungueltige Produkt-ID: " + product_id)
     if sum(bool(entry.get("target")) for entry in entries) != 1:
         raise MsuError("Genau eine Datei muss als Ziel markiert sein.")
+    target = next(entry for entry in entries if entry.get("target"))
+    values = dict(values)
+    values["kb"] = str(values.get("kb") or kb_from_file_name(target["name"])
+                       or (target.get("info") or {}).get("kb") or "").strip().upper()
+    if not str(values.get("build", "")).strip() and not values["kb"]:
+        raise MsuError("Es fehlt die Ziel-Buildnummer oder KB-Nummer der Zieldatei.")
     for entry in entries:
         name = entry["name"]
         if not name.lower().endswith(".msu") or "/" in name or "\\" in name:
             raise MsuError("Ungueltiger MSU-Dateiname: " + name)
+        errors = metadata_errors(name, entry.get("info") or {})
+        if entry.get("target"):
+            errors.extend(target_errors(values, name, entry.get("info") or {}))
+        if errors:
+            raise MsuError("\n".join(dict.fromkeys(errors)))
     parent = os.path.join(ROOT, "products")
     os.makedirs(parent, exist_ok=True)
     product_dir = os.path.join(parent, product_id)
@@ -984,10 +1083,12 @@ def main(argv):
             "build": args.build or ("" if args.kb else target_info.get("build", "")),
             "kb": (args.kb or target_info.get("kb", "")).strip().upper(),
             "name": target_info.get("name", ""),
-            "description": "",
+            "description": target_info.get("description", ""),
         }
+        target_info = dict(target_info, **{key: values[key] for key in
+                               ("version", "build", "kb", "name", "description")})
         target = os.path.basename(args.files[0])
-        error = check(values, args.files, target)
+        error = check(values, args.files, target, target_info=target_info)
         if error:
             raise MsuError("\n".join("  - " + f for f in error))
 
@@ -1000,6 +1101,8 @@ def main(argv):
                 "target": pos == 0,
                 "sha256": info.get("sha256", ""),
                 "size": info.get("size"),
+                "signature": info.get("signature", ""),
+                "info": info,
             })
         apply(values["product_id"], entries, values)
         return 0

@@ -12,7 +12,6 @@ das Fenster darum.
 """
 
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -110,8 +109,8 @@ def show_msu(env):
         row=5, column=0, columnspan=2, sticky="w")
     ttk.Label(frame, foreground="#555555",
               text="Genau eine Datei ist das Ziel. Weitere gelten als "
-                   "Checkpoint-Updates; DISM sucht sich daraus aus, was "
-                   "der Client noch braucht.").grid(
+                   "benötigte Checkpoint-Updates. Nur eindeutig neuere Builds "
+                   "derselben Reihe werden automatisch Ziel; sonst Ziel markieren.").grid(
         row=6, column=0, columnspan=2, sticky="w", pady=(0, 4))
 
     items = ttk.Treeview(frame, columns=("ziel", "groesse", "herkunft"),
@@ -127,8 +126,7 @@ def show_msu(env):
     items.grid(row=7, column=0, columnspan=2, sticky="nsew")
     frame.rowconfigure(7, weight=1)
 
-    # name -> {"quelle", "sha256"}; "ziel" steht separat, weil es
-    # immer genau einen gibt.
+    # Die Metadaten bleiben bei ihrer Datei, die Zielmarkierung steht separat.
     files = {}
     target_name = {"value": ""}
 
@@ -151,18 +149,23 @@ def show_msu(env):
         check_inputs()
 
     def take_in(paths):
+        try:
+            incoming = [(path, msuimport_mod.knowledge_about(path, manifest)) for path in paths]
+        except msuimport_mod.MsuError as exc:
+            env.emit("FEHLER: MSU-Dateiangaben konnten nicht gelesen werden: " + str(exc))
+            return
         newly_added = []
-        for path in paths:
+        for path, info in incoming:
             name = os.path.basename(path)
             # Begleitdatei neben der .msu schlaegt das zentrale
             # Manifest - sie beschreibt genau diese Datei.
-            info = msuimport_mod.knowledge_about(path, manifest)
             files[name] = {
                 "source": path,
                 "sha256": info.get("sha256", ""),
                 "size": info.get("size"),
                 "signature": info.get("signature", ""),
                 "origin": info.get("origin") or "von Hand gewählt",
+                "info": info,
             }
             signature = str(info.get("signature", ""))
             if signature and "valid" not in signature.lower():
@@ -172,30 +175,12 @@ def show_msu(env):
                      "Sperrliste nicht abgefragt werden konnte. Wenn Sie "
                      "sicher sein wollen, pruefen Sie die Datei einmal auf "
                      "einem angebundenen Rechner.")
-            files[name]["build"] = info.get("build", "")
             newly_added.append(name)
         if newly_added:
-            # Eine gerade hinzugefuegte Datei ist das, was ausgerollt
-            # werden soll - auch dann, wenn im Produkt schon eine
-            # aeltere als Ziel stand. Sonst beschrieben Version und
-            # Buildnummer das neue Update, das Ziel zeigte aber noch
-            # auf das alte.
-            #
-            # Unter mehreren neuen gewinnt die hoechste Buildnummer;
-            # ist keine bekannt, die groesste Datei. Checkpoints sind
-            # aelter und kleiner als ihr Ziel.
-            target_name["value"] = max(newly_added, key=rank_as_target)
+            target_name["value"] = msuimport_mod.choose_target(
+                files, target_name["value"], newly_added)
         apply_suggestion()
         draw_items()
-
-    def rank_as_target(name):
-        entry = files[name]
-        parts = [int(t) for t in re.findall(r"\d+", entry.get("build", ""))]
-        try:
-            size = os.path.getsize(entry["source"]) if entry["source"] else 0
-        except OSError:
-            size = 0
-        return (parts, size)
 
     def add():
         paths = filedialog.askopenfilenames(
@@ -212,6 +197,7 @@ def show_msu(env):
         files.pop(name, None)
         if target_name["value"] == name:
             target_name["value"] = ""
+        apply_suggestion()
         draw_items()
 
     def as_target():
@@ -307,33 +293,20 @@ def show_msu(env):
             silent_substitution["active"] = False
 
     def may_overwrite(field):
-        return field_source.get(field) in ("", "produkt")
+        return field_source.get(field) != "benutzer"
 
     def apply_suggestion():
-        """
-        Aus den Begleitdateien ausfuellen. Leere Felder immer, aus dem
-        Produkt vorbelegte auch - nur von Hand Eingetipptes bleibt.
-        """
-        paths = [e["source"] for e in files.values() if e["source"]]
-        default = msuimport_mod.suggestion(paths, manifest)
-        kb_suggestion = ""
-        for path in paths:
-            info = msuimport_mod.knowledge_about(path, manifest)
-            if not side_values["description"] and info.get("description"):
-                side_values["description"] = info["description"]
-            if not kb_suggestion and info.get("kb"):
-                kb_suggestion = info["kb"]
+        info = files.get(target_name["value"], {}).get("info", {})
+        side_values["description"] = info.get("description", "")
         for field, var, value in (
-                ("version", version_var, default["version"]),
-                ("build", build_var, default["build"]),
-                ("kb", kb_var, kb_suggestion),
-                ("name", name_var, default["name"])):
-            if not value:
-                continue
-            if not var.get().strip() or may_overwrite(field):
-                set_value(var, field, value, default["sources"].get(field, "datei"))
-        if not product_var.get().strip() and default["product_id"]:
-            product_var.set(default["product_id"])
+                ("version", version_var, info.get("version", "")),
+                ("build", build_var, info.get("build", "")),
+                ("kb", kb_var, info.get("kb", "")),
+                ("name", name_var, info.get("name", ""))):
+            if may_overwrite(field):
+                set_value(var, field, value, info.get("origin", "datei"))
+        if not product_var.get().strip() and info.get("product_id"):
+            product_var.set(info["product_id"])
 
     def current_values():
         # beschreibung hat kein Eingabefeld - sie wird nicht
@@ -353,10 +326,14 @@ def show_msu(env):
         paths = [e["source"] or n for n, e in files.items()]
         error = msuimport_mod.check(
             current_values(), paths, target_name["value"],
-            files.get(target_name["value"], {}).get("build", ""))
+            target_info=files.get(target_name["value"], {}).get("info", {}))
+        for name, entry in files.items():
+            if name != target_name["value"]:
+                error.extend(msuimport_mod.metadata_errors(name, entry.get("info", {})))
         finding_var.set("\n".join("• " + f for f in error))
         apply_button.configure(
             state="disabled" if error else "normal")
+        return error
 
     def on_input(field):
         if not silent_substitution["active"] and field:
@@ -374,11 +351,16 @@ def show_msu(env):
     buttonbar.grid(row=12, column=0, columnspan=2, sticky="e", pady=(10, 0))
 
     def apply():
+        errors = check_inputs()
+        if errors:
+            env.emit("WARNUNG: MSU-Übernahme nicht gestartet: " + "; ".join(errors))
+            return
         values = current_values()
         entries = [{"source": e["source"], "name": n,
                       "target": n == target_name["value"],
                       "sha256": e["sha256"], "size": e.get("size"),
-                      "signature": e.get("signature", "")}
+                      "signature": e.get("signature", ""),
+                      "info": dict(e.get("info", {}))}
                      for n, e in sorted(files.items())]
         product = values["product_id"]
         owner = env.begin("MSU-Update wird verwaltet ...")
@@ -428,6 +410,7 @@ def show_msu(env):
         target_name["value"] = ""
         known = (msuimport_mod.known_product(product)
                    if product else {"files": {}})
+        current = status.load_installer_name(product) if product else ""
 
         if product and os.path.isdir(files_dir):
             for name in sorted(os.listdir(files_dir)):
@@ -449,18 +432,22 @@ def show_msu(env):
                     "size": None,
                     "signature": remembered.get("signature", ""),
                     "origin": "liegt bereits im Produkt",
+                    "info": msuimport_mod.product_file_info(known, name, current),
                 }
-            current = status.load_installer_name(product)
             if current in files:
                 target_name["value"] = current
-
-        side_values["description"] = known.get("description", "") or ""
+                kb = files[current]["info"].get("kb", "")
+                if known.get("kb") and kb and known["kb"] != kb:
+                    env.emit("WARNUNG: Gespeicherte KB " + known["kb"]
+                             + " passt nicht zur Zieldatei. Im Dialog wird "
+                             + kb + " verwendet; gespeichert wird erst beim Übernehmen.")
 
         for field, var, value in (("version", version_var, known.get("version")),
                                 ("build", build_var, known.get("build")),
                                 ("kb", kb_var, known.get("kb")),
                                 ("name", name_var, known.get("name"))):
             set_value(var, field, value or "", "produkt" if value else "")
+        apply_suggestion()
         draw_items()
 
     def clear_form():

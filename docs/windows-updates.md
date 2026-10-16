@@ -170,8 +170,12 @@ Das ist der Weg, den du jeden Monat gehst.
    Version und Ziel-Buildnummer sind sofort ausgefüllt — sie kommen aus der `product.toml`
    des Produkts. Du siehst also seinen aktuellen Stand, ohne irgendetwas zu wählen.
 3. **Hinzufügen** → die neue `.msu`.
-   Sie wird zum *Ziel*, und Version, Buildnummer und Name springen auf die Werte des neuen
-   Updates.
+   Ein eindeutig höherer Build derselben Buildreihe wird zum *Ziel*. Version,
+   Buildnummer, KB und Update-Beschreibung stammen gemeinsam von dieser Datei.
+   Ältere Checkpoints lassen das bisherige Ziel unverändert.
+   Bei unbekannten oder gleich hohen Builds oder verschiedenen Buildreihen ist
+   **Als Ziel markieren** erforderlich. Eine einzelne Datei ohne weitere Kandidaten
+   wird direkt Ziel, fehlende Metadaten müssen dann von Hand ergänzt werden.
 4. Die alte `.msu` in der Liste **markieren und entfernen**, sofern sie nicht als
    Checkpoint gebraucht wird (Abschnitt 5).
 5. **Übernehmen**.
@@ -188,22 +192,36 @@ Bei einem vorhandenen Produkt schreibt das Werkzeug **nur drei Einträge** neu:
 | `[detect] targetBuild` **oder** `[detect] kb` | alle Properties |
 | | Beschreibung, `advice`, Abhängigkeiten |
 
-Welcher der beiden Erkennungseinträge ersetzt wird, entscheidet die `product.toml`: was
-dort steht, wird nachgezogen; was dort fehlt, fehlt mit Absicht und wird nicht ergänzt.
+Der gewählte Zielnachweis entscheidet: Mit Zielbuild wird dieser geschrieben und ein
+alter KB-Erkennungseintrag entfernt; ohne Build wird die KB-Erkennung geschrieben und
+ein alter Build-Erkennungseintrag entfernt.
 
 Was du von Hand eingetippt hast, bleibt ebenfalls stehen — überschrieben werden nur Werte,
-die vorher aus dem Produkt vorbelegt waren.
+die automatisch aus dem Produkt oder aus Begleitdaten kamen. Bekannte Widersprüche zur
+Zieldatei sperren die Übernahme, statt die manuelle Eingabe still zu ersetzen.
+Das gilt auch nach einem zweiten Update im selben Dialog.
+Die Update-Beschreibung in den gespeicherten Metadaten folgt dem Ziel; eine vorhandene,
+selbst gepflegte `[product] description` wird dadurch nicht überschrieben.
 
 ### Die Falle, die das Fenster abfängt
 
-Fügst du eine neue `.msu` hinzu, wird sie **zugleich zum Ziel**. Ohne das beschrieben
-Version und Buildnummer das neue Update, während `[source] installer` noch auf die alte
-Datei zeigte. Gebaut würde dann die alte Datei, nachgewiesen die Buildnummer der neuen —
-jeder Client meldete nach dem Neustart einen Fehlschlag, und im Paket sähe alles richtig
-aus.
+**Hinzufügen bedeutet nicht mehr grundsätzlich Ziel wechseln.** Das würde beim
+Hinzufügen eines älteren Checkpoints das eigentliche Ziel durch seine Voraussetzung
+ersetzen. Automatisch wird nur bei eindeutig höherem Build derselben Reihe gewechselt;
+Dateigröße und KB-Nummer sind keine Sortierbeweise.
 
-Zusätzlich wird verglichen: nennt die Begleitdatei der Zieldatei einen **anderen** Build
-als das Formular, bleibt *Übernehmen* gesperrt.
+KB, Build, Datum und Update-Beschreibung werden ausschließlich vom Ziel abgeleitet.
+Fehlende Angaben werden geleert, nicht aus anderen Dateien zusammengesucht.
+Wird das Ziel entfernt, muss ein verbleibendes Ziel bewusst gewählt werden.
+*Übernehmen* prüft bekannte Zielangaben und die KB im Dateinamen; dieselbe
+Konsistenzprüfung greift auch vor der Dateibearbeitung im Importkern und beim
+Metadatenschreiben. Explizite CLI-Optionen für Version/Build/KB bleiben als
+bewusste Vorgaben unterstützt; eine widersprechende KB im Dateinamen wird abgelehnt.
+
+Bei älteren Produkten kann die gespeicherte KB noch zum vorherigen Update gehören.
+Ist sie anhand des Zieldateinamens eindeutig falsch, korrigiert der Dialog die
+Vorbelegung mit Warnung. Gespeichert wird erst mit *Übernehmen*.
+Nach einem Codeupdate das Panel neu starten, bevor du den neuen Ablauf prüfst.
 
 ---
 
@@ -341,7 +359,14 @@ noch belegt, *welche* Datei einmal eingespielt wurde.
     { "name":      "windows11.0-kb5094126-x64.msu",
       "sha256":    "93078133CA4632B953A8245A5D071C3E22504726AC0687A42F65AEB5248D71EF",
       "size":      3032505601,
-      "signature": "Valid / Microsoft" }
+      "signature": "Valid / Microsoft",
+      "target":    true,
+      "metadata": {
+        "kb": "KB5094126",
+        "releaseDate": "2026-06-09",
+        "targetBuild": "26200.8655",
+        "description": "June 9, 2026-KB5094126 (OS Builds 26200.8655 and 26100.8655)"
+      } }
   ]
 }
 ```
@@ -360,7 +385,15 @@ Jedes Feld hat eine Wirkung — es steht keines auf Vorrat in der Liste:
 | `description` | `[product] description` beim erstmaligen Anlegen | bleibt leer |
 | `productId` | wählt das Zielprodukt im Fenster vor | muss ausgewählt werden |
 | `files[].signature` | löst die Warnung aus, wenn der Status nicht `Valid` lautet | keine Warnung |
+| `files[].target` | kennzeichnet die Zieldatei; die Angaben oben gelten nicht pauschal für Checkpoints | alte Einzeldatei-Formate bleiben lesbar |
+| `files[].metadata` | bewahrt KB, Datum, Build, Namen und Update-Beschreibung je Datei für spätere Zielwechsel | unbekannte Checkpoint-Angaben bleiben unbekannt |
 | `kb` | `[detect] kb`, sobald kein `targetBuild` gesetzt ist — dann **der** Erkennungsweg; sonst Protokoll und Anzeige | wird aus dem Dateinamen gelesen |
+
+Die obersten Angaben beschreiben das Ziel; sie werden nicht auf alle Dateieinträge
+übertragen. Bei mehreren Dateien können Checkpoints ihre eigenen Angaben unter
+`metadata` tragen. Vorhandene ältere Metadaten bleiben lesbar, fehlende Informationen
+werden aber nicht aus einem anderen Update erfunden. Die optionale SHA256-Prüfung
+und ihre bisherige Reihenfolge bleiben unverändert.
 
 **Nicht gebraucht** und deshalb bitte nicht mitschleppen: Catalog-GUID, Changelog-Adresse,
 Architektur, Zielprodukt, Downloadzeitpunkt. Die Architektur steckt im Dateinamen, und
@@ -405,7 +438,10 @@ aus `[source] installer`.
 Praktisch heißt das:
 
 - Genau eine Datei ist das **Ziel** (Spalte *Ziel*, Knopf *Als Ziel markieren*).
-- Weitere Dateien gelten als Checkpoints — einfach mit *Hinzufügen* dazulegen.
+- Weitere benötigte Dateien gelten als Checkpoints — mit *Hinzufügen* dazulegen.
+  Ein bekannter älterer Build derselben Reihe lässt das aktuelle Ziel unverändert.
+  Bei unbekannten oder widersprüchlichen Kandidaten anschließend das gewünschte
+  Ziel ausdrücklich markieren; fehlende Abhängigkeiten erkennt das Fenster nicht.
 - Dort darf **nichts** liegen, was nicht dazugehört. Das Fenster macht das sichtbar: seine
   Dateiliste ist genau der Inhalt von `files/`.
 

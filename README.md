@@ -671,6 +671,7 @@ python -m unittest discover -s tests
 | `test_inno.py` | Setup-Typen, Komponenten und Aufgaben aus im Test erzeugten Setups, dazu echte Installer, sofern sie vorliegen |
 | `test_review.py` | Befunde, Feldkatalog, Zurückschreiben einzelner Zeilen und ganzer Blöcke, Merkposten, Vorschau des Aufrufs, Bildgröße; dazu Stellen der opsi-Skripte (Installer-Log, Erkennungswege, Dell-BIOS) |
 | `test_msuimport.py` | Begleitdateien, Quellenreihenfolge, Prüfsummen |
+| [test_panel_msu.py](tests/test_panel_msu.py) | Zielgebundene MSU-Angaben, sichere Build-Automatik, Checkpoints, manuelle Konflikte, Speichern/Wiederladen und echte isolierte Tk-Dialoge |
 | `test_ofwhttp.py` | Der Dateiname, den ein Server beim Ausliefern nennt: Content-Disposition, Zieladresse, Prozentkodierung; gzip-komprimierte Antworten |
 | `test_logfile.py` | Das Protokoll in `logs/`: Datensätze nach RFC 5424, Schweregrad und Einstufung, Blöcke, Aktionskennung je Faden, Aufbewahrung |
 | [test_log_reliability.py](tests/test_log_reliability.py) | Fehlerzustände und Warnwege, exklusive Sitzungen in echten Parallelprozessen, aktive Logs bei Rotation und Prozessabbruch, lesbare Anzeige/Export, Kontext, CLI-/Starterpfade und echtes isoliertes Tk einschließlich Scrollposition |
@@ -703,7 +704,14 @@ Installer nicht brauchen:
 
 Dazu gehört `bin/win/msuimport.py` und das Fenster *MSU-Update verwalten*: es übernimmt
 die `.msu` samt Erscheinungsdatum, Erkennungsangabe und Prüfsumme aus den Begleitdateien
-neben der Datei. Wer daran arbeitet, sollte zuerst
+neben der Datei. KB, Build, Datum und Update-Beschreibung gehören dabei zur gewählten
+Zieldatei, nicht zum ersten Treffer in der Liste. Ein eindeutig neuerer Build derselben
+Buildreihe wird automatisch Ziel; ältere Checkpoints ändern es nicht. Bei unbekannten
+oder gleichrangigen Kandidaten beziehungsweise verschiedenen Buildreihen ist
+*Als Ziel markieren* erforderlich. Dateigröße und numerische KB-Reihenfolge entscheiden
+nicht. Manuelle Eingaben bleiben erhalten; bekannte Widersprüche sperren die Übernahme.
+Dateibezogene Angaben bleiben auch nach Speichern und Wiederöffnen erhalten.
+Wer daran arbeitet, sollte zuerst
 [docs/windows-updates.md](docs/windows-updates.md) lesen — dort steht, warum DISM und
 nicht `wusa` und warum der Patchstand aus `CurrentBuild`+`UBR` kommt und nicht aus `LCUVer`.
 

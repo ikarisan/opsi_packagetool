@@ -1380,12 +1380,23 @@ Dann:
 
 1. Bei *Bearbeiten* sind Version und Ziel-Buildnummer sofort ausgefüllt — sie kommen aus
    der `product.toml` des Produkts.
-2. *Hinzufügen* → die neue `.msu` wählen. Sie wird automatisch zum **Ziel**, und Version,
-   Buildnummer und Name springen auf die Werte des neuen Updates.
+2. *Hinzufügen* → die neue `.msu` wählen. Ein eindeutig höherer Build derselben
+   Buildreihe wird automatisch **Ziel**; ältere Checkpoints ändern das Ziel nicht.
+   Bei unbekannten, gleichrangigen oder verschiedenen Buildreihen die gewünschte Datei
+   ausdrücklich mit *Als Ziel markieren* wählen. Eine einzelne Datei ohne weitere
+   Kandidaten ist eindeutig und wird direkt Ziel.
+   Automatische Angaben zu Version, Build, KB und Update-Beschreibung stammen gemeinsam
+   von dieser Zieldatei. Manuelle Eingaben bleiben erhalten; bekannte Widersprüche müssen
+   vor dem Übernehmen korrigiert werden. Fehlende Angaben werden nicht aus Checkpoints
+   oder dem vorherigen Update ergänzt.
 3. *Übernehmen*.
 
 Bei 5 GB dauert das einige Minuten — kopieren, SHA256 prüfen, `product.toml` schreiben,
 analysieren. Der Fortschritt steht im Protokollfenster.
+Ein veralteter gespeicherter KB-Wert wird bei eindeutigem KB-Dateinamen im Dialog
+mit Warnung korrigiert; auf der Platte ändert sich erst mit *Übernehmen* etwas.
+Nach einem Codeupdate das Panel neu starten; bereits geöffnete Dialoge verwenden
+weiterhin den vorher geladenen Code.
 
 **Drittens**, wie bei jedem Produkt: Haken *Paketversion beim Hochladen erhöhen* setzen, dann
 *Hochladen* → *Paket bauen*.
