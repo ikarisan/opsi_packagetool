@@ -25,7 +25,7 @@ A toolkit for building opsi 4.3 packages in which a new application needs nothin
 uninstalling, installing, checking the result, and logging) lives once in `common/` and is
 byte-for-byte identical in every package.
 
-**Want to build a package?** Head to [howto.md](howto.md) (German only). This README explains
+**Want to build a package?** Head to [howto.md](howto.md). This README explains
 how the framework works.
 
 The panel and its logs are in German, so this README quotes the German labels in italics and
@@ -391,7 +391,7 @@ inside WSL to a particular local IP address. If it's left empty, the operating s
 usual; routes and the normal Windows connections stay untouched. On the rsync route, the
 connection test in the panel checks Windows SSH and WSL SSH separately, including rsync on both
 ends. It doesn't start a sync or copy any keys. Details are in
-[howto.md](howto.md#23-konfiguration-anlegen).
+[howto.md](howto.md#23-creating-the-configuration).
 
 **One SSH connection per step, not per product.** Uploading, building and deploying, fetching
 packages back, and cleaning up each run in a single call for all selected products. Windows
@@ -411,7 +411,7 @@ and reports them. Tools that have been dropped are only removed if their content
 the previous manifest; unknown tools, or tools changed on the server, are kept. Other files in
 the repository are updated but not mirrored or deleted wholesale. Build output, package
 storage, logs, and the local `config.toml` with its credentials are not affected. More on
-backups and locks in [howto.md](howto.md#4-eine-neue-version-einspielen).
+backups and locks in [howto.md](howto.md#4-rolling-out-a-new-version).
 
 **The package version is bumped locally, before uploading.** `opsi-build.sh --bump` only
 changes the copy on the server, and the next upload would overwrite it again. A run also
@@ -453,7 +453,7 @@ flushing, or closing a log fails, you'll see it: in the panel as a permanent not
 collapsible log area, and on stderr for CLI runs. The job carries on regardless. A broken log
 file isn't silently reopened or swapped for a replacement that pretends nothing was lost, and
 the display remains usable. More on exporting, the lock file, and limitations in
-[howto.md](howto.md#10-wenn-etwas-schiefgeht).
+[howto.md](howto.md#10-when-something-goes-wrong).
 
 **The UI never touches a widget from a worker thread.** Worker threads only put messages into a
 `queue.Queue`, and an `after` timer in the main thread picks them up. Tk isn't thread-safe.
