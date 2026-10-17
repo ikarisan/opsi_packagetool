@@ -245,6 +245,9 @@ Kombinationen explizit ablehnen, statt universelle Escape-Regeln anzunehmen.
 
 ### B11 [mittel] bin/build/generate.py:706 - Zeilenumbrueche in einzeiligen Literalen
 
+**Aktueller Stand:** korrigiert; siehe Nachtrag
+[B11/B13](#generatorabsicherung-b11b13-am-16102026). Der folgende Beleg ist historisch.
+
 **Was passiert:** Ein gueltiger mehrzeiliger TOML-Wert etwa in install.args
 erzeugt einen Zeilenumbruch mitten in einer Set-Anweisung.
 
@@ -280,6 +283,9 @@ Beide Sichten werden erst bei DisplayName durchsucht, nicht beim ProductCode.
 fuer das Auslesen verwenden.
 
 ### B13 [mittel] bin/build/generate.py:1479 - Payload-Quelle ausserhalb des Pakets
+
+**Aktueller Stand:** korrigiert; siehe Nachtrag
+[B11/B13](#generatorabsicherung-b11b13-am-16102026). Der folgende Beleg ist historisch.
 
 **Was passiert:** from = '..\..\outside' wird bei vorhandenem Verzeichnis
 akzeptiert und fuer die Zieldateiliste durchlaufen. Verpackt wird aber nur die
@@ -426,3 +432,62 @@ keine allgemeine Freigabe unbekannter Codes gefunden.
 - **Offen:** Clientbefunde B1 bis B6/B12 bleiben nur gelesen und unveraendert.
   B9/B10/B11/B13 sind ebenfalls nicht Bestandteil dieser ersten Tranche.
   Stromausfall-Dauerhaftigkeit und konkurrierende Builds wurden nicht gemessen.
+
+## Generatorabsicherung B11/B13 am 16.10.2026
+
+Fortsetzung auf dem vom Nutzer angelegten Branch `code-review-generator`,
+nach dessen Merge von `code-review` nach `main`.
+
+### B11: einzeilige opsi-Literale
+
+[generate.py](../bin/build/generate.py) prueft die Literal-Ausgabe zentral:
+CR, LF, sonstige C0-Steuerzeichen ausser TAB sowie DEL fuehren zu `BuildError`.
+Keine stille Bereinigung. Bei `set_line` nennt die Meldung die Zielvariable,
+zum Beispiel `$InstallerArgs$`, und den Zeichencode `U+000A`.
+Auch `o_expression` mit beiden Anfuehrungszeichentypen bleibt ohne Umbruch-
+Bypass. Gueltige Pfade, TAB, Unicode und die bisherigen Quotierungsregeln
+bleiben erhalten. Absichtlich mehrzeilige PowerShell-Befehle werden weiterhin
+kodiert; bestehende Befehls- und native PowerShell-Tests bleiben erfolgreich.
+
+### B13: Quelle, Dateiliste und Paketinhalt
+
+`from` wird mit beiden Pfadtrennern gelesen und fuer den Client einheitlich
+normalisiert. Leer/`.` bedeutet die Payload-Wurzel. Absolute, laufwerksrelative,
+UNC- und `..`-Pfade werden vor dem Verzeichnislauf abgewiesen, ebenso die
+Listentrenner `|` und `>>` in der Quelle. Alle Quellen werden vorab geprueft.
+
+Auf ausdrueckliche Nutzerentscheidung werden Links nicht aufgeloest, sondern
+abgelehnt: symbolische Datei-/Ordnerlinks, defekte/interne Links und unter Windows
+saemtliche Reparsepoints einschliesslich Junctions. Geprueft wird die Wurzel und
+der gesamte Payload-Baum, auch ohne Mapping oder in nicht ausgewaehlten Teilbaeumen,
+weil die gesamte Payload paketiert wird. Spezialdateien und Lesefehler fuehren
+ebenfalls zu einem erklaerten Fehler. Eine gemeinsame Bestandsliste liefert die
+Dateien der ausgewaehlten Teilbaeume; aehnlich benannte Nachbarordner werden nicht
+versehentlich einbezogen.
+
+### Nachweis und Grenzen
+
+- 21 neue Methoden in [test_generate.py](../tests/test_generate.py).
+  Urspruengliche Fehlerbilder und zwei nachtraeglich gefundene Randfaelle zuerst
+  fehlschlagend reproduziert. Alle C0-Zeichen ausser TAB sowie DEL einzeln
+  geprueft; sowohl Literal- als auch Ausdruckspfad abgedeckt.
+- Ein synthetischer Vollbuild prueft erzeugte Quell-/Zielzuordnung und den
+  tatsaechlichen Paketinhalt. B11-/B13-Fehler erhalten den letzten guten Build;
+  ungueltige Payload-Quelle startet noch keinen Kopiervorgang.
+- Windows: 210 gezielte Tests erfasst, Lauf erfolgreich, fuenf Skip-Meldungen
+  wegen fehlender Rechte fuer symbolische Links. Echte Windows-Junction geprueft.
+- WSL: 216 Tests erfasst, 213 ausgefuehrt, drei erwartete plattformspezifische
+  Skips. Echte symbolische Links und sechs Shell-Buildtests erfolgreich.
+- Der Windows-Versuch der Shelltests scheiterte am vorhandenen WSL-Bash-Launcher:
+  dieser kann `C:/...` nicht als Skriptpfad oeffnen. Keine Generatorregression;
+  die sechs Shelltests wurden danach ausschliesslich im passenden WSL-Kontext
+  gewertet. Kein Testcode fuer dieses vorhandene Umgebungsproblem geaendert.
+- Syntax 32 Pythondateien und Beispiel-TOML erfolgreich; Generator-Selbsttest
+  auf beiden Plattformen 12/12 Installertypen. Pylance ohne Fehlerdiagnostik
+  in Generator und Testdatei; nur unbenutzte Namen als Hinweise.
+
+Nur Wegwerfprodukte und synthetische Dateien; keine produktiven Builds,
+Panel-/Serveraktionen, echten Produktdateiaenderungen oder Geheimkonfigurations-
+zugriffe. Keine neuen Abhaengigkeiten oder Commits durch den Assistenten.
+Kein echter opsi-Parser-/Clientnachweis, keine neue Sperre gegen waehrend des
+Builds veraenderte Quelldateien. B9/B10 und Clientbefunde B1-B6/B12 bleiben offen.

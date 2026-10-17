@@ -1,9 +1,37 @@
 # Review-Stand und Einstieg fuer die Fortsetzung
 
-Stand: 16.10.2026, Analyseanzeigen und bewusstes Ueberspringen nach MSU-Liveabgleich korrigiert.
-Arbeitsbranch: `code-review`. Kein Push und keine Produktionsfreigabe.
+Stand: 16.10.2026, Generatorbefunde B11/B13 korrigiert.
+Arbeitsbranch: `code-review-generator`. Der Nutzer hat den vorherigen Stand von
+`code-review` nach `main` gemergt und den neuen Branch angelegt.
+Kein Commit/Push durch den Assistenten und keine Produktionsfreigabe.
 
-## Aktuell umgesetzt: Analyseanzeigen und bewusstes Ueberspringen
+## Aktuell umgesetzt: Generatorabsicherung B11/B13
+
+Die zentrale opsi-Literal-Ausgabe lehnt Zeilenumbrueche, C0-Steuerzeichen
+ausser TAB sowie DEL mit Kontext und Zeichencode ab. Kodierte mehrzeilige
+PowerShell-Befehle bleiben erhalten.
+
+Payload-Quellen werden plattformuebergreifend relativ unter `payload/`
+normalisiert; absolute, laufwerksrelative, UNC- und `..`-Pfade werden vor
+dem Verzeichnislauf abgewiesen. Auf Nutzerentscheidung sind Links/Junctions
+im gesamten Payload-Baum einschliesslich der Wurzel verboten, auch ohne
+Mapping oder in nicht ausgewaehlten Ordnern. Bestandsliste und Paketinhalt
+werden synthetisch gemeinsam geprueft; Lesefehler bleiben sichtbar.
+Ein fehlerhafter Build erhaelt den letzten guten Stand.
+
+**Verifikation:** 21 neue Testmethoden. Windows-Lauf: 210 Tests erfasst,
+erfolgreich mit fuenf Skip-Meldungen wegen symbolischer Linkrechte;
+echte Junction geprueft. WSL: 216 erfasst, 213 erfolgreich ausgefuehrt,
+drei plattformspezifische Skips. Darunter sechs echte Shelltests mit
+synthetischen Produkten. Der direkte Windows-Shelltestversuch scheiterte
+am WSL-Bash-Launcher und dessen Windows-Pfadinterpretation; Shelltests
+daher nur im passenden WSL-Kontext gewertet.
+Syntax 32 Pythondateien und Beispiel-TOML; Selbsttest beidseitig 12/12 Typen.
+Nur synthetische/offline Tests, keine produktiven Aktionen oder echten
+Produktdateiaenderungen. B9/B10, C7 und Clientintegration bleiben offen.
+Details in [Teil B](review-teil-b.md#generatorabsicherung-b11b13-am-16102026).
+
+## Zuvor umgesetzt: Analyseanzeigen und bewusstes Ueberspringen
 
 Der Nutzer-Liveabgleich bestaetigt C8: KB5127648 / 2026.10.13 /
 26200.9711 / Oktober-Beschreibung sind konsistent gespeichert.
@@ -550,7 +578,7 @@ keine Aussage, dass alle anderen Erstbefunde bereits behoben sind.
 | Bereich | Offener Punkt / Grenze |
 |---|---|
 | Client, Teil B | Installation, Erkennung, Neustartfortsetzung und Deinstallation brauchen isolierte opsi-Clienttests. Der Nutzer kann diese aktuell nicht bereitstellen; Clientskripte blieben unveraendert. Insbesondere B1-B6/B12 nicht als behoben markieren. |
-| Weitere Modell-/Generatorregeln | Unter anderem Abhaengigkeitsrichtung B9, Herstellerargumentparser B10, opsi-Literale B11 und externe Payloadquelle B13; noch keine umfassende gemeinsame Fachvalidierung. |
+| Weitere Modell-/Generatorregeln | Abhaengigkeitsrichtung B9 und Herstellerargumentparser B10 bleiben offen. B11 opsi-Literale und B13 Payload-Quellen sind korrigiert; noch keine umfassende gemeinsame Fachvalidierung. |
 | TOML, verbleibende Grenzen | Produkt-Schreibwege einschliesslich `set_dependencies`, Blockeditor und Shell-`--bump` abgesichert. Nicht jede gueltige Syntax ist editierbar; sichere Ablehnung bleibt beabsichtigt. Keine Ganzdialog-Transaktion oder echte Mehrprozesssperre. |
 | MSU/Produktanlage, Teil C | C7 veraltete Herkunft bei gleicher Groesse bleibt offen. C6 Vorlagenkodierung und C8 Zielwahl, zielgebundene Angaben und Speicherkonsistenz sind korrigiert. |
 | Panel, Teil D | D6 Sortierung bleibt offen. D7 Logausfall/Mehrprozesslogs und D8 sind wie oben beschrieben korrigiert. |

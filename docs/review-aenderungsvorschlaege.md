@@ -25,6 +25,8 @@
 > C6 umgesetzt; neuester Stand im Schlussabschnitt "TOML-Schreibwege".
 > Danach Analyseanzeigen und bewusstes Ueberspringen korrigiert;
 > neuester Nachtrag im Schlussabschnitt "Analyseanzeigen und Ueberspringen".
+> Danach B11/B13 auf `code-review-generator` umgesetzt; aktueller Nachtrag
+> im Schlussabschnitt "Generatorabsicherung B11/B13".
 
 Stand: 15. Oktober 2026.
 
@@ -1086,3 +1088,34 @@ angepasst. Syntax 29 Pythondateien und Beispiel-TOML erfolgreich.
 Keine echten Produktdateiaenderungen, Geheimkonfigurationszugriffe oder
 produktiven Aktionen durch den Assistenten. Einzelheiten in
 [Teil D](review-teil-d.md#analyseanzeigen-und-ueberspringen-am-16102026).
+
+## Generatorabsicherung B11/B13 am 16.10.2026
+
+Der vorherige Reviewstand wurde vom Nutzer nach `main` gemergt; die Fortsetzung
+liegt auf `code-review-generator`.
+
+- **B11 korrigiert:** zentrale Ablehnung von CR/LF, C0-Steuerzeichen ausser TAB
+  und DEL in opsi-Literalen; Kontext und Zeichencode statt stiller Bereinigung.
+  Kodierte mehrzeilige PowerShell-Befehle bleiben erhalten.
+- **B13 korrigiert:** relative Payload-Quellen mit beiden Pfadtrennern
+  normalisiert; absolute/Laufwerks-/UNC-/`..`-Quellen vor Verzeichnislauf
+  abgewiesen. Listentrenner werden auch in Quellen geprueft.
+- **Freigegebene Linkregel:** keinerlei symbolische Links/Junctions/Reparsepoints
+  in der Payload, auch nicht intern, defekt oder in ungenutzten Teilbaeumen.
+  Die Pruefung erfasst den gesamten kopierten Baum und seine Wurzel.
+  Lesefehler werden explizit gemeldet.
+
+21 neue Testmethoden, Fehlerbilder vor Korrektur reproduziert. Windows:
+210 Tests erfasst, erfolgreicher Lauf mit fuenf Linkrechte-Skip-Meldungen;
+echte Junction geprueft. WSL: 216 erfasst, 213 erfolgreich ausgefuehrt und
+drei plattformspezifische Skips, einschliesslich sechs erfolgreicher Shelltests.
+Windows-Shelltests wegen des vorhandenen WSL-Bash-Launchers und ungeeigneter
+Windows-Skriptpfade dort nicht als erfolgreich gewertet.
+Syntax 32 Pythondateien und Beispiel-TOML; Selbsttest beidseitig 12/12 Typen.
+Vollbuild prueft Paketinhalt/Zuordnung und Erhalt des letzten guten Builds.
+
+Keine produktiven Aktionen, echten Produktdateiaenderungen oder
+Geheimkonfigurationszugriffe; kein Commit durch den Assistenten.
+Keine neue Quelldateisperre und kein echter opsi-Clienttest.
+B9/B10, C7, D6 und niedrig priorisiertes E11 bleiben offen.
+Einzelheiten in [Teil B](review-teil-b.md#generatorabsicherung-b11b13-am-16102026).
