@@ -134,7 +134,12 @@ class ProductTable:
         # Was per Hochladen im Repository auf dem Server liegt.
         self.home = {}
         self.queried = False
-        self.prefix = status.product_prefix()
+        try:
+            self.prefix = status.product_prefix()
+        except status.FrameworkError:
+            # Nur fuer die Anzeige der Serverzeilen; den Fehler meldet das
+            # Panel beim Start, und jede Serveraktion scheitert daran.
+            self.prefix = ""
         # Sortierung der Liste: (Spalte, absteigend). "#0" ist die
         # Namensspalte des Baums.
         self.sorting = ("#0", False)

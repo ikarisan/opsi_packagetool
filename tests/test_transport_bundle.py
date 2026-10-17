@@ -207,6 +207,29 @@ class ArchiveSnapshotTest(unittest.TestCase):
         self.assertTrue(any("server-only" in warning for warning in result["warnings"]))
         self.assertFalse((self.target / "products/b/files/old.msu").exists())
 
+    def test_tools_sync_brings_and_removes_the_local_framework_file(self):
+        # framework.local.toml ist nicht versioniert, gehoert aber zu den
+        # Werkzeugen: gebaut wird auf dem Server, und dort zaehlt das Praefix.
+        self.write(self.source, "framework.local.toml", '[products]\nprefix = "firma_"\n')
+        self.pack(tools=True)
+        self.receive()
+        self.assertEqual((self.target / "framework.local.toml").read_text(encoding="utf-8"),
+                         '[products]\nprefix = "firma_"\n')
+        stamp = json.loads((self.target / TRANSPORT.TOOL_STAMP).read_text(encoding="utf-8"))
+        self.assertIn("framework.local.toml", stamp)
+        # Lokal entfernt: beim naechsten Abgleich faellt sie auf dem Server
+        # ebenfalls weg, sonst baute er weiter mit dem alten Praefix.
+        (self.source / "framework.local.toml").unlink()
+        self.pack(tools=True)
+        self.receive()
+        self.assertFalse((self.target / "framework.local.toml").exists())
+
+    def test_repository_sync_brings_the_local_framework_file(self):
+        self.write(self.source, "framework.local.toml", '[products]\nprefix = "firma_"\n')
+        self.pack()
+        self.receive()
+        self.assertTrue((self.target / "framework.local.toml").is_file())
+
     def test_tools_sync_removes_owned_tools_but_leaves_all_products(self):
         before = self.snapshot()
         self.pack(tools=True)

@@ -1187,12 +1187,22 @@ class ToolSyncTest(unittest.TestCase):
         self.assertIn('bin/build/generate.py', m)
         self.assertIn('common/setup.opsiscript', m)
         self.assertIn('framework.toml', m)
+        self.assertNotIn('framework.local.toml', m)
         # Produkte gehen den Abgleich nichts an - sonst wuerde bei jedem
         # neuen Paket "etwas aktualisiert" gemeldet.
         self.assertNotIn('products/firefox/product.toml', m)
         # Die lokalen Zugangsdaten bleiben lokal.
         self.assertNotIn('bin/win/config.toml', m)
         self.assertFalse([p for p in m if '__pycache__' in p])
+
+    def test_lokale_framework_datei_gehoert_zu_den_werkzeugen(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._build(tmpdir)
+            with open(os.path.join(tmpdir, 'framework.local.toml'), 'w',
+                      encoding='utf-8') as handle:
+                handle.write('[products]\nprefix = "firma_"\n')
+            m = TRANSPORT.tool_manifest(tmpdir)
+        self.assertIn('framework.local.toml', m)
 
     def test_gleicher_stand_meldet_nichts(self):
         with tempfile.TemporaryDirectory() as tmpdir:

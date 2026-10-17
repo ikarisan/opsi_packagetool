@@ -19,6 +19,10 @@
 # Lokale Konfiguration (enthaelt ggf. Proxy-Passwort und Serverdaten)
 bin/win/config.toml
 
+# Rechnerbezogene Abweichungen von framework.toml, etwa das Praefix des
+# eigenen Depots. Wird trotzdem auf den Server uebertragen.
+/framework.local.toml
+
 # Produkte
 # ---------------------------------------------------------------------
 # Dieses Repository haelt das FRAMEWORK fest, nicht den Warenbestand.

@@ -72,7 +72,7 @@ erkennt beide Fälle und sagt dir im Klartext, was zu tun ist.
 ```toml
 [framework]
 name    = "opsi-Paketbau"
-version = "1.2.0"
+version = "1.3.0"
 
 [products]
 prefix = "intern_"
@@ -96,6 +96,24 @@ danach filtert *Serverstand abrufen*.
 > alten ID installiert und müsste von Hand entfernt werden.
 
 Leer lassen schaltet die Funktion ab.
+
+**Eigenes Präfix, ohne es zu versionieren.** Soll das Präfix des eigenen Depots nicht im
+Repository stehen, gehört es in `framework.local.toml` neben `framework.toml`:
+
+```toml
+[products]
+prefix = "firma_"
+```
+
+Die Datei steht in `.gitignore`, wird aber wie `framework.toml` auf den Server übertragen —
+gebaut wird dort, und dort zählt das Präfix. Entfernst du sie, verschwindet sie beim
+nächsten Abgleich auch auf dem Server. Das Panel nennt beim Start das geltende Präfix.
+
+Überschreiben lassen sich nur Werte aus `[products]` und `[depot]`, nur Schlüssel, die es in
+`framework.toml` gibt, und nur mit demselben Typ. Ein Tippfehler wie `prefx` ist deshalb ein
+Fehler: Panel und Bau brechen mit einer Meldung ab, statt still mit dem versionierten
+Präfix zu bauen — für opsi wäre das ein anderes Produkt. `[framework]` (Name, Version) gilt
+auf jedem Rechner gleich und lässt sich nicht lokal ändern.
 
 ### 2.3 Konfiguration anlegen
 
@@ -199,8 +217,9 @@ bestehenden SSH-Vertrauensregel behandelt.
 Meldet SSH sofort einen Fehler statt zu hängen, ist das Absicht: es wird bewusst nie nach
 einem Passwort gefragt. Fast immer fehlt dann nur der Schlüssel auf dem Server.
 
-**Bei jedem Start** gleicht das Panel die Werkzeuge mit dem Server ab: `bin/`, `common/`
-und `framework.toml` werden übertragen, wenn sie sich vom Stand auf dem Server
+**Bei jedem Start** gleicht das Panel die Werkzeuge mit dem Server ab: `bin/`, `common/`,
+`framework.toml` und, falls vorhanden, `framework.local.toml` werden übertragen, wenn sie
+sich vom Stand auf dem Server
 unterscheiden — Produkte nicht. Im Protokoll steht nur dann etwas, wenn tatsächlich etwas
 übertragen wurde. Ohne Serververbindung bleibt der Abgleich stumm.
 

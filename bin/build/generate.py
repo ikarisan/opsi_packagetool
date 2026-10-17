@@ -778,15 +778,69 @@ def load_toml(path):
         raise BuildError("Fehler in " + path + ": " + str(exc))
 
 
+FRAMEWORK_FILE = "framework.toml"
+
+# Rechnerbezogene Abweichungen von framework.toml, nicht versioniert. Der
+# Fall, fuer den es sie gibt: das Praefix der Produkte auf dem eigenen
+# Depot soll nicht im (spaeter oeffentlichen) Repository stehen.
+FRAMEWORK_LOCAL_FILE = "framework.local.toml"
+
+# Was framework.local.toml ueberschreiben darf. [framework] gehoert nicht
+# dazu: Name und Version beschreiben die Software selbst und sind auf
+# jedem Rechner dieselben.
+FRAMEWORK_LOCAL_SECTIONS = ("products", "depot")
+
+
 def load_framework(root):
     """
     framework.toml im Wurzelverzeichnis - gilt fuer beide Seiten.
     Fehlt sie, gelten die Vorgaben (kein Praefix).
+
+    Liegt daneben framework.local.toml, ueberschreibt sie einzelne Werte,
+    etwa nur [products] prefix. Siehe merge_framework().
     """
-    path = os.path.join(root, "framework.toml")
-    if not os.path.isfile(path):
-        return {}
-    return load_toml(path)
+    path = os.path.join(root, FRAMEWORK_FILE)
+    cfg = load_toml(path) if os.path.isfile(path) else {}
+    local = os.path.join(root, FRAMEWORK_LOCAL_FILE)
+    if os.path.isfile(local):
+        cfg = merge_framework(cfg, load_toml(local), local)
+    return cfg
+
+
+def merge_framework(base, overrides, path):
+    """
+    framework.toml mit den Werten aus framework.local.toml.
+
+    Ueberschrieben werden nur Schluessel, die es in framework.toml schon
+    gibt, und nur mit einem Wert desselben Typs. Ein Tippfehler wie
+    "prefx" wirkte sonst nicht, und gebaut wuerde still mit dem
+    versionierten Praefix - fuer opsi ein anderes Produkt als das, das auf
+    den Clients liegt. Deshalb ist jede Abweichung ein Fehler.
+    """
+    merged = {section: dict(values) if isinstance(values, dict) else values
+              for section, values in base.items()}
+    for section, values in overrides.items():
+        if section not in FRAMEWORK_LOCAL_SECTIONS:
+            raise BuildError(
+                "{0}: [{1}] laesst sich nicht lokal ueberschreiben. Erlaubt sind "
+                "{2}.".format(path, section, ", ".join(
+                    "[" + name + "]" for name in FRAMEWORK_LOCAL_SECTIONS)))
+        known = base.get(section)
+        if not isinstance(values, dict) or not isinstance(known, dict):
+            raise BuildError("{0}: [{1}] muss eine Tabelle sein, wie in {2}.".format(
+                path, section, FRAMEWORK_FILE))
+        for key, value in values.items():
+            if key not in known:
+                raise BuildError(
+                    "{0}: [{1}] {2} gibt es in {3} nicht - Tippfehler? Bekannt "
+                    "sind: {4}.".format(path, section, key, FRAMEWORK_FILE,
+                                        ", ".join(sorted(known)) or "nichts"))
+            if type(value) is not type(known[key]):
+                raise BuildError(
+                    "{0}: [{1}] {2} muss wie in {3} ein Wert vom Typ {4} sein.".format(
+                        path, section, key, FRAMEWORK_FILE, type(known[key]).__name__))
+            merged[section][key] = value
+    return merged
 
 
 def require(cfg, section, key, path):
@@ -997,7 +1051,7 @@ def render_dependencies(cfg, root, prefix, pid, warnings):
                 "In product.toml steht der Verzeichnisname ohne Praefix, genau "
                 "wie bei id:\n"
                 "    requiredProduct = \"{1}\"\n\n"
-                "Das Praefix '{2}' kommt beim Bauen aus framework.toml dazu. "
+                "Das Praefix '{2}' kommt beim Bauen aus framework.toml (bzw. framework.local.toml) dazu. "
                 "Fest hineingeschrieben ueberlebt es keine Aenderung dort."
                 .format(target, target[len(prefix):], prefix))
 
@@ -1700,7 +1754,7 @@ def _build(root, product_id, build_dir):
             "Die opsi-Produkt-ID '{0}' ist unzulaessig. Erlaubt sind "
             "Kleinbuchstaben, Ziffern, Punkt, Bindestrich und Unterstrich; "
             "das erste Zeichen muss ein Buchstabe oder eine Ziffer sein.\n"
-            "Zusammengesetzt aus dem Praefix '{1}' (framework.toml) und der "
+            "Zusammengesetzt aus dem Praefix '{1}' (framework.toml bzw. framework.local.toml) und der "
             "id '{2}' (product.toml).".format(opsi_id, prefix, pid)
         )
 

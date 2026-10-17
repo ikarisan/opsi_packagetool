@@ -9,6 +9,9 @@ import re
 import shutil
 import tempfile
 
+# Was als Werkzeug gilt - dieselbe Liste wie TOOL_PATHS in bin/win/transport.py.
+TOOL_FILES = ("framework.toml", "framework.local.toml")
+TOOL_DIRS = ("bin", "common")
 PLAN = ".ofw-archive-plan.json"
 STAMP = ".ofw-tools.json"
 ROOT_EXCLUDES = ("build", "dist", "logs")
@@ -35,7 +38,7 @@ def safe_path(name):
 
 def tool_path(name):
     parts = safe_path(name)
-    if not (name == "framework.toml" or (len(parts) > 1 and parts[0] in ("bin", "common"))):
+    if not (name in TOOL_FILES or (len(parts) > 1 and parts[0] in TOOL_DIRS)):
         raise SyncError("Kein verwalteter Werkzeugpfad: " + repr(name))
     if name.endswith(".pyc"):
         raise SyncError("Kein verwalteter Werkzeugpfad: " + repr(name))
@@ -125,7 +128,7 @@ def receive(archive, destination):
                 if plan["scope"] != "repository" or (len(parts) > 1 and parts[1] not in selected):
                     raise SyncError("Nicht ausgewaehltes Produkt im Archiv: " + repr(member.name))
             elif plan["scope"] == "tools" and member.name != STAMP:
-                if parts[0] not in ("bin", "common", "framework.toml"):
+                if parts[0] not in TOOL_DIRS + TOOL_FILES:
                     raise SyncError("Fremder Eintrag im Werkzeugarchiv: " + repr(member.name))
             path = stage.joinpath(*parts)
             if member.isdir():
@@ -147,7 +150,7 @@ def receive(archive, destination):
             pass
         incoming = manifest(stage / STAMP)
         tool_files = {name for name in files
-                      if name == "framework.toml" or name.split("/")[0] in ("bin", "common")}
+                      if name in TOOL_FILES or name.split("/")[0] in TOOL_DIRS}
         if set(incoming) != tool_files or any(digest(stage / name) != value
                                               for name, value in incoming.items()):
             raise SyncError("Werkzeugmerkzettel passt nicht zum vollstaendigen Archiv.")

@@ -51,7 +51,11 @@ EXCLUDES = ROOT_EXCLUDES + ANY_EXCLUDES
 # Rund 1 MB in gut 20 Dateien, gegenueber 1,2 GB unter products/.
 # Deshalb laesst sich das bei jedem Start abgleichen, waehrend das
 # vollstaendige Hochladen ein bewusster Schritt bleibt.
-TOOL_PATHS = ("bin", "common", "framework.toml")
+#
+# framework.local.toml gehoert dazu, obwohl sie nicht versioniert ist: Sie
+# ueberschreibt das Praefix, und gebaut wird auf dem Server. Fehlt sie
+# lokal, faellt sie dort beim naechsten Abgleich ebenfalls weg.
+TOOL_PATHS = ("bin", "common", "framework.toml", "framework.local.toml")
 
 # Merkzettel im Wurzelverzeichnis auf dem Server: welche Fassung der
 # Werkzeuge dort zuletzt abgelegt wurde. Er gehoert dem Server und liegt
@@ -363,7 +367,7 @@ def pack_repository(archive, wanted=None, manifest=None, root=None):
 
 
 def pack_tools(archive, manifest, root=None):
-    """Nur die Werkzeuge (bin/, common/, framework.toml), Merkzettel zuletzt."""
+    """Nur die Werkzeuge (TOOL_PATHS), Merkzettel zuletzt."""
     root = root or ROOT
     with tarfile.open(archive, "w:gz", compresslevel=1) as tar:
         _archive_header(tar, "tools")
@@ -737,7 +741,8 @@ class Server:
 
     def sync_tools(self, log=print, manifest=None):
         """
-        Uebertraegt nur die Werkzeuge - bin/, common/, framework.toml.
+        Uebertraegt nur die Werkzeuge - bin/, common/, framework.toml und,
+        wenn vorhanden, framework.local.toml.
 
         Bewusst immer als tar-Archiv, auch wenn rsync verfuegbar waere: bei
         rund 1 MB bringt der Delta-Abgleich nichts, und ein einziger Weg

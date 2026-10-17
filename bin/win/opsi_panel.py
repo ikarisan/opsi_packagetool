@@ -1149,6 +1149,16 @@ def run_gui():
     probe_environment()
     sync_tools()
     emit(status.project_name() + " bereit.")
+    # Das Praefix entscheidet, welche Produkte auf dem Server gemeint sind.
+    # Wer es lokal ueberschreibt, soll das sehen - und ein Fehler darin
+    # gleich beim Start auffallen, nicht erst beim Bauen auf dem Server.
+    framework_problem = status.framework_problem()
+    if framework_problem:
+        emit("FEHLER: " + framework_problem)
+        emit("  Bauen und alle Serveraktionen scheitern, bis das behoben ist.")
+    elif os.path.isfile(os.path.join(status.ROOT, "framework.local.toml")):
+        emit("Lokale Einstellungen aus framework.local.toml aktiv - Präfix der "
+             "Produkte: " + (status.product_prefix() or "(keins)"))
     emit("Produkte oben auswählen (Mehrfachauswahl mit Strg), dann einen "
          "Schritt oder 'Alles ausführen'.")
     session = logfile.session()

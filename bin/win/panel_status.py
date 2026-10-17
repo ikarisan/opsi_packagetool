@@ -44,19 +44,42 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 ONLY_SERVER = "@server:"
 
 
+class FrameworkError(Exception):
+    """framework.toml oder framework.local.toml ist nicht verwendbar."""
+
+
 def load_framework(root=None):
-    """framework.toml aus dem Wurzelverzeichnis - Praefix und Depot-Pfad."""
-    path = os.path.join(root or ROOT, "framework.toml")
-    if not os.path.isfile(path) or tomllib is None:
-        return {}
+    """
+    framework.toml aus dem Wurzelverzeichnis, ueberlagert von
+    framework.local.toml - nach derselben Regel wie beim Bauen
+    (generate.load_framework), damit Panel und Server dasselbe Praefix
+    sehen.
+
+    Ist eine der Dateien fehlerhaft, ist das ein FrameworkError. Frueher
+    kam dann still {} zurueck: Mit leerem Praefix griffen "Serverstand
+    abrufen" und "Auf dem Server loeschen" nach anderen Produkten als
+    denen, die gebaut werden.
+    """
+    generate = review_mod._generate()
+    if generate is None:
+        raise FrameworkError("Das Bauwerkzeug bin/build/generate.py ist nicht ladbar.")
     try:
-        with open(path, "rb") as handle:
-            return tomllib.load(handle)
-    except (OSError, tomllib.TOMLDecodeError):
-        return {}
+        return generate.load_framework(root or ROOT)
+    except generate.BuildError as exc:
+        raise FrameworkError(str(exc)) from exc
+
+
+def framework_problem(root=None):
+    """Der Fehler in framework.toml/framework.local.toml als Text, "" wenn keiner."""
+    try:
+        load_framework(root)
+    except FrameworkError as exc:
+        return str(exc)
+    return ""
 
 
 def product_prefix():
+    """Das Praefix der opsi-Produkt-IDs. FrameworkError, wenn es sich nicht sicher bestimmen laesst."""
     return (load_framework().get("products", {}).get("prefix") or "").strip()
 
 
@@ -67,8 +90,11 @@ def depot_path():
 
 def project_name(root=None):
     """Anzeigename des Projekts mit Rueckfall fuer aeltere Einstellungen."""
-    return str(load_framework(root).get("framework", {}).get(
-        "name", "opsi-Paketbau")).strip() or "opsi-Paketbau"
+    try:
+        framework = load_framework(root).get("framework", {})
+    except FrameworkError:
+        framework = {}
+    return str(framework.get("name", "opsi-Paketbau")).strip() or "opsi-Paketbau"
 
 
 # Ohne diesen Schalter oeffnet Windows fuer jedes Konsolenprogramm, das
@@ -188,7 +214,10 @@ def project_version_info(root=None, execute=subprocess.run):
     FileNotFoundError, und es geht mit der naechsten Quelle weiter.
     """
     project_root = root or ROOT
-    framework = load_framework(project_root).get("framework", {})
+    try:
+        framework = load_framework(project_root).get("framework", {})
+    except FrameworkError:
+        framework = {}
     name = project_name(project_root)
     version = str(framework.get(
         "version", "unbekannt")).strip() or "unbekannt"
@@ -784,7 +813,11 @@ def dist_version(product_id, dist_dir):
     """
     if not dist_dir or not os.path.isdir(dist_dir):
         return ""
-    body = product_prefix() + product_id + "_"
+    try:
+        body = product_prefix() + product_id + "_"
+    except FrameworkError:
+        # Nur eine Anzeige; den Fehler meldet das Panel beim Start.
+        return ""
     found = []
     for name in os.listdir(dist_dir):
         if not (name.startswith(body) and name.endswith(".opsi")):

@@ -48,7 +48,9 @@ common/            Framework - die Quelle der Wahrheit
   OPSI/            preinst/postinst, properties.d/standard.toml
 products/<id>/     product.toml, probe.json, version.json, check.json,
                    files/, payload/
-framework.toml     Projektname, Version, Produkt-Praefix, Depot-Pfad
+framework.toml     Projektname, Version, Produkt-Praefix, Depot-Pfad;
+                   framework.local.toml daneben ueberschreibt Praefix und
+                   Depot-Pfad (nicht versioniert, wird mit uebertragen)
 git-stand.txt      Platzhalter; "git archive" setzt Hash und Datum ein
                    (export-subst in .gitattributes)
 bin/win/           Windows: fetch, probe, inno, review, newproduct, msuimport,
@@ -354,6 +356,8 @@ opsi-Produkt-IDs vorangestellt wird. Die Verzeichnisse unter `products/` und die
 der Filter für die Depot-Abfrage aus derselben Quelle kommen und nie auseinanderlaufen,
 und ein Wechsel des Präfixes ist eine Zeile statt einer Umbenennungsaktion. In derselben
 Datei stehen auch Projektname und Version, die das Panel im Fenstertitel zeigt.
+Ein eigenes Präfix, das nicht im Repository stehen soll, kommt in `framework.local.toml`;
+Panel und Generator lesen beide Dateien über dieselbe Funktion (`generate.load_framework()`).
 
 **Der Serverstand kommt aus zwei Quellen.** Für das Depot fragt `bin/build/depot-list.py`
 `opsi-cli --output-format json package list` ab und filtert auf das Präfix. Das ist die
@@ -424,8 +428,8 @@ Bewusst im Analysefenster übersprungene Produkte werden getrennt von Fehlern
 gezählt und bleiben von allen weiteren Schritten ausgeschlossen. Das macht
 bereits gespeicherte Produkt- oder Analysedaten nicht rückgängig.
 
-**Das Panel gleicht beim Start die Werkzeuge ab.** `bin/`, `common/` und `framework.toml`
-gehen auf den Server, sobald sie sich vom dortigen Merkzettel unterscheiden — Produkte
+**Das Panel gleicht beim Start die Werkzeuge ab.** `bin/`, `common/`, `framework.toml` und
+`framework.local.toml` gehen auf den Server, sobald sie sich vom dortigen Merkzettel unterscheiden — Produkte
 nicht. Auch dieser Archivabgleich entfernt unveraenderte, laut bisherigem Merkzettel
 entfallene Werkzeuge; lokal auf dem Server angepasste Altwerkzeuge werden mit Warnung
 behalten. *Paket bauen* und *Serverstand abrufen* führen Skripte aus diesem Repository auf dem
@@ -703,6 +707,8 @@ python -m unittest discover -s tests
 | `test_logfile.py` | Das Protokoll in `logs/`: Datensätze nach RFC 5424, Schweregrad und Einstufung, Blöcke, Aktionskennung je Faden, Aufbewahrung |
 | [test_log_reliability.py](tests/test_log_reliability.py) | Fehlerzustände und Warnwege, exklusive Sitzungen in echten Parallelprozessen, aktive Logs bei Rotation und Prozessabbruch, lesbare Anzeige/Export, Kontext, CLI-/Starterpfade und echtes isoliertes Tk einschließlich Scrollposition |
 | `test_transport.py`, `test_transport_bundle.py` | WSL-Quelladressbindung, Aufruf zum Entfernen, Archiv-Snapshot mit Besitzpruefung und Rollback, Merkzettel zuletzt, rsync-Befehl, Auspacken der zurückgeholten Pakete |
+| `test_panel_buttons.py` | Jeder Knopf und jeder Menüpunkt des Hauptfensters einmal ausgelöst, mit echten Hintergrundfäden, in einem Wegwerf-Repository und ohne Netz, SSH oder Unterprozesse; kein Auftrag darf hängen bleiben oder einen Fehler im Fenster auslösen |
+| `test_framework_local.py` | `framework.local.toml`: nur das Präfix überschreiben, Tippfehler und falsche Typen als Fehler, `[framework]` nicht lokal änderbar, Panel ohne stilles leeres Präfix, Eintrag in `.gitignore` |
 | `test_depot_list.py` | Serverstand, gebaute Pakete, Versionsvergleich und Sortierung der Vergleichszeichen; aus dem Panel Ablauf eines Laufs, Paketversion, Serverabgleich und Werkzeugabgleich; *Version anzeigen* ohne git, aus `.git` und aus einem Archiv |
 | `test_product_remove.py` | Sperren beim Löschen, Aufruf von `opsi-package-manager` |
 | `test_opsi_build.py` | `opsi-build.sh` mit `--no-package` in einem Wegwerf-Repository; Ergebniszeile und sicherer `--bump`, sofern `bash` und `python3` vorhanden sind |
