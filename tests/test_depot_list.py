@@ -599,7 +599,10 @@ class MsuModeTest(unittest.TestCase):
 
 class ServerCleanupCommandTest(unittest.TestCase):
     def test_cleanup_keeps_product_source(self):
-        command = RUNNER.server_cleanup_command('7zip', '/home/adminuser/opsi-framework')
+        # Ein festes Praefix: das echte kaeme aus framework.toml und einer
+        # gegebenenfalls vorhandenen framework.local.toml dieses Rechners.
+        with patch.object(STATUS, 'product_prefix', return_value='intern_'):
+            command = RUNNER.server_cleanup_command('7zip', '/home/adminuser/opsi-framework')
 
         self.assertIn('/home/adminuser/opsi-framework/build/7zip', command)
         self.assertIn('/home/adminuser/opsi-framework/dist/intern_7zip_', command)
