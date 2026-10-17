@@ -1261,6 +1261,24 @@ to   = "%ProgramData%\\Notepad++"
 Die Dateien liegen unter `products/<id>/payload/plugins/` und `.../payload/config/`. Es gibt
 **keine** `[source] installer` — der Build lehnt sie für diesen Typ sogar ausdrücklich ab.
 
+**Regeln fuer Payload-Quellen beim Bauen:**
+
+* `from` ist immer relativ zu `products/<id>/payload/`. `/` und `\` werden als
+  Unterordnertrenner unter Windows und Linux gleich behandelt. Leer oder `.` bedeutet
+  die gesamte Payload. Das gilt auch fuer die Altform `post.payload_target`.
+* Absolute Pfade, Laufwerksangaben (auch `C:ordner`), UNC-Pfade und jede
+  `..`-Komponente werden vor dem Verzeichnislauf abgelehnt.
+* Der gesamte Payload-Baum einschliesslich seiner Wurzel muss aus echten Ordnern
+  und regulaeren Dateien bestehen: keine symbolischen Links, Junctions oder
+  anderen Windows-Reparsepoints. Das gilt auch fuer interne/defekte Links und
+  nicht ausgewaehlte Unterordner, weil die gesamte Payload ins Paket kopiert wird.
+  Falls bisher Links verwendet wurden, die benoetigten Dateien vorher als
+  regulaere Kopien unter `payload/` ablegen.
+* `|` und `>>` sind als interne Listentrenner in Quelle, Ziel und erzeugten
+  Zieldateipfaden unzulaessig. Zeilenumbrueche und ungeeignete Steuerzeichen
+  werden ebenfalls als Fehler gemeldet. Nicht lesbare Verzeichnisse werden
+  nicht still als leer behandelt.
+
 Drei Dinge sind anders als bei einem Installerpaket:
 
 **Die Version pflegst du selbst.** Es gibt keine Datei, aus der sie sich lesen ließe. Sie

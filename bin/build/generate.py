@@ -12,9 +12,11 @@ Ausgabe: der Pfad des erzeugten Build-Verzeichnisses auf stdout.
 
 import base64
 import json
+import ntpath
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import tomllib
@@ -725,27 +727,41 @@ def t_bool(value):
 # opsi-script Ausgabehilfen
 # ---------------------------------------------------------------------
 
-def o_str(value):
+def inline_text(value, context):
+    """Text fuer eine einzelne opsi-script-Zeile, ohne stille Bereinigung."""
+    text = str(value)
+    for character in text:
+        code = ord(character)
+        if (code < 32 and character != "\t") or code == 127:
+            raise BuildError(
+                "{0}: unzulaessiges Steuerzeichen U+{1:04X} in einem "
+                "einzeiligen opsi-script-Wert.".format(context, code)
+            )
+    return text
+
+
+def o_str(value, context="opsi-script-Literal"):
     """
     Ein opsi-script String-Literal. opsi-script kennt doppelte und
     einfache Anfuehrungszeichen; wir waehlen die Variante, die nicht
     im Wert vorkommt. Kommen beide vor, gewinnt der Abbruch - ein
     stillschweigend falsch gequoteter Installeraufruf waere schlimmer.
     """
-    text = str(value)
+    text = inline_text(value, context)
     if '"' not in text:
         return '"' + text + '"'
     if "'" not in text:
         return "'" + text + "'"
     raise BuildError(
-        "Der Wert enthaelt sowohl einfache als auch doppelte "
+        context + ": Der Wert enthaelt sowohl einfache als auch doppelte "
         "Anfuehrungszeichen und laesst sich in opsi-script nicht "
         "darstellen: " + text
     )
 
 
 def set_line(name, value, width=22):
-    return "Set ${0}$".format(name).ljust(width + 6) + " = " + o_str(value)
+    return ("Set ${0}$".format(name).ljust(width + 6) + " = "
+            + o_str(value, context="${0}$".format(name)))
 
 
 # ---------------------------------------------------------------------
@@ -1457,6 +1473,48 @@ def render_property_args(entries):
     return out
 
 
+def payload_inventory(base):
+    """Alle paketierten Dateien; Links auch in ungenutzten Teilbaeumen ablehnen."""
+    def checked_stat(path):
+        try:
+            info = os.lstat(path)
+        except OSError as error:
+            raise BuildError("Payload kann nicht geprueft werden: " + str(error)) from error
+        if (stat.S_ISLNK(info.st_mode)
+                or getattr(info, "st_file_attributes", 0)
+                & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
+            raise BuildError(
+                "Payload darf keine Links oder Verzeichnis-Verknuepfungen "
+                "enthalten: " + path
+            )
+        if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            raise BuildError("Payload enthaelt keine regulaere Datei/Verzeichnis: " + path)
+        return info
+
+    try:
+        os.lstat(base)
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        raise BuildError("Payload kann nicht geprueft werden: " + str(error)) from error
+    if not stat.S_ISDIR(checked_stat(base).st_mode):
+        raise BuildError("Payload muss ein Verzeichnis sein: " + base)
+
+    def walk_error(error):
+        raise BuildError("Payload kann nicht gelesen werden: " + str(error)) from error
+
+    files = []
+    for root, directories, names in os.walk(base, onerror=walk_error):
+        directories.sort()
+        for name in directories:
+            checked_stat(os.path.join(root, name))
+        for name in sorted(names):
+            full = os.path.join(root, name)
+            checked_stat(full)
+            files.append(os.path.relpath(full, base))
+    return files
+
+
 def collect_payload(product_dir, cfg):
     """
     Ermittelt, welche Dateien aus payload/ wohin kopiert werden.
@@ -1483,12 +1541,22 @@ def collect_payload(product_dir, cfg):
     """
     pairs = []
     for entry in cfg.get("payload", []):
-        target = (entry.get("to") or "").strip()
+        source = entry.get("from") or ""
+        target = entry.get("to") or ""
+        for key, value in (("from", source), ("to", target)):
+            if not isinstance(value, str):
+                raise BuildError("[[payload]] " + key + " muss ein Text sein.")
+            inline_text(value, "[[payload]] " + key)
+        source, target = source.strip(), target.strip()
         if not target:
             raise BuildError("Ein Eintrag unter [[payload]] hat kein Ziel (to).")
-        pairs.append(((entry.get("from") or "").strip(), target))
+        pairs.append((source, target))
 
-    single_target = (cfg.get("post", {}).get("payload_target") or "").strip()
+    single_target = cfg.get("post", {}).get("payload_target") or ""
+    if not isinstance(single_target, str):
+        raise BuildError("post.payload_target muss ein Text sein.")
+    inline_text(single_target, "post.payload_target")
+    single_target = single_target.strip()
     if single_target:
         if pairs:
             raise BuildError(
@@ -1498,21 +1566,39 @@ def collect_payload(product_dir, cfg):
             )
         pairs.append(("", single_target))
 
+    normalized = []
+    for source, target in pairs:
+        for value in (source, target):
+            if "|" in value or ">>" in value:
+                raise BuildError(
+                    "Payload-Pfade duerfen weder '|' noch '>>' enthalten: " + value
+                )
+        parts = source.replace("\\", "/").split("/")
+        if ntpath.splitdrive(source)[0] or source.startswith(("/", "\\")) or ".." in parts:
+            raise BuildError(
+                "[[payload]] from muss relativ unter payload/ liegen, ohne "
+                "Laufwerk, absoluten Pfad oder '..': " + repr(source)
+            )
+        normalized.append(("\\".join(part for part in parts if part not in ("", ".")),
+                           target))
+    pairs = normalized
+
+    payload_root = os.path.join(product_dir, "payload")
+    inventory = payload_inventory(payload_root)
     files = []
     for source, target in pairs:
-        base = os.path.join(product_dir, "payload")
-        if source:
-            base = os.path.join(base, source.replace("/", os.sep))
+        relative_source = source.replace("\\", os.sep)
+        base = os.path.join(payload_root, relative_source)
         if not os.path.isdir(base):
             raise BuildError(
                 "Das Quellverzeichnis fuer die Payload gibt es nicht:\n    "
                 + base + "\nEs muss unterhalb von products/<id>/payload/ liegen."
             )
         found = False
-        for root, _subdirectories, names in os.walk(base):
-            for name in sorted(names):
-                full = os.path.join(root, name)
-                relative = os.path.relpath(full, base).replace(os.sep, "\\")
+        prefix = relative_source + os.sep if relative_source else ""
+        for path in inventory:
+            if os.path.normcase(path).startswith(os.path.normcase(prefix)):
+                relative = path[len(prefix):].replace(os.sep, "\\")
                 files.append(target.rstrip("\\") + "\\" + relative)
                 found = True
         if not found:
@@ -1520,7 +1606,8 @@ def collect_payload(product_dir, cfg):
                 "Im Quellverzeichnis liegt keine einzige Datei:\n    " + base
             )
 
-    for value in [z for _q, z in pairs] + files:
+    for value in files:
+        inline_text(value, "Payload-Zieldatei")
         if "|" in value or ">>" in value:
             raise BuildError(
                 "Pfade duerfen weder '|' noch '>>' enthalten - diese Zeichen "

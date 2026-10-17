@@ -22,6 +22,186 @@ GEN = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(GEN)
 
 
+class InlineLiteralSafetyTest(unittest.TestCase):
+    def test_steuerzeichen_werden_mit_variablenkontext_abgelehnt(self):
+        for code in [code for code in range(32) if code != 9] + [127]:
+            with self.subTest(code=code):
+                with self.assertRaisesRegex(GEN.BuildError, r"\$InstallerArgs\$.*U\+"):
+                    GEN.set_line("InstallerArgs", "first" + chr(code) + "second")
+
+    def test_alle_literalwege_weisen_zeilenumbrueche_ab(self):
+        for render in (GEN.o_str, GEN.o_expression):
+            for value in ("first\nsecond", 'a"b\'c\rnext'):
+                with self.subTest(render=render.__name__, value=value):
+                    with self.assertRaises(GEN.BuildError):
+                        render(value)
+
+    def test_tab_pfade_und_unicode_bleiben_unveraendert(self):
+        value = "C:\\Programme\\Test\t--name=Gr\u00fc\u00dfe"
+        self.assertEqual(GEN.o_str(value), '"' + value + '"')
+        self.assertEqual(GEN.o_str('say "hello"'), "'say \"hello\"'")
+        self.assertEqual(GEN.o_expression('a"b\'c'), '"a" + \'"\' + "b\'c"')
+
+
+class PayloadSafetyTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.product = os.path.join(self.folder.name, "product")
+        self.payload = os.path.join(self.product, "payload")
+        os.makedirs(self.payload)
+        self.write_file("plugins/sub/tool.dll")
+
+    def write_file(self, relative):
+        path = os.path.join(self.payload, *relative.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("synthetic payload")
+        return path
+
+    def config(self, source="plugins", target="C:\\App"):
+        return {"payload": [{"from": source, "to": target}]}
+
+    def symlink(self, source, target, directory=False):
+        try:
+            os.symlink(target, source, target_is_directory=directory)
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                self.skipTest("Windows erlaubt hier keine symbolischen Links.")
+            raise
+
+    def test_normale_unterordner_mit_beiden_trennern(self):
+        for source in ("plugins/sub", "plugins\\sub", "./plugins//sub/."):
+            with self.subTest(source=source):
+                pairs, files = GEN.collect_payload(self.product, self.config(source))
+                self.assertEqual(pairs, [("plugins\\sub", "C:\\App")])
+                self.assertEqual(files, ["C:\\App\\tool.dll"])
+
+    def test_leere_quelle_und_altform_bedeuten_payload_wurzel(self):
+        for cfg in (self.config(""), self.config("."),
+                    {"post": {"payload_target": "C:\\App"}}):
+            with self.subTest(cfg=cfg):
+                self.assertEqual(
+                    GEN.collect_payload(self.product, cfg),
+                    ([("", "C:\\App")], ["C:\\App\\plugins\\sub\\tool.dll"]))
+
+    def test_absolut_laufwerk_unc_und_parent_vor_verzeichnislauf_abweisen(self):
+        from unittest.mock import patch
+        for source in ("/tmp", "\\rooted", "C:\\external", "C:relative",
+                       "\\\\server\\share", "\\\\?\\C:\\external",
+                       "..", "../payload-other", "plugins\\..\\outside",
+                       "plugins/../sub"):
+            with self.subTest(source=source), patch.object(GEN.os, "walk") as walk:
+                with self.assertRaisesRegex(GEN.BuildError, "payload.*from"):
+                    GEN.collect_payload(self.product, self.config(source))
+                walk.assert_not_called()
+
+    def test_trennzeichen_auch_in_quelle_vor_verzeichnislauf_abweisen(self):
+        from unittest.mock import patch
+        for source, target in (("a|b", "C:\\App"), ("a>>b", "C:\\App"),
+                               ("plugins", "C:\\App|other")):
+            with self.subTest(source=source, target=target):
+                with patch.object(GEN.os, "walk") as walk:
+                    with self.assertRaises(GEN.BuildError):
+                        GEN.collect_payload(self.product, self.config(source, target))
+                    walk.assert_not_called()
+
+    def test_steuerzeichen_in_payload_quelle_und_ziel(self):
+        for source, target in (("plugins\nother", "C:\\App"),
+                               ("plugins", "C:\\App\nother")):
+            with self.subTest(source=source, target=target):
+                with self.assertRaisesRegex(GEN.BuildError, "payload"):
+                    GEN.collect_payload(self.product, self.config(source, target))
+
+    def test_randstaendige_steuerzeichen_werden_nicht_weggetrimmt(self):
+        for source, target in (("\nplugins", "C:\\App"),
+                               ("plugins", "C:\\App\r")):
+            with self.subTest(source=source, target=target):
+                with self.assertRaisesRegex(GEN.BuildError, "U\\+"):
+                    GEN.collect_payload(self.product, self.config(source, target))
+
+    def test_unlesbare_payload_wurzel_ist_auch_ohne_mapping_ein_fehler(self):
+        from unittest.mock import patch
+        lstat = os.lstat
+
+        def denied(path, *args, **kwargs):
+            if path == self.payload:
+                raise PermissionError(13, "denied", path)
+            return lstat(path, *args, **kwargs)
+
+        with patch.object(GEN.os, "lstat", side_effect=denied):
+            with self.assertRaisesRegex(GEN.BuildError, "denied"):
+                GEN.collect_payload(self.product, {})
+
+    def test_dateiliste_enthaelt_keine_aehnlich_benannten_nachbarordner(self):
+        self.write_file("plugins-other/unrelated.dll")
+        self.assertEqual(
+            GEN.collect_payload(self.product, self.config())[1],
+            ["C:\\App\\sub\\tool.dll"])
+
+    def test_fehlende_und_leere_quellen_bleiben_fehler(self):
+        os.makedirs(os.path.join(self.payload, "empty"))
+        for source in ("missing", "empty"):
+            with self.subTest(source=source), self.assertRaises(GEN.BuildError):
+                GEN.collect_payload(self.product, self.config(source))
+
+    def test_dateilinks_auch_in_nicht_ausgewaehlten_ordnern_abweisen(self):
+        external = os.path.join(self.folder.name, "external.txt")
+        with open(external, "w", encoding="utf-8") as handle:
+            handle.write("not packaged")
+        self.symlink(os.path.join(self.payload, "external.txt"), external)
+        with self.assertRaisesRegex(GEN.BuildError, "Link|Verknuepfung"):
+            GEN.collect_payload(self.product, self.config())
+
+    def test_interne_und_defekte_links_werden_ebenfalls_abgewiesen(self):
+        link = os.path.join(self.payload, "alias.dll")
+        for target in (os.path.join(self.payload, "plugins", "sub", "tool.dll"),
+                       os.path.join(self.folder.name, "missing")):
+            with self.subTest(target=target):
+                self.symlink(link, target)
+                try:
+                    with self.assertRaisesRegex(GEN.BuildError, "Link|Verknuepfung"):
+                        GEN.collect_payload(self.product, self.config())
+                finally:
+                    os.unlink(link)
+
+    def test_verzeichnislink_wird_nicht_durchlaufen(self):
+        self.symlink(os.path.join(self.payload, "cycle"), self.payload, directory=True)
+        with self.assertRaisesRegex(GEN.BuildError, "Link|Verknuepfung"):
+            GEN.collect_payload(self.product, self.config())
+
+    @unittest.skipUnless(os.name == "nt", "Windows-Verzeichnisverknuepfung")
+    def test_windows_junction_auch_ohne_payload_mapping_abweisen(self):
+        import subprocess
+        external = os.path.join(self.folder.name, "external")
+        os.makedirs(external)
+        link = os.path.join(self.payload, "junction")
+        subprocess.run([os.environ["COMSPEC"], "/c", "mklink", "/J", link, external],
+                       check=True, capture_output=True)
+        with self.assertRaisesRegex(GEN.BuildError, "Link|Verknuepfung"):
+            GEN.collect_payload(self.product, {})
+
+    def test_payload_wurzel_darf_selbst_kein_link_sein(self):
+        linked_product = os.path.join(self.folder.name, "linked-product")
+        os.makedirs(linked_product)
+        self.symlink(os.path.join(linked_product, "payload"), self.payload, directory=True)
+        with self.assertRaisesRegex(GEN.BuildError, "Link|Verknuepfung"):
+            GEN.collect_payload(linked_product, {})
+
+    def test_verzeichnisfehler_wird_nicht_als_leere_payload_verschluckt(self):
+        from unittest.mock import patch
+
+        def denied(path, **kwargs):
+            onerror = kwargs.get("onerror")
+            if onerror:
+                onerror(PermissionError(13, "denied", path))
+            return iter(())
+
+        with patch.object(GEN.os, "walk", side_effect=denied):
+            with self.assertRaisesRegex(GEN.BuildError, "denied"):
+                GEN.collect_payload(self.product, self.config())
+
+
 class SelfextractTest(unittest.TestCase):
     """
     Eine EXE, die von sich aus still laeuft. Der ganze Sinn des Typs ist,
@@ -859,6 +1039,60 @@ class DellBiosBuildTest(unittest.TestCase):
         built = os.path.join(self.root, 'build', 'dell-bios-test',
                              'CLIENT_DATA', 'product.opsiinc')
         with open(built, encoding='utf-8') as handle:
+            self.assertEqual(handle.read(), previous)
+
+    def test_mehrzeilige_installerargumente_erhalten_letzten_build(self):
+        previous = self.build('version = "1.0"\n')
+        with open(os.path.join(self.product, 'product.toml'), 'w',
+                  encoding='utf-8') as handle:
+            handle.write(self.TOML.format(version='version = "2.0"\n')
+                         + 'args = "first\\nsecond"\n')
+        with self.assertRaisesRegex(GEN.BuildError, "InstallerArgs"):
+            GEN.build(self.root, 'dell-bios-test')
+        with open(os.path.join(self.root, 'build', 'dell-bios-test',
+                               'CLIENT_DATA', 'product.opsiinc'),
+                  encoding='utf-8') as handle:
+            self.assertEqual(handle.read(), previous)
+
+    def test_payload_mapping_entspricht_paketinhalt(self):
+        payload = os.path.join(self.product, 'payload', 'plugins', 'sub')
+        os.makedirs(payload)
+        with open(os.path.join(payload, 'tool.dll'), 'wb') as handle:
+            handle.write(b'packaged content')
+        with open(os.path.join(self.product, 'product.toml'), 'w',
+                  encoding='utf-8') as handle:
+            handle.write(self.TOML.format(version='version = "1.0"\n')
+                         + '\n[[payload]]\nfrom = "plugins\\\\sub"\n'
+                           "to = 'C:\\App'\n")
+        built, _version, _package_version, _warnings = GEN.build(self.root, 'dell-bios-test')
+        with open(os.path.join(built, 'CLIENT_DATA', 'product.opsiinc'),
+                  encoding='utf-8') as handle:
+            text = handle.read()
+        self.assertIn('"plugins\\sub>>C:\\App"', text)
+        self.assertIn('"C:\\App\\tool.dll"', text)
+        with open(os.path.join(built, 'CLIENT_DATA', 'payload', 'plugins',
+                               'sub', 'tool.dll'), 'rb') as handle:
+            self.assertEqual(handle.read(), b'packaged content')
+
+    def test_payload_fehler_erhaelt_letzten_build_ohne_kopieren(self):
+        from unittest.mock import patch
+        previous = self.build('version = "1.0"\n')
+        outside = os.path.join(self.product, 'outside')
+        os.makedirs(outside)
+        with open(os.path.join(outside, 'external.txt'), 'w', encoding='utf-8') as handle:
+            handle.write('not part of payload')
+        with open(os.path.join(self.product, 'product.toml'), 'w',
+                  encoding='utf-8') as handle:
+            handle.write(self.TOML.format(version='version = "2.0"\n')
+                         + '\n[[payload]]\nfrom = "../outside"\n'
+                           "to = 'C:\\App'\n")
+        with patch.object(GEN.shutil, "copytree") as copy:
+            with self.assertRaisesRegex(GEN.BuildError, "payload.*from"):
+                GEN.build(self.root, 'dell-bios-test')
+            copy.assert_not_called()
+        with open(os.path.join(self.root, 'build', 'dell-bios-test',
+                               'CLIENT_DATA', 'product.opsiinc'),
+                  encoding='utf-8') as handle:
             self.assertEqual(handle.read(), previous)
 
     def test_ungueltige_paketversion_wird_abgelehnt(self):

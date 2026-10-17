@@ -280,6 +280,12 @@ den Properties Abhängige gehört in `runtime_args` und wird auf dem Client als 
 aufgelöster *Wert* angehängt. `check_no_variables()` bricht den Build ab, falls doch ein
 `$` durchrutscht. Dieselbe Prüfung gilt für `detect.versionCommand`.
 
+Die Literal-Ausgabe lehnt echte Zeilenumbrueche, C0-Steuerzeichen ausser TAB und DEL
+ab, statt sie still zu entfernen. Bei `Set`-Zuweisungen nennt der Fehler die betroffene
+Variable, etwa `$InstallerArgs$`, und den Zeichencode. Absichtlich mehrzeilige
+`pre.command.run`-/`post.command.run`-Skripte bleiben ueber den kodierten
+PowerShell-Aufruf moeglich.
+
 Bewusst nicht aufgenommen, weil sie eigene Code-Pfade bräuchten: **MSIX/APPX** (steht nicht
 in der Uninstall-Registry, braucht `Get-AppxProvisionedPackage`), **PortableApps** (kein
 Installer, sondern Entpacken plus Verknüpfung), **Qt Installer Framework** (nur mit
@@ -288,6 +294,10 @@ alles Übrige genügt `type = "generic"` mit `install.command`.
 
 Kein Installer, sondern reines Ausrollen von Dateien: dafür gibt es `type = "files"` mit
 `[[payload]]`-Einträgen — siehe [howto.md](howto.md), Abschnitt 5.
+Payload-Quellen bleiben relativ unter `products/<id>/payload/`; absolute Pfade,
+Laufwerksangaben und `..`-Komponenten sind unzulaessig. Symbolische Links und
+Windows-Verzeichnisverknuepfungen werden im gesamten Payload-Baum abgelehnt,
+auch in nicht ausgewaehlten Unterordnern.
 
 Vorsicht bei SetupFactory, InstallAware und Wise: deren Silent-Modus funktioniert nur,
 wenn der Hersteller ihn beim Bauen aktiviert hat. Ein benannter Typ darf darüber nicht
