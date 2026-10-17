@@ -65,6 +65,7 @@ bin/win/           Windows: fetch, probe, inno, review, newproduct, msuimport,
 bin/build/         Ubuntu:  generate.py, opsi-build.sh, depot-list.py,
                    product-remove.py
 docs/              Vertiefung zu den schwierigen Typen
+  review/          offene Punkte des Code-Reviews, Prompts fuer weitere Reviews
 tests/             ausfuehrbare Pruefungen der Windows- und Build-Seite
 build/             erzeugt, nicht versioniert
 dist/              zurueckgeholte Pakete, nicht versioniert

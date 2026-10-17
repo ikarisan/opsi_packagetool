@@ -5,7 +5,7 @@ lesen und die Tests ausführen kann). Der Prompt steht unter der Linie; alles da
 Gebrauchsanweisung.
 
 - **Schwerpunkt** sind Fehler in der Programmlogik und lohnende Verbesserungen. Sicherheit
-  ist ausdrücklich nicht das Thema; dafür gibt es `docs/copilot-review-download.md`.
+  ist ausdrücklich nicht das Thema; dafür gibt es `docs/review/copilot-review-download.md`.
 - **Das Projekt ist groß** (rund 20 000 Zeilen Python und opsi-script). Ein Durchgang über
   alles wird oberflächlich. Besser: zuerst den ganzen Prompt einfügen und **nur Teil A**
   bearbeiten lassen, danach je Nachricht „Bearbeite jetzt Teil B“ usw. Die Teile sind so
