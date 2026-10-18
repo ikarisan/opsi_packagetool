@@ -42,13 +42,13 @@ requiredStatus  = "installed"
 requirementType = "before"
 
 [package]
-version = 4
+version = 1
 
 [source]
 type = "files"
 # Von Hand pflegen - es gibt keine Datei, aus der sich eine Version
 # lesen liesse. Bewaehrt hat sich das Datum der letzten Aenderung.
-version = "2026.09"
+version = "2026.10.18"
 
 # Mehrere Quelle-Ziel-Paare. "from" ist ein Unterverzeichnis von
 # payload/, "to" der Zielpfad auf dem Client.
@@ -73,7 +73,7 @@ msiProductCode = ""
 exePath        = ""
 
 [install]
-minSpaceMB = 50
+minSpaceMB = 55
 
 [cleanup]
 # Bewusst leer: die Zielverzeichnisse gehoeren nicht diesem Paket.

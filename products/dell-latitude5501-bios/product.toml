@@ -13,7 +13,7 @@ name            = "Dell Latitude 5501 System-BIOS"
 description     = "System-BIOS 1.44.0 fuer Dell Latitude 5401/5501 und Precision 3541 (Dell Treiber-ID CJD8N, 14.01.2026)."
 icon            = ""
 advice          = """Wird beim naechsten Neustart geflasht. Netzteil anschliessen und das Geraet
-waehrend des Vorgangs nicht ausschalten."""
+waehrend des Vorgangs nicht ausschalten. Es darf kein BIOS Passwort gesetzt sein."""
 priority        = 0
 licenseRequired = false
 min_os_build    = "19045"
@@ -24,16 +24,19 @@ version = 1
 [source]
 installer = "files/dell-latitude5501-bios-x64.exe"
 type      = "delldup"
+
 # Pflicht bei delldup: die BIOS-Version von der Dell-Downloadseite. Die
 # aus der Datei gelesene 4.2.95 ist die Version des Update-Werkzeugs
-# (DFU.exe), nicht die des BIOS. Verglichen wird gegen
-# Win32_BIOS.SMBIOSBIOSVersion.
+# (DFU.exe), nicht die des BIOS. Verglichen wird gegen Win32_BIOS.SMBIOSBIOSVersion.
 version   = "1.44.0"
 transform = ""
+
 # Dell verteilt BIOS-Dateien nur ueber modell- und versionsgebundene
 # Adressen - eine versionslose gibt es nicht, die Datei wird von Hand
-# abgelegt.
+# abgelegt. Eine aktuelle Datei für das Latitude 5501 findet man unter:
+# https://www.dell.com/support/product-details/de-de/product/latitude-15-5501-laptop/drivers 
 url       = ""
+urlPage = ""
 
 [detect]
 # Ein BIOS steht in keinem Uninstall-Schluessel. Der Erkennungsweg
