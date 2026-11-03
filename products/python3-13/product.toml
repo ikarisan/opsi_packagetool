@@ -32,12 +32,19 @@ url       = "https://www.python.org/ftp/python/3.13.15/python-3.13.15-amd64.exe"
 # micro*1000 + 150 - aus 3.13.15 wird 3.13.15150. Weil 150 genau die
 # drei Stellen fuellt, genuegt Aneinanderhaengen. \g<3> statt \3,
 # sonst laese re die Ziffern der 150 als Teil der Gruppennummer.
-checkUrl = "https://endoflife.date/api/python/3.13.json"
-checkJson = "latest"
+# Gefragt wird die Windows-Downloadseite, nicht endoflife.date: 3.13 ist
+# in der Phase nur fuer Sicherheitskorrekturen, und die erscheinen ohne
+# Windows-Installer (3.13.18 gibt es nur als .tar.xz). endoflife.date
+# meldete sie trotzdem als neueste Version - "Von URL laden" holte dann
+# wieder 3.13.17, und der Unterschied loeste sich nie auf. Die Seite
+# nennt den neuesten 3.13er-Installer zuerst; urlPage bleibt leer, die
+# Adresse steht in derselben Antwort.
+checkUrl = "https://www.python.org/downloads/windows/"
+checkJson = ""
 checkXml = ""
-checkRegex = "(\\d+)\\.(\\d+)\\.(\\d+)"
+checkRegex = "python-(3)\\.(13)\\.(\\d+)-amd64\\.exe"
 checkReplace = "\\1.\\2.\\g<3>150"
-urlPage = "https://www.python.org/downloads/windows/"
+urlPage = ""
 urlRegex = "href=\"([^\"]*/python-3\\.13\\.\\d+-amd64\\.exe)\""
 urlPick = "highest"
 
