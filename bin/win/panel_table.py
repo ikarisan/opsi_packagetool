@@ -172,6 +172,9 @@ class ProductTable:
         # ueberhaupt etwas zu laden gibt (Ausgrauen des Knopfes).
         self.download_notes = {}
         self.fetchable = set()
+        # Je lokales Produkt die Zeichen der Vergleichsspalten - fuer
+        # "Ausstehendes" (panel_pending.plan()).
+        self.pending_rows = []
         for _column in status.V_COLUMNS:
             if self.arrows is not None:
                 self.tree.heading(_column, image=self.arrows[None])
@@ -222,6 +225,7 @@ class ProductTable:
         seen = set()
         self.download_notes = {}
         self.fetchable = set()
+        self.pending_rows = []
         try:
             dist_dir = status.dist_directory(ofwhttp.load_config())
         except Exception:  # noqa: BLE001 - ohne config.toml gilt dist/
@@ -273,6 +277,14 @@ class ProductTable:
             if info["can_fetch"]:
                 self.fetchable.add(product_id)
             tag = status.lines_marker(info)
+            # Gebaut ist der hochgeladene Stand, wenn das Paket unter
+            # build/ dieselbe Version hat. None: der Server sagt dazu
+            # nichts (alte Fassung von depot-list.py) oder nichts liegt dort.
+            built = uploaded.get("built") if uploaded else None
+            self.pending_rows.append({
+                "id": product_id, "marker": tag,
+                "built": None if built is None else built == values["server"],
+                **{column: values[column] for column in status.V_COLUMNS + ("url",)}})
 
             self.tree.insert("", "end", iid=product_id, text=product_id,
                         values=tuple(values[name] for name in COLUMNS),

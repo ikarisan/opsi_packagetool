@@ -311,6 +311,20 @@ class PanelButtonsTest(unittest.TestCase):
                 continue
             self.press(root, "Menue " + label, lambda m=menu, i=index: m.invoke(i))
 
+        # Menueknoepfe ("Ausstehendes"): ihre Eintraege entstehen erst beim
+        # Aufklappen (postcommand) - also erst das, dann jeden ausloesen.
+        menu_buttons = [widget for widget in self.all_widgets(root)
+                        if widget.winfo_class() == "TMenubutton"]
+        for button in menu_buttons:
+            menu = root.nametowidget(button.cget("menu"))
+            if str(menu.cget("postcommand")):
+                root.tk.eval(menu.cget("postcommand"))
+            for label, sub, index in self.menu_entries(root, menu, "/" + str(button.cget("text"))):
+                if sub.entrycget(index, "state") == "disabled":
+                    continue
+                self.press(root, "Menueknopf " + label, lambda m=sub, i=index: m.invoke(i))
+        self.assertTrue(menu_buttons, "Der Menueknopf Ausstehendes fehlt.")
+
         # Damit eine kaputte Erkennung nicht still nichts prueft. Gezaehlt
         # am 17.10.2026: 19 Knoepfe, 15 Menuepunkte.
         self.assertGreaterEqual(len(buttons), 15, "zu wenige Knoepfe gefunden")

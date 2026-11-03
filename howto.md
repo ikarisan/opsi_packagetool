@@ -896,6 +896,43 @@ even if you only click *Hochladen* (upload). *Paket bauen* (build package) on it
 increase anything; it builds whatever was uploaded last. That way nothing is increased twice if
 you upload first and build afterwards.
 
+**Everything that's pending, in one click:** the *Ausstehendes ▾* (pending) menu button next to
+*Alles ausführen* selects every product with a particular version difference and runs the right
+steps, so you don't have to pick the rows one by one. The number in brackets says how many
+products each entry affects:
+
+| Entry | Takes products where | Steps |
+|---|---|---|
+| *Neue Herstellerversionen übernehmen* (take new vendor versions) | vendor ⯈ local | *Von URL laden* → *Analysieren* → *Hochladen* → *Paket bauen* → *Paket abholen* |
+| *Lokale Änderungen bauen* (build local changes) | local ⯈, ✗, or ⛭ server | *Hochladen* → *Paket bauen* → *Paket abholen* |
+| *Gebaute Pakete einspielen* (deploy built packages) | server ⯈ depot | *Auf Depot einspielen* |
+| *Pakete nach dist/ abholen* (fetch packages to dist/) | server ⯈ or ✗ dist/ | *Paket abholen* |
+
+A window first lists the products and the steps: *Starten* (start) runs them, *Nur auswählen*
+(select only) just selects the rows so that you can apply any other step to them. Some
+differences are deliberately left out, and the window lists them grouped by reason:
+
+* a red ⯇ is never touched, because that would turn into a downgrade;
+* a product that's missing from the depot (✗) isn't deployed for the first time, because that
+  makes it visible to the clients, and that stays a decision for each product on its own;
+* deploying and fetching only take a state that's actually **built** on the server; anything
+  else needs *Lokale Änderungen bauen* first;
+* taking a new vendor version only works where *Von URL laden* fetches the current file (*URL*
+  column ✓ or ↻); with a fixed address containing a version number (! or ‼) it would fetch the
+  old file again;
+* building only takes products whose installer file is there and whose `probe.json` is current.
+
+The three lower entries need the server status and are greyed out without it. The window for the
+vendor versions says when they were last checked; if that was a while ago, run *Versionen prüfen*
+first. After *Von URL laden*, the confirmation window opens for each product as usual; *Verwerfen*
+(discard) only skips that one product. If the downloaded file has the same version as before, the
+product is skipped without opening the window: then the version check and the download disagree.
+Python 3.13 is an example: endoflife.date reported 3.13.18, but that release only exists as
+source code, so there was no newer Windows installer to download. The log says where to look
+(*Prüfadresse suchen …* or *Download-Adresse einrichten …*). The *Paketversion beim Hochladen erhöhen* tick box doesn't
+apply to these entries, otherwise every product on the list would get an extra package version;
+a new product version starts again at package version 1 anyway.
+
 **One SSH connection per phase, however many products are selected:** one for uploading (the
 archive or rsync, plus the manifest), one for *Paket bauen* and *Auf Depot einspielen* (deploy to
 depot) for all products together, one for fetching, and one for cleaning up. `opsi-build.sh`
@@ -3071,6 +3108,43 @@ Die Reihenfolge ist immer dieselbe, egal welche Schritte du wählst: erst alles 
 Server bauen, einspielen und abholen. Der Haken wirkt **beim Hochladen**, auch wenn du nur
 *Hochladen* anklickst. *Paket bauen* allein erhöht nichts, sondern baut den zuletzt
 hochgeladenen Stand. So wird nichts doppelt erhöht, wenn du erst hochlädst und dann baust.
+
+**Alles Ausstehende mit einem Klick:** Der Menüknopf *Ausstehendes ▾* neben *Alles ausführen*
+wählt alle Produkte mit einem bestimmten Versionsunterschied aus und führt die passenden Schritte
+aus, ohne dass du die Zeilen einzeln wählen musst. Die Zahl in Klammern nennt, wie viele Produkte
+ein Eintrag betrifft:
+
+| Eintrag | Erfasst Produkte mit | Schritte |
+|---|---|---|
+| *Neue Herstellerversionen übernehmen* | Hersteller ⯈ lokal | *Von URL laden* → *Analysieren* → *Hochladen* → *Paket bauen* → *Paket abholen* |
+| *Lokale Änderungen bauen* | lokal ⯈, ✗ oder ⛭ Server | *Hochladen* → *Paket bauen* → *Paket abholen* |
+| *Gebaute Pakete einspielen* | Server ⯈ Depot | *Auf Depot einspielen* |
+| *Pakete nach dist/ abholen* | Server ⯈ oder ✗ dist/ | *Paket abholen* |
+
+Vorher nennt ein Fenster Produkte und Schritte: *Starten* führt sie aus, *Nur auswählen* wählt
+nur die Zeilen aus, damit du einen beliebigen anderen Schritt darauf anwenden kannst. Manche
+Unterschiede bleiben bewusst draußen; das Fenster nennt sie, nach Grund zusammengefasst:
+
+* ein rotes ⯇ wird nie angefasst, daraus würde ein Downgrade;
+* ein Produkt, das auf dem Depot fehlt (✗), wird nicht erstmals eingespielt. Das macht es für die
+  Clients sichtbar und bleibt eine Entscheidung für jedes Produkt einzeln;
+* Einspielen und Abholen nehmen nur einen Stand, der auf dem Server auch **gebaut** ist; sonst
+  erst *Lokale Änderungen bauen*;
+* eine neue Herstellerversion nur, wo *Von URL laden* die aktuelle Datei holt (Spalte *URL* ✓
+  oder ↻). Bei einer festen Adresse mit Versionsnummer (! oder ‼) käme wieder die alte Datei;
+* gebaut werden nur Produkte, deren Installerdatei da ist und deren `probe.json` passt.
+
+Die drei unteren Einträge brauchen den Serverstand und sind ohne ihn ausgegraut. Das Fenster zu
+den Herstellerversionen nennt, wann sie zuletzt geprüft wurden; ist das länger her, vorher
+*Versionen prüfen*. Nach *Von URL laden* öffnet sich wie gewohnt für jedes Produkt das
+Bestätigungsfenster; *Verwerfen* überspringt nur dieses eine Produkt. Hat die geladene Datei
+dieselbe Version wie bisher, wird das Produkt ohne Fenster übersprungen: Dann sind sich
+Versionsprüfung und Download nicht einig. Beispiel Python 3.13: endoflife.date meldete 3.13.18,
+diese Version gibt es aber nur als Quellcode, also keinen neueren Windows-Installer zum Laden.
+Das Protokoll sagt, wo du nachsehen musst (*Prüfadresse suchen …* bzw. *Download-Adresse
+einrichten …*). Der Haken *Paketversion
+beim Hochladen erhöhen* gilt für diese Einträge nicht, sonst bekäme jedes Produkt der Liste eine
+zusätzliche Paketversion; eine neue Produktversion beginnt ohnehin wieder bei Paketversion 1.
 
 **Eine SSH-Verbindung je Phase, egal wie viele Produkte ausgewählt sind:** eine zum Hochladen
 (das Archiv bzw. rsync samt Merkzettel), eine für *Paket bauen* und *Auf Depot einspielen* aller

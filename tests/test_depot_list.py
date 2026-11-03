@@ -1146,6 +1146,80 @@ class ServerCommandTest(unittest.TestCase):
         self.assertNotIn('products/', command)
 
 
+class UnchangedVersionTest(unittest.TestCase):
+    """
+    "Neue Herstellerversionen uebernehmen": hat die geladene Datei keine
+    neue Version, wird das Produkt uebersprungen - vor dem
+    Bestaetigungsfenster. Der gemeldete Fall: Python 3.13.18 gab es nur
+    als Quellcode, geladen wurde wieder 3.13.17.
+    """
+
+    def probe(self, before, after, require=True):
+        lines = []
+        runner = RUNNER.Runner(log=lines.append, require_new_version=require)
+        with patch.object(RUNNER.review_mod, 'needs_installer', return_value=True), \
+                patch.object(RUNNER.review_mod, 'load_probe', return_value=before), \
+                patch.object(RUNNER.probe_mod, 'probe_product',
+                             return_value=(after, 'probe.json')), \
+                patch.object(RUNNER.probe_mod, 'version_message', return_value='Version'), \
+                patch.object(runner, 'check_result_before_create') as review:
+            try:
+                runner.step_probe('python3-13')
+                skipped = False
+            except RUNNER.Skipped:
+                skipped = True
+        return skipped, review, lines
+
+    def test_gleiche_version_wird_vor_dem_fenster_uebersprungen(self):
+        skipped, review, lines = self.probe({'version': '3.13.17150.0'},
+                                            {'version': '3.13.17150.0'})
+        self.assertTrue(skipped)
+        review.assert_not_called()
+        self.assertTrue(any('weiterhin die Version 3.13.17150.0' in line for line in lines))
+
+    def test_neue_version_geht_weiter_zum_fenster(self):
+        skipped, review, _lines = self.probe({'version': '3.13.17150.0'},
+                                             {'version': '3.13.18150.0'})
+        self.assertFalse(skipped)
+        review.assert_called_once()
+
+    def test_ohne_den_schalter_bleibt_alles_wie_bisher(self):
+        # "Von URL laden" und "Analysieren" einzeln: dort darf dieselbe
+        # Version gerade gewollt sein, etwa eine neu gebaute Datei.
+        skipped, review, _lines = self.probe({'version': '1.0'}, {'version': '1.0'},
+                                             require=False)
+        self.assertFalse(skipped)
+        review.assert_called_once()
+
+    def test_ohne_vorherige_oder_lesbare_version_wird_nicht_entschieden(self):
+        for before, after in (({}, {'version': '1.0'}), ({'version': '1.0'}, {}),
+                              (None, {'version': '1.0'})):
+            with self.subTest(before=before, after=after):
+                skipped, review, _lines = self.probe(before, after)
+                self.assertFalse(skipped)
+                review.assert_called_once()
+
+    def test_herstellerbuilds_mit_bindestrich_bleiben_verschieden(self):
+        skipped, _review, _lines = self.probe({'version': '26.04-1'}, {'version': '26.04-2'})
+        self.assertFalse(skipped)
+
+    def test_uebersprungenes_produkt_wird_nicht_hochgeladen_oder_gebaut(self):
+        runner = RUNNER.Runner(log=lambda _line: None, require_new_version=True)
+        runner.step_fetch = Mock(return_value='datei')
+        runner.step_sync = Mock()
+        runner.step_server = Mock()
+        with patch.object(RUNNER.os.path, 'isfile', return_value=True), \
+                patch.object(RUNNER.review_mod, 'needs_installer', return_value=True), \
+                patch.object(RUNNER.review_mod, 'load_probe', return_value={'version': '2'}), \
+                patch.object(RUNNER.probe_mod, 'probe_product',
+                             return_value=({'version': '2'}, 'probe.json')), \
+                patch.object(RUNNER.probe_mod, 'version_message', return_value='Version'):
+            ok, failed = runner.run(['python3-13'], ['fetch', 'probe', 'sync', 'build'])
+        self.assertEqual((ok, failed, runner.skipped), ([], [], ['python3-13']))
+        runner.step_sync.assert_not_called()
+        runner.step_server.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
 

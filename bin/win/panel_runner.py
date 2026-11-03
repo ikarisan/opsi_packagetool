@@ -258,9 +258,13 @@ IMAGE_MESSAGES = "__bildmeldungen__"
 
 class Runner:
     def __init__(self, log=print, bump=False, properties="keep",
-                 stop_on_error=False, review_hook=None):
+                 stop_on_error=False, review_hook=None, require_new_version=False):
         self.log = log
         self.bump = bump
+        # Fuer "Ausstehendes -> Neue Herstellerversionen uebernehmen": hat
+        # die frisch geladene Datei dieselbe Version wie vorher, wird das
+        # Produkt uebersprungen - siehe step_probe().
+        self.require_new_version = require_new_version
         self.properties = properties
         self.stop_on_error = stop_on_error
         # Setzt die grafische Oberflaeche: bekommt das Ergebnis der
@@ -348,7 +352,42 @@ class Runner:
             self.log("  Features: " + ", ".join(f["name"] for f in data["features"]))
         self.log("  geschrieben: " + out_path)
 
+        self.skip_unchanged_version(product_id, before, data)
         self.check_result_before_create(product_id, data, before)
+
+    def skip_unchanged_version(self, product_id, before, data):
+        """
+        Mit require_new_version: das Produkt ueberspringen, wenn die geladene
+        Datei keine neue Version gebracht hat.
+
+        Der Fall dahinter: Versionspruefung und Download sind sich nicht
+        einig. Python 3.13 etwa meldete endoflife.date als 3.13.18, fuer
+        Windows gab es aber nur 3.13.17 - jeder Lauf haette dieselbe Datei
+        geladen, das Bestaetigungsfenster gezeigt und dasselbe Paket neu
+        gebaut. Verglichen wird die Version der Installerdatei (probe.json
+        vorher und nachher), nicht die Produktversion: steht eine feste
+        [source] version, aendert die sich nie.
+
+        Vor dem Bestaetigungsfenster, damit es gar nicht erst aufgeht.
+        Ohne Version vorher oder nachher wird nichts entschieden. Genauer
+        Textvergleich: beide Werte stammen aus derselben Auslese, und
+        compare_versions() schnitte ein "-2" ab - zwei Herstellerbuilds
+        "26.04-1" und "26.04-2" galten dann als gleich.
+
+        @throws Skipped wenn die Version gleich geblieben ist
+        """
+        if not self.require_new_version:
+            return
+        old = str((before or {}).get("version") or "").strip()
+        new = str((data or {}).get("version") or "").strip()
+        if old and new and old == new:
+            self.log("  Die geladene Datei hat weiterhin die Version " + new
+                     + " - beim Hersteller gibt es keine neuere Datei zum Laden.")
+            self.log("  Meldet die Versionspruefung trotzdem eine neuere Version, "
+                     "passen Pruefadresse (checkUrl) und Download nicht zusammen: "
+                     "Produkt -> Pruefadresse suchen ... bzw. Download-Adresse "
+                     "einrichten ...")
+            raise Skipped()
 
     def step_edit(self, product_id):
         """

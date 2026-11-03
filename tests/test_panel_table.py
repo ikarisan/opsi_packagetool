@@ -182,6 +182,29 @@ class ProductTableTest(unittest.TestCase):
 
         self.assertEqual(self.column('alpha', 'local_server'), STATUS.V_BUILD[0])
 
+    def test_ausstehendes_bekommt_zeichen_und_bauzustand_je_zeile(self):
+        # alpha: lokal 1.2-3, auf dem Server 1.2-2 hochgeladen und gebaut,
+        # auf dem Depot 1.2-1. beta: hochgeladen, aber nicht gebaut.
+        self.table.set_server_status(
+            [{'id': 'intern_alpha', 'version': '1.2', 'package_version': '1'},
+             {'id': 'intern_beta', 'version': '4.5', 'package_version': '1'}],
+            [{'id': 'intern_alpha', 'version': '1.2', 'package_version': '2',
+              'built': '1.2-2'},
+             {'id': 'intern_beta', 'version': '4.5', 'package_version': '1',
+              'built': ''}])
+        self.table.refresh()
+
+        rows = {row['id']: row for row in self.table.pending_rows}
+        self.assertEqual(set(rows), {'alpha', 'beta'})
+        self.assertEqual(rows['alpha']['local_server'], STATUS.V_NEWER[0])
+        self.assertEqual(rows['alpha']['server_depot'], STATUS.V_NEWER[0])
+        self.assertIs(rows['alpha']['built'], True)
+        self.assertIs(rows['beta']['built'], False)
+        pending = _load('panel_pending', 'panel_pending.py')
+        result = pending.plan(self.table.pending_rows, self.table.queried)
+        self.assertEqual(result[pending.LOCAL]['products'], ['alpha', 'beta'])
+        self.assertEqual(result[pending.PUBLISH]['products'], ['alpha'])
+
     def test_was_nur_auf_dem_server_liegt_bekommt_eine_eigene_zeile(self):
         self.table.set_server_status(
             [{'id': 'intern_gamma', 'version': '9.9', 'package_version': '1'}], [])

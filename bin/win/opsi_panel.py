@@ -53,6 +53,7 @@ import panel_msu                       # noqa: E402
 import panel_package                   # noqa: E402
 import panel_checkurl                  # noqa: E402
 import panel_downloadurl               # noqa: E402
+import panel_pending                   # noqa: E402
 import panel_review                    # noqa: E402
 import panel_status as status          # noqa: E402
 import panel_table                     # noqa: E402
@@ -363,10 +364,11 @@ def run_gui():
             log_view.append(line)
 
     def all_buttons(container):
-        """Alle Buttons unterhalb eines Containers, beliebig tief."""
+        """Alle Buttons unterhalb eines Containers, beliebig tief - auch
+        Menueknoepfe wie "Ausstehendes", die keine ttk.Button sind."""
         found = []
         for child in container.winfo_children():
-            if isinstance(child, ttk.Button):
+            if isinstance(child, (ttk.Button, ttk.Menubutton)):
                 found.append(child)
             found.extend(all_buttons(child))
         return found
@@ -449,12 +451,18 @@ def run_gui():
         selected_products=selected_products,
         review_request=review_request)
 
-    def start(steps, need_selection=True, products=None, after=None):
+    def start(steps, need_selection=True, products=None, after=None, bump=None,
+              require_new_version=False):
         """
         products: ausdrueckliche Liste statt der Auswahl im Baum - fuer
         Aktionen, die ohne Auswahl sinnvoll ueber alles laufen.
         after: laeuft im Arbeitsfaden nach dem Durchgang, fuer eine
         abschliessende Zeile im Protokoll.
+        bump: None = der Haken "Paketversion erhoehen"; False schaltet ihn
+        fuer diesen Lauf ab (Ausstehendes - sonst bekaeme jedes Produkt
+        der Liste eine zusaetzliche Paketversion).
+        require_new_version: ein Produkt ueberspringen, dessen geladene
+        Datei keine neue Version hat (Runner.skip_unchanged_version()).
         """
         if state["busy"] or (state["worker"] and state["worker"].is_alive()):
             messagebox.showinfo("Läuft bereits",
@@ -480,9 +488,10 @@ def run_gui():
                                     "Mehrfachauswahl mit Strg oder Umschalt.")
             return
 
-        runner = runner_mod.Runner(log=emit, bump=bump_var.get(),
+        runner = runner_mod.Runner(log=emit, bump=bump_var.get() if bump is None else bump,
                         properties=prop_var.get(), stop_on_error=stop_var.get(),
-                        review_hook=review_request)
+                        review_hook=review_request,
+                        require_new_version=require_new_version)
         owner = begin_task("Läuft: " + ", ".join(
             runner_mod.display_step_label(s) for s in steps))
         if owner is None:
@@ -945,6 +954,48 @@ def run_gui():
                 "Wie „Alles ausführen“, zusätzlich wird das fertige Paket auf dem "
                 "Depot eingespielt. Danach steht es den Clients zur Verfügung.")
     state["runner_buttons"] = [everything, everything_publish]
+
+    # Ausstehendes: alle Unterschiede einer Art auf einmal, ohne die
+    # Zeilen einzeln zu waehlen - siehe panel_pending. Bewusst nicht in
+    # runner_buttons: es haengt nicht von der Auswahl ab, sondern waehlt
+    # selbst aus.
+    pending_button = ttk.Menubutton(actions, text="Ausstehendes ▾")
+    pending_menu = tk.Menu(pending_button, tearoff=False)
+    pending_button["menu"] = pending_menu
+    pending_button.pack(side="left", padx=(12, 3))
+    with_note(pending_button, panel_pending.MENU_TIP)
+
+    def do_pending(key):
+        if state["busy"] or (state["worker"] and state["worker"].is_alive()):
+            return
+        entry = panel_pending.plan(table.pending_rows, table.queried)[key]
+        checked = ""
+        if key == panel_pending.VENDOR:
+            checked = panel_pending.oldest_check(
+                versioncheck.read(product).get("checked_at", "")
+                for product in entry["products"])
+        choice = panel_pending.confirm(env, key, entry, checked)
+        if choice is None or not entry["products"]:
+            return
+        # Erst auswaehlen: so steht in der Liste, was gemeint ist - auch
+        # waehrend des Laufs und bei "Nur auswaehlen".
+        table.tree.selection_set(entry["products"])
+        table.tree.see(entry["products"][0])
+        if choice == panel_pending.START:
+            start(list(panel_pending.STEPS[key]), products=entry["products"], bump=False,
+                  require_new_version=key == panel_pending.VENDOR)
+
+    def fill_pending_menu():
+        """Beim Aufklappen neu: die Zahlen sollen zum aktuellen Stand passen."""
+        pending_menu.delete(0, "end")
+        entries = panel_pending.plan(table.pending_rows, table.queried)
+        for key, _label, _steps, _server in panel_pending.ACTIONS:
+            pending_menu.add_command(
+                label=panel_pending.menu_label(key, entries[key]),
+                command=lambda k=key: do_pending(k),
+                state="normal" if entries[key]["available"] else "disabled")
+
+    pending_menu.configure(postcommand=fill_pending_menu)
     with_note(prop_selection,
                 "Legt fest, welche Vorgabewerte der Properties beim Einspielen auf "
                 "dem Depot gelten. Mit keep bleiben die bisherigen Vorgaben des "
