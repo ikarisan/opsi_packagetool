@@ -141,7 +141,7 @@ in `INSTALLER_TYPES`, die Klartexte in `Sub_ofw_explain_exitcode`.
 | 6 | REBOOTING_SYSTEM | Neustart (kommt nur mit `/r`, das wir nicht benutzen) |
 | 7 | PASSWORD_ERROR | **fatal** — Kennwort fehlt oder falsch. Nicht in Dells Tabelle, belegt nur [bei einem Dritten][loftin] |
 | 9 | RPM_VERIFY_FAILED | **fatal** (Datei beschädigt oder manipuliert) |
-| 13 | erfolgreich, Folgeupdates offen | ok |
+| 13 | erfolgreich, Folgeupdates offen | **derzeit fatal**: Der Typ führt 13 nicht unter den Erfolgscodes, und das Produkt erlaubt nur `exitCodesOk = [0]`. Soll 13 als Erfolg zählen, gehört es in `install.exitCodesOk` |
 | 14 | Neustart nötig, Folgeupdates offen | Neustart |
 
 **Code 5 ist eine Beruhigung:** ein DUP auf dem falschen Modell bricht ab, ohne zu flashen,

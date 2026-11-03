@@ -4,9 +4,10 @@ Notiz zu der Frage, wie `[source] url` so gewählt wird, dass *Von URL laden* au
 nächsten Release des Herstellers noch funktioniert. Die Datei hält fest, was gemessen
 wurde, damit die Untersuchung nicht zweimal gemacht werden muss.
 
-Stand: 30. September 2026. Die Produkttabellen sind an diesem Tag gemessen; die Bewertung
-der Werkzeuge (BeautifulSoup, Selenium, winget) stammt aus der ersten Fassung und gilt
-unverändert.
+Stand: 30. September 2026. Die Tabellen der Untersuchung sind an diesem Tag gemessen; die
+Bewertung der Werkzeuge (BeautifulSoup, Selenium, winget) stammt aus der ersten Fassung und
+gilt unverändert. Der Abschnitt *Stand der Produkte in diesem Repository* ist am
+03.11.2026 neu erhoben.
 
 > **Umgesetzt am 30.09.2026.** Die Adresse lässt sich jetzt **ablesen statt eintragen**:
 > `urlPage`, `urlRegex` und `urlPick` in `[source]` (siehe howto.md, *Download-Adressen,
@@ -146,7 +147,8 @@ Zwei Punkte dafür:
   fest verdrahteter Filter auf `x64` findet Letzteres nicht.
 * Die GitHub-API erlaubt ohne Anmeldung 60 Anfragen pro Stunde und IP. Für diesen Zweck
   reichlich, aber erwähnenswert: Die Versionsprüfung fragt dieselbe Schnittstelle bereits
-  fünfmal je Durchlauf.
+  fünfmal je Durchlauf. (Seit 08.10.2026 lässt sich unter `[github] token` in
+  `config.toml` ein Token hinterlegen; es geht nur an `api.github.com`.)
 
 ### 3. Weder noch
 
@@ -276,7 +278,8 @@ Seiten sich nicht lesen lassen.
 
 ## Stand der Produkte in diesem Repository
 
-32 Produkte, Stand 30.09.2026. Dieselbe Einteilung zeigt die Spalte **URL** im Panel.
+38 Produkte, Stand 03.11.2026 (am 30.09.2026 waren es 32). Dieselbe Einteilung zeigt die
+Spalte **URL** im Panel; erhoben mit derselben Funktion (`panel_status.product_status()`).
 
 ### Versionslose Adresse eingetragen — bleibt gültig (✓)
 
@@ -290,45 +293,56 @@ Seiten sich nicht lesen lassen.
 | `vcredist-14-x64`, `vcredist-14-x86` | `aka.ms/vc14/vc_redist.x64.exe` bzw. `…x86.exe` |
 | `visualstudio-code` | `code.visualstudio.com/sha/download?build=stable&os=win32-x64` |
 | `win11-defender-signatures` | `go.microsoft.com/fwlink/?LinkID=121721&arch=x64` |
-| `win11-ms-edge-enterprise` | `go.microsoft.com/fwlink/?LinkID=2093437` |
+| `win11-ms-edge-enterprise` | `go.microsoft.com/fwlink/?LinkID=2093437` (eingetragen mit `http://`) |
 | `win11-webview2-runtime` | `go.microsoft.com/fwlink/?linkid=2124701` |
 | `putty` | `the.earth.li/~sgtatham/putty/latest/w64/putty-64bit-installer.msi` — seit 30.09.2026, vorher mit `0.85` im Namen |
+| `sizer4` | `www.brianapps.net/sizer4/sizer4_dev673.msi` — **Vorsicht:** `673` ist die Buildnummer. Das Panel erkennt nur Versionen mit Punkt und zeigt deshalb ✓; mit dem nächsten Build veraltet die Adresse trotzdem |
 
 ### Adresse wird abgelesen — bleibt gültig (↻)
 
-Alle am 30.09.2026 live geprüft: Seite geholt, Ausdruck ausgewertet, gefundene Adresse per
-Kopfzeilen angefragt (Typ und Größe passen, kein Download).
+Alle am 03.11.2026 live aufgelöst: Seite geholt und Ausdruck ausgewertet (kein Download).
 
-| Produkt | urlPage | trifft am 30.09.2026 |
+| Produkt | urlPage | trifft am 03.11.2026 |
 |---|---|---|
-| `7zip`, `git-scm`, `greenshot`, `keepassxc`, `notepadplusplus` | leer — die GitHub-API aus `checkUrl` | u. a. `npp.8.9.8.1.Installer.x64.msi`, `Git-2.56.0-64-bit.exe` |
-| `python3-13`, `python3-14` | `python.org/downloads/windows/`, `urlPick = "highest"` | `python-3.13.15-amd64.exe` (aus 16 Treffern), `python-3.14.7-amd64.exe` |
+| `7zip`, `git-scm`, `greenshot`, `keepassxc`, `notepadplusplus`, `xca` | leer — die GitHub-API aus `checkUrl` | u. a. `7z2605-x64.msi`, `Git-2.56.0.4-64-bit.exe`, `KeePassXC-2.8.0-x64.msi`, `xca-2.9.0-win64.msi` |
+| `python3-13` | leer — die Windows-Downloadseite aus `checkUrl`, `urlPick = "highest"` | `python-3.13.17-amd64.exe` (aus 18 Treffern) |
+| `python3-14` | `python.org/downloads/windows/`, `urlPick = "highest"` | `python-3.14.10-amd64.exe` (aus 11 Treffern) |
 | `tortoise-git` | `tortoisegit.org/download/` | `TortoiseGit-2.19.1.0-64bit.msi` — Links dort ohne Anführungszeichen und ohne Schema (`href=//download…`) |
-| `zabbix-agent2` | `cdn.zabbix.com/…/stable/7.4/{version}/` | `zabbix_agent2-7.4.15-windows-amd64-openssl.msi` |
-| `libreoffice` | `download.documentfoundation.org/libreoffice/stable/{version}/win/x86_64/` | `LibreOffice_26.8.0_Win_x86-64.msi` |
+| `zabbix-agent2` | `cdn.zabbix.com/…/stable/7.4/{version}/` | `zabbix_agent2-7.4.16-windows-amd64-openssl.msi` |
+| `libreoffice` | `download.documentfoundation.org/libreoffice/stable/{version}/win/x86_64/` | `LibreOffice_26.8.1_Win_x86-64.msi` |
 
-Bei python.org fiel dabei ein Fehler im Werkzeug auf: der Server liefert gzip, auch wenn die
-Anfrage das nicht anbietet, und `ofwhttp.get_text()` packte es nicht aus. Behoben.
+Bei python.org fiel am 30.09.2026 ein Fehler im Werkzeug auf: der Server liefert gzip, auch
+wenn die Anfrage das nicht anbietet, und `ofwhttp.get_text()` packte es nicht aus. Behoben.
+
+`python3-13` fragt seit 03.11.2026 die Windows-Downloadseite statt endoflife.date: 3.13
+bekommt nur noch Sicherheitskorrekturen, und die erscheinen ohne Windows-Installer. Die
+Prüfung meldete 3.13.18, geladen wurde aber immer wieder 3.13.17. Dieselbe Umstellung steht
+für `python3-14` an, sobald 3.14 diese Phase erreicht.
 
 ### Adresse enthält die Version — bricht beim nächsten Release (!)
 
 | Produkt | Adresse | Anmerkung |
 |---|---|---|
-| `zabbix-agent2-lts-7` | `cdn.zabbix.com/zabbix/binaries/stable/7.0/7.0.30/…` | ohne `checkUrl`, also ohne `{version}`. Mit einer Versionsprüfung für die 7.0-Linie ginge es wie bei `zabbix-agent2` |
+| `inkscape` | `inkscape.org/gallery/item/59504/inkscape-1.4.4_2026-05-05_…` | Galerie-Eintrag je Release; Prüfung über Chocolatey |
+| `paint.net` | `github.com/paintdotnet/release/releases/download/v5.1.12/…` | GitHub-Release mit ZIP (siehe *Der Installer im ZIP-Archiv*); ließe sich mit *Download-Adresse einrichten …* ablesen |
+| `pdfxchange-v11` | `www.pdf-xchange.com/downloads/EditorV11.x64.msi?version=11.1.0.0` | Version im Abfrageteil; Prüfung über Chocolatey |
+| `zabbix-agent2-lts-7` | `cdn.zabbix.com/zabbix/binaries/stable/7.0/7.0.31/…` | ohne `checkUrl`, also ohne `{version}`. Mit einer Versionsprüfung für die 7.0-Linie ginge es wie bei `zabbix-agent2` |
 
 ### Ohne Adresse — Datei von Hand in `files/` (–)
 
-`brother-ptouch-editor6`, `dell-latitude5501-bios`, `filezilla`,
-`pdfxchange-v11`, `sizer4`, `win11-25h2-cumulative`, `win11-defender-platform`,
-`win11-dotnet-framework-4`.
+`acrobat-reader`, `brother-pt-9700pc-driver`, `brother-ptouch-editor5`,
+`brother-ptouch-editor6`, `dell-latitude5501-bios`, `filezilla`, `win11-25h2-cumulative`,
+`win11-defender-platform`, `win11-dotnet-framework-4`.
 
 Dazu `notepadplusplus-extensions`: `source.type = "files"` — das Paket rollt eigene Dateien
 aus und braucht gar keine Adresse.
 
 Dass hier keine Adresse steht, heißt nicht, dass die Version unbekannt bliebe: FileZilla
-und PDF-XChange werden über Chocolatey geprüft. Ohne Prüfung bleiben nur die Fälle, in denen es nichts Maschinenlesbares gibt —
-das Dell-BIOS, die Defender-Plattform, Sizer, der Brother-Editor — und die MSU-Pakete, die
-statt einer Version das Erscheinungsdatum tragen.
+wird über Chocolatey geprüft (die Downloadseite erzeugt ihre Links per JavaScript, und die
+Links sind zeitlich begrenzt signiert). Ohne Prüfung bleiben die Fälle, in denen es nichts
+Maschinenlesbares gibt — das Dell-BIOS, die Defender-Plattform, Acrobat Reader, die
+Brother-Programme und der Brother-Treiber — und die MSU-Pakete, die statt einer Version das
+Erscheinungsdatum tragen.
 
 ---
 
@@ -376,10 +390,11 @@ später unverständlich scheitern.
 Wie der Hersteller seine Datei genannt hat, hält `fetch.py` in `probe.json` unter
 `vendor_filename` fest.
 
-Seit 30.09.2026 dazu: `versioncheck.resolve_download()` liest die Adresse ab,
-`evaluate_download()` wertet einen Ausdruck ohne Netz aus (davon lebt das Ausprobieren im
-Dialog), `ofwhttp.probe_details()` nennt zur gefundenen Adresse Typ und Größe, und
-`downloadurl.py <id>` zeigt alles zusammen auf der Kommandozeile.
+Seit 30.09.2026 dazu, heute in `bin/win/downloadurl.py`: `resolve()` liest die Adresse ab,
+`evaluate()` wertet einen Ausdruck ohne Netz aus (davon lebt das Ausprobieren im Dialog),
+`candidates()` nennt alle Dateien einer Seite, `ofwhttp.probe_details()` nennt zur
+gefundenen Adresse Typ und Größe, und `downloadurl.py <id>` zeigt alles zusammen auf der
+Kommandozeile.
 
 ---
 
@@ -405,6 +420,10 @@ Bewusst **nicht** gebaut: eine zweite, „einfache“ Schreibweise für GitHub (
 Dateimuster statt Ausdruck). Sie wäre für GitHub bequemer, aber ein zweiter Weg zum selben
 Ziel — zwei Formate, zwei Fehlerquellen, und für alle anderen Hersteller bliebe der
 Ausdruck ohnehin. Stattdessen nimmt der Dialog dem Benutzer das Schreiben des Ausdrucks ab.
+Seit 03.11.2026 auch dann, wenn die richtige Datei nicht vorn steht oder der Hersteller
+sein Namensschema geändert hat (KeePassXC 2.8.0: `…-Win64.msi` wurde `…-x64.msi`): Die
+Liste *Dateien auf der Seite* zeigt alle Dateien der geholten Seite, ein Doppelklick bildet
+aus der gewählten den Ausdruck. Gespeichert wird weiterhin ein Ausdruck, keine Position.
 
 ### Nach dem Review (06.10.2026)
 

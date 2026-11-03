@@ -524,8 +524,13 @@ OUTLOOK läuft"). Ein unangekündigter Neustart über einem offenen Dokument kos
 nicht nur Zeit.
 
 **Der Preis, ausdrücklich:** das Update ist dann abgelegt, aber nicht angewendet. Bis zum
-nächsten Neustart ist der Client **nicht** gepatcht, und Lauf 2 findet erst dann statt. Das
-Log warnt deutlich. Dasselbe gilt für `reboot_policy = "suppress"`.
+nächsten Neustart ist der Client **nicht** gepatcht. Das Log warnt deutlich. Dasselbe gilt
+für `reboot_policy = "suppress"`.
+
+**Wann Lauf 2 dann stattfindet, ist ungeprüft.** Ohne `ExitWindows` endet das Skript
+normal, und opsi dürfte den ActionRequest zurücksetzen — die Nachprüfung käme dann erst
+beim nächsten `setup`, nicht beim nächsten Neustart. Dieselbe offene Frage steht in
+[dell-bios.md](dell-bios.md); im Code-Review ist sie Befund B2.
 
 ### Nur installieren, nie entfernen
 
@@ -718,8 +723,11 @@ Nichts davon lässt sich ohne einen Windows-Client entscheiden:
    von opsi greift.
 4. **Ob nach dem Neustart ein zweiter nötig ist.** Dafür ist `Attempt` bis 2 vorgesehen;
    ob es gebraucht wird, zeigt erst der Betrieb.
-5. **Ob `/LogPath` mit Anführungszeichen um den Pfad zurechtkommt.** Dieselbe offene Frage
-   wie bei `/l=` des Dell-DUP.
+   Und: **wann Lauf 2 bei unterdrücktem Neustart stattfindet** (`suppress` oder ein Prozess
+   aus `rebootBlockingProcesses`) — beim nächsten Neustart oder erst beim nächsten `setup`.
+5. **Ob `/LogPath` mit Anführungszeichen um den Pfad zurechtkommt.** Beim Dell-DUP ist das
+   für `/l=` geklärt — Dell erlaubt die Anführungszeichen ausdrücklich (siehe
+   [dell-bios.md](dell-bios.md)); für DISM ist es nicht dokumentiert.
 
 ## Nicht Teil davon
 

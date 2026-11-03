@@ -245,23 +245,31 @@ including rsync on both ends:
       WSL-SSH/rsync: in Ordnung
 ```
 
-On the archive route, the WSL check is dropped and one step remains. With
-`internet_test = true` under `[proxy]` in `bin/win/config.toml`, the test also checks whether
-`https://www.google.com/` can be reached through the proxy, as a last step
-(`Internetzugang ueber: …`). It's off by default, because on a computer without internet it
-would run into a timeout every time. Windows SSH working doesn't
+On the archive route, the WSL check is dropped and one step remains. Windows SSH working doesn't
 mean the server can also be reached from WSL. The WSL test doesn't copy any keys or start a
 sync. With `wsl_key_copy = true`, the copy of the key in WSL must already exist; if it's
 missing, the test says so explicitly. Uploading still creates that copy by itself. Host keys in
-WSL are handled exactly as they are when uploading.
+WSL are handled exactly as they are when uploading; WSL keeps its own `known_hosts`, separate
+from Windows.
+
+With `internet_test = true` under `[proxy]` in `bin/win/config.toml`, the test also checks
+whether `https://www.google.com/` can be reached through the proxy, as a last step
+(`Internetzugang ueber: …`). It's off by default, because on a computer without internet it
+would run into a timeout every time.
 
 If SSH reports an error straight away instead of hanging, that's intentional: it never asks for
 a password. Nearly always, the only thing missing is the key on the server.
 
+Before **every** SSH connection, not just the test, the panel checks the private key: if the
+file named under `identity_file` doesn't exist, has a passphrase, or can be read by other users,
+the action stops with a message that names the cause and the fix. Without this check, SSH would
+only report ‘Permission denied (publickey)’ and exit code 255.
+
 **Every time it starts**, the panel syncs the tools with the server: `bin/`, `common/`,
 `framework.toml`, and, if present, `framework.local.toml` are uploaded if they differ from what's
 on the server; products aren't. The log only mentions it when something was actually uploaded.
-Without a connection to the server, the sync stays silent.
+Without a connection to the server, the sync stays silent; a missing or unusable key is reported,
+though, because it doesn't fix itself.
 
 **Explanations:** if you hold the mouse over a button, a field, or a column header, an
 explanation appears next to the pointer after a moment, and in the status bar at the same time.
@@ -372,7 +380,8 @@ file in place by hand and rename it yourself, that clue doesn't exist.
 ### 3.3 Writing product.toml
 
 The easiest way is to copy an existing one: `products/7zip/product.toml` for an MSI,
-`products/notepadplusplus/product.toml` for an EXE. Then adapt it:
+`products/filezilla/product.toml` for an EXE (NSIS, like the Notepad++ installer). Then adapt
+it:
 
 ```toml
 [product]
@@ -387,7 +396,7 @@ version = 1
 
 [source]
 installer = "files/npp-x64.exe"
-type      = "inno"                  # see below
+type      = "nsis"                  # see below
 version   = ""                      # empty = read from the file
 
 [detect]
@@ -929,9 +938,9 @@ first. After *Von URL laden*, the confirmation window opens for each product as 
 product is skipped without opening the window: then the version check and the download disagree.
 Python 3.13 is an example: endoflife.date reported 3.13.18, but that release only exists as
 source code, so there was no newer Windows installer to download. The log says where to look
-(*Prüfadresse suchen …* or *Download-Adresse einrichten …*). The *Paketversion beim Hochladen erhöhen* tick box doesn't
-apply to these entries, otherwise every product on the list would get an extra package version;
-a new product version starts again at package version 1 anyway.
+(*Prüfadresse suchen …* or *Download-Adresse einrichten …*). The *Paketversion beim Hochladen
+erhöhen* tick box doesn't apply to these entries, otherwise every product on the list would get
+an extra package version; a new product version starts again at package version 1 anyway.
 
 **One SSH connection per phase, however many products are selected:** one for uploading (the
 archive or rsync, plus the manifest), one for *Paket bauen* and *Auf Depot einspielen* (deploy to
@@ -1086,9 +1095,17 @@ is updated. Closing the window doesn't undo settings that have already been save
 A fourth source has no button, because it can't be searched, but it has helped twice already:
 **[endoflife.date](https://endoflife.date)** lists the current releases of each version branch
 for every product, as JSON and at a stable address. For LibreOffice (`/api/libreoffice.json`, the
-first entry is the latest cycle) and for Python (`/api/python/3.13.json`, field `latest`), that's
+first entry is the latest cycle) and for Python (`/api/python/3.14.json`, field `latest`), that's
 the cleanest way. python.org does have an API, but it returns 268 releases in ascending order,
 from which you can't pick ‘the latest 3.13’ with a path.
+
+**Caveat for Python:** once a branch only receives security fixes, its releases come out as
+source code only, without a Windows installer. endoflife.date reports them all the same (3.13.18
+in November 2026), and *Von URL laden* then keeps fetching the previous installer. For such a
+branch, query the Windows download page instead: `python3-13` uses
+`checkUrl = "https://www.python.org/downloads/windows/"` with
+`checkRegex = "python-(3)\\.(13)\\.(\\d+)-amd64\\.exe"`; the page lists the newest installer of
+each branch first.
 
 ### Picking the right entry from a list
 
@@ -1260,10 +1277,10 @@ page links to, in the page's order. By default only files the framework can proc
 `.msi`, `.exe`, `.msu`, and `.zip` (*Von URL laden* unpacks a ZIP archive). Untick *nur
 verwendbare Installer* (usable installers only) to see everything: checksums, signatures,
 packages for other systems, and formats there's no installer type for here (`.7z`, `.msix`,
-`.appx`, `.cab`). The file the current expression
-chooses is highlighted in green. Double-clicking a file (or *Ausdruck aus Auswahl*, expression
-from selection) builds the expression from that file, the same way *Vorschlag einsetzen* does,
-and says below whether it matches exactly this file. That helps when the right file isn't the
+`.appx`, `.cab`). The file the current expression chooses is highlighted in green.
+Double-clicking a file (or *Ausdruck aus Auswahl*, expression from selection) builds the
+expression from that file, the same way *Vorschlag einsetzen* does, and says below whether it
+matches exactly this file. That helps when the right file isn't the
 first match or when the vendor has changed the naming scheme. KeePassXC, for example, renamed
 `…-Win64.msi` to `…-x64.msi` with 2.8.0, and the release lists more than 50 files. What's saved is
 always an expression, never the position in the list: the position shifts as soon as the vendor
@@ -1627,10 +1644,11 @@ reaches the server with the tool sync when the panel starts, or with *Hochladen*
 
 **After *Hochladen*, *Paket bauen* (build package), *Auf Depot einspielen* (deploy to depot),
 and *Server-Ordner bereinigen* (clean up server folders)**, whether on their own or as part of
-*Alles ausführen* (run everything), the panel fetches the server status itself as soon as at
-least one product has succeeded. So the list already shows the new state afterwards. This
-doesn't happen after an abort. If only the query fails, the log says so, and the run before it
-still counts as successful.
+*Alles ausführen* (run everything), the panel fetches the server status itself as soon as one of
+these steps may have changed the server, even if some products failed. So the list already shows
+the new state afterwards. After an abort, it doesn't fetch; instead, the server columns are marked
+as unknown and the log asks you to fetch the status again. If only the query fails, the log says
+so, and the run before it still counts as successful.
 
 For the depot, it asks `opsi-cli package list`, the same source the WebGUI gets its list from.
 The numbers in the log tell you how many products were found on the depot and in the repository
@@ -1804,6 +1822,8 @@ column.
 | `Es ist kein Weg angegeben, die Installation zu erkennen` (no way of detecting the installation is given) | no `displayName`, no `versionCommand`, and no `exePath` | set one of them; see 3.3 |
 | Product is always skipped after the first time | the package version doesn't match the `DisplayVersion` on the client | the log gives the correct value for `source.version` |
 | SSH error straight away, without a password prompt | the public key isn't on the server | *Server* menu → *Public Key anzeigen* (show public key) |
+| `Die Schluesseldatei gibt es nicht`, `Der private Schluessel hat zu offene Rechte`, or `… mit einer Passphrase geschuetzt` (key file missing / rights too open / protected by a passphrase) | the key under `[server] identity_file` is missing or can't be used without input; checked before every SSH connection | the message gives the path or the `icacls` commands; see 2.1 |
+| `REMOTE HOST IDENTIFICATION HAS CHANGED` when uploading via rsync, then code 255 | the server's host key has changed (for example after the SSH server's algorithms were restricted); WSL keeps its own `known_hosts` | check the fingerprint on the server itself (`ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub`), then remove the old entry with `wsl -e ssh-keygen -R <host>` |
 | Every step takes about 15 s but works | the server name resolves to an IPv6 address that can't be reached | `address_family = "ipv4"` in `config.toml`; the connection test points this out |
 | `rsync: connection unexpectedly closed`, code 255 | key permissions: WSL sees Windows files as 0777 | fixed automatically (`wsl_key_copy`); otherwise `transport = "scp"` |
 | Windows SSH works, but WSL reports a timeout or `Destination Host Unreachable` | with several local IP addresses, WSL picks the wrong source address | check the addresses with `wsl -e ip -j address show`, set the right local IP under `[server] wsl_source_ip`, and repeat the connection test |
@@ -2160,7 +2180,7 @@ python bin\win\versioncheck.py [product ...]
 ```
 
 Asks the vendor and writes `check.json`; with no arguments, for all products that have a
-`checkUrl`.
+`checkUrl` or a download rule (`urlRegex`).
 
 ```bash
 python bin\win\downloadurl.py notepadplusplus
@@ -2466,24 +2486,31 @@ Ordnung sein; auf dem rsync-Weg wird zusätzlich WSL-SSH samt rsync auf beiden S
       WSL-SSH/rsync: in Ordnung
 ```
 
-Auf dem Archivweg fällt die WSL-Prüfung weg, und es bleibt ein Schritt. Mit
-`internet_test = true` unter `[proxy]` in `bin/win/config.toml` prüft der Test als letzten
-Schritt zusätzlich, ob `https://www.google.com/` über den Proxy erreichbar ist
-(`Internetzugang ueber: …`). Das ist standardmäßig aus, weil es am Rechner ohne Internet jedes
-Mal in eine Zeitüberschreitung liefe. Dass Windows-SSH
+Auf dem Archivweg fällt die WSL-Prüfung weg, und es bleibt ein Schritt. Dass Windows-SSH
 funktioniert, heißt noch nicht, dass der Server auch aus WSL erreichbar ist. Der WSL-Test
 kopiert keine Schlüssel und startet keinen Abgleich. Mit `wsl_key_copy = true` muss die Kopie
 des Schlüssels in WSL schon vorhanden sein; fehlt sie, sagt der Test das ausdrücklich. Das
 Hochladen legt diese Kopie weiterhin selbst an. Hostschlüssel in WSL werden genauso behandelt
-wie beim Hochladen.
+wie beim Hochladen; WSL führt dafür eine eigene `known_hosts`, getrennt von Windows.
+
+Mit `internet_test = true` unter `[proxy]` in `bin/win/config.toml` prüft der Test als letzten
+Schritt zusätzlich, ob `https://www.google.com/` über den Proxy erreichbar ist
+(`Internetzugang ueber: …`). Das ist standardmäßig aus, weil es am Rechner ohne Internet jedes
+Mal in eine Zeitüberschreitung liefe.
 
 Meldet SSH sofort einen Fehler, statt zu hängen, ist das Absicht: Es wird grundsätzlich nie nach
 einem Passwort gefragt. Fast immer fehlt dann nur der Schlüssel auf dem Server.
 
+Vor **jeder** SSH-Verbindung, nicht nur beim Test, prüft das Panel den privaten Schlüssel: Gibt
+es die unter `identity_file` genannte Datei nicht, hat sie eine Passphrase oder können andere
+Benutzer sie lesen, bricht die Aktion mit einer Meldung ab, die Ursache und Abhilfe nennt. Ohne
+diese Prüfung meldete SSH nur „Permission denied (publickey)“ und Rückgabewert 255.
+
 **Bei jedem Start** gleicht das Panel die Werkzeuge mit dem Server ab: `bin/`, `common/`,
 `framework.toml` und, falls vorhanden, `framework.local.toml` werden übertragen, wenn sie sich
 vom Stand auf dem Server unterscheiden – Produkte nicht. Im Protokoll steht nur dann etwas, wenn
-wirklich etwas übertragen wurde. Ohne Verbindung zum Server bleibt der Abgleich stumm.
+wirklich etwas übertragen wurde. Ohne Verbindung zum Server bleibt der Abgleich stumm; ein
+fehlender oder unbrauchbarer Schlüssel wird aber gemeldet, denn der behebt sich nicht von selbst.
 
 **Erklärungen:** Hältst du die Maus über einen Knopf, ein Feld oder eine Spaltenüberschrift,
 erscheint nach kurzer Zeit eine Erklärung neben dem Mauszeiger und gleichzeitig in der
@@ -2593,7 +2620,8 @@ selbst um, gibt es diesen Anhaltspunkt nicht.
 ### 3.3 product.toml schreiben
 
 Am einfachsten kopierst du eine vorhandene: `products/7zip/product.toml` für eine MSI,
-`products/notepadplusplus/product.toml` für eine EXE. Dann passt du sie an:
+`products/filezilla/product.toml` für eine EXE (NSIS, wie der Notepad++-Installer). Dann passt
+du sie an:
 
 ```toml
 [product]
@@ -2608,7 +2636,7 @@ version = 1
 
 [source]
 installer = "files/npp-x64.exe"
-type      = "inno"                  # siehe unten
+type      = "nsis"                  # siehe unten
 version   = ""                      # leer = aus der Datei lesen
 
 [detect]
@@ -3301,9 +3329,17 @@ Eine vierte Quelle hat keinen Knopf, weil sie sich nicht durchsuchen lässt. Sie
 zweimal geholfen: **[endoflife.date](https://endoflife.date)** führt für jedes Produkt die
 aktuellen Stände pro Versionszweig, als JSON und unter einer stabilen Adresse. Für LibreOffice
 (`/api/libreoffice.json`, der erste Eintrag ist der neueste Zyklus) und für Python
-(`/api/python/3.13.json`, Feld `latest`) ist das der sauberste Weg. python.org hat zwar eine API,
+(`/api/python/3.14.json`, Feld `latest`) ist das der sauberste Weg. python.org hat zwar eine API,
 liefert aber 268 Releases in aufsteigender Reihenfolge, aus denen sich „das neueste 3.13“ nicht
 mit einem Pfad herausgreifen lässt.
+
+**Vorsicht bei Python:** Bekommt ein Zweig nur noch Sicherheitskorrekturen, erscheinen seine
+Releases nur noch als Quellcode, ohne Windows-Installer. endoflife.date meldet sie trotzdem
+(3.13.18 im November 2026), und *Von URL laden* holt dann immer wieder den vorigen Installer.
+Für einen solchen Zweig fragst du stattdessen die Windows-Downloadseite: `python3-13` nimmt
+`checkUrl = "https://www.python.org/downloads/windows/"` mit
+`checkRegex = "python-(3)\\.(13)\\.(\\d+)-amd64\\.exe"`; die Seite nennt den neuesten
+Installer jedes Zweigs zuerst.
 
 ### Den richtigen Eintrag aus einer Liste greifen
 
@@ -3833,9 +3869,11 @@ Start des Panels bzw. mit *Hochladen* auf den Server.
 
 **Nach *Hochladen*, *Paket bauen*, *Auf Depot einspielen* und *Server-Ordner bereinigen***,
 einzeln oder als Teil von *Alles ausführen*, ruft das Panel den Serverstand selbst ab, sobald
-mindestens ein Produkt geklappt hat. Die Liste zeigt danach also schon den neuen Stand. Nach
-einem Abbruch passiert das nicht. Scheitert nur die Abfrage, steht das im Protokoll, und der Lauf
-davor gilt trotzdem als gelungen.
+einer dieser Schritte den Server verändert haben kann, auch wenn einzelne Produkte gescheitert
+sind. Die Liste zeigt danach also schon den neuen Stand. Nach einem Abbruch wird nicht abgerufen;
+stattdessen gelten die Serverspalten als unbekannt, und das Protokoll bittet, den Stand erneut
+abzurufen. Scheitert nur die Abfrage, steht das im Protokoll, und der Lauf davor gilt trotzdem als
+gelungen.
 
 Für das Depot wird `opsi-cli package list` gefragt, also dieselbe Quelle, aus der auch die WebGUI
 ihre Liste bezieht. Die Zahlen im Protokoll sagen, wie viele Produkte auf dem Depot und im
@@ -4005,6 +4043,8 @@ ist dazu da, Platz zu schaffen, nicht zum Aufräumen, und braucht deshalb keine 
 | `Es ist kein Weg angegeben, die Installation zu erkennen` | weder `displayName` noch `versionCommand` noch `exePath` | eins davon setzen, siehe 3.3 |
 | Produkt wird nach dem ersten Mal immer übersprungen | die Paketversion passt nicht zur `DisplayVersion` auf dem Client | das Log nennt den richtigen Wert für `source.version` |
 | SSH-Fehler sofort, ohne Passwortabfrage | der Public Key ist nicht auf dem Server | Menü *Server* → *Public Key anzeigen* |
+| `Die Schluesseldatei gibt es nicht`, `Der private Schluessel hat zu offene Rechte` oder `… mit einer Passphrase geschuetzt` | der Schlüssel unter `[server] identity_file` fehlt oder ist ohne Eingabe nicht benutzbar; geprüft vor jeder SSH-Verbindung | die Meldung nennt den Pfad bzw. die `icacls`-Befehle; siehe 2.1 |
+| `REMOTE HOST IDENTIFICATION HAS CHANGED` beim Hochladen über rsync, danach Code 255 | der Host-Schlüssel des Servers hat sich geändert (etwa nach dem Einschränken der Algorithmen des SSH-Servers); WSL führt eine eigene `known_hosts` | den Fingerabdruck am Server selbst prüfen (`ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub`), dann den alten Eintrag mit `wsl -e ssh-keygen -R <host>` entfernen |
 | Jeder Schritt dauert etwa 15 s, funktioniert aber | der Servername löst auf eine nicht erreichbare IPv6-Adresse auf | `address_family = "ipv4"` in der `config.toml`; der Verbindungstest weist darauf hin |
 | `rsync: connection unexpectedly closed`, Code 255 | Rechte des Schlüssels: WSL sieht Windows-Dateien als 0777 | wird automatisch behoben (`wsl_key_copy`); sonst `transport = "scp"` |
 | Windows-SSH funktioniert, WSL meldet Timeout oder `Destination Host Unreachable` | WSL wählt bei mehreren lokalen IP-Adressen die falsche Quelladresse | Adressen mit `wsl -e ip -j address show` prüfen, die passende lokale IP unter `[server] wsl_source_ip` eintragen und den Verbindungstest wiederholen |
@@ -4363,7 +4403,7 @@ python bin\win\versioncheck.py [produkt ...]
 ```
 
 Fragt beim Hersteller nach und schreibt `check.json`; ohne Angabe für alle Produkte mit
-`checkUrl`.
+`checkUrl` oder einer Download-Regel (`urlRegex`).
 
 ```bash
 python bin\win\downloadurl.py notepadplusplus

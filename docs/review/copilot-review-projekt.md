@@ -6,7 +6,8 @@ Gebrauchsanweisung.
 
 - **Schwerpunkt** sind Fehler in der Programmlogik und lohnende Verbesserungen. Sicherheit
   ist ausdrücklich nicht das Thema; dafür gibt es `docs/review/copilot-review-download.md`.
-- **Das Projekt ist groß** (rund 20 000 Zeilen Python und opsi-script). Ein Durchgang über
+- **Das Projekt ist groß** (rund 26 000 Zeilen Python, Shell und opsi-script, Stand
+  November 2026). Ein Durchgang über
   alles wird oberflächlich. Besser: zuerst den ganzen Prompt einfügen und **nur Teil A**
   bearbeiten lassen, danach je Nachricht „Bearbeite jetzt Teil B“ usw. Die Teile sind so
   geschnitten, dass jeder für sich steht.
@@ -59,7 +60,8 @@ selbst in Frage zu stellen nicht.
 2. **Zielsysteme haben kein Internet.** Alles, was der Client braucht, steckt im Paket.
 3. **Nur Windows x64, Installation immer für alle Benutzer.** opsi-script läuft dabei als
    32-Bit-Prozess (Umleitung von `system32` nach `SysWOW64`).
-4. **Ausschließlich Standardbibliothek**, Python ab 3.12 (`tomllib`). Keine Abhängigkeiten.
+4. **Ausschließlich Standardbibliothek**, Python ab 3.11 (`tomllib`; auf dem Server 3.12 aus
+   Ubuntu 24.04). Keine Abhängigkeiten.
 5. **Kein Produktwissen im Code.** Nichts darf auf ein bestimmtes Programm zugeschnitten
    sein; was ein Produkt braucht, steht in seiner `product.toml`.
 6. **Geraten wird nicht, und es wird nicht still ausgewichen.** Bei mehreren Kandidaten
@@ -178,7 +180,7 @@ wichtigsten zuerst, jeweils mit geschätztem Aufwand (klein/mittel/groß) und Nu
 - **Doppelte Logik:** dieselbe Regel an zwei oder mehr Stellen, die auseinanderlaufen kann
   (Versionsvergleich, Lesen von `product.toml`, Pfadbildung, Fehlermeldungen).
 - **Toter Code:** Funktionen, Parameter, Zweige, Konstanten, die niemand mehr benutzt.
-- **Zu große Einheiten:** `review.py` (≈2900 Zeilen) und `generate.py` (≈2700 Zeilen). Wo
+- **Zu große Einheiten:** `review.py` (≈3000 Zeilen) und `generate.py` (≈2900 Zeilen). Wo
   ließe sich ein Teil sauber herauslösen, ohne alles umzubauen?
 - **Prüfbarkeit:** Logik, die nur im Fenster steckt und deshalb keine Tests hat.
 - **Fehlermeldungen,** die nicht sagen, was zu tun ist.

@@ -3,8 +3,9 @@
 Zum Einfügen in GitHub Copilot Chat (VS Code, Modus **Agent** oder **Ask** mit
 `#codebase`). Der Prompt steht unter der Linie; alles darüber ist Gebrauchsanweisung.
 
-- Der Prompt nennt den Commit vor dem Umbau (`ec9a0e8`). Er funktioniert deshalb vor und
-  nach dem Commit der Änderungen.
+- Der Prompt nennt den Commit vor dem Umbau (`a70177b`; vor der Bereinigung der
+  Git-Historie im Oktober 2026 hieß er `ec9a0e8`). Er funktioniert deshalb vor und nach dem
+  Commit der Änderungen.
 - Copilot soll **nichts ändern**, nur berichten. Wer Korrekturen will, fordert sie danach
   je Befund einzeln an.
 - Der Bericht ist lang. Bei einem Modell mit kleinem Kontext die Teile A bis E einzeln
@@ -48,7 +49,7 @@ Dann diese Dateien vollständig, nicht nur in Ausschnitten:
 | `bin/win/review.py` | Felder `url*` in `FIELDS`, `URL_TIPS`, `check_field_value()` |
 | `tests/test_downloadurl.py`, `tests/test_archive.py`, `tests/test_versioncheck.py` | die Tests dazu |
 
-Was sich geändert hat, zeigt `git diff ec9a0e8` — das ist der Stand vor dem Umbau. Zeigt
+Was sich geändert hat, zeigt `git diff a70177b` — das ist der Stand vor dem Umbau. Zeigt
 `git status` unversionierte Dateien (`downloadurl.py`, `archive.py`, die beiden neuen
 Testdateien), stehen sie nicht im Diff; lies sie ganz.
 

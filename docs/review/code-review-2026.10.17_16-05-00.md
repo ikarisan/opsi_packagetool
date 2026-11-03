@@ -1,6 +1,11 @@
 # Code-Review: offene Punkte
 
-Stand: 17.10.2026, 16:05 Uhr, `main` bei `f06e611`.
+Stand: 17.10.2026, 16:05 Uhr, `main` bei `5472f79`.
+
+> **Nachgesehen am 03.11.2026** bei `84dd31b`: Seit dem Review-Stand haben sich von den
+> betroffenen Dateien nur `generate.py`, `panel_status.py` und `archive_sync.py` geändert,
+> an anderen Stellen. Alle Punkte unten bestehen unverändert. Die Commit-IDs sind seit der
+> Bereinigung der Git-Historie (Oktober 2026) neu: `5472f79` hieß vorher `f06e611`.
 
 Diese Datei führt **nur noch auf, was offen ist**. Alles andere aus dem Review vom 15. und
 16.10.2026 ist umgesetzt und durch Tests abgesichert (1 133 Tests, 5 übersprungen wegen
@@ -10,7 +15,7 @@ Die ausführlichen Berichte (Teil A bis E, Gesamtbilanz, Statusdateien) sind ent
 stehen in der Git-Geschichte, etwa:
 
 ```bash
-git show f06e611:docs/review-teil-b.md
+git show 5472f79:docs/review-teil-b.md
 ```
 
 Die Befundnummern (B1, C7, …) sind die aus diesen Berichten. Jeder Punkt unten wurde am
@@ -30,7 +35,7 @@ Abschnitt 3). Bis dahin keinen dieser Punkte als behoben markieren.
 | Nr. | Schwere | Stelle | Was passiert | Richtung der Korrektur |
 |---|---|---|---|---|
 | B1 | kritisch | `ofw-detect.opsiinc`, Nachprüfung nach der Installation | Verlangt ist 2.0, vorhanden 1.0, `overinstall` aktiv; der Installer meldet 0 und ändert nichts. Die abweichende (oder unlesbare) Version wird nur gewarnt, der Marker für 2.0 wird trotzdem geschrieben. | Fehlenden oder abweichenden Versionsnachweis als Fehler behandeln; zulässige Abweichungen ausdrücklich erlauben. |
-| B2 | kritisch | `ofw-core.opsiinc`, `Sub_ofw_warn_unfinished` | MSU-/BIOS-Update ist nur bereitgestellt, `reboot_policy = "suppress"` oder ein Neustartblocker verhindert den Neustart. Das Skript endet normal, obwohl der Zielstand nicht nachgewiesen ist. Dazu widersprechen sich `docs/windows-updates.md` (zweiter Lauf „gegeben“) und `docs/dell-bios.md` (offene Frage). | Unbestätigten Zustand nicht als Erfolg abschließen und die spätere Nachprüfung sichern, ohne die Neustartunterdrückung zu umgehen. |
+| B2 | kritisch | `ofw-core.opsiinc`, `Sub_ofw_warn_unfinished` | MSU-/BIOS-Update ist nur bereitgestellt, `reboot_policy = "suppress"` oder ein Neustartblocker verhindert den Neustart. Das Skript endet normal, obwohl der Zielstand nicht nachgewiesen ist. Der Widerspruch zwischen `docs/windows-updates.md` (zweiter Lauf „gegeben“) und `docs/dell-bios.md` (offene Frage) ist seit 03.11.2026 behoben: beide nennen die Frage offen. | Unbestätigten Zustand nicht als Erfolg abschließen und die spätere Nachprüfung sichern, ohne die Neustartunterdrückung zu umgehen. |
 | B3 | kritisch | `ofw-detect.opsiinc` (Payload-Prüfung), `ofw-post.opsiinc` | Ersetzen einer vorhandenen Zieldatei scheitert, die alte Datei bleibt liegen und besteht beim Typ `files` die Nachprüfung (geprüft wird nur „existiert“). Bei anderen Typen wird Zusatz-Payload sogar erst nach der Verifikation kopiert. | Kopierfehler als Fehler übernehmen, Zusatz-Payload nach dem Kopieren prüfen. Keine SHA256-Prüfung. |
 | B4 | hoch | `uninstall.opsiscript`, Aufruf `Sub_ofw_cleanup` | Vorprüfung oder Deinstallation scheitert, die konfigurierten Aufräumpfade und Registry-Schlüssel werden trotzdem gelöscht (`delete -sf`). | Aufräumen nur nach erreichtem Deinstallationszustand. |
 | B5 | hoch | `ofw-detect.opsiinc`, Zustand `awaiting-reboot` | Nach endgültig gescheiterter Nachprüfung bleibt der Marker auf `awaiting-reboot`. Jeder neue setup-Auftrag prüft nur erneut, installiert aber nicht neu – auch nicht bei einer neuen Paketversion, weil der Marker nicht an Version und Ziel gebunden ist. (Rest des früheren Verdachtsfalls F2; der Erfolgspfad ist korrigiert.) | Endgültigen Fehler von offener Nachprüfung unterscheiden, Wiederholungsweg festlegen, Paket- und Zielidentität im Marker prüfen. |
@@ -100,7 +105,8 @@ eine davon schließen will, braucht eine eigene Entscheidung.
 - **Produktive Abläufe:** Übertragen, Bauen und Einspielen auf dem Server mit echten
   Produkten. Geprüft wurden nur synthetische Fälle, schreibend ausschließlich in einem
   isolierten, danach entfernten Verzeichnis.
-- **Vollständiger Abgleich der Dokumentation** mit dem Code (README, howto, `docs/`).
+- **Vollständiger Abgleich der Dokumentation** mit dem Code: `howto.md` und `docs/` am
+  03.11.2026 abgeglichen, `README.md` steht noch aus.
 
 ---
 
