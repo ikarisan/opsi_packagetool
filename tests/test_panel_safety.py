@@ -187,12 +187,14 @@ class PanelSafetyTest(unittest.TestCase):
                 namespace[name]()
                 dialog.assert_not_called()
 
-    def connection_test(self, mode, native_error=None, wsl_error=None, cancelled=False):
+    def connection_test(self, mode, native_error=None, wsl_error=None, cancelled=False,
+                        config=None):
         server = types.SimpleNamespace(
             mode=mode, target="opsi@server",
             test=Mock(side_effect=native_error), test_wsl=Mock(side_effect=wsl_error))
         http = types.SimpleNamespace(
-            load_config=Mock(return_value={}), resolve_proxy=Mock(return_value="direct"),
+            load_config=Mock(return_value={} if config is None else config),
+            resolve_proxy=Mock(return_value="direct"),
             resolve_final_url=Mock())
         emit = Mock()
         owner = object()
@@ -206,8 +208,10 @@ class PanelSafetyTest(unittest.TestCase):
         namespace["do_test"]()
         return server, http, [call.args[0] for call in emit.call_args_list]
 
+    INTERNET_ON = {"proxy": {"internet_test": True}}
+
     def test_connection_checks_wsl_separately_for_rsync(self):
-        server, http, lines = self.connection_test("rsync")
+        server, http, lines = self.connection_test("rsync", config=self.INTERNET_ON)
         server.test.assert_called_once()
         server.test_wsl.assert_called_once()
         http.resolve_final_url.assert_called_once()
@@ -215,14 +219,31 @@ class PanelSafetyTest(unittest.TestCase):
         self.assertTrue(any("[3/3]" in line for line in lines))
 
     def test_connection_does_not_require_wsl_for_archive_mode(self):
-        server, http, lines = self.connection_test("scp")
+        server, http, lines = self.connection_test("scp", config=self.INTERNET_ON)
         server.test.assert_called_once()
         server.test_wsl.assert_not_called()
         http.resolve_final_url.assert_called_once()
         self.assertFalse(any("WSL" in line for line in lines))
+        self.assertTrue(any("[2/2] Internetzugang" in line for line in lines))
+
+    def test_internet_test_is_off_by_default(self):
+        for mode, steps in (("scp", "[1/1]"), ("rsync", "[2/2]")):
+            with self.subTest(mode=mode):
+                server, http, lines = self.connection_test(mode)
+                server.test.assert_called_once()
+                http.resolve_final_url.assert_not_called()
+                self.assertFalse(any("Internet" in line for line in lines))
+                self.assertTrue(any(steps in line for line in lines))
+
+    def test_internet_test_needs_a_real_boolean(self):
+        _server, http, lines = self.connection_test(
+            "scp", config={"proxy": {"internet_test": "true"}})
+        http.resolve_final_url.assert_not_called()
+        self.assertTrue(any("internet_test muss true oder false" in line for line in lines))
 
     def test_wsl_connection_failure_is_visible_and_does_not_hide_native_result(self):
-        server, http, lines = self.connection_test("rsync", wsl_error=ValueError("source unavailable"))
+        server, http, lines = self.connection_test("rsync", wsl_error=ValueError("source unavailable"),
+                                                  config=self.INTERNET_ON)
         server.test.assert_called_once()
         self.assertTrue(any("WSL" in line and "FEHLER" in line for line in lines))
         self.assertFalse(any("WSL-SSH/rsync: in Ordnung" in line for line in lines))
@@ -233,7 +254,8 @@ class PanelSafetyTest(unittest.TestCase):
         server.test_wsl.assert_called_once()
 
     def test_cancelled_connection_check_does_not_start_wsl_or_internet(self):
-        server, http, _ = self.connection_test("rsync", cancelled=True)
+        server, http, _ = self.connection_test("rsync", cancelled=True,
+                                                config=self.INTERNET_ON)
         server.test_wsl.assert_not_called()
         http.resolve_final_url.assert_not_called()
 

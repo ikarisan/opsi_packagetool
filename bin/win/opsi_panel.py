@@ -533,11 +533,28 @@ def run_gui():
             logfile.set_action("conntest")
             emit("")
             emit("--- Verbindungstest")
+            # Der Internettest ist abgeschaltet, solange [proxy]
+            # internet_test nicht ausdruecklich true ist: Er sagt nur, ob
+            # eine einzelne Seite erreichbar ist, und kostet am Rechner
+            # ohne Internet jedes Mal eine Zeitueberschreitung.
+            internet = False
+            try:
+                http_cfg = ofwhttp.load_config()
+                wanted = (http_cfg.get("proxy") or {}).get("internet_test", False)
+                if isinstance(wanted, bool):
+                    internet = wanted
+                else:
+                    emit("WARNUNG: [proxy] internet_test muss true oder false sein "
+                         "- der Internettest entfaellt.")
+            except Exception as exc:  # noqa: BLE001
+                emit("WARNUNG: config.toml nicht lesbar, der Internettest entfaellt: "
+                     + str(exc))
+            extra = 1 if internet else 0
             server = None
-            test_count = 2
+            test_count = 1 + extra
             try:
                 server = runner_mod.Runner(log=emit).server()
-                test_count = 3 if server.mode == "rsync" else 2
+                test_count = (2 if server.mode == "rsync" else 1) + extra
                 emit("[1/{0}] Windows-SSH nach ".format(test_count) + server.target)
                 server.test(log=emit)
                 emit("      Windows-SSH: in Ordnung")
@@ -547,18 +564,18 @@ def run_gui():
                 return
             if server is not None and server.mode == "rsync":
                 try:
-                    emit("[2/3] WSL-SSH fuer rsync nach " + server.target)
+                    emit("[2/{0}] WSL-SSH fuer rsync nach ".format(test_count)
+                         + server.target)
                     server.test_wsl(log=emit)
                     emit("      WSL-SSH/rsync: in Ordnung")
                 except Exception as exc:  # noqa: BLE001
                     emit("      WSL-SSH/rsync FEHLER: " + str(exc))
-            if state["cancelled"]:
+            if state["cancelled"] or not internet:
                 return
             try:
-                proxy = ofwhttp.resolve_proxy(ofwhttp.load_config())
+                proxy = ofwhttp.resolve_proxy(http_cfg)
                 emit("[{0}/{0}] Internetzugang ueber: ".format(test_count) + str(proxy))
-                ofwhttp.resolve_final_url("https://www.7-zip.org/",
-                                          ofwhttp.load_config())
+                ofwhttp.resolve_final_url("https://www.google.com/", http_cfg)
                 emit("      Internet: in Ordnung")
             except Exception as exc:  # noqa: BLE001
                 emit("      Internet FEHLER: " + str(exc))
@@ -1122,6 +1139,11 @@ def run_gui():
                         for path in dropped:
                             emit("    entfaellt: " + path)
                 emit("")
+            except transport.KeyProblem as exc:
+                # Ein nicht erreichbarer Server ist beim Start kein Grund zu
+                # melden - ein fehlender oder unbrauchbarer Schluessel schon:
+                # der behebt sich nicht von selbst.
+                emit("FEHLER: Server-Werkzeugabgleich nicht moeglich:\n" + str(exc))
             except Exception as exc:  # noqa: BLE001
                 if transferring:
                     emit("FEHLER: Server-Werkzeugabgleich unvollstaendig: " + str(exc))

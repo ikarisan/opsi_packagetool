@@ -50,31 +50,64 @@ You only do this once.
 
 ### 2.1 SSH key
 
-Create a **separate key just for building packages**:
+Create a **separate key just for building packages**. In Windows PowerShell (the PowerShell
+that comes with Windows, version 5.1):
 
-```bash
-ssh-keygen -t ed25519 -f ~/.ssh/opsi_paketbau -C "opsi-paketbau" -N ""
+```powershell
+ssh-keygen -t ecdsa -a 1000 -b 521 -f "$env:USERPROFILE\.ssh\opsi_paketbau" -C "opsi-paketbau" -N '""'
 ```
 
-Two of those options matter:
+`~\.ssh` doesn't work here: Windows PowerShell only expands `~` for its own commands, not for
+external programs such as `ssh-keygen`.
 
-**`-f ~/.ssh/opsi_paketbau`**: without `-f`, `ssh-keygen` writes to `~/.ssh/id_ed25519`. If
-your personal key is already there, it's overwritten after a single prompt. A file name of its
-own rules that out.
+Four of those options matter:
 
-**`-N ""`**: the key gets no passphrase. That's deliberate here, because every call runs with
+**`-t ecdsa -b 521`**: the opsi server's SSH daemon only accepts ECDSA keys with 521 bits.
+Don't leave out `-b 521`: without it, `ssh-keygen` creates a 256-bit ECDSA key, and the server
+rejects it. This shows the length; the output has to start with `521`:
+
+```powershell
+ssh-keygen -l -f "$env:USERPROFILE\.ssh\opsi_paketbau.pub"
+```
+
+**`-f "$env:USERPROFILE\.ssh\opsi_paketbau"`**: without `-f`, `ssh-keygen` writes to
+`.ssh\id_ecdsa`. If your personal key is already there, it's overwritten after a single prompt.
+A file name of its own rules that out.
+
+**`-N '""'`**: the key gets no passphrase. That's deliberate here, because every call runs with
 `BatchMode=yes` and can't unlock a protected key. Otherwise the login fails with a misleading
 ‘Permission denied (publickey)’.
+
+> [!WARNING]
+> `-N '""'` is right **only in Windows PowerShell 5.1**. PowerShell 7 passes the two quote
+> characters on literally, and the key silently gets the passphrase `""`. In PowerShell 7 and in
+> the Command Prompt, write `-N ""` instead. (In Windows PowerShell 5.1, `-N ""` fails with
+> ‘option requires an argument -- N’ and creates nothing.) `$PSVersionTable.PSVersion` shows which
+> PowerShell you're in.
+
+**`-a 1000`**: the number of KDF rounds that protect a passphrase against guessing. Without a
+passphrase it has no effect; it only matters if you set one.
 
 If you do want a passphrase, that works too, but then the key has to be loaded into the
 ssh-agent:
 
-```bash
-ssh-add ~/.ssh/opsi_paketbau
+```powershell
+ssh-add "$env:USERPROFILE\.ssh\opsi_paketbau"
 ```
 
-For that, the *OpenSSH Authentication Agent* service has to be running. The connection test in
-the panel recognizes both cases and tells you in plain language what to do.
+For that, the *OpenSSH Authentication Agent* service has to be running.
+
+ssh also ignores a private key that other users can read (‘UNPROTECTED PRIVATE KEY FILE’). On
+Windows, that happens when the key inherits rights from a folder that the *Users* group can
+read. This command restricts the key to your account alone:
+
+```powershell
+icacls "$env:USERPROFILE\.ssh\opsi_paketbau" /reset
+icacls "$env:USERPROFILE\.ssh\opsi_paketbau" /inheritance:r /grant:r "${env:USERNAME}:F"
+```
+
+The connection test in the panel tells these cases apart (passphrase, rights too open, key not
+readable) and tells you in plain language what to do.
 
 ### 2.2 Setting the project name and product prefix
 
@@ -202,19 +235,21 @@ without the empty console window next to it. Keep the `.py` for running without 
 
 In the *Server* menu, choose *Public Key anzeigen* (show public key), copy the key, and add it
 to `~/.ssh/authorized_keys` on the server. Then choose *Server* → *Verbindung testen* (test
-connection). Windows SSH and internet access must both be fine; on the rsync route, WSL SSH is
-checked as well, including rsync on both ends:
+connection). Windows SSH must be fine; on the rsync route, WSL SSH is checked as well,
+including rsync on both ends:
 
 ```
-[1/3] Windows-SSH nach opsiadmin@opsi.firma.lan
+[1/2] Windows-SSH nach opsiadmin@opsi.firma.lan
       Windows-SSH: in Ordnung
-[2/3] WSL-SSH fuer rsync nach opsiadmin@opsi.firma.lan
+[2/2] WSL-SSH fuer rsync nach opsiadmin@opsi.firma.lan
       WSL-SSH/rsync: in Ordnung
-[3/3] Internetzugang ueber: Direktverbindung ohne Proxy
-      Internet: in Ordnung
 ```
 
-On the archive route, the WSL check is dropped and two steps remain. Windows SSH working doesn't
+On the archive route, the WSL check is dropped and one step remains. With
+`internet_test = true` under `[proxy]` in `bin/win/config.toml`, the test also checks whether
+`https://www.google.com/` can be reached through the proxy, as a last step
+(`Internetzugang ueber: …`). It's off by default, because on a computer without internet it
+would run into a timeout every time. Windows SSH working doesn't
 mean the server can also be reached from WSL. The WSL test doesn't copy any keys or start a
 sync. With `wsl_key_copy = true`, the copy of the key in WSL must already exist; if it's
 missing, the test says so explicitly. Uploading still creates that copy by itself. Host keys in
@@ -2182,31 +2217,64 @@ Das machst du genau einmal.
 
 ### 2.1 SSH-Schlüssel
 
-Leg einen **eigenen Schlüssel nur für den Paketbau** an:
+Leg einen **eigenen Schlüssel nur für den Paketbau** an. In Windows PowerShell (der PowerShell,
+die Windows mitbringt, Version 5.1):
 
-```bash
-ssh-keygen -t ed25519 -f ~/.ssh/opsi_paketbau -C "opsi-paketbau" -N ""
+```powershell
+ssh-keygen -t ecdsa -a 1000 -b 521 -f "$env:USERPROFILE\.ssh\opsi_paketbau" -C "opsi-paketbau" -N '""'
 ```
 
-Auf zwei Angaben kommt es an:
+`~\.ssh` funktioniert hier nicht: Windows PowerShell ersetzt `~` nur bei seinen eigenen Befehlen,
+nicht bei externen Programmen wie `ssh-keygen`.
 
-**`-f ~/.ssh/opsi_paketbau`**: Ohne `-f` schreibt `ssh-keygen` nach `~/.ssh/id_ed25519`. Liegt
-dort schon dein persönlicher Schlüssel, ist er nach einer einzigen Rückfrage überschrieben.
-Ein eigener Dateiname verhindert das.
+Auf vier Angaben kommt es an:
 
-**`-N ""`**: Der Schlüssel bekommt keine Passphrase. Das ist hier Absicht, denn alle Aufrufe
+**`-t ecdsa -b 521`**: Der SSH-Dienst des opsi-Servers nimmt nur ECDSA-Schlüssel mit 521 Bit
+an. Lass `-b 521` nicht weg: Ohne erzeugt `ssh-keygen` einen ECDSA-Schlüssel mit 256 Bit, und
+der Server lehnt ihn ab. Dieser Befehl zeigt die Länge; die Ausgabe muss mit `521` beginnen:
+
+```powershell
+ssh-keygen -l -f "$env:USERPROFILE\.ssh\opsi_paketbau.pub"
+```
+
+**`-f "$env:USERPROFILE\.ssh\opsi_paketbau"`**: Ohne `-f` schreibt `ssh-keygen` nach
+`.ssh\id_ecdsa`. Liegt dort schon dein persönlicher Schlüssel, ist er nach einer einzigen
+Rückfrage überschrieben. Ein eigener Dateiname verhindert das.
+
+**`-N '""'`**: Der Schlüssel bekommt keine Passphrase. Das ist hier Absicht, denn alle Aufrufe
 laufen mit `BatchMode=yes` und können einen geschützten Schlüssel nicht entsperren. Die
 Anmeldung scheitert sonst mit einem irreführenden „Permission denied (publickey)“.
+
+> [!WARNING]
+> `-N '""'` stimmt **nur in Windows PowerShell 5.1**. PowerShell 7 reicht die beiden
+> Anführungszeichen wörtlich weiter, und der Schlüssel bekommt unbemerkt die Passphrase `""`.
+> In PowerShell 7 und in der Eingabeaufforderung schreibst du stattdessen `-N ""`. (In Windows
+> PowerShell 5.1 scheitert `-N ""` mit „option requires an argument -- N“ und legt nichts an.)
+> `$PSVersionTable.PSVersion` zeigt, in welcher PowerShell du bist.
+
+**`-a 1000`**: Die Zahl der KDF-Runden, die eine Passphrase gegen Durchprobieren schützen. Ohne
+Passphrase wirkt sie nicht; sie zählt erst, wenn du eine setzt.
 
 Wenn du doch eine Passphrase willst, geht das auch. Dann muss der Schlüssel im ssh-agent
 liegen:
 
-```bash
-ssh-add ~/.ssh/opsi_paketbau
+```powershell
+ssh-add "$env:USERPROFILE\.ssh\opsi_paketbau"
 ```
 
-Dafür muss der Dienst *OpenSSH Authentication Agent* laufen. Der Verbindungstest im Panel
-erkennt beide Fälle und sagt dir im Klartext, was zu tun ist.
+Dafür muss der Dienst *OpenSSH Authentication Agent* laufen.
+
+Außerdem ignoriert ssh einen privaten Schlüssel, den andere Benutzer lesen können („UNPROTECTED
+PRIVATE KEY FILE“). Unter Windows passiert das, wenn der Schlüssel Rechte von einem Ordner erbt,
+den die Gruppe *Benutzer* lesen darf. Dieser Befehl beschränkt den Schlüssel auf dein Konto:
+
+```powershell
+icacls "$env:USERPROFILE\.ssh\opsi_paketbau" /reset
+icacls "$env:USERPROFILE\.ssh\opsi_paketbau" /inheritance:r /grant:r "${env:USERNAME}:F"
+```
+
+Der Verbindungstest im Panel unterscheidet diese Fälle (Passphrase, zu offene Rechte,
+Schlüssel nicht lesbar) und sagt dir im Klartext, was zu tun ist.
 
 ### 2.2 Projektname und Produkt-Präfix festlegen
 
@@ -2336,20 +2404,21 @@ leere Konsolenfenster daneben. Die `.py` brauchst du für den Betrieb ohne Fenst
 immer dann, wenn du die Ausgabe mitlesen willst.
 
 Im Menü *Server* → *Public Key anzeigen* den Schlüssel kopieren und auf dem Server in
-`~/.ssh/authorized_keys` eintragen. Dann *Server* → *Verbindung testen*. Windows-SSH und der
-Internetzugang müssen in Ordnung sein; auf dem rsync-Weg wird zusätzlich WSL-SSH samt rsync auf
-beiden Seiten geprüft:
+`~/.ssh/authorized_keys` eintragen. Dann *Server* → *Verbindung testen*. Windows-SSH muss in
+Ordnung sein; auf dem rsync-Weg wird zusätzlich WSL-SSH samt rsync auf beiden Seiten geprüft:
 
 ```
-[1/3] Windows-SSH nach opsiadmin@opsi.firma.lan
+[1/2] Windows-SSH nach opsiadmin@opsi.firma.lan
       Windows-SSH: in Ordnung
-[2/3] WSL-SSH fuer rsync nach opsiadmin@opsi.firma.lan
+[2/2] WSL-SSH fuer rsync nach opsiadmin@opsi.firma.lan
       WSL-SSH/rsync: in Ordnung
-[3/3] Internetzugang ueber: Direktverbindung ohne Proxy
-      Internet: in Ordnung
 ```
 
-Auf dem Archivweg fällt die WSL-Prüfung weg, und es bleiben zwei Schritte. Dass Windows-SSH
+Auf dem Archivweg fällt die WSL-Prüfung weg, und es bleibt ein Schritt. Mit
+`internet_test = true` unter `[proxy]` in `bin/win/config.toml` prüft der Test als letzten
+Schritt zusätzlich, ob `https://www.google.com/` über den Proxy erreichbar ist
+(`Internetzugang ueber: …`). Das ist standardmäßig aus, weil es am Rechner ohne Internet jedes
+Mal in eine Zeitüberschreitung liefe. Dass Windows-SSH
 funktioniert, heißt noch nicht, dass der Server auch aus WSL erreichbar ist. Der WSL-Test
 kopiert keine Schlüssel und startet keinen Abgleich. Mit `wsl_key_copy = true` muss die Kopie
 des Schlüssels in WSL schon vorhanden sein; fehlt sie, sagt der Test das ausdrücklich. Das

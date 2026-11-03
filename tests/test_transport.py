@@ -125,10 +125,11 @@ class WslSourceIpTest(unittest.TestCase):
 
     def test_native_commands_are_not_bound_or_dependent_on_wsl(self):
         server = self.server(wsl_source_ip="192.168.201.2")
-        with patch.object(TRANSPORT.os.path, "isfile", return_value=False), \
+        key = ["-i", server.identity]
+        with patch.object(server, "require_usable_key"), \
                 patch.object(TRANSPORT.subprocess, "run") as run:
-            self.assertEqual(server.ssh_base(), ["ssh", *TRANSPORT.SSH_OPTIONS, "opsi@server"])
-            self.assertEqual(server.scp_base(), ["scp", *TRANSPORT.SSH_OPTIONS])
+            self.assertEqual(server.ssh_base(), ["ssh", *TRANSPORT.SSH_OPTIONS, *key, "opsi@server"])
+            self.assertEqual(server.scp_base(), ["scp", *TRANSPORT.SSH_OPTIONS, *key])
         run.assert_not_called()
 
     def test_sync_uses_bound_ssh_and_quotes_key_path(self):
@@ -223,6 +224,130 @@ class WslConnectionTest(unittest.TestCase):
             with self.assertRaisesRegex(TRANSPORT.TransportError, "WSL"):
                 server._wsl_identity(Mock(), prepare=False)
         opened.assert_not_called()
+
+
+# Meldungen von ssh-keygen -y -P "" -f <schluessel>, wie sie OpenSSH
+# tatsaechlich ausgibt: OpenSSH fuer Windows 9.5 (Rechte per ACL) und
+# OpenSSH unter Linux (Rechte als Oktalwert).
+WINDOWS_TOO_OPEN = (
+    "Bad permissions. Try removing permissions for user: "
+    "VORDEFINIERT\\\\Benutzer (S-1-5-32-545) on file C:/Users/u/.ssh/k.\n"
+    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
+    "@         WARNING: UNPROTECTED PRIVATE KEY FILE!          @\n"
+    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
+    "Permissions for 'C:\\\\Users\\\\u\\\\.ssh\\\\k' are too open.\n"
+    "It is required that your private key files are NOT accessible by others.\n"
+    "This private key will be ignored.\n"
+    'Load key "C:\\\\Users\\\\u\\\\.ssh\\\\k": bad permissions')
+LINUX_TOO_OPEN = (
+    "Permissions 0744 for 'opsi_paketbau' are too open.\n"
+    "It is recommended that your private key files are NOT accessible by others.\n"
+    "This private key will be ignored.\n"
+    "bad permissions: ignore key: opsi_paketbau")
+WITH_PASSPHRASE = ('Load key "C:\\\\Users\\\\u\\\\.ssh\\\\k": incorrect passphrase '
+                   'supplied to decrypt private key')
+
+
+class KeyProblemTest(unittest.TestCase):
+    def server(self):
+        return TRANSPORT.Server({"server": {
+            "host": "server", "user": "opsi", "remote_path": "/repo",
+            "identity_file": __file__}}, mode="scp")
+
+    def check(self, returncode, stderr):
+        result = types.SimpleNamespace(returncode=returncode,
+                                       stderr=stderr.encode("utf-8"))
+        with patch.object(TRANSPORT.subprocess, "run", return_value=result):
+            return self.server().key_problem_hint()
+
+    def test_zu_offene_rechte_sind_keine_passphrase(self):
+        for output in (WINDOWS_TOO_OPEN, LINUX_TOO_OPEN):
+            with self.subTest(output=output[:30]):
+                self.assertEqual(TRANSPORT.classify_key_check(255, output),
+                                 TRANSPORT.KEY_PERMISSIONS)
+                hint = self.check(255, output)
+                self.assertIn("zu offene Rechte", hint)
+                self.assertNotIn("Passphrase geschuetzt", hint)
+
+    def test_windows_meldung_nennt_das_konto_und_icacls(self):
+        with patch.object(TRANSPORT.sys, "platform", "win32"):
+            hint = self.check(255, WINDOWS_TOO_OPEN)
+        self.assertIn("S-1-5-32-545", hint)
+        self.assertIn("/inheritance:r /grant:r", hint)
+
+    def test_passphrase_wird_weiter_erkannt(self):
+        self.assertEqual(TRANSPORT.classify_key_check(255, WITH_PASSPHRASE),
+                         TRANSPORT.KEY_ENCRYPTED)
+        self.assertIn("Passphrase geschuetzt", self.check(255, WITH_PASSPHRASE))
+
+    def test_lesbarer_schluessel_ohne_meldung(self):
+        self.assertEqual(TRANSPORT.classify_key_check(0, ""), TRANSPORT.KEY_OK)
+        self.assertEqual(self.check(0, ""), "")
+
+    def test_sonstiger_fehler_zeigt_die_meldung_statt_passphrase(self):
+        output = 'Load key "k": invalid format'
+        self.assertEqual(TRANSPORT.classify_key_check(255, output),
+                         TRANSPORT.KEY_UNREADABLE)
+        hint = self.check(255, output)
+        self.assertIn("invalid format", hint)
+        self.assertNotIn("Passphrase geschuetzt", hint)
+
+    def test_verbindungstest_bricht_mit_rechtehinweis_ab(self):
+        result = types.SimpleNamespace(returncode=255,
+                                       stderr=LINUX_TOO_OPEN.encode("utf-8"))
+        with patch.object(TRANSPORT.subprocess, "run", return_value=result), \
+                patch.object(TRANSPORT, "run") as ssh_call:
+            with self.assertRaisesRegex(TRANSPORT.TransportError, "zu offene Rechte"):
+                self.server().test(log=lambda _line: None)
+        ssh_call.assert_not_called()
+
+    def test_jede_ssh_aktion_prueft_den_schluessel_vorher(self):
+        bad = types.SimpleNamespace(returncode=255,
+                                    stderr=WINDOWS_TOO_OPEN.encode("utf-8"))
+        for build in ("ssh_base", "scp_base"):
+            with self.subTest(build=build), \
+                    patch.object(TRANSPORT.subprocess, "run", return_value=bad):
+                with self.assertRaisesRegex(TRANSPORT.TransportError, "zu offene Rechte"):
+                    getattr(self.server(), build)()
+
+    def test_erfolg_wird_gemerkt_fehler_nicht(self):
+        bad = types.SimpleNamespace(returncode=255,
+                                    stderr=LINUX_TOO_OPEN.encode("utf-8"))
+        good = types.SimpleNamespace(returncode=0, stderr=b"")
+        server = self.server()
+        with patch.object(TRANSPORT.subprocess, "run", side_effect=[bad, good]) as keygen:
+            with self.assertRaises(TRANSPORT.TransportError):
+                server.ssh_base()
+            server.ssh_base()       # Rechte inzwischen behoben
+            server.scp_base()       # ohne erneuten Aufruf von ssh-keygen
+        self.assertEqual(keygen.call_count, 2)
+
+    def test_fehlende_schluesseldatei_ist_ein_fehler_statt_ssh_ohne_i(self):
+        server = TRANSPORT.Server({"server": {
+            "host": "server", "user": "opsi", "remote_path": "/repo",
+            "identity_file": __file__ + ".gibt-es-nicht"}}, mode="scp")
+        for build in ("ssh_base", "scp_base"):
+            with self.subTest(build=build), \
+                    patch.object(TRANSPORT.subprocess, "run") as keygen:
+                with self.assertRaisesRegex(TRANSPORT.KeyProblem, "identity_file"):
+                    getattr(server, build)()
+                keygen.assert_not_called()
+
+    def test_fehlermeldung_nennt_die_letzte_ausgabe(self):
+        proc = Mock(returncode=255, stdout=iter(
+            ["Authorized users only.\n", "adminuser@host: Permission denied (publickey).\n"]))
+        with patch.object(TRANSPORT.subprocess, "Popen", return_value=proc):
+            with self.assertRaisesRegex(TRANSPORT.TransportError,
+                                        r"255(.|\n)*Permission denied \(publickey\)"):
+                TRANSPORT.run(["ssh", "x"], log=lambda _line: None)
+
+    def test_schluesselbefehl_erzeugt_ecdsa_521(self):
+        command, note = self.server().keygen_hint().splitlines()
+        self.assertIn("-t ecdsa -a 1000 -b 521", command)
+        # Windows PowerShell 5.1 - und der Hinweis fuer PowerShell 7, wo
+        # dieselbe Schreibweise still die Passphrase "" setzen wuerde.
+        self.assertTrue(command.endswith("-N '\"\"'"))
+        self.assertIn('PowerShell 7 und cmd -N ""', note)
 
 
 if __name__ == '__main__':

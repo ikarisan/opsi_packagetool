@@ -155,6 +155,55 @@ class TransportError(Exception):
     pass
 
 
+class KeyProblem(TransportError):
+    """
+    Der private Schluessel fehlt oder ist so nicht benutzbar. Ein
+    Einrichtungsfehler, kein Netzproblem - deshalb eigens unterscheidbar:
+    der Werkzeugabgleich beim Start schweigt zu einem nicht erreichbaren
+    Server, zu diesem Fehler aber nicht.
+    """
+
+
+# Ergebnis von Server.key_problem(): ob ssh den privaten Schluessel ohne
+# Eingabe benutzen kann, und wenn nicht, warum.
+KEY_OK = "ok"
+KEY_PERMISSIONS = "permissions"
+KEY_ENCRYPTED = "encrypted"
+KEY_UNREADABLE = "unreadable"
+
+# So meldet OpenSSH (sshkey_perm_ok) einen Schluessel mit zu offenen
+# Rechten - unter Linux und mit OpenSSH fuer Windows. Alle Varianten,
+# weil sich die Wortwahl zwischen den Versionen unterscheidet.
+_PERMISSION_MARKERS = ("unprotected private key file", "bad permissions",
+                       "are too open")
+
+
+def classify_key_check(returncode, output):
+    """
+    Ordnet das Ergebnis von "ssh-keygen -y -P '' -f <schluessel>" ein.
+
+    Zu offene Rechte werden zuerst geprueft: ssh-keygen bricht dann ab,
+    bevor es die Passphrase ueberhaupt versucht, und der Rueckgabewert ist
+    derselbe wie bei einer falschen Passphrase (255).
+
+    @param returncode Rueckgabewert von ssh-keygen
+    @param output     dessen Fehlerausgabe
+    @return KEY_OK, KEY_PERMISSIONS, KEY_ENCRYPTED oder KEY_UNREADABLE
+    """
+    lowered = (output or "").lower()
+    if any(marker in lowered for marker in _PERMISSION_MARKERS):
+        return KEY_PERMISSIONS
+    if returncode == 0:
+        return KEY_OK
+    if "passphrase" in lowered:
+        return KEY_ENCRYPTED
+    return KEY_UNREADABLE
+
+
+# So viele Zeilen der Ausgabe nennt eine Fehlermeldung von run().
+ERROR_TAIL_LINES = 8
+
+
 # Der gerade laufende Unterprozess, damit die Oberflaeche ihn abbrechen
 # kann. Es laeuft immer hoechstens einer.
 CURRENT = None
@@ -242,9 +291,14 @@ def run(cmd, log=print, cwd=None, check=True, stdin_path=None):
         if input_field is not None:
             input_field.close()
     if check and proc.returncode != 0:
+        # Die letzten Zeilen mitgeben: Wer log verwirft (etwa der
+        # Werkzeugabgleich beim Start), saehe sonst nur den Rueckgabewert
+        # und nicht, was ssh dazu gesagt hat.
+        tail = [line for line in collected if line.strip()][-ERROR_TAIL_LINES:]
         raise TransportError(
             "Der Befehl endete mit Rueckgabewert {0}: {1}".format(
                 proc.returncode, " ".join(str(p) for p in cmd))
+            + ("\nLetzte Ausgabe:\n    " + "\n    ".join(tail) if tail else "")
         )
     return proc.returncode, "\n".join(collected)
 
@@ -453,7 +507,7 @@ class Server:
         self.user = (section.get("user") or "").strip()
         self.remote = (section.get("remote_path") or "").strip()
         self.depot = (section.get("depot") or "").strip()
-        # Bewusst NICHT ~/.ssh/id_ed25519 als Vorgabe: das ist der
+        # Bewusst NICHT ~/.ssh/id_ecdsa als Vorgabe: das ist der
         # Standardname, unter dem viele bereits einen persoenlichen
         # Schluessel liegen haben. Ein eigener Dateiname fuer den
         # Paketbau verhindert, dass beim Erzeugen versehentlich ein
@@ -461,6 +515,10 @@ class Server:
         identity = (section.get("identity_file") or "~/.ssh/opsi_paketbau").strip()
         self.identity = os.path.expanduser(identity)
         self.wsl_key_copy = bool(section.get("wsl_key_copy", True))
+        # Hat require_usable_key() den Schluessel schon fuer gut befunden?
+        # Nur der Erfolg wird gemerkt: nach einem Fehler soll der naechste
+        # Versuch erneut pruefen, denn bis dahin kann er behoben sein.
+        self._key_usable = False
 
         # [server] address_family = auto | ipv4 | ipv6
         # Loest der Servername auf eine IPv6-Adresse auf, die nicht
@@ -538,8 +596,8 @@ class Server:
         if self.family_flag:
             cmd.append(self.family_flag)
         cmd.extend(SSH_OPTIONS)
-        if os.path.isfile(self.identity):
-            cmd.extend(["-i", self.identity])
+        self.require_usable_key()
+        cmd.extend(["-i", self.identity])
         cmd.append(self.target)
         return cmd
 
@@ -548,22 +606,79 @@ class Server:
         if self.family_flag:
             cmd.append(self.family_flag)
         cmd.extend(SSH_OPTIONS)
-        if os.path.isfile(self.identity):
-            cmd.extend(["-i", self.identity])
+        self.require_usable_key()
+        cmd.extend(["-i", self.identity])
         return cmd
+
+    def missing_key_hint(self):
+        """Die Meldung fuer eine Schluesseldatei, die es nicht gibt."""
+        return (
+            "Die Schluesseldatei gibt es nicht:\n    " + self.identity + "\n\n"
+            "Den Pfad in bin/win/config.toml unter [server] identity_file\n"
+            "pruefen - oder den Schluessel erzeugen. Der Dateiname ist\n"
+            "wichtig, sonst wird ein vorhandener persoenlicher Schluessel\n"
+            "ueberschrieben:\n\n    " + self.keygen_hint()
+        )
+
+    def require_usable_key(self):
+        """
+        Bricht mit einer verstaendlichen Meldung ab, wenn ssh den privaten
+        Schluessel nicht ohne Eingabe benutzen kann: Datei fehlt, zu
+        offene Rechte, Passphrase, nicht lesbar.
+
+        ssh_base() und scp_base() rufen das auf, damit jede Aktion -
+        Hochladen, Bauen, Abholen, Entfernen - dieselbe Vorpruefung hat
+        wie der Verbindungstest. Ohne sie endet ssh dort nur mit
+        Rueckgabewert 255 und "Permission denied (publickey)".
+
+        Eine fehlende Datei ist ein Fehler und kein Anlass, -i wegzulassen:
+        ssh probierte dann still die Standardschluessel (~/.ssh/id_*) und
+        scheiterte am Server, ohne dass der falsche Pfad je auffiele.
+
+        Geprueft wird einmal je Server-Objekt; ssh-keygen -y kostet nur
+        Millisekunden, aber ein Bau setzt Dutzende Verbindungen ab.
+
+        @throws KeyProblem mit Ursache und Abhilfe
+        """
+        if self._key_usable:
+            return
+        if not os.path.isfile(self.identity):
+            raise KeyProblem(self.missing_key_hint())
+        problem = self.key_problem_hint()
+        if problem:
+            raise KeyProblem(problem)
+        self._key_usable = True
 
     def ssh(self, remote_command, log=print, check=True, tty=False):
         return run(self.ssh_base(tty=tty) + [remote_command], log=log, check=check)
 
-    def keygen_hint(self, path=None):
+    def keygen_hint(self, path=None, indent="    "):
         """
         Der Befehl zum Erzeugen des Schluessels - immer mit -f auf einen
         ausdruecklichen Dateinamen. Ohne -f legt ssh-keygen den Schluessel
-        unter ~/.ssh/id_ed25519 an und ueberschreibt dabei nach nur einer
+        unter .ssh\\id_ecdsa an und ueberschreibt dabei nach nur einer
         Rueckfrage einen bereits vorhandenen persoenlichen Schluessel.
+
+        ECDSA mit 521 Bit, weil der SSH-Server nur diesen Typ zulaesst.
+        -b 521 ist Pflicht: ohne erzeugt ssh-keygen ECDSA mit 256 Bit.
+
+        Die leere Passphrase ist in der Schreibweise fuer Windows
+        PowerShell 5.1 angegeben, der PowerShell, die Windows mitbringt.
+        Gemessen mit OpenSSH fuer Windows 9.5:
+          -N '""'  PowerShell 5.1: keine Passphrase
+                   PowerShell 7:   still die Passphrase "" - deshalb der
+                                   Hinweis in der zweiten Zeile
+          -N ""    PowerShell 5.1: Abbruch, es wird nichts angelegt
+                   PowerShell 7 und cmd: keine Passphrase
+
+        @param path   Schluesseldatei; Vorgabe ist identity_file
+        @param indent Einrueckung der Hinweiszeile, passend zur Zeile,
+                      vor der der Aufrufer den Befehl einrueckt
+        @return Befehl und Hinweiszeile, durch einen Zeilenumbruch getrennt
         """
-        return ('ssh-keygen -t ed25519 -f "{0}" -C "opsi-paketbau {1}" -N ""'
-                .format(path or self.identity, self.host))
+        return ('ssh-keygen -t ecdsa -a 1000 -b 521 -f "{0}" -C "opsi-paketbau {1}" -N \'""\'\n'
+                "{2}(Windows PowerShell 5.1. In PowerShell 7 und cmd -N \"\" schreiben.)"
+                .format(path or self.identity, self.host, indent))
 
     def suggested_new_key_path(self):
         """
@@ -579,26 +694,99 @@ class Server:
             counter += 1
         return candidate
 
-    def key_is_encrypted(self):
+    def key_problem(self):
         """
-        True, wenn der private Schluessel mit einer Passphrase geschuetzt
-        ist; False wenn nicht; None wenn es sich nicht feststellen liess.
+        Prueft, ob ssh den privaten Schluessel ohne Eingabe benutzen kann.
 
-        Das ist wichtig, weil alle Aufrufe mit BatchMode=yes laufen: ein
-        Schluessel mit Passphrase kann dort nicht entsperrt werden und
-        die Anmeldung scheitert mit einem irrefuehrenden
-        "Permission denied (publickey)".
+        Alle Aufrufe laufen mit BatchMode=yes. Ein Schluessel mit
+        Passphrase kann dort nicht entsperrt werden, und einen Schluessel
+        mit zu offenen Rechten ignoriert ssh. Beides endet in einem
+        irrefuehrenden "Permission denied (publickey)".
+
+        ssh-keygen -y endet in beiden Faellen mit 255; unterscheiden
+        lassen sie sich nur an der Fehlerausgabe. OpenSSH uebersetzt
+        seine Meldungen nicht, sie sind auch unter einem deutschen
+        Windows englisch.
+
+        @return (art, ausgabe). art ist KEY_OK, KEY_PERMISSIONS,
+                KEY_ENCRYPTED, KEY_UNREADABLE oder None, wenn es sich
+                nicht feststellen liess. ausgabe ist die Fehlerausgabe
+                von ssh-keygen.
         """
         if not os.path.isfile(self.identity):
-            return None
+            return None, ""
         try:
             result = subprocess.run(
                 ["ssh-keygen", "-y", "-P", "", "-f", self.identity],
                 capture_output=True, timeout=20, stdin=subprocess.DEVNULL,
                 creationflags=NO_WINDOW)
         except (OSError, subprocess.SubprocessError):
-            return None
-        return result.returncode != 0
+            return None, ""
+        output = result.stderr.decode("utf-8", "replace").strip()
+        return classify_key_check(result.returncode, output), output
+
+    def permissions_hint(self, output=""):
+        """
+        Die Meldung fuer einen Schluessel, den ssh wegen zu offener Rechte
+        ignoriert, samt den Befehlen, die die Rechte richtigstellen.
+
+        @param output Fehlerausgabe von ssh-keygen. OpenSSH fuer Windows
+                      nennt darin das Konto, das zu viel darf ("Try
+                      removing permissions for user: ...").
+        """
+        culprit = [line.strip() for line in output.splitlines()
+                   if "Try removing permissions" in line]
+        text = (
+            "Der private Schluessel hat zu offene Rechte:\n"
+            "    " + self.identity + "\n\n"
+            "Ausser dir koennen ihn weitere Benutzer lesen. ssh ignoriert\n"
+            "einen solchen Schluessel ('UNPROTECTED PRIVATE KEY FILE'), die\n"
+            "Anmeldung scheitert dann mit 'Permission denied (publickey)'.\n"
+            "Eine Passphrase hat er deshalb nicht unbedingt.\n"
+        )
+        if culprit:
+            text += "\nMeldung von ssh:\n    " + "\n    ".join(culprit) + "\n"
+        if sys.platform == "win32":
+            account = os.environ.get("USERNAME", "")
+            domain = os.environ.get("USERDOMAIN", "")
+            if account and domain:
+                account = domain + "\\" + account
+            text += (
+                "\nRechte auf dich allein beschraenken (Eingabeaufforderung oder\n"
+                "PowerShell):\n\n"
+                '    icacls "' + self.identity + '" /reset\n'
+                '    icacls "' + self.identity + '" /inheritance:r /grant:r "'
+                + (account or "<dein Benutzername>") + ':F"\n\n'
+                "Der erste Befehl entfernt ausdruecklich gesetzte Rechte, der\n"
+                "zweite die geerbten und gibt nur noch dir Vollzugriff.\n"
+            )
+        else:
+            text += '\nRechte auf dich allein beschraenken:\n\n    chmod 600 "' \
+                + self.identity + '"\n'
+        return text
+
+    def unreadable_hint(self, output=""):
+        """Die Meldung fuer einen Schluessel, den ssh-keygen nicht lesen kann."""
+        return (
+            "Der private Schluessel ist nicht lesbar:\n"
+            "    " + self.identity + "\n\n"
+            "Meldung von ssh-keygen:\n    "
+            + ("\n    ".join(output.splitlines()) or "(keine)") + "\n"
+        )
+
+    def key_problem_hint(self):
+        """
+        Die Meldung zum Zustand des Schluessels, "" wenn ssh ihn ohne
+        Eingabe benutzen kann oder es sich nicht feststellen liess.
+        """
+        kind, output = self.key_problem()
+        if kind == KEY_PERMISSIONS:
+            return self.permissions_hint(output)
+        if kind == KEY_ENCRYPTED:
+            return self.passphrase_hint()
+        if kind == KEY_UNREADABLE:
+            return self.unreadable_hint(output)
+        return ""
 
     def passphrase_hint(self):
         new = self.suggested_new_key_path()
@@ -616,7 +804,7 @@ class Server:
             "  b) Einen eigenen Schluessel ohne Passphrase nur fuer den\n"
             "     Paketbau anlegen. Der Dateiname ist bewusst ein anderer,\n"
             "     damit nichts Vorhandenes ueberschrieben wird:\n"
-            "         " + self.keygen_hint(new) + "\n\n"
+            "         " + self.keygen_hint(new, indent="         ") + "\n\n"
             "     Danach in bin/win/config.toml eintragen:\n"
             '         identity_file = "' + new.replace("\\", "\\\\") + '"\n'
         )
@@ -642,23 +830,16 @@ class Server:
             "Das Panel traegt den Schluessel bewusst nicht selbst ein - dafuer\n"
             "waere eine Passwortanmeldung noetig, die es hier nicht gibt.\n"
         )
-        if self.key_is_encrypted():
-            text += "\n" + ("-" * 60) + "\n\nACHTUNG\n\n" + self.passphrase_hint()
+        problem = self.key_problem_hint()
+        if problem:
+            text += "\n" + ("-" * 60) + "\n\nACHTUNG\n\n" + problem
         return text
 
     def test(self, log=print):
         """Prueft die SSH-Verbindung und die Werkzeuge auf dem Server."""
         if not self.mode:
             raise TransportError(mode_description(""))
-        if not os.path.isfile(self.identity):
-            raise TransportError(
-                "Die Schluesseldatei gibt es nicht:\n    " + self.identity + "\n\n"
-                "Erzeugen - der Dateiname ist wichtig, sonst wird ein vorhandener\n"
-                "persoenlicher Schluessel ueberschrieben:\n\n    "
-                + self.keygen_hint()
-            )
-        if self.key_is_encrypted():
-            raise TransportError(self.passphrase_hint())
+        self.require_usable_key()
         started = time.time()
         code, _ = self.ssh("echo verbunden; command -v opsi-makepackage "
                            "opsi-package-manager || true", log=log, check=False)
