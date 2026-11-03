@@ -808,6 +808,160 @@ class DialogMessagesTest(DialogWindowCase):
         self.assertFalse(self.window.winfo_exists())
 
 
+# Der gemeldete Fall, gekuerzt: KeePassXC 2.8.0 nennt den Windows-Installer
+# "-x64.msi" statt "-Win64.msi", und er steht weit hinten zwischen
+# Pruefsummen, Signaturen und Paketen fuer andere Systeme.
+KEEPASS_API = "https://api.github.com/repos/keepassxreboot/keepassxc/releases/latest"
+KEEPASS_BASE = "https://github.com/keepassxreboot/keepassxc/releases/download/2.8.0/"
+KEEPASS_RELEASE = json.dumps({
+    "html_url": "https://github.com/keepassxreboot/keepassxc/releases/tag/2.8.0",
+    "tag_name": "2.8.0",
+    "assets": [{"name": name, "browser_download_url": KEEPASS_BASE + name} for name in (
+        "KeePassXC-2.8.0-1-aarch64.AppImage", "KeePassXC-2.8.0-1-aarch64.AppImage.DIGEST",
+        "KeePassXC-2.8.0-ARM64.msi", "KeePassXC-2.8.0-ARM64.msi.sig",
+        "keepassxc-2.8.0-src.tar.xz", "KeePassXC-2.8.0-x64.msi",
+        "KeePassXC-2.8.0-x64.msi.DIGEST", "KeePassXC-2.8.0-x64.zip")],
+    "tarball_url": "https://api.github.com/repos/keepassxreboot/keepassxc/tarball/2.8.0",
+}, indent=2)
+KEEPASS_MSI = KEEPASS_BASE + "KeePassXC-2.8.0-x64.msi"
+
+
+class CandidateTest(unittest.TestCase):
+    """candidates() und regex_for_candidate(): die Liste im Dialog, ohne Tk."""
+
+    def setUp(self):
+        self.dialog = _load('panel_downloadurl', 'panel_downloadurl.py')
+
+    def names(self, text, page="", installers=False):
+        return [entry["name"] for entry in DL.candidates(text, page)
+                if not installers or DL.is_installer(entry["name"])]
+
+    def test_alle_dateien_in_der_reihenfolge_der_seite(self):
+        # Tag-Seite und tarball haben keine Endung mit Buchstaben - "2.8.0"
+        # ist keine Datei.
+        self.assertEqual(self.names(KEEPASS_RELEASE, KEEPASS_API), [
+            "KeePassXC-2.8.0-1-aarch64.AppImage", "KeePassXC-2.8.0-1-aarch64.AppImage.DIGEST",
+            "KeePassXC-2.8.0-ARM64.msi", "KeePassXC-2.8.0-ARM64.msi.sig",
+            "keepassxc-2.8.0-src.tar.xz", "KeePassXC-2.8.0-x64.msi",
+            "KeePassXC-2.8.0-x64.msi.DIGEST", "KeePassXC-2.8.0-x64.zip"])
+
+    def test_filter_laesst_nur_installer_und_archive(self):
+        self.assertEqual(self.names(KEEPASS_RELEASE, KEEPASS_API, installers=True), [
+            "KeePassXC-2.8.0-ARM64.msi", "KeePassXC-2.8.0-x64.msi", "KeePassXC-2.8.0-x64.zip"])
+
+    def test_filter_nur_was_das_framework_verarbeitet(self):
+        for name in ("a.msi", "B.EXE", "c.msu", "d.zip"):
+            self.assertTrue(DL.is_installer(name), name)
+        # .7z kann archive.py (zipfile) nicht auspacken, fuer die anderen
+        # gibt es keinen Installer-Typ.
+        for name in ("e.7z", "f.msix", "g.appx", "h.cab", "i.msi.sig", "j.exe.DIGEST"):
+            self.assertFalse(DL.is_installer(name), name)
+
+    def test_relative_verweise_werden_aufgeloest(self):
+        found = DL.candidates(DOWNLOAD_PAGE, "https://www.python.org/downloads/")
+        self.assertEqual([entry["url"] for entry in found], [
+            "https://www.python.org/ftp/python/3.13.9/python-3.13.9-amd64.exe",
+            "https://www.python.org/ftp/python/3.13.15/python-3.13.15-amd64.exe",
+            "https://www.python.org/ftp/python/3.13.10/python-3.13.10-amd64.exe"])
+
+    def test_nur_http_adressen(self):
+        text = 'href="mailto:a@b.example" href="#top.x" href="ftp://h.invalid/a.msi"'
+        self.assertEqual(DL.candidates(text, "https://h.invalid/"), [])
+
+    def test_ausdruck_aus_auswahl_trifft_genau_diese_datei(self):
+        expression, problem = DL.regex_for_candidate(KEEPASS_MSI, KEEPASS_RELEASE)
+        self.assertEqual(problem, "")
+        self.assertEqual(expression, DL.github_regex(KEEPASS_MSI))
+        found = DL.evaluate(KEEPASS_RELEASE, {"urlRegex": expression}, KEEPASS_API)
+        self.assertEqual((found["count"], found["url"]), (1, KEEPASS_MSI))
+        note = "\n".join(self.dialog.candidate_note(KEEPASS_MSI, expression, found))
+        self.assertIn("trifft genau KeePassXC-2.8.0-x64.msi", note)
+        self.assertNotIn("ACHTUNG", note)
+
+    def test_mehrere_versionen_warnt_wenn_eine_andere_gewaehlt_wird(self):
+        page = "https://www.python.org/downloads/"
+        wanted = "https://www.python.org/ftp/python/3.13.15/python-3.13.15-amd64.exe"
+        expression, _problem = DL.regex_for_candidate(wanted, DOWNLOAD_PAGE)
+        first = DL.evaluate(DOWNLOAD_PAGE, {"urlRegex": expression}, page)
+        note = "\n".join(self.dialog.candidate_note(wanted, expression, first))
+        self.assertIn("ACHTUNG", note)
+        self.assertIn("urlPick = highest", note)
+        highest = DL.evaluate(DOWNLOAD_PAGE, {"urlRegex": expression, "urlPick": "highest"}, page)
+        note = "\n".join(self.dialog.candidate_note(wanted, expression, highest))
+        self.assertNotIn("ACHTUNG", note)
+        self.assertIn("trifft 3 Dateien", note)
+
+    def test_abfrageteil_hinter_dem_namen_ergibt_keinen_ausdruck(self):
+        url = "https://h.invalid/app-1.2.3-setup.exe?h=abc&x=1"
+        text = '<a href="' + url.replace("&", "&amp;") + '">x</a>'
+        self.assertEqual([entry["url"] for entry in DL.candidates(text)], [url])
+        expression, problem = DL.regex_for_candidate(url, text)
+        self.assertEqual(expression, "")
+        self.assertIn("von Hand", problem)
+
+    def test_name_ohne_versionsnummer_bekommt_einen_hinweis(self):
+        url = "https://h.invalid/latest/setup.msi"
+        text = '"' + url + '"'
+        expression, _problem = DL.regex_for_candidate(url, text)
+        found = DL.evaluate(text, {"urlRegex": expression}, "")
+        note = "\n".join(self.dialog.candidate_note(url, expression, found))
+        self.assertIn("HINWEIS", note)
+
+
+class DialogCandidateTest(DialogWindowCase):
+    """Die Liste "Dateien auf der Seite" im Fenster."""
+
+    SOURCE = {'urlPage': KEEPASS_API}
+
+    def tree(self):
+        return next(widget for widget in self.widgets()
+                    if isinstance(widget, self.ttk.Treeview))
+
+    def fetch(self):
+        response = dict(DL._result(), page=KEEPASS_API, text=KEEPASS_RELEASE)
+        with patch.object(DL, 'fetch_page', return_value=response):
+            self.button('Seite holen').invoke()
+            self.until(lambda: bool(self.tree().get_children()) and not self.states[-1])
+
+    def test_liste_zeigt_installer_und_filter_schaltet_um(self):
+        self.fetch()
+        tree = self.tree()
+        self.assertEqual([tree.item(row, 'text') for row in tree.get_children()], [
+            "KeePassXC-2.8.0-ARM64.msi", "KeePassXC-2.8.0-x64.msi", "KeePassXC-2.8.0-x64.zip"])
+        toggle = next(widget for widget in self.widgets()
+                      if isinstance(widget, self.ttk.Checkbutton)
+                      and widget.cget('text') == self.dialog.FILTER_LABEL)
+        toggle.invoke()
+        self.assertEqual(len(tree.get_children()), 8)
+
+    def test_auswahl_setzt_ausdruck_und_markiert_die_datei(self):
+        self.fetch()
+        tree = self.tree()
+        row = next(row for row in tree.get_children()
+                   if tree.item(row, 'text') == "KeePassXC-2.8.0-x64.msi")
+        tree.selection_set(row)
+        self.button('Ausdruck aus Auswahl').invoke()
+        self.until(lambda: 'trifft genau' in self.result())
+        regex = next(widget for widget in self.widgets()
+                     if isinstance(widget, self.ttk.Entry)
+                     and not isinstance(widget, self.ttk.Combobox)
+                     and widget.get().startswith('"browser_download_url"'))
+        self.assertEqual(regex.get(), DL.github_regex(KEEPASS_MSI))
+        self.assertIn(KEEPASS_MSI, self.result())
+        self.assertEqual(tree.item(row, 'tags'), ('chosen',))
+
+    def test_ohne_auswahl_sagt_was_zu_tun_ist(self):
+        self.fetch()
+        self.button('Ausdruck aus Auswahl').invoke()
+        self.assertIn('auswählen', self.result())
+
+    def test_neue_seite_leert_die_liste(self):
+        self.fetch()
+        page = next(widget for widget in self.widgets() if isinstance(widget, self.ttk.Entry))
+        page.insert('end', 'x')
+        self.assertEqual(self.tree().get_children(), ())
+
+
 class RegexWorkerTest(unittest.TestCase):
     """regexworker.py: die Auswertung im eigenen Prozess."""
 

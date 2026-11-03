@@ -1218,6 +1218,21 @@ the result. On a page with several version branches (python.org: 3.13 and 3.14),
 of them; there you'll need to narrow the expression down or choose `urlPick = "highest"`
 deliberately.
 
+**Dateien auf der Seite** (files on the page): after *Seite holen*, this list shows every file the
+page links to, in the page's order. By default only files the framework can process are listed:
+`.msi`, `.exe`, `.msu`, and `.zip` (*Von URL laden* unpacks a ZIP archive). Untick *nur
+verwendbare Installer* (usable installers only) to see everything: checksums, signatures,
+packages for other systems, and formats there's no installer type for here (`.7z`, `.msix`,
+`.appx`, `.cab`). The file the current expression
+chooses is highlighted in green. Double-clicking a file (or *Ausdruck aus Auswahl*, expression
+from selection) builds the expression from that file, the same way *Vorschlag einsetzen* does,
+and says below whether it matches exactly this file. That helps when the right file isn't the
+first match or when the vendor has changed the naming scheme. KeePassXC, for example, renamed
+`…-Win64.msi` to `…-x64.msi` with 2.8.0, and the release lists more than 50 files. What's saved is
+always an expression, never the position in the list: the position shifts as soon as the vendor
+adds a file. If the file name has no dotted version number or is followed by a query string
+(`…exe?h=…`), the window says so; then you'll have to adjust the expression by hand.
+
 **Testing an expression** without downloading anything:
 
 1. In the window, *Seite holen*: the page is fetched once, and from then on the expression is
@@ -3377,6 +3392,21 @@ ersetzt das Fenster nichts, denn beim Tippen trifft ein halbfertiger Ausdruck st
 Prüf den Vorschlag immer am Ergebnis. Auf einer Seite mit mehreren Versionszweigen (python.org:
 3.13 und 3.14) trifft er alle; dort musst du den Ausdruck enger fassen oder bewusst
 `urlPick = "highest"` wählen.
+
+**Dateien auf der Seite:** Nach *Seite holen* zeigt diese Liste alle Dateien, auf die die Seite
+verweist, in der Reihenfolge der Seite. Standardmäßig stehen nur Dateien darin, die das Framework
+verarbeiten kann: `.msi`, `.exe`, `.msu` und `.zip` (ein ZIP-Archiv packt *Von URL laden* aus).
+Ohne den Haken *nur verwendbare Installer* siehst du alles: Prüfsummen, Signaturen, Pakete für
+andere Systeme und Formate, für die es hier keinen Installer-Typ gibt (`.7z`, `.msix`, `.appx`,
+`.cab`). Grün markiert ist die Datei, die der aktuelle
+Ausdruck wählt. Ein Doppelklick auf eine Datei (oder *Ausdruck aus Auswahl*) bildet aus ihr den
+Ausdruck, genauso wie *Vorschlag einsetzen*, und sagt darunter, ob er genau diese Datei trifft.
+Das hilft, wenn die richtige Datei nicht der erste Treffer ist oder der Hersteller sein
+Namensschema geändert hat. KeePassXC zum Beispiel hat mit 2.8.0 aus `…-Win64.msi` ein
+`…-x64.msi` gemacht, und das Release nennt über 50 Dateien. Gespeichert wird immer ein Ausdruck,
+nie die Position in der Liste: Die verschiebt sich, sobald der Hersteller eine Datei hinzufügt.
+Hat der Dateiname keine Versionsnummer mit Punkten oder folgt ihm ein Abfrageteil (`…exe?h=…`),
+sagt das Fenster das; dann musst du den Ausdruck von Hand anpassen.
 
 **Einen Ausdruck testen**, ohne etwas herunterzuladen:
 

@@ -403,6 +403,111 @@ def suggest_regex(url, text=""):
     return page_regex(url, text)
 
 
+# ---------------------------------------------------------------------
+# Die Dateien einer Seite - zum Auswaehlen im Dialog
+# ---------------------------------------------------------------------
+
+# Wo auf einer Seite eine Adresse steht: in der Releases-API von GitHub,
+# in einem href (mit oder ohne Anfuehrungszeichen) oder als vollstaendige
+# Adresse in Anfuehrungszeichen. Feste, lineare Ausdruecke - deshalb ohne
+# regexworker, der die Ausdruecke der Benutzer abschirmt.
+_LINK_PATTERNS = tuple(re.compile(expression) for expression in (
+    r'"browser_download_url"\s*:\s*"([^"]+)"',
+    r'href\s*=\s*"([^"]+)"',
+    r"href\s*=\s*'([^']+)'",
+    r'href\s*=\s*([^"\'\s>]+)',
+    r'"(https?:[^"\s]+)"',
+))
+
+# Eine Datei ist, was im letzten Stueck des Pfads eine Endung hat. Die
+# Endung braucht einen Buchstaben: ".../tag/2.8.0" ist keine Datei, ".7z"
+# schon.
+_FILE_NAME = re.compile(r"\.(?=[A-Za-z0-9]{0,11}[A-Za-z])[A-Za-z0-9]{1,12}$")
+
+# Endungen, mit denen das Framework etwas anfangen kann - fuer den Filter
+# "nur verwendbare Installer" im Dialog: .msi und .exe fuer die
+# Installer-Typen in generate.INSTALLER_TYPES, .msu fuer Windows-Updates,
+# .zip, weil "Von URL laden" es auspackt (archive.py). Nicht dabei: .7z
+# (zipfile kennt es nicht, und Abhaengigkeiten soll es keine geben) und
+# .msix/.appx/.cab (dafuer gibt es keinen Installer-Typ).
+INSTALLER_SUFFIXES = (".msi", ".exe", ".msu", ".zip")
+
+# So viele Dateien nennt candidates() hoechstens.
+MAX_CANDIDATES = 500
+
+
+def file_name(url):
+    """Der Dateiname einer Adresse: das letzte Stueck des Pfads, dekodiert."""
+    path = urllib.parse.urlsplit(str(url or "")).path
+    return urllib.parse.unquote(path.rsplit("/", 1)[-1])
+
+
+def is_installer(name):
+    """True, wenn der Dateiname eine Endung aus INSTALLER_SUFFIXES hat."""
+    return str(name or "").lower().endswith(INSTALLER_SUFFIXES)
+
+
+def candidates(text, page=""):
+    """
+    Alle Dateien, auf die eine Seite verweist - fuer die Liste im Dialog,
+    aus der sich ein Ausdruck bilden laesst, wenn die richtige Datei nicht
+    die erste ist.
+
+    Die Reihenfolge ist die der Seite, jede Adresse steht einmal darin.
+    Relative Adressen werden gegen page aufgeloest; was danach keine
+    http(s)-Adresse ist (mailto:, #anker), faellt weg.
+
+    @param text Antwort der Seite
+    @param page Adresse der Seite, fuer relative Verweise
+    @return [{"url": adresse, "name": dateiname}], hoechstens MAX_CANDIDATES
+    """
+    found = []
+    for pattern in _LINK_PATTERNS:
+        for match in pattern.finditer(text or ""):
+            found.append((match.start(1), match.group(1)))
+    found.sort(key=lambda item: item[0])
+    result, seen = [], set()
+    for _position, raw in found:
+        try:
+            url = _finish_url(raw, page)
+        except CheckError:
+            continue
+        name = file_name(url)
+        if url in seen or not _FILE_NAME.search(name):
+            continue
+        seen.add(url)
+        result.append({"url": url, "name": name})
+        if len(result) >= MAX_CANDIDATES:
+            break
+    return result
+
+
+def regex_for_candidate(url, text):
+    """
+    Der Ausdruck fuer eine in der Liste gewaehlte Datei: derselbe Weg wie
+    "Vorschlag einsetzen", nur mit dieser Datei statt der festen Adresse.
+    Gespeichert wird so ein Ausdruck und nicht die Position in der Liste -
+    die verschiebt sich, sobald der Hersteller eine Datei hinzufuegt.
+
+    @param url  die gewaehlte Adresse (aus candidates())
+    @param text Antwort der Seite
+    @return (ausdruck, fehler); genau eines von beiden ist leer
+    """
+    expression = suggest_regex(url, text)
+    if expression:
+        return expression, ""
+    return "", ("Aus dieser Datei laesst sich kein Ausdruck bilden:\n  " + url
+                + "\nIhr Name steht auf der Seite nicht so, wie es die "
+                "Vorschlaege erkennen (href, \"https://...\" oder die "
+                "Releases-API von GitHub) - etwa weil hinter dem Dateinamen "
+                "noch ein ?... folgt. Dann den Ausdruck von Hand schreiben.")
+
+
+def has_version_pattern(expression):
+    """True, wenn ein Ausdruck eine Versionsnummer offen laesst ([\\d.]+ oder \\d+)."""
+    return "[\\d.]+" in str(expression) or "\\d+" in str(expression)
+
+
 def suggest_page(source):
     """
     Der Vorschlag fuer urlPage, "" wenn es keinen braucht oder keinen gibt.

@@ -47,8 +47,30 @@ INTRO = ("Enthält die Download-Adresse eine Versionsnummer, veraltet sie mit de
          "Am schnellsten: „Vorschlag einsetzen“ bildet Seite und Ausdruck aus der "
          "bisherigen Adresse und zeigt sofort, was sie treffen. Sonst: "
          "1. „Seite holen“ lädt die Seite einmal.  2. Den Ausdruck anpassen - das "
-         "Ergebnis erscheint beim Tippen.  3. „Adresse ermitteln“ prüft die "
-         "gefundene Adresse (nur Kopfzeilen, kein Download).  4. „Übernehmen“.")
+         "Ergebnis erscheint beim Tippen - oder in der Liste „Dateien auf der "
+         "Seite“ die richtige Datei doppelt anklicken.  3. „Adresse ermitteln“ "
+         "prüft die gefundene Adresse (nur Kopfzeilen, kein Download).  "
+         "4. „Übernehmen“.")
+
+FILES_TIP = ("Alle Dateien, auf die die geholte Seite verweist, in der Reihenfolge der "
+             "Seite. Grün markiert ist die Datei, die der Ausdruck gerade wählt.\n\n"
+             "Doppelklick (oder „Ausdruck aus Auswahl“) bildet aus der Datei den "
+             "Ausdruck: Versionsnummern im Dateinamen werden zu [\\d.]+, alles andere "
+             "bleibt wörtlich. Gespeichert wird also nicht die Position in der Liste - "
+             "die verschiebt sich, sobald der Hersteller eine Datei hinzufügt -, "
+             "sondern ein Ausdruck, der auch die nächste Version findet.")
+FILTER_LABEL = "nur verwendbare Installer"
+FILTER_TIP = ("Zeigt nur Dateien, die das Framework verarbeiten kann: "
+              + ", ".join(downloadurl.INSTALLER_SUFFIXES) + ". Ein .zip packt "
+              "„Von URL laden“ aus (urlUnpack wählt die Datei darin).\n\n"
+              "Ohne Haken stehen alle Dateien der Seite in der Liste: Prüfsummen, "
+              "Signaturen, Pakete für andere Systeme (.sig, .DIGEST, .dmg, "
+              ".AppImage ...) und Formate, für die es hier keinen Installer-Typ "
+              "gibt (.7z, .msix, .appx, .cab).")
+FROM_SELECTION_TIP = ("Bildet aus der in der Liste gewählten Datei den Ausdruck und "
+                      "trägt ihn ins Feld urlRegex ein - wie ein Doppelklick auf die "
+                      "Datei. Danach steht darunter, ob er genau diese Datei trifft.\n\n"
+                      "Geschrieben wird erst mit „Übernehmen“.")
 
 CHECK_LABEL = "Diese Seite auch als Versionsprüfung eintragen (checkUrl)"
 CHECK_TIP = ("Für dieses Produkt ist noch keine Versionsprüfung eingerichtet. Die "
@@ -118,6 +140,45 @@ def can_add_check(source, values):
     """True, wenn die Seite auch die Versionspruefung des Produkts werden kann."""
     return (not str(source.get("checkUrl") or "").strip()
             and downloadurl.is_github_release_api(values.get("urlPage")))
+
+
+def candidate_note(url, expression, found):
+    """
+    Was zu einem Ausdruck zu sagen ist, der aus einer Datei der Liste
+    gebildet wurde: trifft er genau diese Datei, und bleibt er bei der
+    naechsten Version gueltig?
+
+    @param url        die in der Liste gewaehlte Adresse
+    @param expression der daraus gebildete Ausdruck
+    @param found      downloadurl.evaluate() mit diesem Ausdruck
+    @return Zeilen fuer das Ergebnisfeld
+    """
+    name = downloadurl.file_name(url)
+    if found["error"]:
+        lines = ["ACHTUNG: Der aus " + name + " gebildete Ausdruck wählt keine Adresse:",
+                 "  " + found["error"].splitlines()[0]]
+    elif found["url"] != url:
+        lines = ["ACHTUNG: Der aus " + name + " gebildete Ausdruck trifft "
+                 "{0} Dateien, gewählt wird aber eine andere:".format(found["count"]),
+                 "  " + found["url"],
+                 "urlPick = highest nimmt die höchste Versionsnummer; sonst den "
+                 "Ausdruck von Hand enger fassen."]
+    elif found["count"] > 1:
+        lines = ["Der Ausdruck trifft {0} Dateien; gewählt wird {1} (urlPick). Steht "
+                 "die gewünschte Datei beim nächsten Release nicht mehr an dieser "
+                 "Stelle, wäre es eine andere - besser den Ausdruck enger fassen."
+                 .format(found["count"], name)]
+    else:
+        lines = ["Der Ausdruck trifft genau " + name + "."]
+    if not downloadurl.has_version_pattern(expression):
+        lines.append("HINWEIS: Im Dateinamen steht keine Versionsnummer mit Punkten - "
+                     "der Ausdruck trifft nur genau diesen Namen. Ändert sich der "
+                     "Name mit jeder Version, die Zahl darin von Hand durch \\d+ "
+                     "ersetzen.")
+    elif not found["error"] and found["url"] == url:
+        lines.append("Die Versionsnummer ist offen ([\\d.]+): Er findet auch die "
+                     "nächste Version, solange der Hersteller das Namensschema behält.")
+    return lines
 
 
 def plan(source, values, with_check=False):
@@ -245,15 +306,52 @@ def show_download_url(env):
     check_box.grid(row=7, column=1, columnspan=2, sticky="w", pady=(2, 0))
     env.with_note(check_box, CHECK_TIP)
 
-    result = tk.Text(frame, height=14, width=100, wrap="word", font=("Consolas", 9))
-    result.grid(row=8, column=0, columnspan=3, sticky="nsew", pady=(8, 4))
+    # Die Dateien der geholten Seite. Steht die richtige nicht vorn, wird
+    # der Ausdruck aus ihr gebildet statt von Hand geschrieben.
+    files_box = ttk.Frame(frame)
+    files_box.grid(row=8, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
+    files_box.columnconfigure(0, weight=1)
+    files_box.rowconfigure(1, weight=1)
+    files_head = ttk.Frame(files_box)
+    files_head.grid(row=0, column=0, columnspan=2, sticky="ew")
+    files_label = ttk.Label(files_head, text="Dateien auf der Seite: (erst „Seite holen“)")
+    files_label.pack(side="left")
+    env.with_note(files_label, FILES_TIP)
+    filter_var = tk.BooleanVar(value=True)
+    filter_box = ttk.Checkbutton(files_head, text=FILTER_LABEL, variable=filter_var)
+    filter_box.pack(side="left", padx=(12, 0))
+    env.with_note(filter_box, FILTER_TIP)
+    from_selection = ttk.Button(files_head, text="Ausdruck aus Auswahl")
+    from_selection.pack(side="right")
+    env.with_note(from_selection, FROM_SELECTION_TIP)
+    files = ttk.Treeview(files_box, columns=("adresse",), selectmode="browse", height=7)
+    files.heading("#0", text="Datei")
+    files.heading("adresse", text="Adresse")
+    files.column("#0", width=260, anchor="w")
+    files.column("adresse", width=480, anchor="w")
+    files.tag_configure("chosen", background="#d8f0d8")
+    files.grid(row=1, column=0, sticky="nsew")
+    files_scroll = ttk.Scrollbar(files_box, orient="vertical", command=files.yview)
+    files_scroll.grid(row=1, column=1, sticky="ns")
+    files.configure(yscrollcommand=files_scroll.set)
+    env.with_note(files, FILES_TIP)
     frame.rowconfigure(8, weight=1)
+
+    result = tk.Text(frame, height=10, width=100, wrap="word", font=("Consolas", 9))
+    result.grid(row=9, column=0, columnspan=3, sticky="nsew", pady=(8, 4))
+    frame.rowconfigure(9, weight=1)
 
     # Die einmal geholte Seite. Der Ausdruck wird gegen diesen Text
     # ausgewertet, solange sich die Seite nicht aendert.
     page_state = {"page": "", "origin": "", "version": "", "text": None}
     task_state = {"timer": None, "pending": False}
-    action_buttons = []
+    # files_state: die Dateien der Seite, welche Zeile welche Adresse ist,
+    # und welche Adresse der Ausdruck gerade waehlt.
+    files_state = {"all": [], "rows": {}, "chosen": ""}
+    # Was zu einem aus der Liste gebildeten Ausdruck zu sagen ist - es
+    # bleibt stehen, solange genau dieser Ausdruck im Feld steht.
+    note_state = {"regex": "", "lines": []}
+    action_buttons = [from_selection]
 
     def say(text):
         result.delete("1.0", "end")
@@ -287,10 +385,40 @@ def show_download_url(env):
     window.protocol("WM_DELETE_WINDOW", close)
     window.bind("<Destroy>", lambda event: close() if event.widget == window else None)
 
+    def fill_files():
+        """Die Liste neu fuellen - nach dem Holen und beim Umschalten des Filters."""
+        files.delete(*files.get_children())
+        files_state["rows"] = {}
+        shown = [entry for entry in files_state["all"]
+                 if not filter_var.get() or downloadurl.is_installer(entry["name"])]
+        for entry in shown:
+            tags = ("chosen",) if entry["url"] == files_state["chosen"] else ()
+            row = files.insert("", "end", text=entry["name"], values=(entry["url"],),
+                               tags=tags)
+            files_state["rows"][row] = entry["url"]
+        if page_state["text"] is None:
+            files_label.configure(text="Dateien auf der Seite: (erst „Seite holen“)")
+        elif not files_state["all"]:
+            files_label.configure(text="Dateien auf der Seite: keine Verweise auf Dateien gefunden")
+        else:
+            files_label.configure(text="Dateien auf der Seite: {0} von {1}".format(
+                len(shown), len(files_state["all"])))
+
+    def mark_chosen(url):
+        """Gruen markieren, welche Datei der Ausdruck gerade waehlt."""
+        files_state["chosen"] = url
+        for row, row_url in files_state["rows"].items():
+            files.item(row, tags=("chosen",) if row_url == url else ())
+            if row_url == url:
+                files.see(row)
+
     def display_evaluation(values):
         found, proposal = values
+        mark_chosen("" if found["error"] else found["url"])
         lines = downloadurl.describe(found)
-        if found["error"] and proposal and proposal != regex_var.get().strip():
+        if note_state["regex"] and note_state["regex"] == regex_var.get().strip():
+            lines += [""] + note_state["lines"]
+        elif found["error"] and proposal and proposal != regex_var.get().strip():
             # Trifft der eingetragene Ausdruck nichts, der Vorschlag aus
             # der festen Adresse aber schon, steht er gleich dabei.
             lines += ["", "VORSCHLAG aus der bisherigen Adresse (url) - trifft auf "
@@ -336,12 +464,22 @@ def show_download_url(env):
         if page_state["text"] is not None or task.running:
             say("Die Seite hat sich geändert. „Seite holen“ lädt sie neu.")
         page_state.update(page="", origin="", version="", text=None)
+        files_state.update(all=[], chosen="")
+        fill_files()
 
     def fetch_page(then=None):
         if task.running or task.closed:
             return
         page_state.update(page="", origin="", version="", text=None)
+        files_state.update(all=[], chosen="")
+        fill_files()
         snapshot = current_source()
+
+        def work():
+            found = downloadurl.fetch_page(snapshot, cfg=ofwhttp.load_config())
+            found["candidates"] = (downloadurl.candidates(found["text"], found["page"])
+                                   if found["text"] is not None else [])
+            return found
 
         def finished(found):
             if found["text"] is None:
@@ -358,13 +496,14 @@ def show_download_url(env):
                 return
             page_state.update(page=found["page"], origin=found["origin"],
                               version=found["version"], text=found["text"])
+            files_state["all"] = found["candidates"]
+            fill_files()
             if then:
                 env.root.after(0, then)
             else:
                 evaluate()
 
-        run(lambda: downloadurl.fetch_page(snapshot, cfg=ofwhttp.load_config()),
-            finished, "Seite wird geholt ...",
+        run(work, finished, "Seite wird geholt ...",
             lambda: downloadurl.effective_page(snapshot) == downloadurl.effective_page(current_source()))
 
     def insert_suggestion():
@@ -399,6 +538,44 @@ def show_download_url(env):
 
         run(lambda: downloadurl.suggest_regex(fixed, cached["text"]), finished,
             "Vorschlag wird ermittelt ...", lambda: cached == page_state)
+
+    def use_candidate(_event=None):
+        """Den Ausdruck aus der in der Liste gewaehlten Datei bilden."""
+        if task.running or task.closed:
+            return
+        selection = files.selection()
+        if page_state["text"] is None or not selection:
+            say("Erst „Seite holen“ und dann in der Liste „Dateien auf der Seite“ "
+                "die gewünschte Datei auswählen.")
+            return
+        url = files_state["rows"].get(selection[0], "")
+        snapshot = current_source()
+        cached = dict(page_state)
+
+        def work():
+            expression, problem = downloadurl.regex_for_candidate(url, cached["text"])
+            if problem:
+                return "", problem, None
+            found = downloadurl.evaluate(cached["text"], dict(snapshot, urlRegex=expression),
+                                         cached["page"])
+            return expression, "", found
+
+        def finished(outcome):
+            expression, problem, found = outcome
+            if problem:
+                say(problem)
+                return
+            note_state.update(regex=expression, lines=candidate_note(url, expression, found))
+            # Die Auswahl verdeckte sonst die gruene Markierung, und die
+            # zeigt, was der Ausdruck wirklich waehlt.
+            files.selection_remove(*files.selection())
+            if expression != regex_var.get().strip():
+                regex_var.set(expression)
+            else:
+                evaluate()
+
+        run(work, finished, "Ausdruck wird gebildet ...",
+            lambda: snapshot == current_source() and cached == page_state)
 
     def check_address():
         if task.running or task.closed:
@@ -466,9 +643,13 @@ def show_download_url(env):
     regex_var.trace_add("write", evaluate)
     pick_var.trace_add("write", evaluate)
     page_var.trace_add("write", page_changed)
+    filter_var.trace_add("write", lambda *_args: fill_files())
+    from_selection.configure(command=use_candidate)
+    files.bind("<Double-1>", use_candidate)
+    files.bind("<Return>", use_candidate)
 
     buttons = ttk.Frame(frame)
-    buttons.grid(row=9, column=0, columnspan=3, sticky="ew")
+    buttons.grid(row=10, column=0, columnspan=3, sticky="ew")
     for text, command, tip, side in (
             ("Vorschlag einsetzen", insert_suggestion,
              "Bildet die Regel aus der bisherigen Adresse (url) und zeigt, was sie "
