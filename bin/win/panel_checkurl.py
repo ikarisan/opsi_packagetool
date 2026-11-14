@@ -74,6 +74,7 @@ def show_check_url(env):
     xml_var = tk.StringVar(value=(source.get("checkXml") or "").strip())
     regex_var = tk.StringVar(value=(source.get("checkRegex") or "").strip())
     replacement_var = tk.StringVar(value=(source.get("checkReplace") or "").strip())
+    pick_var = tk.StringVar(value=str(source.get("checkPick") or "").strip())
     search_var = tk.StringVar(value=display_name or product_id)
 
     # Die Vorschlagsliste ist heterogen: je Eintrag (Anzeige, Art,
@@ -212,6 +213,8 @@ def show_check_url(env):
             regex_var.set(values.get("regex", ""))
         if values.get("replace") or not replacement_var.get().strip():
             replacement_var.set(values.get("replace", ""))
+        # Eine Fundstelle liefert eine einzelne Auskunft, keine Liste.
+        pick_var.set(values.get("pick", ""))
 
     def entry_choose(_event=None):
         if task.running or task.closed or not selection.curselection():
@@ -267,6 +270,14 @@ def show_check_url(env):
         ttk.Entry(line, textvariable=variable, width=70).pack(
             side="left", fill="x", expand=True)
 
+    pick_line = ttk.Frame(frame)
+    pick_line.pack(fill="x", pady=2)
+    ttk.Label(pick_line, text="checkPick", width=12).pack(side="left")
+    pick_box = ttk.Combobox(pick_line, textvariable=pick_var, state="readonly",
+                            values=("", "first", "highest"), width=12)
+    pick_box.pack(side="left")
+    env.with_note(pick_box, review_mod.URL_TIPS["checkPick"])
+
     note.pack(fill="both", expand=True, pady=(8, 4))
     say("Eine Fundstelle wählen - oder die Adresse gleich von Hand "
          "eintragen und „Adresse prüfen“ drücken.")
@@ -278,7 +289,8 @@ def show_check_url(env):
                 "checkJson": json_var.get().strip(),
                 "checkXml": xml_var.get().strip(),
                 "checkRegex": regex_var.get().strip(),
-                "checkReplace": replacement_var.get().strip()}
+                "checkReplace": replacement_var.get().strip(),
+                "checkPick": pick_var.get().strip()}
 
     def url_check():
         specs = current_specs()
@@ -348,6 +360,10 @@ def show_check_url(env):
             return
         try:
             for key, value in current_specs().items():
+                # Den neuen Schluessel nicht leer in jede product.toml
+                # schreiben, die ihn nie hatte.
+                if key == "checkPick" and not value and "checkPick" not in source:
+                    continue
                 review_mod.set_value(toml_path, "source", key, value)
                 task.emit("  product.toml: [source] {0} = \"{1}\"".format(key, value))
         except (OSError, review_mod.ReviewError) as exc:

@@ -54,9 +54,14 @@ Endet auf `.msi`, antwortet aber mit `text/html`. Eine Spendenseite, die den Dow
 im Browser auslöst. Das ist heimtückischer als eine Seite ohne Endung, weil die Adresse
 völlig richtig aussieht — auch für ein Programm.
 
-Deshalb prüft `ofwhttp.download()` den `Content-Type` und bricht ab, wenn `text/html` in
-einer `.msi` oder `.exe` landen soll. Ohne diese Prüfung läge eine HTML-Seite als Installer
-im Paket und erst `probe.py` würde später unverständlich scheitern.
+Deshalb prüft `ofwhttp.download()`, was ankommt, **bevor** die bisherige Datei ersetzt wird
+(`payload_problem()`): den `Content-Type` (`text/html`) und seit 12.11.2026 auch die ersten
+Bytes. Eine `.exe` beginnt mit `MZ`, eine `.msi` mit der Kennung eines OLE-Verbunddokuments,
+ein ZIP mit `PK`; Text (`<`, `{`, `[` am Anfang) ist nie ein Installer. Der Inhaltstyp
+allein genügt nicht — eine Sperrseite des Proxys oder eine Fehlerseite mit Status 200 kommt
+auch als `application/octet-stream`. Geprüft wird für `.msi`, `.exe`, `.msu` und `.zip`;
+ohne diese Prüfung läge eine HTML-Seite als Installer im Paket und erst `probe.py` würde
+später unverständlich scheitern.
 
 Die richtige Adresse für dieselbe Datei — 375 MB, `application/octet-stream`, Weiterleitung
 auf einen Spiegelserver:
@@ -308,8 +313,8 @@ Alle am 03.11.2026 live aufgelöst: Seite geholt und Ausdruck ausgewertet (kein 
 | `python3-13` | leer — die Windows-Downloadseite aus `checkUrl`, `urlPick = "highest"` | `python-3.13.17-amd64.exe` (aus 18 Treffern) |
 | `python3-14` | `python.org/downloads/windows/`, `urlPick = "highest"` | `python-3.14.10-amd64.exe` (aus 11 Treffern) |
 | `tortoise-git` | `tortoisegit.org/download/` | `TortoiseGit-2.19.1.0-64bit.msi` — Links dort ohne Anführungszeichen und ohne Schema (`href=//download…`) |
-| `zabbix-agent2` | `cdn.zabbix.com/…/stable/7.4/{version}/` | `zabbix_agent2-7.4.16-windows-amd64-openssl.msi` |
-| `libreoffice` | `download.documentfoundation.org/libreoffice/stable/{version}/win/x86_64/` | `LibreOffice_26.8.1_Win_x86-64.msi` |
+| `zabbix-agent2` | `cdn.zabbix.com/…/stable/7.4/{version}/` | `zabbix_agent2-7.4.16-windows-amd64-openssl.msi` — **am 12.11.2026 gebrochen**, siehe unten |
+| `libreoffice` | `download.documentfoundation.org/libreoffice/stable/{version}/win/x86_64/` | `LibreOffice_26.8.1_Win_x86-64.msi` — **am 12.11.2026 gebrochen**, siehe unten |
 
 Bei python.org fiel am 30.09.2026 ein Fehler im Werkzeug auf: der Server liefert gzip, auch
 wenn die Anfrage das nicht anbietet, und `ofwhttp.get_text()` packte es nicht aus. Behoben.
@@ -383,9 +388,9 @@ Für den dritten Fall gibt es `ofwhttp.probe_download()`: Zieladresse und Datein
 die Datei zu laden. Die Messungen in dieser Notiz sind damit gemacht — ein Durchgang über
 alle versionslosen Adressen kostet keine zehn Sekunden und kein Byte Nutzlast.
 
-Und `ofwhttp.download()` bricht ab, wenn `text/html` in einer `.msi` oder `.exe` landen
-soll — sonst würde eine Landeseite klaglos als Installer gespeichert und erst `probe.py`
-später unverständlich scheitern.
+Und `ofwhttp.download()` bricht ab, wenn statt der Datei eine Webseite oder Text kommt
+(Inhaltstyp und erste Bytes, siehe oben) — sonst würde eine Landeseite klaglos als
+Installer gespeichert und erst `probe.py` später unverständlich scheitern.
 
 Wie der Hersteller seine Datei genannt hat, hält `fetch.py` in `probe.json` unter
 `vendor_filename` fest.
@@ -452,3 +457,102 @@ durchgesehen und nachgebessert:
   keine der hinterlegten Adressen leitet so weiter.
 - **Der Vorschlag für GitHub-Tags** (`checkRegex`) kürzt nichts mehr still: Was er nicht
   ganz versteht, meldet er als „passt nicht“.
+
+## Nachmessung vom 12.11.2026
+
+Alle elf Regeln live aufgelöst (`python bin\win\downloadurl.py <id>`, kein Download). Neun
+lösen auf, zwei nicht — beide aus demselben Grund: **`{version}` kommt aus einer Quelle, die
+nicht zum Download passt.**
+
+| Produkt | Prüfung meldet | beim Hersteller liegt | Folge |
+|---|---|---|---|
+| `zabbix-agent2` | 8.0.0 — `publiccode.yml` des Zweigs `master` | `stable/7.4/` bis 7.4.16, 8.0 in einem eigenen Verzeichnis | `stable/7.4/8.0.0/` → 404 |
+| `libreoffice` | 26.8.1 — endoflife.date, Stand 02.10.2026 | `stable/` mit 25.8.7, 26.2.7, 26.8.2, 26.8.3 | `stable/26.8.1/…` → 404, die Fassung ist dort schon entfernt |
+
+Die verlässliche Quelle wäre in beiden Fällen die Verzeichnisliste des Herstellers selbst.
+Dort steht die neueste Fassung aber weder vorn noch hinten: `stable/7.4/` listet
+`7.4.0, 7.4.1, 7.4.10, …, 7.4.16, 7.4.2, …, 7.4.9` (nach Zeichen sortiert). `checkRegex`
+nahm nur den ersten Treffer. Deshalb gibt es seit 12.11.2026 **`checkPick = "highest"`**
+nach dem Vorbild von `urlPick`: unter allen Treffern gilt der mit der höchsten
+Versionsnummer, verglichen nach `checkReplace`. Beide Produkte fragen jetzt die
+Verzeichnisliste und lösen wieder auf (gemessen, nur Kopfzeilen):
+
+| Produkt | `checkUrl` | `checkRegex` | Ergebnis |
+|---|---|---|---|
+| `zabbix-agent2` | `cdn.zabbix.com/zabbix/binaries/stable/7.4/` | `href="(7\.4\.\d+)/"` | 7.4.16 → `zabbix_agent2-7.4.16-windows-amd64-openssl.msi`, 17,6 MB |
+| `libreoffice` | `download.documentfoundation.org/libreoffice/stable/` | `href="(\d+\.\d+\.\d+)/"` | 26.8.3 → `LibreOffice_26.8.3_Win_x86-64.msi`, 358,9 MB |
+
+Bei Zabbix bleibt der Zweig 7.4 fest - in der Prüfadresse wie in `urlPage`. Der Wechsel
+auf 8.0 ist damit eine bewusste Entscheidung und passiert nicht von selbst.
+
+Dabei behoben (alles in `ofwhttp.py`, `downloadurl.py`, `fetch.py`, `probe.py`):
+
+- **`urlPick = "highest"` misst am Dateinamen.** Bisher zählte die erste Punktzahl im ganzen
+  Treffer — bei `https://10.0.0.1/v1.0/app-12.3.exe` also die Adresse des Rechners. Ohne
+  Punktzahl zählte nur die erste Zahl: `7z2501-x64.exe` und `7z2600-x64.exe` waren beide
+  „7“, und gewählt wurde still der erste Treffer. Jetzt: erste Punktzahl des Dateinamens,
+  danach alle Zahlen darin.
+- **Der Name aus `Content-Disposition`** wird auch in der Form `filename*=UTF-8''…`
+  aufgelöst (RFC 5987, prozentkodiert). `Firefox%20Setup%20156.0.msi` blieb sonst stehen,
+  und die Version darin fiel durch.
+- **Adressen mit Leerzeichen oder Umlauten** (`href="Firefox Setup 1.0.exe"`) werden
+  prozentkodiert, JSON-Schreibweisen wie `\u0026` aufgelöst. `urllib` lehnte sie roh ab.
+- **Inhaltsprüfung vor dem Ersetzen**, siehe „Die Endung lügt“.
+- **„Stopp“ bricht einen laufenden Download ab.** Bisher wurde nur zwischen zwei Schritten
+  geprüft; ein Kumulativupdate lief zu Ende.
+- **Wiederholt wird nur, was sich geben kann** (408, 425, 429, 5xx). Ein 406 oder 451 wurde
+  bisher zweimal mit je fünf Sekunden Pause wiederholt.
+- **`http://` wird beim Laden gemeldet.** Geladen wird trotzdem. Betroffen ist im Bestand
+  `win11-ms-edge-enterprise` (`http://go.microsoft.com/fwlink/…`); dieselbe Adresse
+  antwortet auch über `https://` (gemessen: 205,4 MB, `MicrosoftEdgeEnterpriseX64.msi`).
+- **Kein Versionsvorschlag aus einer abgelösten Adresse.** Mit `urlRegex` gilt
+  `[source] url` nicht mehr; `probe.py` schlug daraus trotzdem die alte Versionsnummer vor.
+- **`check.json` gilt nur für die Prüfadresse, die gefragt wurde.** Wird `checkUrl`
+  geändert oder entfernt, zeigt die Liste die alte Version und den alten Fehler nicht
+  weiter an (`panel_status.current_check()`). Anlass: `zabbix-agent2-lts-7` zeigte seit
+  19.09.2026 den Fehler einer längst entfernten Prüfadresse.
+- **Die 404-Meldung** nennt nicht mehr nur `[source] url`; sie kommt genauso für `urlPage`
+  und `checkUrl`.
+
+## Der Download als Beleg (14.11.2026)
+
+Anlass: Bei einer Nachmessung an vier Produkten waren zwei Chocolatey-Werte veraltet
+(FileZilla 3.71.1 gegen 3.72.0 beim Hersteller, PDF-XChange 11.1.1 gegen 11.1.2.0). Beide
+Hersteller nennen die aktuelle Version statisch im HTML; bei PDF-XChange wählt
+`?version=` den Build, der `key=` in der bisherigen Adresse ist nicht nötig (ohne ihn und
+mit unbekannter Version gibt es 404). FileZilla verschlüsselt dagegen den ganzen Seiteninhalt
+samt Download-Link im Browser (AES, Schlüssel im Seitentext) - das ist Scraper-Abwehr, und
+dort bleibt nur der Weg von Hand; die Version lässt sich aus dem Meta-Tag lesen.
+
+Was daraufhin gebaut wurde (alles ohne Code je Produkt, nur Daten in `[source]`):
+
+- **Adressvorlage.** `[source] url` mit `{version}` gilt als Regel (`downloadurl.is_template()`);
+  die Version kommt aus der Prüfung, eine Seite wird nicht gelesen.
+- **Kopfprobe in `check()`** (`downloadurl.fingerprint()`): nur Kopfzeilen, danach stehen
+  `download_probe` (Name, Größe) und - bei 404, 410 oder einer Webseite statt einer Datei -
+  `download_error` in `check.json`. Eine Version ohne Download ist damit ein Fehler. Eine
+  Störung (Zeitüberschreitung, 403) ist kein Befund und löscht die letzte Probe nicht.
+  Geprüft wird auch eine feste Adresse; ein Produkt mit fester Adresse und ohne `checkUrl` ist
+  deshalb jetzt „prüfbar“.
+- **Hinkende Quelle** (`panel_status.source_lag()`, Zeichen ≠ in der Spalte *URL*): Name mit
+  höherer Version als die Quelle, oder andere Datei als lokal bei gleicher Version. Ein
+  gewöhnliches Update unterdrückt den Hinweis, weil die Spalte *Version Hersteller* es zeigt.
+- **`urlPick = "highest"` bei Gleichstand:** die Endfassung vor der Vorabfassung
+  (`inkscape-1.4.4` vor `inkscape-1.4.4rc`). Vorher entschied die Reihenfolge auf der Seite.
+
+Lauf gegen alle Produkte (im Speicher simuliert, nichts geschrieben): ein Treffer, nämlich
+`win11-defender-signatures` (Datei beim Hersteller 210,0 MB, lokal 208,5 MB - die
+Signaturen ändern sich täglich, die Adresse nennt keine Version). Bei `vcredist`,
+`webview2`, `edge`, `chrome`, `firefox` und `vscode` weicht die Herstellerdatei ebenfalls ab,
+dort zeigt aber „Version Hersteller“ das anstehende Update schon.
+
+Was nicht gebaut wurde, mit Grund:
+
+- **Ausweichen auf die höchste Version mit vorhandener Datei.** Wäre eine Rückfallkette über
+  mehrere Kandidaten mit je einer Anfrage; der Fehler samt Grund genügt, und die Quelle ist
+  dann zu reparieren.
+- **ETag und Datum als Teil des Fingerabdrucks.** Nicht jeder Server liefert sie, und ohne
+  einen lokal festgehaltenen Wert beim Laden gäbe es nichts zu vergleichen. Eine neu gebaute
+  Datei von genau gleicher Größe und gleichem Namen bleibt deshalb unbemerkt.
+- **Die Produkte umstellen** (`filezilla`, `pdfxchange-v11`, `inkscape`, `tortoise-git` auf
+  Herstellerseiten statt Chocolatey): das sind reine Dateiänderungen in `product.toml`.

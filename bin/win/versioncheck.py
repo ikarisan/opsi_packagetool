@@ -33,6 +33,10 @@ Konfiguriert wird das je Produkt in product.toml:
               "2.55.0.windows.5" wird mit
               checkRegex = "(\\d+(?:\\.\\d+)*)\\.windows\\.(\\d+)" und
               checkReplace = "\\1.\\2" zu "2.55.0.5".
+  checkPick   first (Vorgabe) oder highest: welcher Treffer von checkRegex
+              gilt. highest nimmt den mit der hoechsten Versionsnummer -
+              fuer Verzeichnislisten, in denen die neueste Fassung weder
+              vorn noch hinten steht ("7.4.1, 7.4.10, ..., 7.4.2").
 
 Die Download-Adresse ist ein eigenes Thema und steht in downloadurl.py
 (urlPage, urlRegex, urlPick). Die Verbindung zwischen beiden: check()
@@ -136,15 +140,16 @@ def has_check_url(product_id):
 def is_checkable(product_id):
     """
     True, wenn "Versionen pruefen" fuer dieses Produkt etwas zu tun hat:
-    eine checkUrl, oder eine Regel fuer die Download-Adresse, die sich
-    pruefen laesst.
+    eine checkUrl, eine Regel fuer die Download-Adresse oder eine feste
+    Adresse, deren Datei sich nachsehen laesst.
     """
     try:
         source = read_source(product_id)
     except CheckError:
         return False
     return bool((source.get("checkUrl") or "").strip()
-                or (source.get("urlRegex") or "").strip())
+                or (source.get("urlRegex") or "").strip()
+                or (source.get("url") or "").strip())
 
 
 # ---------------------------------------------------------------------
@@ -330,7 +335,49 @@ def _without_namespace(tag):
     return str(tag).rpartition("}")[2]
 
 
-def values_from(text, checkJson="", checkRegex="", checkReplace="", checkXml=""):
+# Welcher Treffer von checkRegex gilt - dieselben Werte wie urlPick.
+PICK_MODES = ("first", "highest")
+
+# So viele Treffer wertet checkPick = "highest" hoechstens aus. Eine
+# Verzeichnisliste hat ein paar Dutzend Eintraege.
+MAX_PICK_MATCHES = 10000
+
+
+def _match_value(match, checkReplace):
+    """
+    Was ein Treffer von checkRegex ergibt: Gruppe 1 (ohne Klammern der
+    ganze Treffer), oder mit checkReplace der umgebaute Text.
+
+    @param match        Treffer von checkRegex
+    @param checkReplace Ersatz in der Schreibweise von re.sub, "" = keiner
+    @return der Text; "" wenn die Gruppe nicht mitgespielt hat
+    @throws CheckError  wenn checkReplace sich nicht anwenden laesst
+    """
+    if not checkReplace:
+        return (match.group(1) if match.groups() else match.group(0)) or ""
+    try:
+        value = match.expand(checkReplace)
+    except (re.error, IndexError) as exc:
+        raise CheckError(
+            "checkReplace '{0}' laesst sich nicht anwenden ({1}).\n"
+            "  Der Ausdruck hat {2} Klammergruppe(n); \\1 ist die "
+            "erste.".format(checkReplace, exc, len(match.groups())))
+    # Eine Gruppe, die nicht mitgespielt hat, setzt re.expand leer
+    # ein - "\1.\2" wird dann zu "2.56.0.". Das ist gewollt nutzbar:
+    # Git for Windows schreibt "v2.56.0.windows.1" fuer die Datei
+    # 2.56.0, haengt die Zahl also erst ab .windows.2 an. Mit einer
+    # optionalen Gruppe laesst sich das ausdruecken; die Punkte, die
+    # dabei uebrig bleiben, fallen hier weg.
+    return re.sub(r"\.{2,}", ".", value.strip()).strip(".")
+
+
+def _number_key(value):
+    """Alle Zahlen eines Textes als Tupel - "7.4.16" -> (7, 4, 16)."""
+    return tuple(int(part) for part in re.findall(r"\d+", value))
+
+
+def values_from(text, checkJson="", checkRegex="", checkReplace="", checkXml="",
+                checkPick=""):
     """
     Macht aus einer Antwort eine Versionszeichenkette.
 
@@ -355,9 +402,26 @@ def values_from(text, checkJson="", checkRegex="", checkReplace="", checkXml="")
     Geschrieben wird der Ersatz wie bei re.sub: \\1 und \\2 stehen fuer
     die Klammergruppen des Ausdrucks.
 
+    checkPick sagt, welcher Treffer von checkRegex gilt: "first" (Vorgabe)
+    der erste, "highest" der mit der hoechsten Versionsnummer. Das Zweite
+    braucht es fuer Verzeichnislisten: die sind nach Zeichen sortiert
+    ("7.4.1, 7.4.10, 7.4.16, 7.4.2"), die neueste Fassung steht dort weder
+    vorn noch hinten. Verglichen wird das Ergebnis jedes Treffers - nach
+    checkReplace -, als Folge seiner Zahlen.
+
     Getrennt vom Abruf, damit sich beides einzeln pruefen laesst - der
     Abruf braucht ein Netz, diese Funktion nicht.
+
+    @throws CheckError mit einer Meldung, die beim Einrichten weiterhilft
     """
+    pick = (checkPick or "").strip().lower() or "first"
+    if pick not in PICK_MODES:
+        raise CheckError('checkPick = "{0}" gibt es nicht. Moeglich sind: {1}.'
+                         .format(checkPick, ", ".join(PICK_MODES)))
+    if pick == "highest" and not checkRegex:
+        raise CheckError(
+            'checkPick = "highest" braucht ein checkRegex - es waehlt unter '
+            "dessen Treffern.")
     if checkJson and checkXml:
         raise CheckError(
             "checkJson und checkXml zugleich geht nicht - eine Antwort ist "
@@ -384,30 +448,25 @@ def values_from(text, checkJson="", checkRegex="", checkReplace="", checkXml="")
 
     if checkRegex:
         try:
-            match = re.search(checkRegex, raw)
+            pattern = re.compile(checkRegex)
         except re.error as exc:
             raise CheckError("checkRegex ist kein gueltiger Ausdruck: " + str(exc))
-        if not match:
+        if pick == "highest":
+            matches = []
+            for match in pattern.finditer(raw):
+                matches.append(match)
+                if len(matches) >= MAX_PICK_MATCHES:
+                    break
+        else:
+            match = pattern.search(raw)
+            matches = [match] if match else []
+        if not matches:
             raise CheckError(
                 "checkRegex '{0}' passt auf nichts.\n  Durchsucht wurde: "
                 "{1}".format(checkRegex, short(raw)))
-        if checkReplace:
-            try:
-                raw = match.expand(checkReplace)
-            except (re.error, IndexError) as exc:
-                raise CheckError(
-                    "checkReplace '{0}' laesst sich nicht anwenden ({1}).\n"
-                    "  Der Ausdruck hat {2} Klammergruppe(n); \\1 ist die "
-                    "erste.".format(checkReplace, exc, len(match.groups())))
-            # Eine Gruppe, die nicht mitgespielt hat, setzt re.expand leer
-            # ein - "\1.\2" wird dann zu "2.56.0.". Das ist gewollt nutzbar:
-            # Git for Windows schreibt "v2.56.0.windows.1" fuer die Datei
-            # 2.56.0, haengt die Zahl also erst ab .windows.2 an. Mit einer
-            # optionalen Gruppe laesst sich das ausdruecken; die Punkte, die
-            # dabei uebrig bleiben, fallen hier weg.
-            raw = re.sub(r"\.{2,}", ".", raw.strip()).strip(".")
-        else:
-            raw = match.group(1) if match.groups() else match.group(0)
+        values = [_match_value(match, checkReplace) for match in matches]
+        # max() behaelt bei Gleichstand den ersten - wie "first".
+        raw = max(values, key=_number_key) if pick == "highest" else values[0]
     elif checkReplace:
         raise CheckError(
             "checkReplace braucht ein checkRegex - der Ersatz bezieht sich auf "
@@ -482,7 +541,8 @@ def _version_and_answer(source, cfg=None):
                          (source.get("checkJson") or "").strip(),
                          (source.get("checkRegex") or "").strip(),
                          (source.get("checkReplace") or "").strip(),
-                         (source.get("checkXml") or "").strip()), "", text
+                         (source.get("checkXml") or "").strip(),
+                         str(source.get("checkPick") or "").strip()), "", text
     except CheckError as exc:
         return "", str(exc), text
 
@@ -502,6 +562,15 @@ def check(product_id, cfg=None):
     gibt, und die Liste kann es anzeigen. Das gilt auch fuer ein Produkt
     ohne checkUrl, dessen Regel eine eigene Seite liest - sonst pruefte
     sie nie jemand.
+
+    Danach wird nachgesehen, was unter der Adresse liegt (nur Kopfzeilen,
+    downloadurl.fingerprint()): "download_probe" haelt Dateiname und Groesse
+    fest. Das gilt fuer ermittelte wie fuer feste Adressen. Eine Version,
+    zu der es keinen Download gibt, steht als "download_error" da; und wo
+    die Pruefquelle der Datei hinterherhinkt, merkt es die Liste am
+    Vergleich (panel_status.source_lag()). Ein Produkt mit fester Adresse
+    und ohne Pruefquelle wird deshalb auch aufgenommen: die Datei selbst
+    ist dort die Auskunft.
     """
     # Erst hier: downloadurl.py baut auf diesem Modul auf.
     import downloadurl
@@ -509,7 +578,8 @@ def check(product_id, cfg=None):
     source = read_source(product_id)
     url = (source.get("checkUrl") or "").strip()
     rule = downloadurl.has_rule(source)
-    if not url and not rule:
+    fixed = (source.get("url") or "").strip()
+    if not url and not rule and not fixed:
         return None
 
     version, error, text = _version_and_answer(source, cfg=cfg)
@@ -520,6 +590,7 @@ def check(product_id, cfg=None):
         "url": url,
         "error": error,
     }
+    address = ""
     if rule:
         # Wie bei der Version bleibt die zuletzt ermittelte Adresse
         # stehen, wenn es diesmal nicht klappt.
@@ -527,6 +598,18 @@ def check(product_id, cfg=None):
                                     checked=True)
         data["download_url"] = found["url"] or before.get("download_url", "")
         data["download_error"] = found["error"]
+        address = found["url"]
+    elif fixed:
+        data["download_error"] = ""
+        address = fixed
+    if address:
+        shot, problem = downloadurl.fingerprint(address, cfg=cfg)
+        if problem and not data["download_error"]:
+            data["download_error"] = problem
+        if shot:
+            data["download_probe"] = shot
+    if "download_probe" not in data and before.get("download_probe"):
+        data["download_probe"] = before["download_probe"]
     write(product_id, data)
     return data
 
@@ -693,6 +776,16 @@ def manifest_suggestion(manifest):
                     + json.dumps(value, indent=2, ensure_ascii=False)[:2000])
 
 
+def is_github_host(host):
+    """
+    True fuer github.com selbst (auch www.github.com) - nicht fuer einen
+    Namen, der nur so endet ("notgithub.com").
+
+    @param host Rechnername aus einer Adresse, darf None sein
+    """
+    return str(host or "").lower() in ("github.com", "www.github.com")
+
+
 def github_from_url(url):
     """
     "owner/repo" aus einer github.com-Adresse, sonst "".
@@ -706,7 +799,7 @@ def github_from_url(url):
         split = urllib.parse.urlparse(str(url))
     except ValueError:
         return ""
-    if not split.netloc.lower().endswith("github.com"):
+    if not is_github_host(split.hostname):
         return ""
     parts = [t for t in split.path.split("/") if t]
     if len(parts) < 2:
@@ -733,6 +826,8 @@ def github_search(text, cfg=None, count=8):
         data = json.loads(response)
     except ValueError:
         raise CheckError("Die GitHub-Suche antwortet nicht mit JSON.")
+    if not isinstance(data, dict) or not isinstance(data.get("items") or [], list):
+        raise CheckError("Die GitHub-Suche antwortet in einer unerwarteten Form.")
     match = []
     for entry in (data.get("items") or [])[:count]:
         if not isinstance(entry, dict):

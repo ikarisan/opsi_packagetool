@@ -321,8 +321,15 @@ class Runner:
         warning = status.product_status(product_id).get("url_warning")
         if warning:
             self.log("  " + warning)
-        return fetch_mod.fetch_product(product_id, cfg=self.config, log=self.log,
-                                       remember=False)
+        try:
+            return fetch_mod.fetch_product(product_id, cfg=self.config, log=self.log,
+                                           remember=False,
+                                           cancel=self.stop_flag.is_set)
+        except ofwhttp.Cancelled:
+            # "Stopp" waehrend des Ladens: die halbe Datei ist schon
+            # entfernt, die bisherige steht unveraendert da.
+            self.log("  Download abgebrochen - die bisherige Datei bleibt.")
+            raise Stopped()
 
     def step_probe(self, product_id):
         self.check_stop()
@@ -447,6 +454,9 @@ class Runner:
                 self.log("      " + line)
         elif "download_error" in result:
             self.log("    Download-Adresse: " + result.get("download_url", ""))
+        lag = status.product_status(product_id).get("source_lag")
+        if lag:
+            self.log("    Hinweis: " + lag)
         return result
 
     def check_result_before_create(self, product_id, data, before, mode="analyse"):
@@ -469,7 +479,8 @@ class Runner:
         installer = os.path.join(status.ROOT, "products", product_id,
                                  str(source.get("installer") or "").replace("/", os.sep))
         hint, suggestion = status.fixed_version_hint(
-            source, before, data, versioncheck.read(product_id),
+            source, before, data,
+            status.current_check(source, versioncheck.read(product_id)),
             os.path.getmtime(installer) if os.path.isfile(installer) else None)
         if hint:
             check_result["findings"].append({"level": review_mod.WARNING, "text": hint})

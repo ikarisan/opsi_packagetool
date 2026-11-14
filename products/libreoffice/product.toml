@@ -27,13 +27,14 @@ url       = ""   # optional: Adresse fuer "Von URL laden"
 # Versionspruefung ueber endoflife.date: Die Liste ist nach Zyklen
 # sortiert, der neueste steht vorn. TDFs eigene check.php lehnt
 # Anfragen ohne ihre Parameter mit 403 ab.
-checkUrl = "https://endoflife.date/api/libreoffice.json"
-checkJson = "0.latest"
+checkUrl = "https://download.documentfoundation.org/libreoffice/stable/"
+checkJson = ""
 checkXml = ""
-checkRegex = ""
+checkRegex = "href=\"(\\d+\\.\\d+\\.\\d+)/\""
 checkReplace = ""
 urlPage = "https://download.documentfoundation.org/libreoffice/stable/{version}/win/x86_64/"
 urlRegex = "href=\"([^\"]*LibreOffice_[\\d.]+_Win_x86-64\\.msi)\""
+checkPick = "highest"
 
 [detect]
 displayName    = "LibreOffice*"   # aus der MSI abgeleitet

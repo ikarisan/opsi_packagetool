@@ -242,6 +242,17 @@ URL_TIPS = {
                 "first (Vorgabe): der erste auf der Seite.\n"
                 "highest: der mit der höchsten Versionsnummer - für Seiten, die "
                 "alle Versionen auflisten, wie python.org/downloads/windows."),
+    "checkPick": ("Welcher Treffer von checkRegex gilt, wenn der Ausdruck "
+                  "mehrere findet.\n\n"
+                  "first (Vorgabe): der erste in der Antwort.\n"
+                  "highest: der mit der h\u00f6chsten Versionsnummer - f\u00fcr "
+                  "Verzeichnislisten des Herstellers. Die sind nach Zeichen "
+                  "sortiert (7.4.1, 7.4.10, 7.4.16, 7.4.2), die neueste Fassung "
+                  "steht dort weder vorn noch hinten.\n\n"
+                  "Beispiel:\n"
+                  "checkUrl   = https://cdn.zabbix.com/zabbix/binaries/stable/7.4/\n"
+                  "checkRegex = href=\"(7\\.4\\.\\d+)/\"\n"
+                  "checkPick  = highest"),
     "urlUnpack": ("Nur wenn die Adresse ein ZIP-Archiv liefert, in dem der "
                   "Installer steckt: welche Datei daraus genommen wird.\n\n"
                   "Leer (Vorgabe): die einzige Datei im Archiv mit der Endung "
@@ -318,6 +329,11 @@ FIELDS = (
     {"key": "checkReplace", "section": "source", "kind": "text",
      "group": "Herkunft",
      "label": "Versionspruefung: Ersatz, \\1 und \\2 wie bei re.sub"},
+    {"key": "checkPick", "section": "source", "kind": "auswahl",
+     "values": ("", "first", "highest"),
+     "group": "Herkunft",
+     "label": "Versionspruefung: bei mehreren Treffern (leer = first)",
+     "tip": URL_TIPS["checkPick"]},
     {"key": "version", "section": "package", "kind": "zahl",
      "group": "Produkt", "label": "Paketversion"},
     # opsi erlaubt -100 bis 100; hoeher wird frueher installiert.

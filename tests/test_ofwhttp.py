@@ -31,6 +31,11 @@ HTTP = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HTTP)
 
 
+# Die Kennung einer MSI-Datei (OLE-Verbunddokument). download() prueft die
+# ersten Bytes - eine Nutzlast wie b'new' ginge nicht mehr als MSI durch.
+MSI = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
+
+
 class Response:
     """Das Wenige, was delivered_name() von einer Antwort braucht."""
 
@@ -81,6 +86,39 @@ class DeliveredNameTest(unittest.TestCase):
             self.names('https://beispiel.invalid/laden',
                        "attachment; filename*=UTF-8''VSCodeSetup-x64-1.138.0.exe"),
             'VSCodeSetup-x64-1.138.0.exe')
+
+    def test_zeichensatz_form_wird_aus_der_prozentkodierung_geloest(self):
+        """
+        filename*= ist prozentkodiert (RFC 5987). Unaufgeloest stuende vor
+        der 156.0 wieder die 20 aus dem %20 - derselbe Fehlgriff wie bei
+        der Zieladresse, nur im Kopf.
+        """
+        self.assertEqual(
+            self.names('https://beispiel.invalid/laden',
+                       "attachment; filename*=UTF-8''Firefox%20Setup%20156.0.msi"),
+            'Firefox Setup 156.0.msi')
+
+    def test_zeichensatz_klein_geschrieben_und_mit_sprache(self):
+        self.assertEqual(
+            self.names('https://beispiel.invalid/laden',
+                       "attachment; filename*=utf-8''setup-1.2.exe"),
+            'setup-1.2.exe')
+        self.assertEqual(
+            self.names('https://beispiel.invalid/laden',
+                       "attachment; filename*=UTF-8'de'gr%C3%BCn-2.0.msi"),
+            'gr\u00fcn-2.0.msi')
+        self.assertEqual(
+            self.names('https://beispiel.invalid/laden',
+                       "attachment; filename*=ISO-8859-1''gr%FCn.exe"),
+            'gr\u00fcn.exe')
+
+    def test_beide_formen_zugleich_die_mit_zeichensatz_gilt(self):
+        """RFC 6266: nennt ein Server beide, geht filename* vor."""
+        self.assertEqual(
+            self.names('https://beispiel.invalid/laden',
+                       'attachment; filename="setup.msi"; '
+                       "filename*=UTF-8''setup%2D3.1.msi"),
+            'setup-3.1.msi')
 
     def test_weitere_angaben_dahinter(self):
         self.assertEqual(
@@ -156,6 +194,16 @@ class GetTextTest(unittest.TestCase):
     def test_ungepackt_bleibt_es(self):
         self.answer(b'{"v": "1.2"}', {'Content-Type': 'application/json'})
         self.assertEqual(HTTP.get_text('https://example.invalid/', cfg={}), '{"v": "1.2"}')
+
+    def test_unbekannter_zeichensatz_ist_kein_absturz(self):
+        """
+        Ein Zeichensatz, den Python nicht kennt, warf LookupError - an
+        get_text() vorbei, das nur DownloadError verspricht.
+        """
+        self.answer(b'{"v": "1.2"}',
+                    {'Content-Type': 'application/json; charset=utf8mb4'})
+        self.assertEqual(HTTP.get_text('https://example.invalid/', cfg={}),
+                         '{"v": "1.2"}')
 
     def test_kaputtes_gzip_ist_ein_inhaltsfehler(self):
         self.answer(b'kein gzip', {'Content-Encoding': 'gzip'})
@@ -478,8 +526,8 @@ class DownloadSafetyTest(unittest.TestCase):
             destination = os.path.join(folder, 'setup.msi')
             with open(destination, 'wb') as handle:
                 handle.write(b'old')
-            response = io.BytesIO(b'new')
-            response.headers = {'Content-Length': '3'}
+            response = io.BytesIO(MSI + b'new')
+            response.headers = {'Content-Length': str(len(MSI) + 3)}
             response.geturl = lambda: 'https://host.invalid/setup.msi'
             opener = unittest.mock.Mock()
             opener.open.return_value = response
@@ -488,7 +536,7 @@ class DownloadSafetyTest(unittest.TestCase):
                 self.assertEqual(HTTP.download('https://host.invalid/setup.msi',
                     destination, cfg={}, log=lambda text: None), (destination, 'setup.msi'))
             with open(destination, 'rb') as handle:
-                self.assertEqual(handle.read(), b'new')
+                self.assertEqual(handle.read(), MSI + b'new')
             self.assertEqual(os.listdir(folder), ['setup.msi'])
 
     def run_download(self, cfg=None, headers=None, replace_error=False, clock=None):
@@ -496,7 +544,7 @@ class DownloadSafetyTest(unittest.TestCase):
             destination = os.path.join(folder, 'setup.msi')
             with open(destination, 'wb') as handle:
                 handle.write(b'old')
-            response = io.BytesIO(b'new')
+            response = io.BytesIO(MSI + b'new')
             response.headers = headers or {}
             response.geturl = lambda: 'https://host.invalid/setup.msi'
             opener = unittest.mock.Mock()
@@ -520,10 +568,113 @@ class DownloadSafetyTest(unittest.TestCase):
 
     def test_download_size_limit_before_and_during_read(self):
         self.run_download({'download': {'max_bytes': 2}})
-        self.run_download({'download': {'max_bytes': 2}}, {'Content-Length': '3'})
+        self.run_download({'download': {'max_bytes': 2}},
+                          {'Content-Length': str(len(MSI) + 3)})
 
     def test_download_total_duration_is_bounded(self):
         self.run_download({'download': {'max_seconds': 2}}, clock=[0, 0, 0, 3])
+
+
+class PayloadTest(unittest.TestCase):
+    """
+    Was ankommt, wird geprueft, bevor es die bisherige Datei ersetzt. Eine
+    Sperrseite des Proxys oder eine Fehlerseite mit Status 200 ueberschrieb
+    sonst den letzten funktionierenden Installer.
+    """
+
+    def load(self, name, body, headers=None, cancel=None):
+        """Laedt body nach <ordner>/name; Rueckgabe (fehler, inhalt, dateien)."""
+        with tempfile.TemporaryDirectory() as folder:
+            destination = os.path.join(folder, name)
+            with open(destination, 'wb') as handle:
+                handle.write(b'old')
+            response = io.BytesIO(body)
+            response.headers = headers or {}
+            response.geturl = lambda: 'https://host.invalid/' + name
+            opener = unittest.mock.Mock()
+            opener.open.return_value = response
+            error = None
+            with patch.object(HTTP, 'build_opener', return_value=(
+                    opener, HTTP.Proxy([], '', 'none'))), patch.object(HTTP, 'RETRIES', 0):
+                try:
+                    HTTP.download('https://host.invalid/' + name, destination,
+                                  cfg={}, log=lambda text: None, cancel=cancel)
+                except HTTP.DownloadError as exc:
+                    error = exc
+            with open(destination, 'rb') as handle:
+                return error, handle.read(), os.listdir(folder)
+
+    def test_fehlerseite_als_octet_stream_ersetzt_die_datei_nicht(self):
+        error, content, files = self.load(
+            'setup.exe', b'<!DOCTYPE html><html>Zugriff verweigert</html>',
+            {'Content-Type': 'application/octet-stream'})
+        self.assertIsInstance(error, HTTP.ContentError)
+        self.assertIn('Text statt einer Datei', str(error))
+        self.assertEqual(content, b'old')
+        self.assertEqual(files, ['setup.exe'])
+
+    def test_webseite_auch_bei_msu_und_zip(self):
+        """Frueher nur bei .msi und .exe geprueft."""
+        for name in ('update.msu', 'paket.zip'):
+            error, content, _files = self.load(
+                name, b'<html></html>', {'Content-Type': 'text/html; charset=utf-8'})
+            self.assertIsInstance(error, HTTP.ContentError, name)
+            self.assertIn('text/html', str(error))
+            self.assertEqual(content, b'old')
+
+    def test_json_fehlermeldung_statt_datei(self):
+        error, content, _files = self.load('setup.msi', b'{"error": "not found"}')
+        self.assertIsInstance(error, HTTP.ContentError)
+        self.assertEqual(content, b'old')
+
+    def test_falsche_dateikennung(self):
+        error, content, _files = self.load('setup.msi', b'MZ\x90\x00' + b'\x00' * 60)
+        self.assertIsInstance(error, HTTP.ContentError)
+        self.assertIn('keine .msi-Datei', str(error))
+        self.assertEqual(content, b'old')
+
+    def test_leere_antwort(self):
+        error, content, _files = self.load('setup.exe', b'')
+        self.assertIsInstance(error, HTTP.ContentError)
+        self.assertIn('leere Antwort', str(error))
+        self.assertEqual(content, b'old')
+
+    def test_echte_dateien_gehen_durch(self):
+        for name, body in (('setup.exe', b'MZ\x90\x00' + b'\x00' * 60),
+                           ('setup.msi', MSI + b'\x00' * 60),
+                           ('setup.msi', b'PK\x03\x04' + b'\x00' * 60),   # ZIP, fetch packt aus
+                           ('update.msu', b'MSCF' + b'\x00' * 60),
+                           ('daten.bin', b'<html>')):                   # keine Vorgabe
+            error, content, _files = self.load(name, body)
+            self.assertIsNone(error, name)
+            self.assertEqual(content, body, name)
+
+    def test_abbruch_laesst_die_bisherige_datei_stehen(self):
+        error, content, files = self.load('setup.exe', b'MZ' + b'\x00' * 60,
+                                          cancel=lambda: True)
+        self.assertIsInstance(error, HTTP.Cancelled)
+        self.assertEqual(content, b'old')
+        self.assertEqual(files, ['setup.exe'])
+
+
+class RetryTest(unittest.TestCase):
+    """Wiederholt wird nur, was sich von selbst geben kann."""
+
+    def status(self, code):
+        error = HTTP.urllib.error.HTTPError('https://host.invalid/', code, 'x', {}, None)
+        self.addCleanup(error.close)
+        return error
+
+    def test_voruebergehende_stoerungen(self):
+        for code in (408, 425, 429, 500, 502, 503, 504):
+            self.assertTrue(HTTP._is_retryable(self.status(code)), code)
+
+    def test_antworten_die_bleiben(self):
+        for code in (400, 401, 403, 404, 405, 406, 407, 410, 416, 451):
+            self.assertFalse(HTTP._is_retryable(self.status(code)), code)
+
+    def test_inhaltsfehler_und_abbruch_nie(self):
+        self.assertFalse(HTTP._is_retryable(HTTP.ContentError('x')))
 
 
 if __name__ == '__main__':

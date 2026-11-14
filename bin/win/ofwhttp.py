@@ -43,6 +43,7 @@ RETRIES = 2
 RETRY_WAIT = 5
 MAX_DOWNLOAD_BYTES = 8 * 1024 ** 3
 MAX_DOWNLOAD_SECONDS = 3600
+RETRY_STATUS = (408, 425, 429)
 
 
 class DownloadError(Exception):
@@ -54,6 +55,13 @@ class ContentError(DownloadError):
     Der Server hat geantwortet, aber etwas anderes geliefert als
     erwartet. Ein Wiederholungsversuch ist sinnlos - eine Landeseite
     bleibt auch beim dritten Mal eine Landeseite.
+    """
+
+
+class Cancelled(DownloadError):
+    """
+    Der Aufrufer hat den Download abgebrochen (cancel() lieferte True).
+    Kein Fehler des Servers - deshalb weder Wiederholung noch Deutung.
     """
 
 
@@ -333,10 +341,13 @@ def _explain(exc, url, proxy, cfg=None):
                 "  probe.py laeuft anschliessend ganz normal."
             )
         if exc.code == 404:
-            return ("Die Datei gibt es unter dieser Adresse nicht (404).\n"
+            # Nicht "[source] url": dieselbe Meldung kommt fuer urlPage
+            # und checkUrl, und dort fuehrte der Hinweis in die Irre.
+            return ("Unter dieser Adresse gibt es nichts (404).\n"
                     "  URL: " + url + "\n"
-                    "  Vermutlich hat der Hersteller die Adresse geaendert. "
-                    "[source] url in product.toml pruefen.")
+                    "  Vermutlich hat der Hersteller die Adresse geaendert. In "
+                    "product.toml die\n  Einstellung pruefen, aus der sie stammt: "
+                    "[source] url, urlPage oder checkUrl.")
         if exc.code == 406:
             return ("Der Server bietet nichts an, was zu dieser Anfrage passt "
                     "(406).\n  URL: " + url + "\n"
@@ -412,7 +423,11 @@ def _is_retryable(exc):
     if isinstance(exc, ContentError):
         return False
     if isinstance(exc, urllib.error.HTTPError):
-        return exc.code not in (400, 401, 403, 404, 407, 410)
+        # Nur, was sich von selbst geben kann: Zeitueberschreitung (408),
+        # zu frueh/zu viele Anfragen (425, 429) und Stoerungen auf dem
+        # Server (5xx). Alles andere - 404, 406, 451 ... - sagt etwas ueber
+        # die Anfrage und bliebe beim dritten Versuch dasselbe.
+        return exc.code in RETRY_STATUS or 500 <= exc.code <= 599
     if isinstance(exc, urllib.error.URLError):
         return not isinstance(exc.reason, ssl.SSLCertVerificationError)
     return True
@@ -422,9 +437,42 @@ def _is_retryable(exc):
 # Download
 # ---------------------------------------------------------------------
 
-# Der Dateiname aus einem Content-Disposition-Kopf. Auch die Form mit
-# Sternchen und Zeichensatz (RFC 5987): filename*=UTF-8''setup.exe
-DISPOSITION = re.compile(r"""filename\*?=(?:UTF-8'')?"?([^";]+)"?""")
+# Der Dateiname aus einem Content-Disposition-Kopf (RFC 6266). Zwei
+# Schreibweisen, die ein Server auch beide zugleich schicken darf:
+#   filename="setup.exe"                 der einfache Name
+#   filename*=UTF-8''Firefox%20Setup.msi mit Zeichensatz, prozentkodiert
+#                                        (RFC 5987); er geht vor.
+DISPOSITION_EXTENDED = re.compile(
+    r"""filename\*\s*=\s*([A-Za-z0-9!#$%&+^_`{}~-]*)'[^']*'([^;\s"]+)""",
+    re.IGNORECASE)
+DISPOSITION_PLAIN = re.compile(
+    r"""(?<![A-Za-z0-9*])filename\s*=\s*(?:"([^"]*)"|([^;]+))""", re.IGNORECASE)
+
+
+def _disposition_name(header):
+    """
+    Der Dateiname aus einem Content-Disposition-Kopf, "" wenn keiner
+    darin steht.
+
+    @param header Wert des Kopfes, etwa 'attachment; filename="a.msi"'
+    @return der Name, bei filename*= aus der Prozentkodierung aufgeloest
+    """
+    header = str(header or "")
+    match = DISPOSITION_EXTENDED.search(header)
+    if match:
+        charset = match.group(1) or "utf-8"
+        try:
+            name = urllib.parse.unquote(match.group(2), encoding=charset,
+                                        errors="replace")
+        except LookupError:
+            name = urllib.parse.unquote(match.group(2))
+        if name.strip():
+            return name.strip()
+    match = DISPOSITION_PLAIN.search(header)
+    if match:
+        return (match.group(1) if match.group(1) is not None
+                else match.group(2)).strip()
+    return ""
 
 
 def delivered_name(response):
@@ -439,11 +487,10 @@ def delivered_name(response):
     Kann leer bleiben: eine Adresse wie download.mozilla.org/?product=...
     ohne Content-Disposition nennt keinen Namen.
     """
-    match = DISPOSITION.search(response.headers.get("Content-Disposition", ""))
-    if match:
-        name = os.path.basename(match.group(1).strip())
-        if name:
-            return name
+    name = os.path.basename(
+        _disposition_name(response.headers.get("Content-Disposition", "")))
+    if name:
+        return name
     # Aus einem Pfad, also prozentkodiert: Mozilla leitet auf
     # "Firefox%20Setup%20156.0.msi" weiter. Ohne das Aufloesen steht vor
     # der 156.0 die 20 aus dem %20, und die Version faellt durch.
@@ -451,15 +498,101 @@ def delivered_name(response):
         urllib.parse.unquote(urllib.parse.urlparse(response.geturl()).path))
 
 
-def download(url, dest_path, cfg=None, log=print):
+# Woran eine Datei ihrer Bauart nach zu erkennen ist - die ersten Bytes.
+# Eine EXE beginnt mit "MZ", eine MSI ist ein OLE-Verbunddokument. Ein ZIP
+# ist bei beiden zulaessig: fetch.py packt den Installer daraus aus.
+MAGIC_ZIP = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x06\x06")
+MAGIC = {
+    ".exe": (b"MZ",) + MAGIC_ZIP,
+    ".msi": (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",) + MAGIC_ZIP,
+    ".zip": MAGIC_ZIP,
+}
+
+# Ziele, bei denen eine Webseite an Stelle der Datei ein Fehler ist.
+BINARY_TARGETS = (".msi", ".exe", ".msu", ".zip")
+
+LANDING_PAGE = (
+    "Das ist meist eine Downloadseite, die den eigentlichen Download erst "
+    "im Browser ausloest, eine Sperr- oder Anmeldeseite des Proxys oder "
+    "eine Fehlermeldung des Servers. Gesucht ist die direkte Adresse der "
+    "Datei - bei Downloadseiten steckt sie oft in einem Parameter wie "
+    "link= in der Adresse selbst.")
+
+
+def payload_problem(dest_path, head, content_type=""):
+    """
+    Warum das Geladene nicht die erwartete Datei sein kann - "" wenn nichts
+    dagegen spricht.
+
+    Geprueft wird, BEVOR die bisherige Datei ersetzt wird: Eine Sperrseite
+    des Proxys oder eine Fehlerseite mit Status 200 ueberschriebe sonst den
+    letzten funktionierenden Installer, und erst der Bau fiele damit auf.
+    Der Inhaltstyp allein genuegt dafuer nicht - mancher Server schickt
+    seine Fehlerseite als application/octet-stream.
+
+    @param dest_path    Ziel des Downloads; die Endung sagt, was erwartet wird
+    @param head         die ersten Bytes der Antwort (leer = leere Antwort)
+    @param content_type Content-Type der Antwort, kleingeschrieben
+    @return Fehlertext oder ""
+    """
+    extension = os.path.splitext(dest_path)[1].lower()
+    if extension not in BINARY_TARGETS:
+        return ""
+    if content_type.startswith("text/html"):
+        return "Die Adresse liefert eine Webseite (text/html), keine Datei."
+    if not head:
+        return "Die Adresse liefert eine leere Antwort (0 Byte)."
+    # Text statt Datei: HTML, XML oder JSON beginnen - nach BOM und
+    # Leerraum - mit einer dieser Klammern, eine Binaerdatei nie.
+    start = head.lstrip(b"\xef\xbb\xbf \t\r\n")[:1]
+    if start in (b"<", b"{", b"["):
+        return ("Die Adresse liefert Text statt einer Datei - die Antwort "
+                "beginnt mit: " + repr(head[:60].decode("latin-1")))
+    expected = MAGIC.get(extension)
+    if expected and not head.startswith(expected):
+        return ("Die Antwort ist keine {0}-Datei: sie beginnt mit {1} statt "
+                "mit der Kennung dieses Dateityps.".format(
+                    extension, repr(head[:8])))
+    return ""
+
+
+def _head(temp_path, block, length=64):
+    """
+    Die ersten Bytes des bisher Geladenen: was schon in der .part-Datei
+    steht, dazu der Block, der gerade kam.
+
+    @param temp_path die .part-Datei (bereits geflusht)
+    @param block     der zuletzt gelesene, noch nicht geschriebene Block
+    @param length    wie viele Bytes gebraucht werden
+    @return hoechstens length Bytes vom Anfang der Antwort
+    """
+    with open(temp_path, "rb") as written:
+        head = written.read(length)
+    return (head + block)[:length]
+
+
+def download(url, dest_path, cfg=None, log=print, cancel=None):
     """
     Laedt url nach dest_path. Erst in eine .part-Datei, dann umbenennen -
     so entsteht bei einem Abbruch keine halbe Datei, die spaeter fuer
     einen gueltigen Installer gehalten wird.
 
-    Rueckgabe: (zielpfad, quellname). Der Quellname ist der Name, unter
-    dem der Server die Datei ausgeliefert hat - im Repository heisst sie
-    anders, und ohne ihn waere die Versionsangabe darin verloren.
+    Was ankommt, wird an den ersten Bytes geprueft (payload_problem()):
+    eine Webseite an Stelle des Installers ersetzt die bisherige Datei
+    nicht.
+
+    @param url       Adresse der Datei
+    @param dest_path Zielpfad; die Endung bestimmt die Inhaltspruefung
+    @param cfg       Inhalt von config.toml, None = selbst laden
+    @param log       Funktion fuer Fortschrittszeilen
+    @param cancel    Funktion ohne Argumente; liefert sie True, bricht der
+                     Download ab (Cancelled). None = nicht abbrechbar.
+    @return (zielpfad, quellname). Der Quellname ist der Name, unter dem
+            der Server die Datei ausgeliefert hat - im Repository heisst
+            sie anders, und ohne ihn waere die Versionsangabe darin verloren.
+    @throws Cancelled     der Aufrufer hat abgebrochen
+    @throws ContentError  die Antwort ist nicht die erwartete Datei
+    @throws DownloadError alles andere, mit erklaerender Meldung
     """
     cfg = cfg if cfg is not None else load_config()
     limits = cfg.get("download", {}) or {}
@@ -487,15 +620,30 @@ def download(url, dest_path, cfg=None, log=print):
                 total = int(total) if total and total.isdigit() else 0
                 if total > max_bytes:
                     raise ContentError("Download ist groesser als die erlaubten {0} Byte.".format(max_bytes))
+                content_type = response.headers.get("Content-Type", "").lower()
                 done = 0
                 step = 0
+                checked = False
                 with open(temp_path, "wb") as handle:
                     while True:
                         if time.monotonic() >= deadline:
                             raise ContentError("Gesamtlaufzeit des Downloads ueberschritten.")
+                        if cancel is not None and cancel():
+                            raise Cancelled("Der Download wurde abgebrochen.")
                         block = getattr(response, "read1", response.read)(262144)
                         if time.monotonic() >= deadline:
                             raise ContentError("Gesamtlaufzeit des Downloads ueberschritten.")
+                        if not checked and (not block or done + len(block) >= 8):
+                            # Sobald genug da ist, um den Dateityp zu
+                            # erkennen - also praktisch beim ersten Block,
+                            # nicht erst nach 500 MB.
+                            checked = True
+                            handle.flush()
+                            problem = payload_problem(
+                                dest_path, _head(temp_path, block), content_type)
+                            if problem:
+                                raise ContentError(
+                                    problem + "\n  " + url + "\n\n" + LANDING_PAGE)
                         if not block:
                             break
                         done += len(block)
@@ -506,17 +654,6 @@ def download(url, dest_path, cfg=None, log=print):
                             step = done // (5 * 1024 * 1024)
                             log("  ... {0:.0f} MB von {1:.0f} MB".format(
                                 done / 1048576, total / 1048576))
-            installer_type = response.headers.get("Content-Type", "").lower()
-            if (installer_type.startswith("text/html")
-                    and dest_path.lower().endswith((".msi", ".exe"))):
-                raise ContentError(
-                    "Die Adresse liefert eine Webseite (text/html), keine "
-                    "Installerdatei:\n  " + url + "\n\n"
-                    "Das ist meist eine Downloadseite, die den eigentlichen "
-                    "Download erst im Browser ausloest. Gesucht ist die "
-                    "direkte Adresse der Datei - bei solchen Seiten steckt sie "
-                    "oft in einem Parameter wie link= in der Adresse selbst."
-                )
             if total and done != total:
                 raise DownloadError(
                     "Der Download ist unvollstaendig ({0} von {1} Byte). "
@@ -527,7 +664,7 @@ def download(url, dest_path, cfg=None, log=print):
             if vendor_filename and vendor_filename != os.path.basename(dest_path):
                 log("  Beim Hersteller heisst die Datei: " + vendor_filename)
             return dest_path, vendor_filename
-        except ContentError:
+        except (ContentError, Cancelled):
             # Bereits eine fertige, verstaendliche Meldung - nicht noch
             # einmal durch explain() schicken.
             if os.path.exists(temp_path):
@@ -649,7 +786,13 @@ def get_text(url, cfg=None, max_bytes=1048576, accept=ACCEPT_INFO):
             "Die Antwort ist groesser als {0} KB - das sieht nicht nach einer "
             "Versionsauskunft aus.\n  URL: {1}".format(max_bytes // 1024, url)
         )
-    return raw_data.decode(charset, "replace")
+    try:
+        return raw_data.decode(charset, "replace")
+    except LookupError:
+        # Ein Zeichensatz, den Python nicht kennt ("utf8mb4", ein
+        # Tippfehler des Servers): die Auskunft ist deshalb nicht
+        # unbrauchbar - eine Versionsnummer ist ASCII.
+        return raw_data.decode("utf-8", "replace")
 
 
 def resolve_final_url(url, cfg=None):

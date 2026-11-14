@@ -35,13 +35,14 @@ url       = "https://cdn.zabbix.com/zabbix/binaries/stable/7.4/7.4.14/zabbix_age
 # Versionspruefung ueber die publiccode.yml im Quelltext von Zabbix.
 # YAML hat keinen eigenen Schluessel; der Ausdruck laeuft ueber den
 # Rohtext. Der Anker ist noetig: ganz oben steht publiccodeYmlVersion.
-checkUrl = "https://raw.githubusercontent.com/zabbix/zabbix/refs/heads/master/publiccode.yml"
+checkUrl = "https://cdn.zabbix.com/zabbix/binaries/stable/7.4/"
 checkJson = ""
 checkXml = ""
-checkRegex = "softwareVersion:[^0-9]*([0-9.]+)"
+checkRegex = "href=\"(7\\.4\\.\\d+)/\""
 checkReplace = ""
 urlPage = "https://cdn.zabbix.com/zabbix/binaries/stable/7.4/{version}/"
 urlRegex = "href=\"([^\"]*zabbix_agent2-[\\d.]+-windows-amd64-openssl\\.msi)\""
+checkPick = "highest"
 
 [detect]
 displayName    = "Zabbix Agent 2*"   # aus der MSI abgeleitet

@@ -45,11 +45,20 @@ class RepoTest(unittest.TestCase):
         VC.ROOT = self.tmp
         os.makedirs(os.path.join(self.tmp, "products", "firefox"))
         self.old_get_text = VC.ofwhttp.get_text
+        self.old_fingerprint = DL.fingerprint
         self.calls = []
+        self.heads = []
+        self.shot = ({}, "")
+
+        def fingerprint(url, cfg=None):
+            self.heads.append(url)
+            return self.shot
+        DL.fingerprint = fingerprint
 
     def tearDown(self):
         VC.ROOT = self.old_root
         VC.ofwhttp.get_text = self.old_get_text
+        DL.fingerprint = self.old_fingerprint
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def write_toml(self, text):
@@ -365,8 +374,14 @@ class SuggestPageTest(unittest.TestCase):
         self.assertEqual(result['url'], '')
 
     def test_unicode_treffer_bleiben_erhalten(self):
+        """
+        Der Treffer kommt unversehrt durch das Rohr des Arbeiters; in der
+        Adresse steht der Umlaut danach prozentkodiert - roh nimmt urllib
+        ihn nicht an.
+        """
         result = DL.evaluate('"/setup-\u00e4.msi"', {'urlRegex': '"([^"]+)"'}, 'https://host.invalid/')
-        self.assertEqual(result['url'], 'https://host.invalid/setup-\u00e4.msi')
+        self.assertEqual(result['chosen'], '/setup-\u00e4.msi')
+        self.assertEqual(result['url'], 'https://host.invalid/setup-%C3%A4.msi')
 
     def test_versionsfuehrender_html_vorschlag_hat_keinen_mehrdeutigen_praefix(self):
         expression = DL.page_regex('https://host.invalid/1.2.msi', 'href="/1.3.msi"')
@@ -429,11 +444,16 @@ class DownloadCheckTest(RepoTest):
         self.assertEqual(STATUS.download_state(
             VC.read_source("firefox"), VC.read("firefox"), "")[:2], STATUS.D_BROKEN)
 
-    def test_ohne_regel_und_ohne_pruefadresse_nichts(self):
-        self.write_toml("[source]\nurl = '" + NPP_OLD_URL + "'\n")
+    def test_ohne_adresse_regel_und_pruefadresse_nichts(self):
+        self.write_toml("[source]\ntype = 'files'\n")
         self.assertIsNone(VC.check("firefox"))
         self.assertFalse(VC.is_checkable("firefox"))
         self.assertFalse(VC.is_checkable("gibtesnicht"))
+
+    def test_feste_adresse_allein_ist_pruefbar(self):
+        """Die Datei selbst ist die Auskunft - Kopfprobe statt Fremdquelle."""
+        self.write_toml("[source]\nurl = '" + NPP_OLD_URL + "'\n")
+        self.assertTrue(VC.is_checkable("firefox"))
 
     def test_cli_meldet_download_fehler(self):
         with patch.object(VC.ofwhttp, 'load_config', return_value={}), \
@@ -1159,6 +1179,421 @@ class FetchWithRuleTest(unittest.TestCase):
                      "w", encoding="utf-8") as handle:
             handle.write('[source]\ntype = "files"\n')
         self.assertIsNone(self.fetch.fetch_product("npp", log=self.log.append))
+
+
+class AddressCleanupTest(unittest.TestCase):
+    """_finish_url(): aus dem Treffer wird eine Adresse, die urllib annimmt."""
+
+    def test_leerzeichen_werden_kodiert(self):
+        """href="Firefox Setup 1.0.exe" - urllib lehnte die Adresse roh ab."""
+        self.assertEqual(
+            DL._finish_url('Firefox Setup 1.0.exe', 'https://host.invalid/dir/'),
+            'https://host.invalid/dir/Firefox%20Setup%201.0.exe')
+
+    def test_bereits_kodiertes_bleibt(self):
+        self.assertEqual(
+            DL._finish_url('https://host.invalid/a%20b.msi?x=1&amp;y=2', ''),
+            'https://host.invalid/a%20b.msi?x=1&y=2')
+
+    def test_json_schreibweise_fuer_einzelne_zeichen(self):
+        """PHP und Go schreiben "&" in JSON als \\u0026."""
+        self.assertEqual(
+            DL._finish_url('https:\\/\\/host.invalid\\/get?a=1\\u0026b=2', ''),
+            'https://host.invalid/get?a=1&b=2')
+
+    def test_gewoehnliche_adressen_bleiben_wie_sie_sind(self):
+        for url in ('https://github.com/o/r/releases/download/v1.0/a-1.0.msi',
+                    'https://the.earth.li/~sgtatham/putty/latest/w64/putty-64bit-installer.msi',
+                    'https://download.mozilla.org/?product=firefox-msi-latest-ssl&os=win64&lang=de',
+                    'https://host.invalid:8443/a(1)/b+c.exe#teil'):
+            self.assertEqual(DL._finish_url(url, ''), url)
+
+
+class HighestPickTest(unittest.TestCase):
+    """urlPick = "highest": gemessen wird am Dateinamen."""
+
+    def highest(self, *names):
+        text = ' '.join('<a href="{0}">x</a>'.format(name) for name in names)
+        return DL.evaluate(text, {'urlRegex': 'href="([^"]+)"', 'urlPick': 'highest'},
+                           'https://host.invalid/')['url']
+
+    def test_version_ohne_punkte(self):
+        """
+        "7z2501-x64.exe" und "7z2600-x64.exe" haben keine Punktzahl. Nach
+        der ersten Zahl allein waeren beide "7", und gewaehlt wurde still
+        der erste Treffer.
+        """
+        self.assertEqual(self.highest('a/7z2501-x64.exe', 'a/7z2600-x64.exe'),
+                         'https://host.invalid/a/7z2600-x64.exe')
+
+    def test_verzeichnis_und_rechner_zaehlen_nicht(self):
+        self.assertEqual(
+            self.highest('https://10.9.9.9/v9.0/app-1.2.exe',
+                         'https://10.0.0.1/v1.0/app-12.3.exe'),
+            'https://10.0.0.1/v1.0/app-12.3.exe')
+
+    def test_punktzahl_wie_bisher(self):
+        self.assertEqual(
+            self.highest('/ftp/python/3.13.9/python-3.13.9-amd64.exe',
+                         '/ftp/python/3.13.17/python-3.13.17-amd64.exe',
+                         '/ftp/python/3.13.2/python-3.13.2-amd64.exe'),
+            'https://host.invalid/ftp/python/3.13.17/python-3.13.17-amd64.exe')
+
+    def test_name_ohne_zahl_nimmt_den_pfad(self):
+        self.assertEqual(self.highest('/8.0/latest.exe', '/9.1/latest.exe'),
+                         'https://host.invalid/9.1/latest.exe')
+
+    def test_abfrageteil_zaehlt_nicht(self):
+        self.assertEqual(self.highest('a/app-1.0.exe?build=99.9', 'a/app-2.0.exe?build=1.0'),
+                         'https://host.invalid/a/app-2.0.exe?build=1.0')
+
+
+class GithubHostTest(unittest.TestCase):
+    """Nur github.com selbst - nicht jeder Name, der so endet."""
+
+    def test_fremder_rechner_mit_aehnlichem_namen(self):
+        url = 'https://notgithub.com/o/r/releases/download/v1.0/a-1.0.msi'
+        self.assertEqual(DL.github_regex(url), '')
+        self.assertEqual(DL.github_release_api(url), '')
+        self.assertEqual(VC.github_from_url('https://evilgithub.com/o/r'), '')
+
+    def test_github_selbst(self):
+        url = 'https://github.com/o/r/releases/download/v1.0/a-1.0.msi'
+        self.assertEqual(DL.github_release_api(url),
+                         'https://api.github.com/repos/o/r/releases/latest')
+        self.assertEqual(VC.github_from_url('https://www.github.com/o/r'), 'o/r')
+
+    def test_suche_mit_unerwarteter_antwort(self):
+        with patch.object(VC.ofwhttp, 'get_text', return_value='[]'):
+            with self.assertRaises(VC.CheckError):
+                VC.github_search('x')
+
+
+class CurrentCheckTest(unittest.TestCase):
+    """
+    check.json gehoert zu der Pruefadresse, die gefragt wurde. Steht in
+    product.toml eine andere oder keine mehr, zaehlen Version und Fehler
+    darin nicht - sonst stand der Fehler einer laengst entfernten
+    Pruefadresse dauerhaft in der Liste.
+    """
+
+    CHECK = {'url': 'https://alt.invalid/v.json', 'version': '1.2', 'error': '',
+             'checked_at': '2026-09-19T12:41:04', 'download_url': 'https://x.invalid/a.msi',
+             'download_error': ''}
+
+    def test_gleiche_adresse_gilt(self):
+        source = {'checkUrl': ' https://alt.invalid/v.json '}
+        self.assertEqual(STATUS.current_check(source, self.CHECK), self.CHECK)
+
+    def test_entfernte_pruefadresse(self):
+        result = STATUS.current_check({}, dict(self.CHECK, error='kaputt', version=''))
+        self.assertNotIn('error', result)
+        self.assertNotIn('version', result)
+        self.assertEqual(result['download_url'], 'https://x.invalid/a.msi')
+
+    def test_geaenderte_pruefadresse(self):
+        result = STATUS.current_check({'checkUrl': 'https://neu.invalid/'}, self.CHECK)
+        self.assertEqual(result.get('version', ''), '')
+
+    def test_alte_datei_ohne_adresse_gilt_weiter(self):
+        old = {'version': '1.2', 'error': ''}
+        self.assertEqual(STATUS.current_check({'checkUrl': 'https://x.invalid/'}, old), old)
+
+    def test_nur_download_regel_ohne_pruefadresse(self):
+        check = {'url': '', 'version': '', 'error': '', 'download_url': 'https://x.invalid/a.msi'}
+        self.assertEqual(STATUS.current_check({'urlRegex': 'x'}, check), check)
+
+
+
+
+class AddressTemplateTest(RepoTest):
+    """[source] url mit {version}: die Vorlage braucht keine Seite."""
+
+    TOML = ("[source]\n"
+            "url = 'https://host.invalid/Editor.msi?version={version}'\n"
+            "checkUrl = 'https://host.invalid/info'\n"
+            "checkRegex = 'Stand ([0-9.]+)'\n")
+
+    def test_vorlage_ist_eine_regel(self):
+        source = {"url": "https://h.invalid/a.msi?version={version}"}
+        self.assertTrue(DL.is_template(source))
+        self.assertTrue(DL.has_rule(source))
+
+    def test_urlregex_hat_vorrang_vor_der_vorlage(self):
+        source = {"url": "https://h.invalid/{version}/", "urlRegex": "(x)"}
+        self.assertFalse(DL.is_template(source))
+        self.assertTrue(DL.has_rule(source))
+
+    def test_feste_adresse_ist_keine_vorlage(self):
+        self.assertFalse(DL.is_template({"url": "https://h.invalid/a.msi"}))
+        self.assertFalse(DL.has_rule({"url": "https://h.invalid/a.msi"}))
+
+    def test_version_wird_eingesetzt(self):
+        self.write_toml(self.TOML)
+        self.answer("Stand 11.1.2.0")
+        result = DL.resolve(VC.read_source("firefox"))
+        self.assertEqual(result["error"], "")
+        self.assertEqual(result["url"], "https://host.invalid/Editor.msi?version=11.1.2.0")
+        self.assertEqual(result["version"], "11.1.2.0")
+        self.assertEqual(self.calls, ["https://host.invalid/info"])
+
+    def test_ohne_pruefadresse_ein_klarer_fehler(self):
+        result = DL.resolve({"url": "https://h.invalid/a.msi?version={version}"})
+        self.assertEqual(result["url"], "")
+        self.assertIn("checkUrl", result["error"])
+        self.assertIn("url enthaelt {version}", result["error"])
+
+    def test_scheitert_die_pruefung_wird_nichts_geladen(self):
+        self.write_toml(self.TOML)
+        self.fail()
+        result = DL.resolve(VC.read_source("firefox"))
+        self.assertEqual(result["url"], "")
+        self.assertIn("nicht zu ermitteln", result["error"])
+
+    def test_check_schreibt_adresse_und_kopfprobe(self):
+        self.write_toml(self.TOML)
+        self.answer("Stand 11.1.2.0")
+        self.shot = ({"name": "Editor.msi", "size": 4000}, "")
+        data = VC.check("firefox")
+        self.assertEqual(data["version"], "11.1.2.0")
+        self.assertEqual(data["download_url"], "https://host.invalid/Editor.msi?version=11.1.2.0")
+        self.assertEqual(data["download_error"], "")
+        self.assertEqual(data["download_probe"], {"name": "Editor.msi", "size": 4000})
+        self.assertEqual(self.heads, ["https://host.invalid/Editor.msi?version=11.1.2.0"])
+
+    def test_version_ohne_download_ist_ein_fehler(self):
+        """Eine gemeldete Version zaehlt nur, wenn es dazu eine Datei gibt."""
+        self.write_toml(self.TOML)
+        self.answer("Stand 99.0.0.0")
+        self.shot = ({}, "Unter dieser Adresse gibt es nichts (404).")
+        data = VC.check("firefox")
+        self.assertIn("404", data["download_error"])
+        self.assertEqual(STATUS.download_state(
+            VC.read_source("firefox"), data, "")[:2], STATUS.D_BROKEN)
+
+    def test_scheitert_das_ermitteln_gibt_es_keine_kopfprobe(self):
+        self.write_toml(self.TOML)
+        self.fail()
+        data = VC.check("firefox")
+        self.assertTrue(data["download_error"])
+        self.assertEqual(self.heads, [])
+
+
+class HighestTieTest(unittest.TestCase):
+    """Bei gleicher Versionszahl gewinnt die Endfassung, nicht die Reihenfolge."""
+
+    def pick(self, names):
+        return max(names, key=DL.version_key)
+
+    def test_endfassung_vor_rc_in_beiden_reihenfolgen(self):
+        final = "inkscape-1.4.4_2026-05-05-x64.signed.msi"
+        release_candidate = "inkscape-1.4.4rc_2026-04-23-x64.signed.msi"
+        self.assertEqual(self.pick([final, release_candidate]), final)
+        self.assertEqual(self.pick([release_candidate, final]), final)
+
+    def test_hoehere_vorabfassung_schlaegt_alte_endfassung_nicht(self):
+        self.assertEqual(self.pick(["app-1.4.4.msi", "app-1.5.0-beta.msi"]),
+                         "app-1.5.0-beta.msi")
+
+    def test_vorabfassungen_werden_erkannt(self):
+        for name in ("a-1.0rc1.msi", "a-1.0-beta.msi", "a-1.0.alpha2.msi",
+                     "inkscape-0.91pre1-x64.msi", "a-2.0-Preview-x64.msi",
+                     "a-2.0_nightly.msi"):
+            self.assertEqual(DL.version_key(name)[1], 0, name)
+
+    def test_endfassungen_werden_nicht_verwechselt(self):
+        for name in ("a-1.0.msi", "prepare-1.0.msi", "devel-1.0.msi",
+                     "7z2600-x64.exe", "python-3.13.15-amd64.exe"):
+            self.assertEqual(DL.version_key(name)[1], 1, name)
+
+    def test_bisherige_reihenfolge_bleibt(self):
+        self.assertEqual(self.pick(["7z2501-x64.exe", "7z2600-x64.exe"]), "7z2600-x64.exe")
+        self.assertEqual(self.pick(["p-3.13.9.exe", "p-3.13.17.exe", "p-3.13.2.exe"]),
+                         "p-3.13.17.exe")
+
+
+class FingerprintTest(unittest.TestCase):
+    """Die Kopfprobe: ein Fehler nur bei sicherem Befund."""
+
+    def probe(self, **answer):
+        with patch.object(DL.ofwhttp, "probe_details", return_value=dict(
+                {"url": "https://h.invalid/a.msi", "name": "a.msi",
+                 "type": "application/octet-stream", "size": 1234}, **answer)):
+            return DL.fingerprint("https://h.invalid/a.msi", cfg={})
+
+    def refused(self, message):
+        with patch.object(DL.ofwhttp, "probe_details",
+                          side_effect=DL.ofwhttp.DownloadError(message)):
+            return DL.fingerprint("https://h.invalid/a.msi", cfg={})
+
+    def test_datei(self):
+        self.assertEqual(self.probe(), ({"name": "a.msi", "size": 1234}, ""))
+
+    def test_webseite_statt_datei(self):
+        shot, error = self.probe(type="text/html; charset=utf-8")
+        self.assertEqual(shot, {})
+        self.assertIn("Webseite", error)
+
+    def test_404_ist_ein_befund(self):
+        shot, error = self.refused("Unter dieser Adresse gibt es nichts (404).")
+        self.assertEqual(shot, {})
+        self.assertIn("404", error)
+
+    def test_410_ist_ein_befund(self):
+        self.assertIn("410", self.refused("Die Datei wurde entfernt (410).")[1])
+
+    def test_stoerung_ist_kein_befund(self):
+        for message in ("Zeitueberschreitung.", "Der Zugriff wurde abgelehnt (HTTP 403).",
+                        "Es kam keine Verbindung zustande."):
+            self.assertEqual(self.refused(message), ({}, ""), message)
+
+
+class CheckProbeTest(RepoTest):
+    """check() haelt fest, was unter der Adresse liegt - auch bei einer festen Adresse."""
+
+    def test_feste_adresse_ohne_pruefquelle(self):
+        self.write_toml("[source]\nurl = 'https://host.invalid/a.msi'\n")
+        self.shot = ({"name": "a.msi", "size": 10}, "")
+        data = VC.check("firefox")
+        self.assertEqual(data["download_probe"], {"name": "a.msi", "size": 10})
+        self.assertEqual(data["download_error"], "")
+        self.assertEqual(data["url"], "")
+        self.assertEqual(self.heads, ["https://host.invalid/a.msi"])
+
+    def test_feste_adresse_404_ist_ein_fehler(self):
+        self.write_toml("[source]\nurl = 'https://host.invalid/a.msi'\n")
+        self.shot = ({}, "Unter dieser Adresse gibt es nichts (404).")
+        data = VC.check("firefox")
+        self.assertIn("404", data["download_error"])
+        self.assertEqual(STATUS.download_state(
+            VC.read_source("firefox"), data, "")[:2], STATUS.D_BROKEN)
+
+    def test_stoerung_loescht_die_letzte_kopfprobe_nicht(self):
+        self.write_toml("[source]\nurl = 'https://host.invalid/a.msi'\n")
+        self.shot = ({"name": "a.msi", "size": 10}, "")
+        VC.check("firefox")
+        self.shot = ({}, "")
+        data = VC.check("firefox")
+        self.assertEqual(data["download_probe"], {"name": "a.msi", "size": 10})
+        self.assertEqual(data["download_error"], "")
+
+
+class SourceLagTest(unittest.TestCase):
+    """Hinkt die Pruefquelle der Datei beim Hersteller hinterher?"""
+
+    LOCAL = {"name": "FileZilla_3.71.1_win64-setup.exe", "size": 1000,
+             "installer_size": 1000, "version": "3.71.1"}
+
+    def lag(self, probe, version="3.71.1", local=None, **extra):
+        check = {"version": version, "error": "", "download_error": "",
+                 "download_probe": probe}
+        check.update(extra)
+        return STATUS.source_lag({}, check, self.LOCAL if local is None else local)
+
+    def test_name_traegt_hoehere_version_als_die_quelle(self):
+        text = self.lag({"name": "FileZilla_3.72.0_win64-setup.exe", "size": 2000})
+        self.assertIn("3.72.0", text)
+        self.assertIn("3.71.1", text)
+        self.assertIn("hinkt hinterher", text)
+
+    def test_vierstellige_version_im_namen(self):
+        text = self.lag({"name": "EditorV11.x64.11.1.2.0.msi", "size": 5}, version="11.1.1")
+        self.assertIn("11.1.2.0", text)
+
+    def test_name_und_quelle_stimmen_ueberein(self):
+        self.assertEqual(self.lag({"name": "FileZilla_3.71.1_win64-setup.exe",
+                                   "size": 1000}), "")
+
+    def test_name_mit_aelterer_version_ist_kein_befund(self):
+        self.assertEqual(self.lag({"name": "app-3.70.0.msi", "size": 5},
+                                  local={}), "")
+
+    def test_andere_datei_bei_gleicher_version(self):
+        text = self.lag({"name": "FileZilla_3.71.1_win64-setup.exe", "size": 1200})
+        self.assertIn("andere Datei", text)
+        self.assertIn("hinkt hinterher", text)
+
+    def test_anderer_name_gleiche_groesse(self):
+        self.assertIn("andere Datei", self.lag({"name": "Setup.exe", "size": 1000}))
+
+    def test_unbekannte_groesse_zaehlt_nicht(self):
+        self.assertEqual(self.lag({"name": "FileZilla_3.71.1_win64-setup.exe",
+                                   "size": 0}), "")
+
+    def test_aktuelle_datei_ist_kein_befund(self):
+        self.assertEqual(self.lag({"name": "FileZilla_3.71.1_win64-setup.exe",
+                                   "size": 1000}), "")
+
+    def test_neuere_herstellerversion_ist_ein_normales_update(self):
+        """Das zeigt die Spalte Version schon: kein zweiter Hinweis."""
+        self.assertEqual(self.lag({"name": "Setup.exe", "size": 2000}, version="3.72.0"), "")
+
+    def test_ohne_pruefquelle_genuegt_die_andere_datei(self):
+        text = self.lag({"name": "putty-64bit-installer.msi", "size": 5}, version="")
+        self.assertIn("andere Datei", text)
+        self.assertIn("keine Version", text)
+
+    def test_fehler_der_pruefquelle_gilt_als_keine_version(self):
+        text = self.lag({"name": "Setup.exe", "size": 5}, version="3.71.1", error="Timeout")
+        self.assertIn("keine Version", text)
+
+    def test_von_hand_ausgetauschte_datei_wird_nicht_verglichen(self):
+        local = dict(self.LOCAL, installer_size=999)
+        self.assertEqual(self.lag({"name": "Setup.exe", "size": 5}, local=local), "")
+
+    def test_ohne_gemerkten_namen_wird_nicht_verglichen(self):
+        self.assertEqual(self.lag({"name": "Setup.exe", "size": 5}, local={}), "")
+
+    def test_zip_wird_nicht_verglichen(self):
+        self.assertEqual(self.lag({"name": "tool.zip", "size": 5}), "")
+
+    def test_download_fehler_schliesst_den_hinweis_aus(self):
+        self.assertEqual(self.lag({"name": "Setup.exe", "size": 5},
+                                  download_error="404"), "")
+
+    def test_ohne_kopfprobe(self):
+        self.assertEqual(STATUS.source_lag({}, {"version": "1"}, self.LOCAL), "")
+        self.assertEqual(STATUS.source_lag({}, {"download_probe": "x"}, self.LOCAL), "")
+
+
+class LagColumnTest(unittest.TestCase):
+    """Das Zeichen in der Spalte URL, wenn die Pruefquelle hinkt."""
+
+    LAG = "Die Quelle hinkt hinterher."
+
+    def state(self, source, check=None, lag=""):
+        return STATUS.download_state(source, check or {}, "", True, lag=lag)
+
+    def test_feste_adresse_ohne_version_zeigt_den_hinweis(self):
+        result = self.state({"url": "https://h.invalid/latest/a.msi"}, lag=self.LAG)
+        self.assertEqual(result[:2], STATUS.D_LAG)
+        self.assertIn(self.LAG, result[2])
+
+    def test_ermittelte_adresse_zeigt_den_hinweis(self):
+        result = self.state({"urlRegex": "(x)"}, lag=self.LAG)
+        self.assertEqual(result[:2], STATUS.D_LAG)
+
+    def test_ohne_hinweis_bleibt_es_beim_haken(self):
+        self.assertEqual(self.state({"url": "https://h.invalid/latest/a.msi"})[:2],
+                         STATUS.D_FIXED)
+        self.assertEqual(self.state({"urlRegex": "(x)"})[:2], STATUS.D_RESOLVED)
+
+    def test_ein_fehler_geht_vor(self):
+        check = {"download_error": "gescheitert", "download_url": ""}
+        self.assertEqual(self.state({"urlRegex": "(x)"}, check, self.LAG)[:2],
+                         STATUS.D_BROKEN)
+
+    def test_feste_adresse_mit_version_behaelt_ihr_zeichen(self):
+        result = self.state({"url": "https://h.invalid/1.2.3/a.msi"},
+                            {"version": "1.2.3"}, lag=self.LAG)
+        self.assertEqual(result[:2], STATUS.D_VERSIONED)
+
+    def test_zeichen_ist_holbar_und_sortiert_nach_den_fehlern(self):
+        self.assertIn(STATUS.D_LAG[0], STATUS.D_LOADABLE)
+        order = STATUS.D_ORDER
+        self.assertLess(order[STATUS.D_BROKEN[0]], order[STATUS.D_LAG[0]])
+        self.assertLess(order[STATUS.D_LAG[0]], order[STATUS.D_RESOLVED[0]])
+        self.assertLess(order[STATUS.D_LAG[0]], order[STATUS.D_FIXED[0]])
 
 
 if __name__ == '__main__':

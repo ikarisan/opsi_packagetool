@@ -340,9 +340,10 @@ def read_probe(product_id):
     """Die bisherige probe.json, oder {} wenn es noch keine gibt."""
     try:
         with open(probe_path(product_id), encoding="utf-8") as handle:
-            return json.load(handle)
+            data = json.load(handle)
     except (OSError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}
 
 
 def write_probe(product_id, data):
@@ -961,8 +962,15 @@ def probe_product(product_id):
     if vendor_filename:
         data["vendor_filename"] = vendor_filename
         data["vendor_filename_size"] = data["size"]
+    # Wird die Adresse ermittelt (urlRegex), gilt [source] url nicht mehr:
+    # sie nennt dann die Version, mit der die Regel einmal eingerichtet
+    # wurde. Als Vorschlag waere das genau der gefaehrliche Fall - eine
+    # alte Nummer, die glaubwuerdig aussieht.
+    fixed_url = ("" if str(source.get("urlRegex") or "").strip()
+                 or "{version}" in str(source.get("url") or "")
+                 else source.get("url", ""))
     data["version_from_name"], data["version_from_name_source"] = version_suggestion(
-        vendor_filename, source.get("url", ""))
+        vendor_filename, fixed_url)
     data["probed_at"] = datetime.datetime.now().replace(microsecond=0).isoformat()
 
     return data, write_probe(product_id, data)

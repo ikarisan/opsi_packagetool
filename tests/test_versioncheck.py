@@ -854,5 +854,72 @@ class ReviewFieldsTest(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class CheckPickTest(unittest.TestCase):
+    """
+    checkPick = "highest": Verzeichnislisten sind nach Zeichen sortiert,
+    die neueste Fassung steht weder vorn noch hinten. Gemessen am
+    12.11.2026 an cdn.zabbix.com/zabbix/binaries/stable/7.4/.
+    """
+
+    LISTING = "".join('<a href="{0}/">{0}/</a>\n'.format(v) for v in (
+        "7.4.0", "7.4.1", "7.4.10", "7.4.16", "7.4.2", "7.4.9"))
+    REGEX = r'href="(7\.4\.\d+)/"'
+
+    def test_vorgabe_ist_der_erste_treffer(self):
+        self.assertEqual(VC.values_from(self.LISTING, checkRegex=self.REGEX), "7.4.0")
+        self.assertEqual(
+            VC.values_from(self.LISTING, checkRegex=self.REGEX, checkPick="first"), "7.4.0")
+
+    def test_highest_nimmt_die_hoechste_version(self):
+        self.assertEqual(
+            VC.values_from(self.LISTING, checkRegex=self.REGEX, checkPick="highest"),
+            "7.4.16")
+
+    def test_verglichen_wird_nach_dem_ersatz(self):
+        text = "python-3.13.9-amd64.exe python-3.13.17-amd64.exe python-3.13.2-amd64.exe"
+        self.assertEqual(
+            VC.values_from(text, checkRegex=r"python-(3)\.(13)\.(\d+)-amd64",
+                           checkReplace=r"\1.\2.\g<3>150", checkPick="highest"),
+            "3.13.17150")
+
+    def test_ohne_klammern_zaehlt_der_ganze_treffer(self):
+        self.assertEqual(
+            VC.values_from("26.2.7 25.8.7 26.8.3 26.8.2", checkRegex=r"\d+\.\d+\.\d+",
+                           checkPick="highest"), "26.8.3")
+
+    def test_unbekannter_wert(self):
+        with self.assertRaises(VC.CheckError) as error:
+            VC.values_from("1.0", checkRegex=r"[\d.]+", checkPick="newest")
+        self.assertIn("highest", str(error.exception))
+
+    def test_highest_braucht_einen_ausdruck(self):
+        with self.assertRaises(VC.CheckError):
+            VC.values_from("1.0", checkPick="highest")
+
+    def test_kein_treffer_bleibt_ein_fehler(self):
+        with self.assertRaises(VC.CheckError):
+            VC.values_from("nichts", checkRegex=self.REGEX, checkPick="highest")
+
+    def test_gruppe_die_nicht_mitspielt_ist_kein_absturz(self):
+        """Frueher AttributeError: group(1) war None."""
+        with self.assertRaises(VC.CheckError):
+            VC.values_from("b", checkRegex="(a)|b")
+
+    def test_fetch_version_reicht_checkpick_durch(self):
+        old = VC.ofwhttp.get_text
+        VC.ofwhttp.get_text = lambda *a, **k: self.LISTING
+        self.addCleanup(setattr, VC.ofwhttp, "get_text", old)
+        source = {"checkUrl": "https://host.invalid/", "checkRegex": self.REGEX,
+                  "checkPick": "highest"}
+        self.assertEqual(VC.fetch_version(source, cfg={}), ("7.4.16", ""))
+
+    def test_feld_im_bestaetigungsfenster_hat_eine_erklaerung(self):
+        review = STATUS.review_mod
+        field = [f for f in review.FIELDS
+                 if f["section"] == "source" and f["key"] == "checkPick"][0]
+        self.assertEqual(field["values"], ("", "first", "highest"))
+        self.assertIn("highest", field["tip"])
+
+
 if __name__ == '__main__':
     unittest.main()

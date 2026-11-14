@@ -587,10 +587,14 @@ D_VERSIONED = ("!", "v_neuer")    # feste Adresse mit Versionsnummer
 D_STALE = ("‼", "v_fehlt")        # ... und der Hersteller ist schon weiter
 D_BROKEN = ("✗", "v_fehlt")       # urlRegex gesetzt, Ermitteln gescheitert
 D_NONE = ("–", "")                # keine Adresse, von Hand
-D_ORDER = {"‼": 0, "✗": 1, "!": 2, "–": 3, "↻": 4, "✓": 5, "": 6}
+# Die Adresse geht, aber Pruefquelle und Datei beim Hersteller passen nicht
+# zusammen - siehe source_lag().
+D_LAG = ("≠", "v_neuer")
+D_ORDER = {"‼": 0, "✗": 1, "≠": 2, "!": 3, "–": 4, "↻": 5, "✓": 6, "": 7}
 
 # Wo ein Download zu holen ist - fuer das Ausgrauen von "Von URL laden".
-D_LOADABLE = (D_FIXED[0], D_RESOLVED[0], D_VERSIONED[0], D_STALE[0], D_BROKEN[0])
+D_LOADABLE = (D_FIXED[0], D_RESOLVED[0], D_VERSIONED[0], D_STALE[0], D_BROKEN[0],
+              D_LAG[0])
 
 HOW_TO_RESOLVE = ("Abhilfe: Produkt → Download-Adresse einrichten … - dort lässt "
                   "sich die Adresse aus einer Seite des Herstellers ablesen, "
@@ -647,7 +651,87 @@ def url_behind(url, vendor):
     return behind, shown
 
 
-def download_state(source, check, vendor_char, needs_installer=True):
+def _lag_note(lag):
+    """Der Mouse-Over-Text zu D_LAG."""
+    return ("≠  Prüfquelle und Datei beim Hersteller passen nicht zusammen\n\n"
+            + lag + "\n\nDie Adresse selbst ist in Ordnung: „Von URL laden“ holt "
+            "die Datei, die dort jetzt liegt. Maßgeblich ist danach, was „Analysieren“ "
+            "in der Datei findet - nicht die Prüfquelle.")
+
+
+def _megabytes(size):
+    return "{0:.1f} MB".format(size / 1048576)
+
+
+def source_lag(source, check, local):
+    """
+    Ob die Prüfquelle der Datei beim Hersteller hinterherhinkt - ein Text,
+    sonst "".
+
+    Zwei Zeichen dafür, beide aus der Kopfprobe (check.json,
+    "download_probe"), ohne die Datei zu laden:
+
+      * Der Dateiname trägt eine höhere Version, als die Quelle meldet.
+        Chocolatey nannte FileZilla 3.71.1, als der Hersteller schon 3.72.0
+        auslieferte.
+      * Die Datei beim Hersteller ist eine andere als die lokale (Name
+        oder Größe), die Quelle meldet aber keine neuere Version - oder
+        gar keine, wie bei einer Adresse ohne Versionsnummer.
+
+    Ein Vergleich mit der lokalen Datei gilt nur, wo sich die lokale
+    Datei sicher einer Herstellerdatei zuordnen lässt: wurde sie von Hand
+    ausgetauscht, passt vendor_filename_size nicht mehr zu ihrer Größe.
+    Archive (ZIP) werden nicht verglichen, denn lokal liegt, was darin
+    steckt.
+
+    @param source [source] aus product.toml
+    @param check  Inhalt von check.json (nach current_check())
+    @param local  {"name", "size", "installer_size", "version"}: der
+                  Name, den die lokale Datei beim Hersteller trug, die
+                  Größe zu diesem Namen, die Größe der Datei jetzt und die
+                  lokale Produktversion
+    @return die Meldung oder ""
+    """
+    probe = check.get("download_probe")
+    if check.get("download_error") or not isinstance(probe, dict) or not probe:
+        return ""
+    name = str(probe.get("name") or "").strip()
+    vendor = "" if check.get("error") else str(check.get("version") or "").strip()
+
+    numbers = downloadurl.version_key(name)[0] if name else ()
+    if numbers and vendor:
+        in_name = ".".join(str(number) for number in numbers)
+        if comparison_vendor(vendor, in_name)[0] == V_OLDER[0]:
+            return ("Die Datei unter der Adresse heißt {0} und trägt damit "
+                    "die Version {1}, die Prüfquelle meldet aber nur {2}. "
+                    "Die Quelle hinkt hinterher."
+                    .format(name, in_name, vendor))
+
+    if not name or name.lower().endswith(".zip"):
+        return ""
+    known = str(local.get("name") or "").strip()
+    kept = int(local.get("size") or 0)
+    if not known or not kept or kept != int(local.get("installer_size") or 0):
+        return ""
+    size = int(probe.get("size") or 0)
+    if name == known and (not size or size == kept):
+        return ""
+    now = "{0} ({1})".format(name, _megabytes(size)) if size else name
+    then = "{0} ({1})".format(known, _megabytes(kept))
+    if not vendor:
+        return ("Beim Hersteller liegt eine andere Datei als lokal: {0}, "
+                "lokal {1}. Eine Prüfquelle nennt keine Version dazu."
+                .format(now, then))
+    shown = str(local.get("version") or "").strip() or "?"
+    if comparison_vendor(vendor, shown)[0] == V_NEWER[0]:
+        return ""          # Ein Update, das die Spalte Version schon zeigt.
+    return ("Beim Hersteller liegt eine andere Datei als lokal: {0}, lokal {1}. "
+            "Die Prüfquelle meldet aber weiter {2} (lokal: {3}) - sie hinkt "
+            "hinterher, oder die Datei wurde unter derselben Version neu "
+            "gebaut.".format(now, then, vendor, shown))
+
+
+def download_state(source, check, vendor_char, needs_installer=True, lag=""):
     """
     Die Spalte "URL": (zeichen, tag, erklaerung).
 
@@ -658,6 +742,9 @@ def download_state(source, check, vendor_char, needs_installer=True):
     vendor_char (Hersteller gegen lokal) entscheidet nichts mehr und bleibt
     nur fuer die Aufrufer stehen: ob eine feste Adresse veraltet ist, misst
     url_behind() an der Adresse selbst.
+
+    lag ist die Meldung von source_lag(); eine sonst einwandfreie Adresse
+    (✓ oder ↻) zeigt dann D_LAG statt des Hakens.
     """
     if not needs_installer:
         return "", "", ""
@@ -672,6 +759,8 @@ def download_state(source, check, vendor_char, needs_installer=True):
                 "letzten „Versionen prüfen“ aber gescheitert:\n" + problem
                 + "\n\nPrüfen ohne zu laden: Produkt → Download-Adresse "
                 "einrichten … → „Seite holen“.",)
+        if lag:
+            return D_LAG + (_lag_note(lag),)
         return D_RESOLVED + (
             "↻  Adresse wird bei jedem Laden abgelesen - alles in Ordnung\n\n"
             "Die Download-Adresse wird bei jedem „Von URL laden“ neu von der "
@@ -688,8 +777,16 @@ def download_state(source, check, vendor_char, needs_installer=True):
             "gehört sie nach [source] url. Enthält sie eine Versionsnummer, "
             "besser Produkt → Download-Adresse einrichten … - dort wird sie "
             "von einer Seite des Herstellers abgelesen.",)
+    problem = str(check.get("download_error") or "").strip()
+    if problem:
+        return D_BROKEN + (
+            "✗  Adresse nicht abrufbar\n\n"
+            "Die feste Download-Adresse (url) ließ sich beim letzten „Versionen "
+            "prüfen“ nicht abrufen:\n" + problem + "\n\n" + url,)
     behind, in_url = url_behind(url, check.get("version"))
     if not in_url:
+        if lag:
+            return D_LAG + (_lag_note(lag),)
         return D_FIXED + (
             "✓  Feste Adresse ohne Versionsnummer - alles in Ordnung\n\n"
             "Feste Download-Adresse ohne Versionsnummer - der Hersteller "
@@ -853,6 +950,34 @@ def vendor_summary(products):
     return stale, current, unknown
 
 
+def current_check(source, check):
+    """
+    Das Ergebnis der letzten Versionspruefung, soweit es noch zur
+    product.toml passt.
+
+    check.json haelt fest, welche Pruefadresse gefragt wurde ("url"). Steht
+    in product.toml inzwischen eine andere - oder keine mehr -, gehoeren
+    Version und Fehler darin zu einer Auskunft, die niemand mehr einholt:
+    die Liste zeigte sonst dauerhaft einen Fehler oder eine Version, die
+    "Versionen pruefen" nie wieder anfasst. Dann zaehlt beides nicht mehr,
+    bis neu geprueft ist. Die Angaben zur Download-Adresse bleiben; sie
+    haengen an urlRegex, nicht an checkUrl.
+
+    Eine check.json ohne "url" (aeltere Fassung) gilt weiter.
+
+    @param source [source] aus product.toml
+    @param check  Inhalt von check.json
+    @return check oder eine Kopie ohne version/error/checked_at
+    """
+    if "url" not in check:
+        return check
+    current = str(source.get("checkUrl") or "").strip()
+    if str(check.get("url") or "").strip() == current:
+        return check
+    return {key: value for key, value in check.items()
+            if key not in ("version", "error", "checked_at")}
+
+
 def product_status(product_id, dist_dir=None):
     """Alles, was die Uebersicht ueber ein Produkt anzeigt."""
     directory = os.path.join(ROOT, "products", product_id)
@@ -861,7 +986,7 @@ def product_status(product_id, dist_dir=None):
         "installer": "fehlt", "probe": "fehlt", "dist": "-",
         "needs_installer": True,
         "download": "", "download_tag": "", "download_note": "",
-        "can_fetch": False, "url_warning": "",
+        "can_fetch": False, "url_warning": "", "source_lag": "",
         "problem": "",
         "vendor": "", "vendor_checked": "", "vendor_error": "",
     }
@@ -897,6 +1022,7 @@ def product_status(product_id, dist_dir=None):
     if info["needs_installer"] and size:
         info["installer"] = "{0:.1f} MB".format(size / 1048576)
 
+    probe_data = {}
     probe_path = os.path.join(directory, "probe.json")
     if info["needs_installer"] and os.path.isfile(probe_path):
         import json
@@ -904,6 +1030,7 @@ def product_status(product_id, dist_dir=None):
             with open(probe_path, encoding="utf-8") as handle:
                 data = json.load(handle)
             info["version"] = review_mod.product_version(cfg, data) or "-"
+            probe_data = data
             matching = data.get("installer") == os.path.basename(path)
             info["probe"] = ("aktuell" if matching and data.get("size") == size and size
                              else "veraltet")
@@ -919,7 +1046,7 @@ def product_status(product_id, dist_dir=None):
 
     # Was beim Hersteller steht, kommt aus check.json - geschrieben von
     # "Versionen pruefen" dort, wo es Internet gibt, gelesen ueberall.
-    check_result = versioncheck.read(product_id)
+    check_result = current_check(source, versioncheck.read(product_id))
     info["vendor"] = check_result.get("version", "")
     info["vendor_checked"] = check_result.get("checked_at", "")
     info["vendor_error"] = check_result.get("error", "")
@@ -929,9 +1056,15 @@ def product_status(product_id, dist_dir=None):
     # Die Download-Adresse: woran man bei ihr ist, und ob "Von URL laden"
     # fuer dieses Produkt ueberhaupt etwas zu tun hat.
     vendor_char = comparison_vendor(info["vendor"], info["version"])[0]
+    if info["needs_installer"]:
+        info["source_lag"] = source_lag(source, check_result, {
+            "name": probe_data.get("vendor_filename", ""),
+            "size": probe_data.get("vendor_filename_size", 0),
+            "installer_size": size, "version": info["version"]})
     (info["download"], info["download_tag"],
      info["download_note"]) = download_state(
-        source, check_result, vendor_char, info["needs_installer"])
+        source, check_result, vendor_char, info["needs_installer"],
+        lag=info["source_lag"])
     info["can_fetch"] = info["download"] in D_LOADABLE
     info["url_warning"] = stale_url_warning(
         source, check_result, vendor_char, info["version"])

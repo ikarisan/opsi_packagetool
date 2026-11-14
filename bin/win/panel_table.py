@@ -374,7 +374,9 @@ class ProductTable:
                    "nächsten Release\n"
                    "‼   wie !, und der Hersteller ist schon weiter: geladen "
                    "würde wieder die alte Version\n"
-                   "✗   das Ablesen der Adresse ist gescheitert\n"
+                   "≠   die Adresse geht, aber die Prüfquelle und die Datei "
+                   "beim Hersteller passen nicht zusammen\n"
+                   "✗   das Ablesen oder Abrufen der Adresse ist gescheitert\n"
                    "–   keine Adresse, die Datei wird von Hand abgelegt\n\n"
                    "Über einer einzelnen Zelle steht, was bei diesem Produkt "
                    "zu tun ist.",

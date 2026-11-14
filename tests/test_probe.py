@@ -478,5 +478,60 @@ class MsiWrapperTest(unittest.TestCase):
         self.assertTrue(PROBE.msi_is_wrapper("x.msi"))
 
 
+class StaleUrlSuggestionTest(unittest.TestCase):
+    """
+    Wird die Adresse ermittelt (urlRegex), gilt [source] url nicht mehr -
+    sie nennt die Version, mit der die Regel einmal eingerichtet wurde.
+    Als Versionsvorschlag waere das eine alte Nummer, die glaubwuerdig
+    aussieht.
+    """
+
+    URL = 'https://host.invalid/treiber/v8.9.8/paket-8.9.8.msi'
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.old_root = PROBE.ROOT
+        PROBE.ROOT = self.folder
+        self.addCleanup(setattr, PROBE, 'ROOT', self.old_root)
+        os.makedirs(os.path.join(self.folder, 'products', 'pruef', 'files'))
+        with open(os.path.join(self.folder, 'products', 'pruef', 'files', 'geraet.inf'),
+                  'w', encoding='utf-8', newline='\r\n') as handle:
+            handle.write('[Version]\nClass=Printer\nProvider=Pruef\n'
+                         'DriverVer=08/29/2011,1.03.00.00\nCatalogFile=geraet.cat\n')
+
+    def probe(self, extra):
+        with open(os.path.join(self.folder, 'products', 'pruef', 'product.toml'),
+                  'w', encoding='utf-8', newline='\n') as handle:
+            handle.write('[product]\nid = "pruef"\n\n[source]\n'
+                         'installer = "files/geraet.inf"\ntype = "treiberpaket"\n'
+                         'url = "' + self.URL + '"\n' + extra)
+        data, _path = PROBE.probe_product('pruef')
+        return data['version_from_name']
+
+    def test_feste_adresse_schlaegt_ihre_version_vor(self):
+        self.assertEqual(self.probe(''), '8.9.8')
+
+    def test_mit_regel_kein_vorschlag_aus_der_alten_adresse(self):
+        self.assertEqual(self.probe('urlRegex = \'href="([^"]+)"\'\n'), '')
+
+
+class ReadProbeTest(unittest.TestCase):
+    """Eine probe.json, die keine Tabelle enthaelt, ist wie keine."""
+
+    def test_liste_statt_tabelle(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        old_root = PROBE.ROOT
+        PROBE.ROOT = folder
+        self.addCleanup(setattr, PROBE, 'ROOT', old_root)
+        os.makedirs(os.path.join(folder, 'products', 'pruef'))
+        with open(PROBE.probe_path('pruef'), 'w', encoding='utf-8') as handle:
+            handle.write('[1, 2]')
+        self.assertEqual(PROBE.read_probe('pruef'), {})
+        PROBE.remember_vendor_filename('pruef', 'setup-1.2.exe', 10)
+        self.assertEqual(PROBE.read_probe('pruef')['vendor_filename'], 'setup-1.2.exe')
+
+
 if __name__ == '__main__':
     unittest.main()

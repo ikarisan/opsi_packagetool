@@ -22,6 +22,13 @@ Die Regel steht in [source] der product.toml:
                Regel ein: ist er gesetzt, gilt [source] url nicht mehr.
     urlPick    first (Vorgabe) oder highest bei mehreren Treffern.
 
+Der einfachste Fall braucht keine Seite: Steht in [source] url selbst
+{version}, ist das eine Adressvorlage ("...EditorV11.x64.msi?version=
+{version}"). Die Herstellerversion aus der Pruefung wird eingesetzt, und
+ob es unter der Adresse eine Datei gibt, sagt die Kopfprobe (fingerprint()):
+eine Version, zu der es keinen Download gibt, ist ein Fehler und kein
+Grund, still etwas anderes zu laden.
+
 Aufbau des Moduls, von unten nach oben:
 
     evaluate()   Ausdruck auf einem Text auswerten - ohne Netz.
@@ -73,6 +80,7 @@ MAX_PAGE_BYTES = 8 * 1024 * 1024
 # gemeint ist.
 FROM_PAGE = "urlPage"
 FROM_CHECK = "checkUrl"
+FROM_URL = "url"
 
 NO_PAGE = ("Es ist nicht bekannt, auf welcher Seite die Download-Adresse steht: "
            "urlPage ist leer, und eine Pruefadresse (checkUrl), deren Antwort "
@@ -83,9 +91,18 @@ NO_PAGE = ("Es ist nicht bekannt, auf welcher Seite die Download-Adresse steht: 
 # Die Regel
 # ---------------------------------------------------------------------
 
+def is_template(source):
+    """
+    True, wenn [source] url eine Adressvorlage ist: {version} steht darin,
+    und es gibt keinen urlRegex, der eine Seite auswertet.
+    """
+    return (not (source.get("urlRegex") or "").strip()
+            and "{version}" in str(source.get("url") or ""))
+
+
 def has_rule(source):
     """True, wenn die Download-Adresse ermittelt statt fest hinterlegt wird."""
-    return bool((source.get("urlRegex") or "").strip())
+    return bool((source.get("urlRegex") or "").strip()) or is_template(source)
 
 
 def effective_page(source):
@@ -103,26 +120,86 @@ def effective_page(source):
     return (page, FROM_CHECK) if page else ("", "")
 
 
+def _numbers(text):
+    """Alle Zahlen eines Textes in ihrer Reihenfolge, als Tupel."""
+    return tuple(int(t) for t in re.findall(r"\d+", text))
+
+
+# Vorabfassungen im Dateinamen: "1.4.4rc", "app-2.0-beta", "0.91pre1".
+# Gebraucht, wo die Versionszahl gleich ist und nur der Zusatz unterscheidet.
+_PRERELEASE = re.compile(
+    r"(?i)(?<![a-z])(?:rc|alpha|beta|pre|preview|dev|snapshot|nightly)(?![a-z])"
+    r"|\d(?:rc|alpha|beta|pre)(?=\d|[^a-z]|$)")
+
+
 def version_key(text):
     """
-    Die erste Punktzahl in einem Text als Zahlentupel, fuer urlPick =
-    "highest". "python-3.13.15-amd64.exe" -> (3, 13, 15). Ohne Zahl ().
+    Der Schluessel, nach dem urlPick = "highest" die Treffer ordnet.
+
+    Gemessen wird am DATEINAMEN, nicht an der ganzen Adresse: in
+    "https://10.0.0.1/v1.0/app-12.3.exe" ist 12.3 die Version, weder die
+    Adresse des Rechners noch das Verzeichnis davor. Erst wenn der Name
+    keine Zahl enthaelt, zaehlt der Pfad davor.
+
+    Zuerst die erste Punktzahl ("python-3.13.15-amd64.exe" -> 3.13.15),
+    danach alle Zahlen des Namens. Das Zweite entscheidet, wo es keine
+    Punktzahl gibt: "7z2600-x64.exe" und "7z2501-x64.exe" haben beide
+    keine, und nach der ersten Zahl allein waeren beide "7" - gewaehlt
+    wuerde dann still der erste Treffer statt des hoechsten.
+
+    Bei gleicher Zahl gewinnt die Endfassung: "inkscape-1.4.4rc.msi" und
+    "inkscape-1.4.4.msi" haben dieselbe Punktzahl, und ohne diesen Zusatz
+    entschiede die Reihenfolge auf der Seite, wer "hoechste" ist.
+
+    @param text ein Treffer von urlRegex: Adresse, Pfad oder Dateiname
+    @return ((punktzahl...), endfassung, (alle zahlen...)) - vergleichbar
+            mit max(); endfassung ist 0 fuer eine Vorabfassung, sonst 1
     """
-    match = re.search(r"\d+(?:\.\d+)+", str(text)) or re.search(r"\d+", str(text))
-    return tuple(int(t) for t in match.group(0).split(".")) if match else ()
+    text = str(text)
+    path = urllib.parse.urlsplit(text).path if "://" in text else text.split("?", 1)[0]
+    name = urllib.parse.unquote(path.rstrip("/").rsplit("/", 1)[-1])
+    if not re.search(r"\d", name):
+        # Ohne Zahl im Namen ("latest.exe") zaehlt der Pfad davor, bei
+        # einem Treffer ohne Adresse der ganze Text.
+        name = urllib.parse.unquote(path)
+    dotted = re.search(r"\d+(?:\.\d+)+", name)
+    return (_numbers(dotted.group(0)) if dotted else (),
+            0 if _PRERELEASE.search(name) else 1, _numbers(name))
+
+
+# Eine JSON-Schreibweise fuer ein einzelnes Zeichen: "\u0026" ist "&".
+# PHP und Go schreiben so jedes "&" und "<" in ihren Antworten.
+_JSON_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
+
+# Zeichen, die in einer Adresse stehen bleiben: alles, was dort eine
+# Bedeutung hat, und das Prozentzeichen bereits kodierter Stellen.
+_URL_SAFE = "%/:?#[]@!$&'()*+,;=-._~"
 
 
 def _finish_url(raw, page):
     """
-    Aus einem Treffer eine vollstaendige Adresse: HTML-Entitaeten (&amp;)
-    und JSON-Schreibweisen (\\/) aufloesen, relative Adressen gegen die
-    Seite auflegen. Nur http(s) - alles andere ist kein Download.
+    Aus einem Treffer eine vollstaendige, abrufbare Adresse.
+
+    Aufgeloest werden HTML-Entitaeten (&amp;) und JSON-Schreibweisen
+    (\\/ und \\u0026), relative Adressen werden gegen die Seite aufgelegt.
+    Leerzeichen und Umlaute werden prozentkodiert: ein
+    href="Firefox Setup 1.0.exe" ist im Browser gueltig, urllib lehnt die
+    Adresse so aber ab ("URL can't contain control characters").
+
+    @param raw  der Treffer, wie er auf der Seite steht
+    @param page Adresse der Seite, fuer relative Verweise
+    @return die Adresse
+    @throws CheckError wenn es keine http(s)-Adresse ist
     """
     text = html.unescape(str(raw).strip()).replace("\\/", "/")
+    text = _JSON_ESCAPE.sub(lambda match: chr(int(match.group(1), 16)), text)
     url = urllib.parse.urljoin(page, text)
     if urllib.parse.urlparse(url).scheme not in ("http", "https"):
         raise CheckError("Der Treffer ist keine http(s)-Adresse: " + versioncheck.short(text))
-    return url
+    # Den Rechnernamen nicht anfassen: dort gelten eigene Regeln (IDN).
+    parts = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit(parts[:2] + tuple(
+        urllib.parse.quote(part, safe=_URL_SAFE) for part in parts[2:]))
 
 
 def _result():
@@ -197,6 +274,53 @@ def near_download(text, width=160):
 # Der Ablauf
 # ---------------------------------------------------------------------
 
+def _version_for(source, cfg, version, checked, field):
+    """
+    Die Herstellerversion fuer ein {version} in field: (version, fehler).
+
+    Ist keine bekannt, wird die Pruefung gefragt - es sei denn, sie ist
+    gerade gelaufen (checked) und hat nichts geliefert.
+    """
+    has_check = bool((source.get("checkUrl") or "").strip())
+    if not version and has_check and not checked:
+        version, error = versioncheck.fetch_version(source, cfg=cfg)
+        if error:
+            return "", ("Die Herstellerversion fuer {version} in " + field
+                        + " war nicht zu ermitteln:\n" + error)
+    if not version:
+        # Nicht mit einer frueher bekannten Version weitermachen: das
+        # ergaebe genau die alte Adresse.
+        return "", (field + " enthaelt {version}, und die Versionspruefung ist "
+                    "gescheitert." if has_check else
+                    field + " enthaelt {version}. Das ist die Herstellerversion "
+                    "aus der Versionspruefung - dafuer muss eine Pruefadresse "
+                    "(checkUrl) eingerichtet sein.")
+    return version, ""
+
+
+def resolve_template(source, cfg=None, version="", checked=False):
+    """
+    Eine Adressvorlage ([source] url mit {version}) mit der Herstellerversion
+    ausfuellen. Rueckgabe wie resolve(); eine Seite wird nicht gelesen.
+    """
+    result = _result()
+    result["origin"] = FROM_URL
+    version, error = _version_for(source, cfg, version, checked, "url")
+    if error:
+        result["error"] = error
+        return result
+    result["version"] = version
+    address = str(source.get("url") or "").strip().replace("{version}", version)
+    try:
+        result["url"] = _finish_url(address, "")
+    except CheckError as exc:
+        result["error"] = str(exc)
+        return result
+    result["chosen"] = result["url"]
+    result["matches"], result["count"] = [result["url"]], 1
+    return result
+
+
 def fetch_page(source, cfg=None, answer=None, version="", checked=False):
     """
     Bestimmt die Seite, auf der die Adresse steht, und holt sie. Rueckgabe
@@ -221,24 +345,11 @@ def fetch_page(source, cfg=None, answer=None, version="", checked=False):
     if not page:
         result["error"] = NO_PAGE
         return result
-    has_check = bool((source.get("checkUrl") or "").strip())
 
     if "{version}" in page:
-        if not version and has_check and not checked:
-            version, error = versioncheck.fetch_version(source, cfg=cfg)
-            if error:
-                result["error"] = ("Die Herstellerversion fuer {version} in urlPage "
-                                   "war nicht zu ermitteln:\n" + error)
-                return result
-        if not version:
-            # Nicht mit einer frueher bekannten Version weitermachen: das
-            # ergaebe genau die alte Adresse.
-            result["error"] = (
-                "urlPage enthaelt {version}, und die Versionspruefung ist "
-                "gescheitert." if has_check else
-                "urlPage enthaelt {version}. Das ist die Herstellerversion aus der "
-                "Versionspruefung - dafuer muss eine Pruefadresse (checkUrl) "
-                "eingerichtet sein.")
+        version, error = _version_for(source, cfg, version, checked, "urlPage")
+        if error:
+            result["error"] = error
             return result
         page = page.replace("{version}", version)
     result["page"], result["version"] = page, version
@@ -266,6 +377,8 @@ def resolve(source, cfg=None, answer=None, version="", checked=False):
         result = _result()
         result["error"] = "Es ist kein urlRegex gesetzt."
         return result
+    if is_template(source):
+        return resolve_template(source, cfg=cfg, version=version, checked=checked)
     fetched = fetch_page(source, cfg=cfg, answer=answer, version=version, checked=checked)
     if fetched["error"]:
         return fetched
@@ -273,6 +386,33 @@ def resolve(source, cfg=None, answer=None, version="", checked=False):
     found.update(origin=fetched["origin"], version=fetched["version"],
                  text=fetched["text"])
     return found
+
+
+def fingerprint(url, cfg=None):
+    """
+    Was beim Hersteller unter einer Download-Adresse liegt, ohne die Datei
+    zu laden: (abdruck, fehler).
+
+    abdruck ist {"name": dateiname, "size": bytes} - leer, wenn sich nichts
+    feststellen liess. Ein Fehler wird nur bei einem sicheren Befund
+    gemeldet: die Adresse gibt es nicht (404, 410), oder sie liefert eine
+    Webseite statt einer Datei. Alles andere - eine Zeitueberschreitung,
+    ein Server, der Kopfanfragen ablehnt - ist kein Befund; sonst stuende
+    wegen einer Stoerung im Netz ein Fehler da, den es nicht gibt.
+
+    Das ist der Beleg dafuer, dass eine gemeldete Version auch wirklich
+    zu laden ist, und der Fingerabdruck, an dem sich eine neue Datei unter
+    einer Adresse ohne Versionsnummer erkennen laesst.
+    """
+    try:
+        details = ofwhttp.probe_details(url, cfg=cfg)
+    except ofwhttp.DownloadError as exc:
+        text = str(exc)
+        return {}, (text if "(404)" in text or "(410)" in text else "")
+    if details["type"].startswith("text/html"):
+        return {}, ("Die Adresse liefert eine Webseite statt einer Datei "
+                    "(text/html):\n  " + url)
+    return {"name": details["name"], "size": details["size"]}, ""
 
 
 def resolve_url(source, cfg=None):
@@ -288,7 +428,7 @@ def resolve_url(source, cfg=None):
 def _github_release(url):
     """("owner/repo", tag, dateiname) einer GitHub-Release-Adresse, sonst None."""
     parts = urllib.parse.urlparse(str(url or "").strip())
-    if not parts.netloc.lower().endswith("github.com"):
+    if not versioncheck.is_github_host(parts.hostname):
         return None
     pieces = [t for t in parts.path.split("/") if t]
     if len(pieces) < 6 or pieces[2:4] != ["releases", "download"]:

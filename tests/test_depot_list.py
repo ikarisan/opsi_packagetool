@@ -1146,6 +1146,41 @@ class ServerCommandTest(unittest.TestCase):
         self.assertNotIn('products/', command)
 
 
+class DownloadCancelTest(unittest.TestCase):
+    """
+    "Stopp" waehrend eines Downloads: frueher lief er zu Ende - bei einem
+    Kumulativupdate Minuten -, weil der Abbruch nur zwischen zwei Schritten
+    geprueft wurde.
+    """
+
+    def test_abbruchsignal_erreicht_den_download(self):
+        seen = {}
+
+        def fetch_product(product_id, cfg=None, log=print, remember=True, cancel=None):
+            seen['cancel'] = cancel
+            return None
+
+        runner = RUNNER.Runner(log=lambda line: None)
+        runner._config = {}
+        with patch.object(RUNNER.status, 'product_status', return_value={}), \
+                patch.object(RUNNER.fetch_mod, 'fetch_product', fetch_product):
+            runner.step_fetch('alpha')
+        self.assertFalse(seen['cancel']())
+        runner.stop_flag.set()
+        self.assertTrue(seen['cancel']())
+
+    def test_abgebrochener_download_beendet_den_lauf(self):
+        lines = []
+        runner = RUNNER.Runner(log=lines.append)
+        runner._config = {}
+        with patch.object(RUNNER.status, 'product_status', return_value={}), \
+                patch.object(RUNNER.fetch_mod, 'fetch_product',
+                             side_effect=RUNNER.ofwhttp.Cancelled('abgebrochen')):
+            with self.assertRaises(RUNNER.Stopped):
+                runner.step_fetch('alpha')
+        self.assertTrue(any('bisherige Datei bleibt' in line for line in lines))
+
+
 class UnchangedVersionTest(unittest.TestCase):
     """
     "Neue Herstellerversionen uebernehmen": hat die geladene Datei keine

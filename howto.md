@@ -1220,8 +1220,35 @@ product (hover over a symbol to see what to do):
 | ↻ | the address is read from a vendor page at every download; stays valid |
 | ! | fixed address with a version number; goes out of date with the next release |
 | ‼ | like !, and the vendor is already ahead: the old version would be downloaded again. *Von URL laden* then also warns in the log |
-| ✗ | reading the address failed at the last *Versionen prüfen* |
+| ≠ | the address works, but the check source and the file at the vendor do not fit together; see below |
+| ✗ | reading or retrieving the address failed at the last *Versionen prüfen* |
 | – | no address; *Von URL laden* is greyed out if only products like this are selected |
+
+**What ≠ means.** *Versionen prüfen* asks the address for its headers (no download) and
+keeps the file name and size in `check.json` (`download_probe`). ≠ appears when
+
+* the file name carries a higher version than the check source reports (Chocolatey said
+  FileZilla 3.71.1 while the vendor already shipped 3.72.0), or
+* the vendor's file differs from the local one (name or size) and the source reports nothing
+  newer - or no version at all, as with an address that never contains one.
+
+Afterwards what counts is what *Analysieren* finds in the file, not the check source. An
+ordinary update (source newer than local) is not flagged; the *Version Hersteller* column
+shows it. The comparison only holds for a file that came from the vendor's address: one you
+replaced by hand, or an archive (ZIP), is not compared.
+
+**Address template.** `url` containing `{version}` is a template: the vendor version from the
+check is filled in, and no page has to be read. Example, no `urlRegex` needed:
+
+```toml
+url        = "https://www.pdf-xchange.com/downloads/EditorV11.x64.msi?version={version}"
+checkUrl   = "https://www.pdf-xchange.com/downloads"
+checkRegex = 'Latest Stable Release:\s*<span class="versionname"><strong>([\d.]+)'
+```
+
+The header request then shows whether the vendor has a file for that version. If not (404, or
+a web page instead of a file), the product shows ✗ with the reason - instead of quietly
+loading something else. A fixed `url` without `{version}` is checked the same way.
 
 **The fix for ! and ‼:** read the address instead of entering it as a fixed value. There are
 three keys in `[source]` for this. You can set them up and try them out under *Produkt →
@@ -1231,7 +1258,8 @@ Download-Adresse einrichten …* (set up download address):
 # GitHub: the Releases API from checkUrl lists the addresses too - urlPage stays empty
 urlRegex = '"browser_download_url":\s*"([^"]*/npp\.[\d.]+\.Installer\.x64\.msi)"'
 
-# Download page that lists all versions: the highest wins
+# Download page that lists all versions: the highest wins.
+# Measured by the file name, even without dots (7z2600 before 7z2501).
 urlPage  = "https://www.python.org/downloads/windows/"
 urlRegex = 'href="([^"]*/python-3\.13\.\d+-amd64\.exe)"'
 urlPick  = "highest"
@@ -1959,7 +1987,7 @@ inside a file name are allowed. For detection, the review works from the same ef
 | `source.type` | see the table in 11.2 |
 | `source.version` | overrides the detected version. Empty = from `probe.json`. A value entered here doesn't keep up when there's a new file; *Analysieren* (analyse) then suggests the vendor version; see 3.4 |
 | `source.transform` | optional `.mst`, passed as `TRANSFORMS=` |
-| `source.url` | fixed download address for *Von URL laden* (download from URL). Once a file has been downloaded, *Analysieren* runs automatically. Empty = the file is put in place by hand. Not used once `source.urlRegex` is set |
+| `source.url` | fixed download address for *Von URL laden* (download from URL). Once a file has been downloaded, *Analysieren* runs automatically. Empty = the file is put in place by hand. Not used once `source.urlRegex` is set. With `{version}` in it, it is an address template: the vendor version from the check is filled in |
 | `source.urlPage` | page that shows the current download address. Empty = the same response as `checkUrl` (no extra request). `{version}` = vendor version from the check. See *Download addresses that don't go out of date* in section 4 |
 | `source.urlRegex` | expression whose group 1 is the download address. If it's set, the address is read afresh at every *Von URL laden*. If that fails, the step stops instead of falling back on `url` |
 | `source.urlPick` | `first` (default) or `highest`: with several matches, the one with the highest version number |
@@ -1969,6 +1997,7 @@ inside a file name are allowed. For detection, the review works from the same ef
 | `source.checkXml` | the same for XML, with slashes and **without namespaces**: `entry/properties/Version`. A final `@name` reads an attribute, and square brackets select by attribute: `bundle[id=Editor.x64]/update@version`. Can't be combined with `checkJson`. There's no separate key for YAML; use `checkRegex` on the plain text instead |
 | `source.checkRegex` | extracts group 1 from the result, e.g. `v?([0-9.]+)` for GitHub tags with a leading `v`, or `([0-9.]+)` for `140.16.0esr`. Empty = value unchanged |
 | `source.checkReplace` | rearranges the match, written as in `re.sub`: `\1` and `\2` stand for the bracketed groups from `checkRegex`. For cases where the unwanted part is in the **middle** of the number. Empty = group 1 is used unchanged |
+| `source.checkPick` | `first` (default) or `highest`: with several matches of `checkRegex`, the one with the highest version number. For the vendor's directory listings, which are sorted by character (`7.4.1, 7.4.10, 7.4.16, 7.4.2`), so the newest version is neither first nor last |
 | `detect.displayName` | search pattern for the uninstall registry; `*` allowed at the start or end |
 | `detect.msiProductCode` | overrides the code from `probe.json` |
 | `detect.exePath` | fallback if there's no registry entry |
@@ -3453,8 +3482,36 @@ bist (halt die Maus über ein Zeichen, dann steht dort, was zu tun ist):
 | ↻ | die Adresse wird bei jedem Laden von einer Seite des Herstellers abgelesen, bleibt gültig |
 | ! | feste Adresse mit Versionsnummer, veraltet mit dem nächsten Release |
 | ‼ | wie !, und der Hersteller ist schon weiter: Es würde wieder die alte Version geladen. *Von URL laden* warnt dann auch im Protokoll |
-| ✗ | das Ablesen der Adresse ist beim letzten *Versionen prüfen* gescheitert |
+| ≠ | die Adresse geht, aber Prüfquelle und Datei beim Hersteller passen nicht zusammen; siehe unten |
+| ✗ | das Ablesen oder Abrufen der Adresse ist beim letzten *Versionen prüfen* gescheitert |
 | – | keine Adresse; *Von URL laden* ist ausgegraut, wenn nur solche Produkte ausgewählt sind |
+
+**Was ≠ heißt.** *Versionen prüfen* fragt die Adresse nach ihren Kopfzeilen (kein
+Download) und hält Dateiname und Größe in `check.json` fest (`download_probe`). ≠ erscheint, wenn
+
+* der Dateiname eine höhere Version trägt, als die Prüfquelle meldet (Chocolatey nannte
+  FileZilla 3.71.1, als der Hersteller schon 3.72.0 auslieferte), oder
+* die Datei des Herstellers von der lokalen abweicht (Name oder Größe) und die Quelle nichts
+  Neueres meldet - oder gar keine Version, wie bei einer Adresse, die nie eine enthält.
+
+Maßgeblich ist danach, was *Analysieren* in der Datei findet, nicht die Prüfquelle. Ein
+gewöhnliches Update (Quelle neuer als lokal) wird nicht markiert; das zeigt die Spalte
+*Version Hersteller*. Verglichen wird nur eine Datei, die von der Adresse des Herstellers
+kam: eine von Hand ausgetauschte oder ein Archiv (ZIP) wird nicht verglichen.
+
+**Adressvorlage.** Enthält `url` ein `{version}`, ist das eine Vorlage: Die Herstellerversion
+aus der Prüfung wird eingesetzt, eine Seite muss nicht gelesen werden. Beispiel, ohne
+`urlRegex`:
+
+```toml
+url        = "https://www.pdf-xchange.com/downloads/EditorV11.x64.msi?version={version}"
+checkUrl   = "https://www.pdf-xchange.com/downloads"
+checkRegex = 'Latest Stable Release:\s*<span class="versionname"><strong>([\d.]+)'
+```
+
+Die Kopfprobe zeigt dann, ob es beim Hersteller eine Datei zu dieser Version gibt. Wenn nicht
+(404 oder eine Webseite statt einer Datei), steht das Produkt auf ✗ mit dem Grund - statt still
+etwas anderes zu laden. Eine feste `url` ohne `{version}` wird genauso geprüft.
 
 **Abhilfe bei ! und ‼:** die Adresse ablesen, statt sie fest einzutragen. Dafür gibt es drei
 Schlüssel in `[source]`. Einrichten und ausprobieren kannst du das unter *Produkt →
@@ -3464,7 +3521,8 @@ Download-Adresse einrichten …*:
 # GitHub: die Releases-API aus checkUrl nennt die Adressen gleich mit - urlPage bleibt leer
 urlRegex = '"browser_download_url":\s*"([^"]*/npp\.[\d.]+\.Installer\.x64\.msi)"'
 
-# Downloadseite, die alle Versionen auflistet: die höchste gewinnt
+# Downloadseite, die alle Versionen auflistet: die höchste gewinnt.
+# Gemessen wird am Dateinamen, auch ohne Punkte (7z2600 vor 7z2501).
 urlPage  = "https://www.python.org/downloads/windows/"
 urlRegex = 'href="([^"]*/python-3\.13\.\d+-amd64\.exe)"'
 urlPick  = "highest"
@@ -4183,7 +4241,7 @@ Versionsbefehl.
 | `source.type` | siehe Tabelle in 11.2 |
 | `source.version` | übersteuert die erkannte Version. Leer = aus `probe.json`. Ein eingetragener Wert zieht bei einer neuen Datei nicht mit; *Analysieren* schlägt dann die Herstellerversion vor, siehe 3.4 |
 | `source.transform` | optionale `.mst`, wird als `TRANSFORMS=` übergeben |
-| `source.url` | feste Download-Adresse für *Von URL laden*. Wurde eine Datei geladen, läuft *Analysieren* danach automatisch. Leer = die Datei wird von Hand abgelegt. Wird nicht benutzt, sobald `source.urlRegex` gesetzt ist |
+| `source.url` | feste Download-Adresse für *Von URL laden*. Wurde eine Datei geladen, läuft *Analysieren* danach automatisch. Leer = die Datei wird von Hand abgelegt. Wird nicht benutzt, sobald `source.urlRegex` gesetzt ist. Mit `{version}` darin ist es eine Adressvorlage: die Herstellerversion aus der Prüfung wird eingesetzt |
 | `source.urlPage` | Seite, auf der die aktuelle Download-Adresse steht. Leer = dieselbe Antwort wie bei `checkUrl` (keine zusätzliche Anfrage). `{version}` = Herstellerversion aus der Prüfung. Siehe *Download-Adressen, die nicht veralten* in Abschnitt 4 |
 | `source.urlRegex` | Ausdruck, dessen Gruppe 1 die Download-Adresse ist. Ist er gesetzt, wird die Adresse bei jedem *Von URL laden* neu abgelesen. Scheitert das, bricht der Schritt ab, statt auf `url` auszuweichen |
 | `source.urlPick` | `first` (Vorgabe) oder `highest`: bei mehreren Treffern der mit der höchsten Versionsnummer |
@@ -4193,6 +4251,7 @@ Versionsbefehl.
 | `source.checkXml` | dasselbe für XML, mit Schrägstrichen und **ohne Namensräume**: `entry/properties/Version`. Ein `@name` am Ende liest ein Attribut, eine eckige Klammer wählt nach Attribut aus: `bundle[id=Editor.x64]/update@version`. Schließt `checkJson` aus. Für YAML gibt es keinen eigenen Schlüssel, dort hilft `checkRegex` auf dem reinen Text |
 | `source.checkRegex` | holt Gruppe 1 aus dem Ergebnis, z. B. `v?([0-9.]+)` für GitHub-Tags mit führendem `v` oder `([0-9.]+)` für `140.16.0esr`. Leer = Wert unverändert |
 | `source.checkReplace` | baut den Treffer um, in der Schreibweise von `re.sub`: `\1` und `\2` stehen für die Klammergruppen aus `checkRegex`. Für Fälle, in denen das Störende **mitten** in der Nummer steht. Leer = Gruppe 1 gilt unverändert |
+| `source.checkPick` | `first` (Vorgabe) oder `highest`: bei mehreren Treffern von `checkRegex` der mit der höchsten Versionsnummer. Für Verzeichnislisten des Herstellers, die nach Zeichen sortiert sind (`7.4.1, 7.4.10, 7.4.16, 7.4.2`) - die neueste Fassung steht dort weder vorn noch hinten |
 | `detect.displayName` | Suchmuster für die Uninstall-Registry, `*` am Anfang oder Ende erlaubt |
 | `detect.msiProductCode` | übersteuert den Code aus `probe.json` |
 | `detect.exePath` | Rückfallebene, wenn es keinen Registry-Eintrag gibt |

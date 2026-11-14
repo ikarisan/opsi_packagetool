@@ -89,13 +89,21 @@ def place(staging, dest, source, log=print):
     return member
 
 
-def fetch_product(product_id, cfg=None, log=print, remember=True):
+def fetch_product(product_id, cfg=None, log=print, remember=True, cancel=None):
     """
     Laedt die Installerdatei von [source] url.
 
-    Rueckgabe: Pfad der Datei, None ohne hinterlegte Adresse.
-    remember: am Ende auf probe.py hinweisen. Das Panel schaltet das ab,
-    weil es danach selbst analysiert.
+    @param product_id Verzeichnisname unter products/
+    @param cfg        Inhalt von config.toml, None = selbst laden
+    @param log        Funktion fuer Protokollzeilen
+    @param remember   am Ende auf probe.py hinweisen. Das Panel schaltet
+                      das ab, weil es danach selbst analysiert.
+    @param cancel     Funktion ohne Argumente; liefert sie True, bricht der
+                      Download ab - siehe ofwhttp.download().
+    @return Pfad der Datei, None ohne hinterlegte Adresse
+    @throws FetchError          mit erklaerender Meldung
+    @throws ofwhttp.Cancelled   der Aufrufer hat abgebrochen; die bisherige
+                                Datei steht dann unveraendert da
     """
     product = product_config(product_id)
     source = product.get("source", {})
@@ -132,6 +140,13 @@ def fetch_product(product_id, cfg=None, log=print, remember=True):
     dest = os.path.join(ROOT, "products", product_id, rel.replace("/", os.sep))
     log("  Quelle: " + url)
     log("  Ziel  : " + dest)
+    if url.lower().startswith("http://"):
+        # Ohne TLS kann unterwegs jeder die Antwort austauschen - auch die
+        # Weiterleitung auf eine andere Datei. Geladen wird trotzdem: manche
+        # Hersteller bieten nichts anderes an.
+        log("  WARNUNG: Die Adresse ist unverschluesselt (http://). Ob die Datei "
+            "unterwegs veraendert wurde, laesst sich nicht feststellen. Gibt es "
+            "dieselbe Adresse mit https://, gehoert die nach product.toml.")
 
     previous = os.path.getsize(dest) if os.path.isfile(dest) else 0
     # Erst neben das Ziel laden: ob ein Archiv kommt, zeigt erst die Datei
@@ -141,8 +156,11 @@ def fetch_product(product_id, cfg=None, log=print, remember=True):
     staging = os.path.join(os.path.dirname(dest), "~" + os.path.basename(dest))
     try:
         _path, vendor_filename = ofwhttp.download(
-            url, staging, cfg=cfg, log=lambda line: log(line.replace(staging, dest)))
+            url, staging, cfg=cfg, cancel=cancel,
+            log=lambda line: log(line.replace(staging, dest)))
         member = place(staging, dest, source, log)
+    except ofwhttp.Cancelled:
+        raise
     except (ofwhttp.DownloadError, archive.ArchiveError) as exc:
         raise FetchError(str(exc))
     finally:
