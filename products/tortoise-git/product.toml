@@ -27,14 +27,15 @@ transform = ""
 # mehr benutzt: urlRegex liest die aktuelle bei jedem "Von URL
 # laden" von der Seite des Herstellers ab.
 url       = "https://download.tortoisegit.org/tgit/2.19.0.0/TortoiseGit-2.19.1.0-64bit.msi"
-# Versionspruefung ueber Chocolatey. TortoiseGit fehlt im
-# Evergreen-Katalog, und das GitHub-Repository spiegelt nur den Quelltext -
-# Releases liegen dort keine. Gemeldet wird damit die Version des
-# Chocolatey-Pakets; sie folgt der des Herstellers.
-checkUrl = "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'tortoisegit')%20and%20IsLatestVersion"
-checkXml = "entry/properties/Version"
-urlPage = "https://tortoisegit.org/download/"
+# Version und Adresse kommen von der Downloadseite des Herstellers; urlPage
+# ist leer, es ist dieselbe Antwort. Das GitHub-Repository spiegelt nur den
+# Quelltext, und Chocolatey nennt die Version des Pakets, nicht die des
+# Herstellers.
+checkUrl = "https://tortoisegit.org/download/"
+checkXml = ""
+urlPage = ""
 urlRegex = "href=[\"\\']?([^\"\\' >]*/TortoiseGit-[\\d.]+-64bit\\.msi)"
+checkRegex = "TortoiseGit-([\\d.]+)-64bit\\.msi"
 
 [detect]
 displayName    = "TortoiseGit*"   # aus der MSI abgeleitet

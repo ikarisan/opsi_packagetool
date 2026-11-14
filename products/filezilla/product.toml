@@ -33,13 +33,15 @@ transform = ""
 # 
 url       = ""
 
-# Versionspruefung ueber Chocolatey: FileZilla fehlt im Evergreen-Katalog
-# und liegt nicht auf GitHub. Die Antwort ist ein Atom-Feed, deshalb
-# checkXml statt checkJson.
-checkUrl = "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'filezilla')%20and%20IsLatestVersion"
-checkXml = "entry/properties/Version"
+# Versionspruefung ueber die Downloadseite des Herstellers: die Version
+# steht im Meta-Tag description ("Download FileZilla Client 3.72.0 for
+# Windows"). Chocolatey meldete am 14.11.2026 noch 3.71.1, der Hersteller
+# 3.72.0. Den Download-Link gibt es nur im verschluesselten Teil der Seite;
+# deshalb keine automatische Adresse, die Datei wird von Hand geladen.
+checkUrl = "https://filezilla-project.org/download.php?type=client"
+checkXml = ""
 checkJson = ""
-checkRegex = ""
+checkRegex = "Download FileZilla Client ([\\d.]+) for Windows"
 checkReplace = ""
 urlPage = ""
 

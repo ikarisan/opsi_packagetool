@@ -23,15 +23,20 @@ installer = "files/inkscape-x64.msi"
 type      = "msi"   # von probe.py erkannt
 version   = ""   # leer = Wert aus probe.json (1.4.4)
 transform = ""
-# ACHTUNG: diese Adresse enthaelt eine Versionsnummer und ist
-# beim naechsten Release des Herstellers tot. Abhilfe im Panel:
-# Produkt -> Download-Adresse einrichten (urlRegex).
+# Diese Adresse enthaelt eine Versionsnummer und wird deshalb nicht
+# mehr benutzt: urlRegex liest die aktuelle bei jedem "Von URL
+# laden" aus der Liste der Windows-MSI-Pakete ab. Die hoechste Version
+# gewinnt; eine Vorabfassung (1.4.4rc) verliert gegen die Endfassung.
+# Die Version fragt die Seite /release/ ab (steht im Titel).
 url       = "https://inkscape.org/gallery/item/59504/inkscape-1.4.4_2026-05-05_dcaf3e7-x64.signed_xMx7DJV.msi"
-checkUrl = "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'inkscape')%20and%20IsLatestVersion"
+checkUrl = "https://inkscape.org/release/"
 checkJson = ""
-checkXml = "entry/properties/Version"
-checkRegex = ""
+checkXml = ""
+checkRegex = "<title>Download Inkscape ([\\d.]+)"
 checkReplace = ""
+urlPage = "https://inkscape.org/release/all/windows/64-bit/msi/"
+urlRegex = "href=\"(/gallery/item/\\d+/inkscape-[\\d.]+[^\"/]*x64[^\"/]*\\.msi)\""
+urlPick = "highest"
 
 [detect]
 displayName    = "Inkscape*"   # aus der MSI abgeleitet
