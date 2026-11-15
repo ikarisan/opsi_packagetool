@@ -5,7 +5,9 @@ panel_checkurl.py - das Fenster zum Eintragen einer Pruefadresse.
 Sucht, woher sich die Version eines Herstellers abfragen laesst, und
 traegt Adresse, Feld, Ausdruck und Ersatz in die product.toml. Drei
 Fundstellen, weil keine davon alles kennt - Evergreen, GitHub,
-Chocolatey.
+Chocolatey. Dazu die Seite des Herstellers selbst: "Seite durchsuchen"
+sucht dort eine bekannte Version und bildet die Regel daraus
+(versionsearch.py).
 
 Das Abfragen selbst macht versioncheck.py; hier steht nur, wie man zu
 den Angaben kommt, die es braucht.
@@ -19,8 +21,75 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ofwhttp                       # noqa: E402
 import panel_status as status        # noqa: E402
 import panel_widgets                 # noqa: E402
+import probe                         # noqa: E402
 import review as review_mod          # noqa: E402
 import versioncheck                  # noqa: E402
+import versionsearch                 # noqa: E402
+
+EXAMPLE_TIP = ("Eine Version, die auf der Seite des Herstellers zu sehen ist.\n\n"
+               "Vorbelegt mit der Version der Datei im Paket (probe.json). Zeigt die "
+               "Seite inzwischen eine neuere, diese hier eintragen - dann wird genau "
+               "die Stelle gefunden, an der die aktuelle Version steht.\n\n"
+               "Gebraucht werden mindestens zwei Zahlen (3.72.0). Abschließende "
+               "Nullen zählen nicht: 11.1.2.0 findet auch 11.1.2.")
+PAGE_TIP = ("Holt die Seite, die bei checkUrl eingetragen ist, und sucht darin die "
+            "Version aus „Beispiel“ - auch in den Daten, die die Seite per JavaScript "
+            "nachlädt (ihre Skripte nennen deren Adresse).\n\n"
+            "Aus jeder Fundstelle wird eine Regel gebildet und sofort geprüft: mit "
+            "demselben Code, den „Versionen prüfen“ benutzt. In der Liste steht nur, "
+            "was dabei die Version geliefert hat.\n\n"
+            "Höchstens {0} Abrufe; JavaScript wird nicht ausgeführt.").format(
+                versionsearch.MAX_REQUESTS)
+SIGNS = ("=  dieselbe Version wie das Beispiel\n"
+         "~  dieselbe, der Hersteller nennt eine Stelle weniger\n"
+         ">  neuer als das Beispiel\n"
+         "(!) die Adresse wechselt vermutlich mit jeder Auslieferung")
+
+
+def page_summary(result, example):
+    """
+    Der Text unter der Liste nach "Seite durchsuchen".
+
+    @param result  Ergebnis von versionsearch.search()
+    @param example die gesuchte Version
+    @return mehrzeiliger Text
+    """
+    found = result["candidates"]
+    lines = []
+    if found:
+        lines.append("{0} geprüfte Regel(n) zu {1}, die sichersten oben. Eine "
+                     "anklicken füllt die Felder.".format(len(found), example))
+        lines.append(SIGNS)
+    lines += result["notes"]
+    lines.append("Gelesen: " + ", ".join(
+        "{0} {1}".format(count, role) for role, count in sorted(
+            {role: sum(1 for d in result["documents"] if d["role"] == role)
+             for role in {d["role"] for d in result["documents"]}}.items())))
+    return "\n\n".join(lines)
+
+
+def rule_note(candidate):
+    """
+    Der Text zu einer gewaehlten Regel aus "Seite durchsuchen".
+
+    @param candidate ein Vorschlag aus versionsearch.search()
+    @return mehrzeiliger Text
+    """
+    meaning = {versionsearch.SAME: "dieselbe Version wie das Beispiel",
+               versionsearch.SHORT: "dieselbe Version, eine Stelle kürzer",
+               versionsearch.NEWER: "NEUER als das Beispiel"}[candidate["match"]]
+    lines = ["Diese Regel liefert jetzt: {0} ({1}).".format(candidate["result"], meaning),
+             "Fundstelle: " + candidate["context"]]
+    if candidate["via"]:
+        lines.append("Die Adresse stand in: " + candidate["via"])
+    if candidate["pick"]:
+        lines.append("Der Ausdruck trifft mehrere Versionen; es gilt die höchste "
+                     "(checkPick = highest).")
+    if candidate["warning"]:
+        lines.append("ACHTUNG: " + candidate["warning"])
+    lines.append("Passt das Ergebnis zu dem, was die Seite im Browser zeigt: "
+                 "„Übernehmen“.")
+    return "\n".join(lines)
 
 
 def show_check_url(env):
@@ -76,6 +145,11 @@ def show_check_url(env):
     replacement_var = tk.StringVar(value=(source.get("checkReplace") or "").strip())
     pick_var = tk.StringVar(value=str(source.get("checkPick") or "").strip())
     search_var = tk.StringVar(value=display_name or product_id)
+    # Das Beispiel fuer "Seite durchsuchen": die Version der Datei im Paket,
+    # ersatzweise die zuletzt gemeldete des Herstellers.
+    example_var = tk.StringVar(value=str(
+        probe.read_probe(product_id).get("version")
+        or versioncheck.read(product_id).get("version") or "").strip())
 
     # Die Vorschlagsliste ist heterogen: je Eintrag (Anzeige, Art,
     # Nutzlast). Was daraus wird, entscheidet erst die Auswahl -
@@ -85,13 +159,22 @@ def show_check_url(env):
     ttk.Label(frame, text=(
         "Suchbegriff eingeben und eine Fundstelle wählen. Die Auswahl unten "
         "füllt die Felder;\n„Adresse prüfen“ holt die Antwort und stellt die "
-        "passenden Felder zur Wahl.")).pack(anchor="w")
+        "passenden Felder zur Wahl.\nOder die Seite des Herstellers bei checkUrl "
+        "eintragen: „Seite durchsuchen“ findet dort die Version aus „Beispiel“ "
+        "und bildet die Regel.")).pack(anchor="w")
 
     search_line = ttk.Frame(frame)
     search_line.pack(fill="x", pady=(6, 2))
     ttk.Label(search_line, text="Suchbegriff", width=12).pack(side="left")
     ttk.Entry(search_line, textvariable=search_var).pack(
         side="left", fill="x", expand=True, padx=(0, 6))
+
+    page_line = ttk.Frame(frame)
+    page_line.pack(fill="x", pady=(0, 2))
+    ttk.Label(page_line, text="Beispiel", width=12).pack(side="left")
+    example_entry = ttk.Entry(page_line, textvariable=example_var, width=18)
+    example_entry.pack(side="left", padx=(0, 6))
+    env.with_note(example_entry, EXAMPLE_TIP)
 
     selection = tk.Listbox(frame, height=8, exportselection=False)
     selection.pack(fill="both", expand=True, pady=(2, 8))
@@ -117,7 +200,8 @@ def show_check_url(env):
         nonlocal revision
         revision += 1
 
-    for variable in (search_var, url_var, json_var, xml_var, regex_var, replacement_var):
+    for variable in (search_var, example_var, url_var, json_var, xml_var, regex_var,
+                     replacement_var):
         variable.trace_add("write", changed)
 
     def run(work, finished, label, valid=lambda: True):
@@ -197,6 +281,31 @@ def show_check_url(env):
 
         run(work, finished, "Chocolatey wird gefragt ...")
 
+    def page_search():
+        url = url_var.get().strip()
+        example = example_var.get().strip()
+        if not url:
+            say("Erst bei checkUrl die Adresse der Seite eintragen, auf der die "
+                "Version zu sehen ist - die Downloadseite des Herstellers etwa. "
+                "Dann „Seite durchsuchen“.")
+            return
+
+        def work():
+            return versionsearch.search(url, example, cfg=ofwhttp.load_config(),
+                                        cancel=lambda: task.closed)
+
+        def finished(result):
+            show([("Seite: " + versionsearch.label(candidate), "regel", candidate)
+                  for candidate in result["candidates"]])
+            say(page_summary(result, example))
+
+        run(work, finished, "Seite wird durchsucht ...")
+
+    page_button = ttk.Button(page_line, text="Seite durchsuchen", command=page_search)
+    page_button.pack(side="left")
+    env.with_note(page_button, PAGE_TIP)
+    action_buttons.append(page_button)
+
     button_line = ttk.Frame(search_line)
     button_line.pack(side="left")
     for text, command in (("Evergreen", evergreen_search), ("GitHub", github_search),
@@ -233,6 +342,17 @@ def show_check_url(env):
         if kind == "adresse":
             url_var.set(payload)
             say("Adresse übernommen. Jetzt „Adresse prüfen“.")
+            return
+        if kind == "regel":
+            # Eine gepruefte Regel ist vollstaendig: jedes Feld wird gesetzt,
+            # auch das leere - sonst bliebe ein alter Ausdruck stehen.
+            url_var.set(payload["url"])
+            json_var.set(payload["json"])
+            xml_var.set(payload["xml"])
+            regex_var.set(payload["regex"])
+            replacement_var.set(payload["replace"])
+            pick_var.set(payload["pick"])
+            say(rule_note(payload))
             return
 
         specs = current_specs()

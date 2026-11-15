@@ -737,7 +737,13 @@ ACCEPT_INFO = ("application/json, application/xml;q=0.9, text/xml;q=0.9, "
                    "text/*;q=0.8, */*;q=0.5")
 
 
-def get_text(url, cfg=None, max_bytes=1048576, accept=ACCEPT_INFO):
+# So viel liest get_text(), wenn der Aufrufer nichts anderes sagt - und
+# damit die taegliche Versionspruefung. versionsearch.py richtet sich danach:
+# eine groessere Antwort taugt nicht als checkUrl.
+MAX_TEXT_BYTES = 1048576
+
+
+def get_text(url, cfg=None, max_bytes=MAX_TEXT_BYTES, accept=ACCEPT_INFO):
     """
     Holt eine kleine Textantwort und gibt sie als Zeichenkette zurueck.
 
