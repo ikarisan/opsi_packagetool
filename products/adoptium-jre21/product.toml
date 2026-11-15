@@ -20,7 +20,7 @@ min_os_build    = "19045"
 icon = "files/eclipseadoptium.png"
 
 [package]
-version = 4
+version = 1
 
 [source]
 installer = "files/adoptium-jre21-x64.msi"
@@ -33,9 +33,10 @@ url       = "https://api.adoptium.net/v3/installer/latest/21/ga/windows/x64/jre/
 # Version auch in der MSI. Beim naechsten Adoptium-Release nachsehen, ob
 # die Zaehlweise geblieben ist.
 checkUrl = "https://api.adoptium.net/v3/assets/latest/21/hotspot?os=windows&jvm_impl=hotspot"
-checkJson = "0.version.semver"
+checkJson = "1.version.openjdk_version"
 checkRegex = "([\\d.]+)\\+(\\d+)"
 checkReplace = "\\1.\\2"
+checkXml = ""
 
 [detect]
 displayName    = "Eclipse Temurin JRE with Hotspot*"   # aus der MSI abgeleitet

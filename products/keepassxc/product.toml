@@ -20,20 +20,22 @@ licenseRequired = false
 min_os_build    = "19045"
 
 [package]
-version = 4
+version = 1
 
 [source]
 installer = "files/KeePassXC-Win64.msi"
 type      = "msi"
 version   = ""
-url       = "https://github.com/keepassxreboot/keepassxc/releases/download/2.7.12/KeePassXC-2.7.12-Win64.msi"
+url       = "https://github.com/keepassxreboot/keepassxc/releases/download/2.8.0/KeePassXC-2.8.0-x64.msi"
 # Eine firmeneigene Anpassung als Transform hier eintragen, z.B.
 # transform = "files/keepassxc-firma.mst"
 transform = ""
 checkUrl = "https://api.github.com/repos/keepassxreboot/keepassxc/releases/latest"
 checkJson = "tag_name"
 checkRegex = "(\\d+(\\.\\d+){1,3})"
-urlRegex = "\"browser_download_url\":\\s*\"([^\"]*/KeePassXC\\-[\\d.]+\\-Win64\\.msi)\""
+urlRegex = "\"browser_download_url\":\\s*\"([^\"]*/KeePassXC\\-[\\d.]+\\-x64\\.msi)\""
+checkXml = ""
+checkReplace = ""
 
 [detect]
 displayName    = "KeePassXC*"
