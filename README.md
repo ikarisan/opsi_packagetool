@@ -61,7 +61,8 @@ git-stand.txt      placeholder; "git archive" fills in the hash and date
                    (export-subst in .gitattributes)
 bin/win/           Windows: fetch, probe, inno, review, newproduct, msuimport,
                    transport, ofwhttp, versioncheck (vendor version),
-                   downloadurl (works out the download address), archive
+                   versionsearch (finds the check rule from a known
+                   version), downloadurl (works out the download address), archive
                    (installer inside a ZIP archive), regexworker (regular
                    expressions with a time limit), logfile (logging)
                    The panel, in layers: opsi_panel.py builds the window,
@@ -89,6 +90,7 @@ logs/              panel logs, one file per session,
 |---|---|---|
 | Download | Windows | `bin/win/fetch.py`: from a fixed address, or from one it first reads off a vendor page (`urlRegex`) |
 | Look up the vendor's current version | Windows | `bin/win/versioncheck.py` → `check.json` |
+| Find the check rule on a vendor page from a version you know (*Seite durchsuchen*) | Windows | `bin/win/versionsearch.py`: every proposal is verified with the code of `versioncheck.py` before it is shown |
 | Work out the download address (`urlPage`, `urlRegex`, `urlPick`) | Windows | `bin/win/downloadurl.py`: one code path for downloading, checking, the dialog, and the command line |
 | Extract the installer from a ZIP archive (`urlUnpack`) | Windows | `bin/win/archive.py` |
 | Analyse the installer | Windows | `bin/win/probe.py` → `probe.json` |
@@ -673,14 +675,15 @@ there is written without umlauts. `product.toml` and the documentation may conta
 python -m unittest discover -s tests
 ```
 
-As of October 2026 there are about 1,150 tests in 28 files:
+As of November 2026 there are about 1,400 tests in 30 files:
 
 | File | What it tests |
 |---|---|
 | `test_generate.py` | type table, the `$` rule, blocks, a product's own properties and `property_args`, Inno tasks, the ways a build can fail, single-line values, and payload paths |
 | `test_preflight_safety.py` | the shared checks before building, downloading, analysing, and displaying: booleans written as text, spaces around the installer path, broken tables, vendor errors counted as ‘unknown’ |
 | `test_versioncheck.py` | reading the vendor's answer in JSON, XML, and plain text (path, expression, replacement, edge cases), `check.json` across a failure, the three sources for the check address, vendor versus local comparison, the version suggestion for a fixed version |
-| `test_panel_checkurl.py` | searching for the check address in the background, with real isolated Tk: every network path, stale answers, closing the dialog, errors, and job ownership |
+| `test_panel_checkurl.py` | searching for the check address in the background, with real isolated Tk: every network path (including *Seite durchsuchen*), stale answers, closing and cancelling, errors, and job ownership |
+| `test_versionsearch.py` | the version search, fully offline (the request is a parameter): comparing versions (trailing zeros, one part less, the ‘newer’ limit), what is collected and in which order, the request quota and cancelling, the guard against private addresses, anchors that mean something versus bare markup, lists by feature or with `highest`, `checkReplace` for `3_72_0` and `21.0.13+9`, JSON, XML and XHTML, the notes, plus the project's own rules (ASCII, standard library only); every proposal is re-checked with `values_from()` |
 | `test_downloadurl.py` | the download address: `urlRegex` on GitHub JSON and HTML, `highest`, the single `resolve()` path (page from `urlPage` or `checkUrl`, `{version}`, no duplicate request, rule without a page), suggestions for page and expression, `check()` with and without a check address, the *URL* column and its explanations, downloading without a silent fallback, the dialog's decisions (`prefill`, `page_hint`, `plan`) |
 | `test_archive.py` | installers inside a ZIP archive: choosing without guessing, `urlUnpack`, plain ZIP versus EXE with a self-extractor, extracting to exactly the target; downloading and creating a new package from an archive |
 | `test_probe.py` | type detection in both encodings, block boundaries, the version from the vendor's file name (with real installer names, in both directions), and the remembered original name |
@@ -840,7 +843,8 @@ git-stand.txt      Platzhalter; „git archive" setzt Hash und Datum ein
                    (export-subst in .gitattributes)
 bin/win/           Windows: fetch, probe, inno, review, newproduct, msuimport,
                    transport, ofwhttp, versioncheck (Herstellerversion),
-                   downloadurl (Download-Adresse ermitteln), archive
+                   versionsearch (Prüfregel aus einer bekannten Version
+                   ableiten), downloadurl (Download-Adresse ermitteln), archive
                    (Installer im ZIP-Archiv), regexworker (reguläre
                    Ausdrücke mit Zeitlimit), logfile (Protokoll)
                    Das Panel in Schichten: opsi_panel.py baut das Fenster,
@@ -868,6 +872,7 @@ logs/              Protokolle des Panels, eine Datei pro Sitzung,
 |---|---|---|
 | Herunterladen | Windows | `bin/win/fetch.py` – von einer festen Adresse oder von einer, die es vorher auf einer Seite des Herstellers abliest (`urlRegex`) |
 | Herstellerversion abfragen | Windows | `bin/win/versioncheck.py` → `check.json` |
+| Prüfregel auf einer Herstellerseite aus einer bekannten Version finden (*Seite durchsuchen*) | Windows | `bin/win/versionsearch.py` – jeder Vorschlag wird mit dem Code von `versioncheck.py` bestätigt, bevor er erscheint |
 | Download-Adresse ermitteln (`urlPage`, `urlRegex`, `urlPick`) | Windows | `bin/win/downloadurl.py` – derselbe Ablauf für Laden, Prüfen, Dialog und Kommandozeile |
 | Installer aus einem ZIP-Archiv holen (`urlUnpack`) | Windows | `bin/win/archive.py` |
 | Installerdatei analysieren | Windows | `bin/win/probe.py` → `probe.json` |
@@ -1469,14 +1474,15 @@ enthalten.
 python -m unittest discover -s tests
 ```
 
-Stand Oktober 2026 sind es rund 1 150 Tests in 28 Dateien:
+Stand November 2026 sind es rund 1 400 Tests in 30 Dateien:
 
 | Datei | Was geprüft wird |
 |---|---|
 | `test_generate.py` | Typtabelle, `$`-Regel, Blöcke, eigene Properties und `property_args`, Inno-Aufgaben, Abbruchpfade beim Bauen, einzeilige Werte und Payload-Pfade |
 | `test_preflight_safety.py` | die gemeinsame Vorprüfung für Bauen, Laden, Analysieren und Anzeige: Wahrheitswerte als Text, Leerzeichen um den Installerpfad, kaputte Tabellen, Herstellerfehler als „unbekannt“ |
 | `test_versioncheck.py` | Auswertung der Herstellerauskunft in JSON, XML und Rohtext (Pfad, Ausdruck, Ersatz, Grenzfälle), `check.json` über einen Fehlschlag hinweg, die drei Quellen für die Prüfadresse, Vergleich Hersteller gegen lokal, der Versionsvorschlag bei fest eingetragener Version |
-| `test_panel_checkurl.py` | Suche nach der Prüfadresse im Hintergrund, mit echtem, isoliertem Tk: alle Netzwege, veraltete Antworten, Schließen des Dialogs, Fehler und Auftragsbesitz |
+| `test_panel_checkurl.py` | Suche nach der Prüfadresse im Hintergrund, mit echtem, isoliertem Tk: alle Netzwege (auch *Seite durchsuchen*), veraltete Antworten, Schließen und Abbrechen, Fehler und Auftragsbesitz |
+| `test_versionsearch.py` | die Versionssuche, vollständig ohne Netz (der Abruf ist ein Parameter): Versionen vergleichen (abschließende Nullen, eine Stelle weniger, die Grenze für „neuer“), was in welcher Reihenfolge gesammelt wird, das Abrufkontingent und der Abbruch, der Schutz vor privaten Adressen, Anker mit Bedeutung gegen bloßes Gerüst, Listen nach Merkmal oder mit `highest`, `checkReplace` für `3_72_0` und `21.0.13+9`, JSON, XML und XHTML, die Hinweise, dazu die Regeln des Projekts (ASCII, nur Standardbibliothek); jeder Vorschlag wird mit `values_from()` nachgeprüft |
 | `test_downloadurl.py` | die Download-Adresse: `urlRegex` an GitHub-JSON und HTML, `highest`, der eine Ablauf `resolve()` (Seite aus `urlPage` oder `checkUrl`, `{version}`, keine doppelte Anfrage, Regel ohne Seite), Vorschläge für Seite und Ausdruck, `check()` mit und ohne Prüfadresse, die Spalte *URL* samt Erklärungen, *Von URL laden* ohne stilles Ausweichen, die Entscheidungen des Dialogs (`prefill`, `page_hint`, `plan`) |
 | `test_archive.py` | der Installer im ZIP-Archiv: Auswahl ohne Raten, `urlUnpack`, blankes ZIP gegen EXE mit Entpacker, Auspacken genau ans Ziel; *Von URL laden* und *Neues Paket anlegen* mit einem Archiv |
 | `test_probe.py` | Typerkennung in beiden Kodierungen, Blockgrenzen, Version aus dem Dateinamen beim Hersteller (an echten Installernamen, in beide Richtungen) und der gemerkte Originalname |

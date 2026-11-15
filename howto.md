@@ -1092,7 +1092,7 @@ limits. Until its completion has been processed, the panel stays reserved for th
 follows carries on in the background: success or failure appears in the log, and the product list
 is updated. Closing the window doesn't undo settings that have already been saved.
 
-A fourth source has no button, because it can't be searched, but it has helped twice already:
+One more source has no button, because it can't be searched, but it has helped twice already:
 **[endoflife.date](https://endoflife.date)** lists the current releases of each version branch
 for every product, as JSON and at a stable address. For LibreOffice (`/api/libreoffice.json`, the
 first entry is the latest cycle) and for Python (`/api/python/3.14.json`, field `latest`), that's
@@ -1106,6 +1106,81 @@ branch, query the Windows download page instead: `python3-13` uses
 `checkUrl = "https://www.python.org/downloads/windows/"` with
 `checkRegex = "python-(3)\\.(13)\\.(\\d+)-amd64\\.exe"`; the page lists the newest installer of
 each branch first.
+
+### Finding the rule from a known version
+
+Some pages show the version, but none of the three sources has a ready-made address for them -
+typically a vendor's download page. For that, *Prüfadresse suchen …* has a second way in that
+needs no expression written by hand: **Seite durchsuchen** (search page).
+
+1. Put the page in `checkUrl` (for example the vendor's download page).
+2. *Beispiel* (example) holds a version that is visible on that page. It is pre-filled with the
+   version of the file in the package (`probe.json`) or, if there is none, with the last version
+   the vendor reported. If the page already shows a newer one, enter that: then exactly the spot
+   where the current version appears is found. At least two numbers are needed (`3.72.0`); a lone
+   `131` appears on every page in a hundred places.
+3. *Seite durchsuchen* reads the page and what belongs to it, and looks for the version in all of
+   it. Every hit becomes a rule, and every rule is tried at once with the same code that
+   *Versionen prüfen* uses. The list only contains rules that really yielded the example version
+   or a newer one - nothing is guessed.
+4. Click a line. All fields are filled in, including the empty ones, so that no expression from an
+   earlier attempt is left behind. The text underneath says what the rule yields now and where it
+   was found. Compare that with what the page shows in a browser, then *Übernehmen*.
+
+What the signs in front of each line mean:
+
+| Sign | Meaning |
+|---|---|
+| `=` | the rule yields the same version as the example (trailing zeros don't count: `11.1.2` equals `11.1.2.0`) |
+| `~` | the same version, but the vendor names one part less than the file (`7.4.14` for `7.4.14.2400`) |
+| `>` | a newer version than the example. Either an update is due, or the example is outdated and the page lists old and new side by side |
+| `(!)` | the address looks like a file that is renamed with every release (`app.3f2a1c9e.js`); the rule then holds only until the page is rebuilt |
+
+If the page shows old and new side by side, an expression that hits only the old line is *not*
+offered: it would report that one version for ever. The rule reads the newest one
+(`checkPick = highest`), and a note says so.
+
+**What is read.** The page itself (including JSON embedded in it), frames and registered feeds
+(RSS, Atom, JSON), the scripts of the page, and the data addresses named in the page and in the
+scripts (`.json`, `.xml`, `/api/…`, `?version=…`). A page that loads its data with JavaScript
+usually names the address of that data in a script, and then it is found. Plain links aren't
+followed, and a page that is already JSON or XML loads nothing further. Limits: 24 requests and 90
+seconds in all, a script up to 4 MB, a page up to 8 MB. An address in a private network is
+requested only if the page itself lives there. A response larger than 1 MB isn't offered even if
+the version is in it, because *Versionen prüfen* wouldn't read it either; a note says so.
+
+**How a rule is built.**
+
+* *JSON and XML:* the path to the value. If there is noise around the value (`v3.72.0`), an
+  expression is added; if the version is written differently (`3_72_0`, `21.0.13+9`), so is a
+  `checkReplace` that assembles it. If the same version appears under several systems, the paths
+  that name Windows come first and those for other systems last.
+* *Lists:* where an entry can be recognised by a feature, the path is written with it
+  (`Releases[Platform=Windows]`) and, as a second line, with its position (`Releases.0`). Which of
+  the two is meant only you know: ‘the entry for Windows’ is a feature, ‘the newest release’ is a
+  position. If a list of versions is being read (a directory listing, a changelog), the rule gets
+  `checkPick = highest`.
+* *Text and HTML:* an expression with an anchor to the left of the version. The anchor grows until
+  it contains a word that means something (`Download FileZilla Client `, `class="versionname"`).
+  Bare markup such as `<strong>` isn't accepted: tomorrow it would match some other bold number.
+
+**Limits.**
+
+* No JavaScript is executed. A page that assembles the address of its data only at run time, or
+  decrypts its content in the browser, yields nothing; the dialog then says so.
+* If the file writes its version differently from the vendor (Python: file `3.13.17150`, page
+  `3.13.17`), nothing is found. Enter the page's version as the example, and let `checkReplace`
+  do the conversion by hand.
+* Measured read-only on the 25 products of this repository that have a `checkUrl`: for 23, the
+  search finds a rule that yields exactly the version of the existing one. The other two are the
+  Python products from the previous point.
+
+All requests of the search run in the background. Closing the window stops it from starting
+further requests; the one already running finishes. Changing *Beispiel* or any other field makes a
+pending result obsolete, as everywhere else in this window.
+
+On the command line: `python bin\win\versionsearch.py <address> <version>` or
+`python bin\win\versionsearch.py <product-id> [version]`.
 
 ### Picking the right entry from a list
 
@@ -2224,6 +2299,15 @@ python bin\win\versioncheck.py --suche firefox
 ```
 
 Searches the Evergreen catalogue for a check address.
+
+```bash
+python bin\win\versionsearch.py https://vendor.example/download 3.72.0
+```
+
+Searches the page (and what belongs to it) for that version and prints the rules that lead to
+it, each already checked: the same search as the *Seite durchsuchen* button. Instead of an
+address you can give a product id; the address then comes from its `checkUrl` and the version
+from `probe.json`.
 
 ```bash
 python bin\win\newproduct.py brother-pt-9700pc-driver --file D:\treiber\bsp970v.inf
@@ -3354,7 +3438,7 @@ anschließende Probelauf läuft im Hintergrund weiter: Erfolg oder Fehler ersche
 und die Produktliste wird aktualisiert. Wer das Fenster schließt, macht bereits gespeicherte
 Einstellungen damit nicht rückgängig.
 
-Eine vierte Quelle hat keinen Knopf, weil sie sich nicht durchsuchen lässt. Sie hat aber schon
+Eine weitere Quelle hat keinen Knopf, weil sie sich nicht durchsuchen lässt. Sie hat aber schon
 zweimal geholfen: **[endoflife.date](https://endoflife.date)** führt für jedes Produkt die
 aktuellen Stände pro Versionszweig, als JSON und unter einer stabilen Adresse. Für LibreOffice
 (`/api/libreoffice.json`, der erste Eintrag ist der neueste Zyklus) und für Python
@@ -3369,6 +3453,83 @@ Für einen solchen Zweig fragst du stattdessen die Windows-Downloadseite: `pytho
 `checkUrl = "https://www.python.org/downloads/windows/"` mit
 `checkRegex = "python-(3)\\.(13)\\.(\\d+)-amd64\\.exe"`; die Seite nennt den neuesten
 Installer jedes Zweigs zuerst.
+
+### Die Regel aus einer bekannten Version ableiten
+
+Manche Seiten zeigen die Version, aber keine der drei Quellen hat dafür eine fertige Adresse -
+typisch die Downloadseite eines Herstellers. Dafür hat *Prüfadresse suchen …* einen zweiten Weg,
+bei dem niemand einen Ausdruck schreiben muss: **Seite durchsuchen**.
+
+1. Die Seite bei `checkUrl` eintragen (zum Beispiel die Downloadseite des Herstellers).
+2. *Beispiel* enthält eine Version, die auf dieser Seite zu sehen ist. Sie ist vorbelegt mit der
+   Version der Datei im Paket (`probe.json`), ersatzweise mit der zuletzt vom Hersteller
+   gemeldeten. Zeigt die Seite inzwischen eine neuere, diese eintragen: dann wird genau die Stelle
+   gefunden, an der die aktuelle Version steht. Gebraucht werden mindestens zwei Zahlen
+   (`3.72.0`); eine einzelne `131` steht auf jeder Seite an hundert Stellen.
+3. *Seite durchsuchen* liest die Seite und das, was zu ihr gehört, und sucht darin die Version.
+   Aus jeder Fundstelle wird eine Regel gebildet, und jede Regel wird sofort mit demselben Code
+   ausprobiert, den *Versionen prüfen* benutzt. In der Liste steht nur, was dabei wirklich die
+   Beispielversion oder eine neuere geliefert hat - geraten wird nichts.
+4. Eine Zeile anklicken. Alle Felder werden gesetzt, auch die leeren, damit kein Ausdruck eines
+   früheren Versuchs stehen bleibt. Der Text darunter sagt, was die Regel jetzt liefert und wo
+   sie gefunden wurde. Das mit dem vergleichen, was die Seite im Browser zeigt, dann *Übernehmen*.
+
+Was die Zeichen vor jeder Zeile heißen:
+
+| Zeichen | Bedeutung |
+|---|---|
+| `=` | die Regel liefert dieselbe Version wie das Beispiel (abschließende Nullen zählen nicht: `11.1.2` ist `11.1.2.0`) |
+| `~` | dieselbe Version, der Hersteller nennt aber eine Stelle weniger als die Datei (`7.4.14` zu `7.4.14.2400`) |
+| `>` | eine neuere Version als das Beispiel. Entweder ist ein Update fällig, oder das Beispiel ist veraltet und die Seite nennt alte und neue nebeneinander |
+| `(!)` | die Adresse sieht nach einer Datei aus, die bei jeder Auslieferung neu benannt wird (`app.3f2a1c9e.js`); die Regel hält dann nur bis zum nächsten Umbau der Seite |
+
+Nennt die Seite alte und neue Version nebeneinander, wird ein Ausdruck, der nur die alte Zeile
+trifft, *nicht* angeboten: er meldete für immer diese eine. Die Regel liest dann die neueste
+(`checkPick = highest`), und ein Hinweis sagt es.
+
+**Was gelesen wird.** Die Seite selbst (samt eingebettetem JSON), Rahmen und angemeldete Feeds
+(RSS, Atom, JSON), die Skripte der Seite und die Datenadressen, die Seite und Skripte nennen
+(`.json`, `.xml`, `/api/…`, `?version=…`). Eine Seite, die ihre Daten per JavaScript nachlädt,
+nennt die Adresse dieser Daten meist in einem Skript; dann wird sie gefunden. Gewöhnlichen
+Verweisen wird nicht gefolgt, und eine Seite, die selbst schon JSON oder XML ist, lädt nichts
+weiter nach. Grenzen: insgesamt 24 Abrufe und 90 Sekunden, ein Skript bis 4 MB, eine Seite bis
+8 MB. Eine Adresse im privaten Netz wird nur abgerufen, wenn die Seite selbst dort liegt. Eine
+Antwort über 1 MB wird auch dann nicht angeboten, wenn die Version darin steht, weil *Versionen
+prüfen* sie ebenfalls nicht läse; ein Hinweis sagt es.
+
+**Wie eine Regel entsteht.**
+
+* *JSON und XML:* der Pfad zum Wert. Steht Beiwerk um den Wert (`v3.72.0`), kommt ein Ausdruck
+  dazu; ist die Version anders geschrieben (`3_72_0`, `21.0.13+9`), auch ein `checkReplace`, das
+  sie zusammensetzt. Steht dieselbe Version bei mehreren Systemen, kommen die Pfade, die Windows
+  nennen, zuerst und die für andere Systeme zuletzt.
+* *Listen:* wo sich ein Eintrag an einem Merkmal erkennen lässt, steht der Pfad mit diesem
+  (`Releases[Platform=Windows]`) und als zweite Zeile mit seinem Platz (`Releases.0`). Welches von
+  beiden gemeint ist, weißt nur du: „der Eintrag für Windows“ ist ein Merkmal, „die neueste
+  Veröffentlichung“ ein Platz. Wird eine Liste von Versionen gelesen (Verzeichnisliste,
+  Änderungsprotokoll), bekommt die Regel `checkPick = highest`.
+* *Text und HTML:* ein Ausdruck mit einem Anker links von der Version. Der Anker wächst, bis ein
+  Wort darin steht, das etwas bedeutet (`Download FileZilla Client `, `class="versionname"`).
+  Blosses Gerüst wie `<strong>` wird nicht akzeptiert: Morgen träfe es irgendeine andere fette
+  Zahl.
+
+**Grenzen.**
+
+* JavaScript wird nicht ausgeführt. Eine Seite, die die Adresse ihrer Daten erst zur Laufzeit
+  zusammensetzt oder ihren Inhalt im Browser entschlüsselt, ergibt nichts; der Dialog sagt das.
+* Schreibt die Datei ihre Version anders als der Hersteller (Python: Datei `3.13.17150`, Seite
+  `3.13.17`), wird nichts gefunden. Dann die Version der Seite als Beispiel eintragen; den Umbau
+  leistet `checkReplace` von Hand.
+* Gemessen, nur lesend, an den 25 Produkten dieses Repositorys mit `checkUrl`: bei 23 findet die
+  Suche eine Regel mit genau der Version der bestehenden. Die anderen zwei sind die
+  Python-Produkte aus dem vorigen Punkt.
+
+Alle Abrufe der Suche laufen im Hintergrund. Das Schließen des Fensters hält sie davon ab, weitere
+Abrufe zu beginnen; der gerade laufende wird noch beendet. Ändert sich *Beispiel* oder ein
+anderes Feld, ist ein ausstehendes Ergebnis hinfällig, wie sonst in diesem Fenster auch.
+
+Auf der Kommandozeile: `python bin\win\versionsearch.py <adresse> <version>` oder
+`python bin\win\versionsearch.py <produkt-id> [version]`.
 
 ### Den richtigen Eintrag aus einer Liste greifen
 
@@ -4477,6 +4638,15 @@ python bin\win\versioncheck.py --suche firefox
 ```
 
 Sucht im Evergreen-Katalog nach einer Prüfadresse.
+
+```bash
+python bin\win\versionsearch.py https://hersteller.example/download 3.72.0
+```
+
+Sucht auf der Seite (und in dem, was zu ihr gehört) nach dieser Version und gibt die Regeln aus,
+die dorthin führen, jede schon geprüft: dieselbe Suche wie der Knopf *Seite durchsuchen*. Statt
+einer Adresse geht auch eine Produkt-ID; die Adresse kommt dann aus deren `checkUrl`, die Version
+aus `probe.json`.
 
 ```bash
 python bin\win\newproduct.py brother-pt-9700pc-driver --file D:\treiber\bsp970v.inf

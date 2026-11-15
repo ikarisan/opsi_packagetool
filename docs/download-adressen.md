@@ -556,3 +556,62 @@ Was nicht gebaut wurde, mit Grund:
   Datei von genau gleicher Größe und gleichem Namen bleibt deshalb unbemerkt.
 - **Die Produkte umstellen** (`filezilla`, `pdfxchange-v11`, `inkscape`, `tortoise-git` auf
   Herstellerseiten statt Chocolatey): das sind reine Dateiänderungen in `product.toml`.
+
+## Die Prüfregel aus einer bekannten Version ableiten (15.11.2026)
+
+Anlass: Für die Seiten der Hersteller musste bisher jemand den Ausdruck von Hand schreiben, und
+bei Seiten, die ihre Angaben per JavaScript nachladen, wusste niemand, wo er suchen soll. Die
+Idee: Die Version der Datei im Paket steht in `probe.json` und ist gesichert. Gesucht wird, wo
+genau diese Version auf der Seite steht, und daraus entsteht die Regel (`versionsearch.py`).
+
+Was gebaut wurde (ohne Code je Produkt und ohne Abhängigkeit):
+
+- **Sammeln** (`collect()`): die Seite; Rahmen, angemeldete Feeds und Datenadressen der Seite;
+  die Skripte; zuletzt die Datenadressen aus den Skripten. Höchstens 24 Abrufe und 90 Sekunden.
+  Gewöhnlichen Verweisen wird nicht gefolgt: Gemessen an jetbrains.com und zoom.us waren das die
+  Navigationsseiten in zwanzig Sprachen, und das Kontingent war verbraucht, bevor ein Skript
+  gelesen war. Ein Wort wie „download“ in der Adresse zählt deshalb nur zusammen mit einer Abfrage
+  (`?...`), „api“ nur als Stück des Pfades oder des Rechnernamens.
+- **Auswerten** (`analyse()`), getrennt vom Sammeln: ein anderer Sammler, etwa einer, der einen
+  Browser fernsteuert, könnte dieselbe Auswertung mit den Antworten füttern, die der Browser
+  geholt hat.
+- **Bestätigen:** Jeder Vorschlag läuft durch `versioncheck.values_from()` auf der Antwort, die
+  auch die tägliche Prüfung bekommt (gleiche Größengrenze, `ofwhttp.MAX_TEXT_BYTES`). Was nicht
+  die Beispielversion oder eine neuere liefert, fällt weg.
+- **Anker mit Bedeutung:** Ein Ausdruck, der links von der Version nur Gerüst hat (`<strong>`),
+  träfe morgen irgendeine fette Zahl. Der Anker wächst deshalb, bis ein Wort darin steht, das
+  etwas bedeutet. Das ist auch der Grund, warum die Suche manchmal nichts liefert, wo ein
+  kürzerer Ausdruck heute stimmte: laut scheitern ist besser als still das Falsche melden.
+- **Listen:** Ein Eintrag wird, wo es geht, an einem Merkmal erkannt (`[Platform=Windows]`) statt
+  an seinem Platz. Beides wird angeboten, weil nur der Benutzer weiß, was gemeint ist.
+  Verzeichnislisten bekommen `checkPick = "highest"`.
+- **Alt neben neu:** Ein Ausdruck, der nur die Zeile der alten Version trifft, wird nicht
+  angeboten - er meldete für immer diese. Der Hinweis sagt, dass stattdessen die neueste gelesen
+  wird.
+
+Messung (14.11.2026, nur lesend, 25 Produkte mit `checkUrl`, Beispiel = Ergebnis der
+bestehenden Regel): bei 23 findet die Suche eine Regel mit genau dieser Version, meist in unter
+einer Sekunde. Das Beispiel Edge findet als zweiten Vorschlag exakt die von Hand geschriebene
+Regel `[Product=Stable].Releases[Platform=Windows,Architecture=x64].ProductVersion`; die
+Verzeichnislisten von Zabbix und LibreOffice werden als Liste erkannt. Die zwei offenen
+Produkte sind die Python-Pakete: die Datei schreibt `3.13.17150`, die Seite `3.13.17` - das
+lässt sich nicht allgemein ableiten, dort bleibt `checkReplace` Handarbeit.
+
+Was sich bei Seiten mit JavaScript zeigte (zwei Stichproben, keine Statistik):
+
+- **jetbrains.com (PyCharm):** Mit Beispiel 2026.2.1 gab es nur Fehltreffer von einer
+  GitHub-Seite. Die Adresse der Daten stand in keinem gelesenen Skript, ein Skript über 4 MB
+  wurde nicht gelesen, und die Version steht statisch nur in den übersetzten Seiten, die mit über
+  2 MB für die tägliche Prüfung zu groß sind.
+- **zoom.us:** Die Seite enthält 63-mal `26.10.70452`; das ist dem Anschein nach die Version der
+  Web-Dateien (so heißt der Ordner `static/26.10.70452/`), nicht die des Clients. Eine
+  Client-Version wurde dort nicht gesucht, weil keine bekannt war.
+
+Was nicht gebaut wurde, mit Grund:
+
+- **Ein Browser** (`playwright`, Edge mit `--headless`): wäre die Antwort für Seiten, die ihre
+  Daten erst im Browser zusammensetzen, ist aber eine Abhängigkeit beziehungsweise ein
+  Prozess mit Proxy-Problem. Entscheidung beim Eigentümer des Projekts; `collect()` und
+  `analyse()` sind dafür schon getrennt.
+- **Hersteller- oder Produktwissen im Code:** Es gibt keine Liste von Seitenbauarten. Was zählt,
+  ist allein die Stelle, an der die Version steht.

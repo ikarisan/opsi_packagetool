@@ -68,6 +68,17 @@ class DialogTestBase(unittest.TestCase):
         return next(w for w in self.widgets()
                     if isinstance(w, self.ttk.Button) and w.cget("text") == text)
 
+    def listboxes(self):
+        return [w for w in self.widgets() if isinstance(w, self.tk.Listbox)]
+
+    def select(self, widget, index=0):
+        widget.selection_clear(0, "end")
+        widget.selection_set(index)
+        # Windows liefert virtuelle Ereignisse nicht an zurueckgezogene Fenster.
+        callback = re.search(r"\[([^\s\]]+)", widget.bind("<<ListboxSelect>>"))
+        self.assertIsNotNone(callback)
+        widget.tk.call(callback.group(1))
+
     def pump(self, condition):
         deadline = time.monotonic() + 3
         while not condition() and time.monotonic() < deadline:
@@ -159,17 +170,6 @@ class CheckUrlDialogTest(DialogTestBase):
                                       return_value=("1.0", "")))
         self.responsive(panel_checkurl.versioncheck, "chocolatey_au_url",
                         ("https://example.invalid/version", "AU"), "Chocolatey")
-
-    def listboxes(self):
-        return [w for w in self.widgets() if isinstance(w, self.tk.Listbox)]
-
-    def select(self, widget, index=0):
-        widget.selection_clear(0, "end")
-        widget.selection_set(index)
-        # Windows liefert virtuelle Ereignisse nicht an zurueckgezogene Fenster.
-        callback = re.search(r"\[([^\s\]]+)", widget.bind("<<ListboxSelect>>"))
-        self.assertIsNotNone(callback)
-        widget.tk.call(callback.group(1))
 
     def test_manifest_fetch_keeps_tk_responsive(self):
         self.enterContext(patch.object(panel_checkurl.versioncheck, "evergreen_items",
@@ -268,6 +268,234 @@ class CheckUrlDialogTest(DialogTestBase):
         self.probe.assert_not_called()
         self.assertTrue(any("synthetic write failure" in call.args[0]
                             for call in self.env.emit.call_args_list))
+
+
+NOTES = []
+
+
+def _open_recording(env):
+    """Oeffnet den Dialog und merkt sich jede Blasenhilfe, die er vergibt."""
+    env.with_note = lambda widget, text: (NOTES.append((widget, text)), widget)[1]
+    panel_checkurl.show_check_url(env)
+
+
+def candidate(**changes):
+    """Ein Vorschlag, wie versionsearch.search() ihn liefert."""
+    data = {"url": "https://example.invalid/data.json", "json": "version", "xml": "",
+            "regex": "", "replace": "", "pick": "", "result": "3.72.0", "match": "same",
+            "role": "Daten", "via": "", "where": "path", "context": "3.72.0", "warning": ""}
+    data.update(changes)
+    return data
+
+
+RULE_XML = candidate(url="https://example.invalid/feed.xml", json="", xml="channel/item/title",
+                     regex=r"(\d+)_(\d+)_(\d+)", replace=r"\1.\2.\3", pick="highest",
+                     match="newer", result="3.73.0", via="https://example.invalid/app.js")
+SEARCH_RESULT = {"candidates": [candidate(), RULE_XML], "notes": ["Ein Hinweis"],
+                 "documents": [{"url": "https://example.invalid/", "role": "Seite",
+                                "bytes": 10, "note": "", "via": ""}]}
+
+
+class PageSearchBase(DialogTestBase):
+    """Der Dialog mit Blasenhilfen zum Mitlesen; die Hilfen der Tests dazu."""
+    open_dialog = staticmethod(_open_recording)
+    PROBE = {"version": "3.72.0"}
+
+    def setUp(self):
+        NOTES.clear()
+        self.enterContext(patch.object(panel_checkurl.probe, "read_probe",
+                                      return_value=self.PROBE))
+        self.enterContext(patch.object(panel_checkurl.versioncheck, "read",
+                                      return_value={"version": "9.9.9"}))
+        super().setUp()
+
+    def field(self, label):
+        name = next(w for w in self.widgets()
+                    if isinstance(w, self.ttk.Label) and w.cget("text") == label)
+        return next(w for w in name.master.winfo_children() if isinstance(w, self.ttk.Entry))
+
+    def note_text(self):
+        return next(w for w in self.widgets() if isinstance(w, self.tk.Text)).get("1.0", "end")
+
+    def set_field(self, label, value):
+        entry = self.field(label)
+        entry.delete(0, "end")
+        entry.insert(0, value)
+
+    def search_with(self, result=None):
+        """Ersetzt versionsearch.search() durch einen Mock und fuehrt die Suche aus."""
+        mock = self.enterContext(patch.object(
+            panel_checkurl.versionsearch, "search", return_value=result or SEARCH_RESULT))
+        self.button("Seite durchsuchen").invoke()
+        self.pump(lambda: self.owner is None)
+        return mock
+
+
+class PageSearchDialogTest(PageSearchBase):
+    """Das Feld "Beispiel" und der Knopf "Seite durchsuchen" im Dialog."""
+
+    def test_example_is_prefilled_from_the_probe(self):
+        self.assertEqual(self.field("Beispiel").get(), "3.72.0")
+
+    def test_page_search_keeps_tk_responsive(self):
+        self.responsive(panel_checkurl.versionsearch, "search", SEARCH_RESULT,
+                        "Seite durchsuchen")
+        self.assertEqual(self.listboxes()[0].size(), 2)
+        self.assertIn("Ein Hinweis", self.note_text())
+
+    def test_page_search_gets_address_example_and_a_cancel_function(self):
+        mock = self.search_with()
+        mock.assert_called_once()
+        self.assertEqual(mock.call_args.args, ("https://example.invalid/", "3.72.0"))
+        self.assertFalse(mock.call_args.kwargs["cancel"]())
+
+    def test_list_shows_one_line_per_proposal(self):
+        self.search_with()
+        lines = self.listboxes()[0].get(0, "end")
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].startswith("Seite: = 3.72.0"))
+        self.assertIn("checkJson version", lines[0])
+        self.assertIn("checkXml channel/item/title", lines[1])
+        self.assertIn("checkPick highest", lines[1])
+
+    def test_without_an_address_nothing_starts(self):
+        self.set_field("checkUrl", "")
+        mock = self.enterContext(patch.object(panel_checkurl.versionsearch, "search"))
+        self.button("Seite durchsuchen").invoke()
+        self.assertIsNone(self.owner)
+        self.assertEqual(self.started, [])
+        mock.assert_not_called()
+        self.assertIn("checkUrl", self.note_text())
+
+    def test_an_unsearchable_example_is_explained_without_a_request(self):
+        self.set_field("Beispiel", "131")
+        fetch = self.enterContext(patch.object(panel_checkurl.versionsearch.ofwhttp, "get_text"))
+        self.button("Seite durchsuchen").invoke()
+        self.pump(lambda: self.owner is None)
+        self.assertIn("FEHLER", self.note_text())
+        self.assertIn("131", self.note_text())
+        fetch.assert_not_called()
+        self.assertEqual(self.started, self.finished)
+
+    def test_choosing_a_rule_sets_every_field_and_clears_stale_ones(self):
+        self.search_with()
+        selection = self.listboxes()[0]
+        self.select(selection, 1)
+        self.assertEqual(
+            [self.field(name).get() for name in
+             ("checkUrl", "checkJson", "checkXml", "checkRegex", "checkReplace", "checkPick")],
+            ["https://example.invalid/feed.xml", "", "channel/item/title",
+             r"(\d+)_(\d+)_(\d+)", r"\1.\2.\3", "highest"])
+        self.assertIn("NEUER", self.note_text())
+        self.assertIn("https://example.invalid/app.js", self.note_text())
+        # Die erste Regel hat leere Felder: sie muessen die alten ersetzen.
+        self.select(selection, 0)
+        self.assertEqual(
+            [self.field(name).get() for name in
+             ("checkUrl", "checkJson", "checkXml", "checkRegex", "checkReplace", "checkPick")],
+            ["https://example.invalid/data.json", "version", "", "", "", ""])
+        self.assertIn("dieselbe Version", self.note_text())
+
+    def test_chosen_rule_is_written_by_apply(self):
+        self.search_with()
+        self.select(self.listboxes()[0], 1)
+        self.responsive(panel_checkurl.versioncheck, "check",
+                        {"version": "3.73.0", "error": ""}, "Übernehmen")
+        written = {call.args[2]: call.args[3] for call in self.write.call_args_list}
+        self.assertEqual(written["checkUrl"], "https://example.invalid/feed.xml")
+        self.assertEqual(written["checkXml"], "channel/item/title")
+        self.assertEqual(written["checkJson"], "")
+        self.assertEqual(written["checkPick"], "highest")
+
+    def test_changing_the_example_discards_a_late_result(self):
+        self.responsive(panel_checkurl.versionsearch, "search", SEARCH_RESULT,
+                        "Seite durchsuchen", during=lambda: self.set_field("Beispiel", "3.99.0"))
+        self.assertEqual(self.listboxes()[0].size(), 0)
+        self.assertTrue(any("Veraltetes" in call.args[0]
+                            for call in self.env.emit.call_args_list))
+
+    def test_duplicate_page_search_stays_disabled_until_the_result_is_consumed(self):
+        def duplicate():
+            button = self.button("Seite durchsuchen")
+            self.assertTrue(button.instate(["disabled"]))
+            button.invoke()
+            self.assertEqual(len(self.started), 1)
+
+        self.responsive(panel_checkurl.versionsearch, "search", SEARCH_RESULT,
+                        "Seite durchsuchen", during=duplicate)
+        self.assertFalse(self.button("Seite durchsuchen").instate(["disabled"]))
+
+    def test_closing_the_dialog_cancels_the_collecting(self):
+        started, release = threading.Event(), threading.Event()
+        seen = []
+
+        def search(*args, **kwargs):
+            started.set()
+            release.wait(3)
+            seen.append(kwargs["cancel"]())
+            return SEARCH_RESULT
+
+        self.addCleanup(release.set)
+        self.enterContext(patch.object(panel_checkurl.versionsearch, "search",
+                                      side_effect=search))
+        self.button("Seite durchsuchen").invoke()
+        self.pump(started.is_set)
+        self.window.destroy()
+        release.set()
+        self.pump(lambda: self.owner is None)
+        self.assertEqual(seen, [True])
+        self.assertEqual(self.started, self.finished)
+
+    def test_example_and_search_button_have_mouse_over_texts(self):
+        tips = {id(widget): text for widget, text in NOTES}
+        self.assertEqual(tips[id(self.field("Beispiel"))], panel_checkurl.EXAMPLE_TIP)
+        self.assertEqual(tips[id(self.button("Seite durchsuchen"))], panel_checkurl.PAGE_TIP)
+        for text in (panel_checkurl.EXAMPLE_TIP, panel_checkurl.PAGE_TIP):
+            self.assertGreater(len(text), 80)
+        self.assertIn(str(panel_checkurl.versionsearch.MAX_REQUESTS), panel_checkurl.PAGE_TIP)
+
+
+class PageSearchWithoutProbeTest(PageSearchBase):
+    """Ohne probe.json gilt die zuletzt gemeldete Herstellerversion als Beispiel."""
+    PROBE = {}
+
+    def test_example_is_prefilled_from_the_probe(self):
+        self.assertEqual(self.field("Beispiel").get(), "9.9.9")
+
+
+class PageSearchTextTest(unittest.TestCase):
+    """Die Texte unter der Liste - ohne Tk."""
+
+    def test_summary_names_the_count_the_signs_the_notes_and_what_was_read(self):
+        text = panel_checkurl.page_summary(
+            {"candidates": [candidate()], "notes": ["Ein Hinweis"],
+             "documents": [{"role": "Seite"}, {"role": "Skript"}, {"role": "Skript"}]},
+            "3.72.0")
+        self.assertIn("3.72.0", text)
+        self.assertIn(panel_checkurl.SIGNS, text)
+        self.assertIn("Ein Hinweis", text)
+        self.assertIn("Gelesen: 1 Seite, 2 Skript", text)
+
+    def test_summary_without_proposals_has_no_legend(self):
+        text = panel_checkurl.page_summary(
+            {"candidates": [], "notes": ["Nichts"], "documents": [{"role": "Seite"}]}, "3.72.0")
+        self.assertNotIn(panel_checkurl.SIGNS, text)
+        self.assertIn("Nichts", text)
+
+    def test_rule_note_says_what_the_rule_yields_now(self):
+        self.assertIn("3.72.0", panel_checkurl.rule_note(candidate()))
+        self.assertIn("dieselbe Version", panel_checkurl.rule_note(candidate()))
+        self.assertIn("eine Stelle k", panel_checkurl.rule_note(candidate(match="short")))
+        self.assertIn("NEUER", panel_checkurl.rule_note(candidate(match="newer")))
+
+    def test_rule_note_mentions_pick_source_and_warning_only_when_there_are_any(self):
+        plain = panel_checkurl.rule_note(candidate())
+        for word in ("highest", "Die Adresse stand in", "ACHTUNG"):
+            self.assertNotIn(word, plain)
+        full = panel_checkurl.rule_note(candidate(
+            pick="highest", via="https://example.invalid/app.js", warning="wechselt"))
+        for word in ("highest", "https://example.invalid/app.js", "ACHTUNG: wechselt"):
+            self.assertIn(word, full)
 
 
 class DownloadUrlDialogTest(DialogTestBase):

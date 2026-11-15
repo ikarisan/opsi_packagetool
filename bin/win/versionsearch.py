@@ -194,6 +194,14 @@ _HASH_PART = re.compile(
 OTHER_SYSTEMS = ("linux", "mac", "osx", "darwin", "android", "ios", "debian",
                  "ubuntu", "rpm", "deb", "apk", "dmg")
 
+# Wurzelelemente, die eine Seite oder ein Stueck davon verraten. Eine
+# Auskunft in XML beginnt mit einem eigenen Namen (feed, rss, update ...).
+HTML_ROOTS = frozenset((
+    "html", "head", "body", "div", "p", "span", "table", "thead", "tbody", "tr",
+    "td", "th", "ul", "ol", "li", "dl", "dt", "dd", "section", "article", "main",
+    "nav", "header", "footer", "aside", "form", "pre", "h1", "h2", "h3", "h4",
+    "h5", "h6", "blockquote", "figure", "iframe"))
+
 # Was als Merkmal eines Listeneintrags nicht taugt: Zeichen, die checkJson
 # selbst braucht, und lange Zahlen (Kennungen, Zeitstempel).
 _NO_FEATURE = re.compile(r"[.,=\[\]]|\d{4,}")
@@ -403,6 +411,15 @@ def _bytes(text):
 
 
 def _document(url, text, role, via=""):
+    """
+    Ein Dokument fuer analyse().
+
+    @param url  Adresse, unter der der Text stand
+    @param text die Antwort
+    @param role PAGE, FRAME, DATA oder SCRIPT
+    @param via  Adresse der Seite oder des Skripts, in der diese stand
+    @return dict mit url, text, role, via, bytes, note
+    """
     return {"url": url, "text": text, "role": role, "via": via,
             "bytes": _bytes(text), "note": ""}
 
@@ -972,7 +989,13 @@ def _xml_leaves(root):
 def _parsed(text):
     """
     Was fuer eine Antwort das ist: ("json", daten), ("xml", wurzel) oder
-    ("text", None). Eine HTML-Seite ist Text.
+    ("text", None). Eine HTML-Seite ist Text - auch ein wohlgeformtes
+    Stueck davon ("<table>...</table>", XHTML): ein Pfad durch das Geruest
+    einer Seite hielte keinen Umbau aus, und ein Ausdruck mit Anker leistet
+    dort mehr.
+
+    @param text die Antwort
+    @return (art, daten); daten ist None bei "text"
     """
     head = text.lstrip()[:1]
     if head in ("{", "["):
@@ -985,9 +1008,7 @@ def _parsed(text):
             root = ElementTree.fromstring(text)
         except ElementTree.ParseError:
             return "text", None
-        # XHTML ist wohlgeformtes XML und trotzdem eine Seite: ein Pfad
-        # durch ihr Geruest hielte keinen Umbau aus.
-        if versioncheck._without_namespace(root.tag).lower() != "html":
+        if versioncheck._without_namespace(root.tag).lower() not in HTML_ROOTS:
             return "xml", root
     return "text", None
 
@@ -1158,6 +1179,7 @@ def analyse(documents, example):
     example = require_searchable(example)
     limit = ofwhttp.MAX_TEXT_BYTES
     candidates, notes = [], []
+    known = False
     for document in documents:
         if document["bytes"] > limit:
             document["note"] = "zu gross fuer die Pruefung"
@@ -1170,6 +1192,7 @@ def analyse(documents, example):
         if document["role"] != PAGE and _url_has_version(document["url"], example):
             document["note"] = "Version in der Adresse"
             continue
+        known = known or bool(_hits(document["text"], example)[0])
         found = _document_candidates(document, example)
         for candidate in found:
             if candidate["role"] != PAGE and is_volatile(candidate["url"]):
@@ -1189,6 +1212,13 @@ def analyse(documents, example):
             "veraltet, steht sie auf der Seite nur noch als fruehere Fassung - dann "
             "einen Vorschlag mit \">\" waehlen, sonst meldet die Regel fuer immer "
             "die alte.".format(example)))
+    elif kinds == {NEWER} and known:
+        notes.insert(0, (
+            "Die bekannte Version {0} steht auf der Seite, aber neben neueren (eine "
+            "Liste oder ein Archiv). Ein Ausdruck, der nur ihre Zeile trifft, meldete "
+            "fuer immer diese; die Vorschlaege lesen deshalb die neueste. Am Ergebnis "
+            "jedes Vorschlags pruefen, ob das die Version ist, die die Seite im "
+            "Browser zeigt.".format(example)))
     elif kinds == {NEWER}:
         notes.insert(0, (
             "Die bekannte Version {0} steht nirgends, wohl aber eine neuere - "
@@ -1236,6 +1266,13 @@ def search(start_url, example, cfg=None, fetch=None, cancel=None, progress=None)
 # ---------------------------------------------------------------------
 
 def main(argv):
+    """
+    Kommandozeile: die Vorschlaege zu einer Adresse oder einem Produkt.
+
+    @param argv Argumente wie sys.argv: <adresse> <version> oder
+                <produkt-id> [version]
+    @return 0 mit Vorschlaegen, 1 ohne oder bei einem Fehler, 2 bei falschem Aufruf
+    """
     arguments = argv[1:]
     if not arguments:
         print("Aufruf: versionsearch.py <adresse> <version>\n"
