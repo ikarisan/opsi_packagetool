@@ -668,7 +668,7 @@ def source_lag(source, check, local):
     Ob die Prüfquelle der Datei beim Hersteller hinterherhinkt - ein Text,
     sonst "".
 
-    Zwei Zeichen dafür, beide aus der Kopfprobe (check.json,
+    Vier Zeichen dafuer, alle aus der Kopfprobe (check.json,
     "download_probe"), ohne die Datei zu laden:
 
       * Der Dateiname trägt eine höhere Version, als die Quelle meldet.
@@ -677,6 +677,16 @@ def source_lag(source, check, local):
       * Die Datei beim Hersteller ist eine andere als die lokale (Name
         oder Größe), die Quelle meldet aber keine neuere Version - oder
         gar keine, wie bei einer Adresse ohne Versionsnummer.
+
+      * Die Quelle meldet WENIGER, als lokal liegt (die Spalte Version zeigt
+        dann den roten Pfeil): Sie hinkt hinterher oder liest die falsche
+        Stelle - etwa einen anderen Zweig. Gemessen an Python 3.13: eine Liste
+        mit allen Veroeffentlichungen, deren hoechster Treffer 3.13.9 war,
+        waehrend 3.13.17 laengst lokal lag.
+      * Die Quelle meldet MEHR als lokal, die Adresse liefert aber weiter
+        dieselbe Datei wie lokal. Zu der gemeldeten Version gibt es dort
+        (noch) keinen Installer - 3.13.18 erschien nur als Quelltext -, und
+        "Von URL laden" holte immer wieder den alten Stand.
 
     Ein Vergleich mit der lokalen Datei gilt nur, wo sich die lokale
     Datei sicher einer Herstellerdatei zuordnen lässt: wurde sie von Hand
@@ -713,8 +723,22 @@ def source_lag(source, check, local):
     kept = int(local.get("size") or 0)
     if not known or not kept or kept != int(local.get("installer_size") or 0):
         return ""
+    local_version = str(local.get("version") or "").strip()
+    relation = (comparison_vendor(vendor, local_version)[0]
+                if vendor and local_version else "")
+    if relation == V_OLDER[0]:
+        return ("Die Prüfquelle meldet nur {0}, die lokale Datei ({1}) trägt aber {2}. "
+                "Die Quelle liefert vermutlich nicht die neueste Version: sie hinkt "
+                "hinterher, oder die Regel liest die falsche Stelle (etwa einen "
+                "anderen Zweig).".format(vendor, known, local_version))
     size = int(probe.get("size") or 0)
     if name == known and (not size or size == kept):
+        if relation == V_NEWER[0]:
+            return ("Die Prüfquelle meldet {0} (lokal: {1}), die Adresse liefert aber "
+                    "weiter dieselbe Datei wie lokal ({2}). Entweder gibt es zu dieser "
+                    "Version dort noch keinen Installer, oder die Regel für die Adresse "
+                    "liest daneben - \"Von URL laden\" holt sonst wieder nur den alten "
+                    "Stand.".format(vendor, local_version, name))
         return ""
     now = "{0} ({1})".format(name, _megabytes(size)) if size else name
     then = "{0} ({1})".format(known, _megabytes(kept))
@@ -722,8 +746,8 @@ def source_lag(source, check, local):
         return ("Beim Hersteller liegt eine andere Datei als lokal: {0}, "
                 "lokal {1}. Eine Prüfquelle nennt keine Version dazu."
                 .format(now, then))
-    shown = str(local.get("version") or "").strip() or "?"
-    if comparison_vendor(vendor, shown)[0] == V_NEWER[0]:
+    shown = local_version or "?"
+    if relation == V_NEWER[0]:
         return ""          # Ein Update, das die Spalte Version schon zeigt.
     return ("Beim Hersteller liegt eine andere Datei als lokal: {0}, lokal {1}. "
             "Die Prüfquelle meldet aber weiter {2} (lokal: {3}) - sie hinkt "

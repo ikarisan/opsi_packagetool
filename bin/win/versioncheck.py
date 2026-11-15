@@ -99,6 +99,10 @@ CHOCO_API = ("https://community.chocolatey.org/api/v2/Packages()"
 CHOCO_AU = ("https://raw.githubusercontent.com/chocolatey-community"
             "/chocolatey-packages/master/automatic/{0}/update.ps1")
 
+# Ab so vielen Eintraegen zeigt json_selection() von einer Liste Anfang und
+# Ende statt der ersten drei.
+LONG_LIST = 6
+
 # Eine Versionsangabe ist kurz. Alles darueber ist etwas anderes - eine
 # Fehlerseite, ein Changelog, eine ganze Antwort ohne passenden Pfad.
 MAX_VERSION_LENGTH = 60
@@ -946,11 +950,19 @@ def json_selection(text, boundary=40):
                 collect(node[key],
                         path + "." + key if path else key, depth + 1)
         elif isinstance(node, list):
-            for number, entry in enumerate(node[:3]):
+            # Die ersten drei Eintraege; bei einer langen Liste Anfang UND
+            # Ende, denn ob die neueste Fassung vorn oder hinten steht, weiss
+            # man nicht - die python.org-Schnittstelle fuehrt 505 Eintraege
+            # aufsteigend nach Datum, und die ersten drei sind Python 2.
+            if len(node) > LONG_LIST:
+                numbers = [0, 1, len(node) - 2, len(node) - 1]
+            else:
+                numbers = range(min(3, len(node)))
+            for number in numbers:
                 # Ohne das "if pfad" entstuende bei einer Liste ganz oben
                 # der Pfad ".0" - mit fuehrendem Punkt, und der ist kein
                 # Abschnitt.
-                collect(entry,
+                collect(node[number],
                         "{0}.{1}".format(path, number) if path else str(number),
                         depth + 1)
         elif path and not isinstance(node, bool):

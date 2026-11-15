@@ -14,6 +14,7 @@ den Angaben kommt, die es braucht.
 """
 
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -44,6 +45,60 @@ SIGNS = ("=  dieselbe Version wie das Beispiel\n"
          "~  dieselbe, der Hersteller nennt eine Stelle weniger\n"
          ">  neuer als das Beispiel\n"
          "(!) die Adresse wechselt vermutlich mit jeder Auslieferung")
+
+
+# Bei einer langen Liste zeigt die Feldauswahl nur Anfang und Ende.
+LONG_LIST_PATH = re.compile(r"(?:^|\.)(?:[3-9]|\d{2,})(?:\.|$)")
+LONG_LIST_NOTE = ("\n\nDie Antwort enthält eine lange Liste; unten stehen nur ihr "
+                  "Anfang und ihr Ende. Steht die gesuchte Version in der Mitte, "
+                  "oder ist die Liste nach Datum sortiert: „Seite durchsuchen“ "
+                  "findet sie über das Beispiel und baut den Ausdruck selbst.")
+
+
+def page_to_keep(source, new_check_url):
+    """
+    Die Seite, die als urlPage festzuhalten ist, wenn checkUrl wechselt - oder "".
+
+    Ist urlPage leer, liest urlRegex die Antwort von checkUrl (so spart GitHub
+    eine zweite Anfrage). Wechselt checkUrl auf eine andere Auskunft, etwa
+    eine Liste im JSON, steht urlRegex vor einer Seite, fuer die er nie
+    geschrieben war: "urlRegex passt auf nichts". Gemessen an python.org:
+    die Pruefadresse wechselte auf die API, die Download-Regel suchte dort
+    weiter nach href="...exe".
+
+    @param source        [source] aus product.toml, vor der Aenderung
+    @param new_check_url die neue Pruefadresse
+    @return die alte Pruefadresse, wenn sie festzuhalten ist, sonst ""
+    """
+    old = str(source.get("checkUrl") or "").strip()
+    if (old and str(source.get("urlRegex") or "").strip()
+            and not str(source.get("urlPage") or "").strip()
+            and str(new_check_url or "").strip() != old):
+        return old
+    return ""
+
+
+def probe_warnings(result, local_probe):
+    """
+    Was dem Probelauf nach "Uebernehmen" auffaellt - die Zeilen fuer das
+    Protokoll. Die Regel hat bis hierhin nur eine Version geliefert; ob sie
+    stimmt, zeigt der Vergleich mit dem, was schon da ist.
+
+    @param result      Ergebnis von versioncheck.check()
+    @param local_probe Inhalt der probe.json des Produkts ({} wenn keine)
+    @return Liste von Zeilen, leer wenn nichts auffaellt
+    """
+    lines = []
+    if result.get("download_error"):
+        lines.append("ACHTUNG Download-Adresse: " + versioncheck.short(
+            result["download_error"], 200))
+    local = str(local_probe.get("version") or "").strip()
+    reported = str(result.get("version") or "").strip()
+    if local and reported and status.comparison_vendor(reported, local)[0] == status.V_OLDER[0]:
+        lines.append("ACHTUNG: Lokal liegt {0}, die Regel meldet nur {1} - sie liest "
+                     "vermutlich nicht die neueste Version (falsche Stelle oder "
+                     "anderer Zweig).".format(local, reported))
+    return lines
 
 
 def page_summary(result, example):
@@ -87,6 +142,11 @@ def rule_note(candidate):
                      "(checkPick = highest).")
     if candidate["warning"]:
         lines.append("ACHTUNG: " + candidate["warning"])
+    if candidate.get("branch"):
+        lines.append("Gelesen wird nur der Zweig {0}. Eine Liste kann Versionen nennen, "
+                     "zu denen es (noch) keinen Installer gibt; nach „Übernehmen“ "
+                     "meldet die Spalte URL (≠), wenn Version und Download "
+                     "auseinanderlaufen.".format(candidate["branch"]))
     lines.append("Passt das Ergebnis zu dem, was die Seite im Browser zeigt: "
                  "„Übernehmen“.")
     return "\n".join(lines)
@@ -448,7 +508,9 @@ def show_check_url(env):
                 "Steckt das Störende mitten in der Nummer "
                 "(„2.55.0.windows.5“), fängt der Ausdruck zwei Gruppen ein "
                 "und checkReplace setzt sie mit \\1.\\2 wieder zusammen."
-                .format(kind))
+                .format(kind)
+                + (LONG_LIST_NOTE if any(LONG_LIST_PATH.search(path)
+                                         for path, _value in candidates) else ""))
 
         run(work, finished, "Adresse wird abgerufen ...")
 
@@ -479,6 +541,14 @@ def show_check_url(env):
         if owner is None:
             return
         try:
+            kept = page_to_keep(source, current_specs()["checkUrl"])
+            if kept:
+                # Die Download-Regel las bisher die Antwort der alten
+                # Pruefadresse (urlPage leer). Ohne diese Zeile griffe sie
+                # nach dem Wechsel auf eine andere Antwort ins Leere.
+                review_mod.set_value(toml_path, "source", "urlPage", kept)
+                task.emit("  product.toml: [source] urlPage = \"{0}\" (die Seite, "
+                          "die urlRegex bisher las)".format(kept))
             for key, value in current_specs().items():
                 # Den neuen Schluessel nicht leer in jede product.toml
                 # schreiben, die ihn nie hatte.
@@ -499,6 +569,8 @@ def show_check_url(env):
                 env.emit("  Probelauf fehlgeschlagen: " + versioncheck.short(result["error"]))
             elif result:
                 env.emit("  Probelauf: Hersteller meldet " + result["version"])
+                for line in probe_warnings(result, probe.read_probe(product_id)):
+                    env.emit("  " + line)
             env.refresh_tree()
 
         task.run(lambda: versioncheck.check(product_id, cfg=ofwhttp.load_config()),

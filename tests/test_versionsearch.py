@@ -353,9 +353,24 @@ class AnalyseTextTest(Verified):
         text = '<p>Latest release: Foo 3.72.0</p><p>Older release: Foo 3.71.1</p>'
         documents = [doc(text)]
         found, notes = VS.analyse(documents, "3.71.1")
+        # Ohne Zweig bleibt nur die neueste ...
+        free = [c for c in found if not c["branch"]]
+        self.assertEqual({c["match"] for c in free}, {VS.NEWER})
+        self.assertEqual({c["result"] for c in free}, {"3.72.0"})
+        self.assertTrue([c for c in free if c["pick"] == "highest"])
+        # ... und die alte Zeile nur als "hoechste 3.71.x", ausdruecklich beim Zweig.
+        self.assertEqual({(c["branch"], c["match"]) for c in found if c["branch"]},
+                         {("3.71", VS.SAME)})
+        self.assertIn("UND eine neuere", notes[0])
+        self.assert_verified(documents, found)
+
+    def test_known_version_next_to_newer_without_a_branch_variant_says_so(self):
+        # Bei zwei Zahlen gibt es keine Zweig-Variante: es bleibt bei der neuesten.
+        text = '<p>Latest release: Foo 3.72</p><p>Older release: Foo 3.71</p>'
+        documents = [doc(text)]
+        found, notes = VS.analyse(documents, "3.71")
         self.assertEqual({c["match"] for c in found}, {VS.NEWER})
-        self.assertEqual({c["result"] for c in found}, {"3.72.0"})
-        self.assertTrue([c for c in found if c["pick"] == "highest"])
+        self.assertEqual({c["branch"] for c in found}, {""})
         self.assertIn("neben neueren", notes[0])
         self.assert_verified(documents, found)
 
@@ -491,6 +506,128 @@ class AnalyseDataTest(Verified):
         documents = [doc('{"version": "3.72.0"}', "https://v.example/a.json", VS.DATA)]
         found, _notes = VS.analyse(documents, "3.72.0")
         self.assertEqual({c["json"] for c in found}, {"version"})
+
+
+class PositionTest(Verified):
+    """Ein Vorschlag an einer festen Listenposition meldet fuer immer denselben Eintrag."""
+
+    def documents(self):
+        data = {"items": [{"v": "1.0.0"}] * 5 + [{"v": "2.5.1"}]}
+        return [doc(json.dumps(data), "https://v.example/a.json", VS.DATA),
+                doc("<p>Latest: Foo 2.6.0</p>", "https://v.example/page")]
+
+    def test_position_is_warned_about_and_ranked_last(self):
+        documents = self.documents()
+        found, _notes = VS.analyse(documents, "2.5.1")
+        positions = [c for c in found if c["where"] == VS.LIST]
+        self.assertTrue(positions)
+        self.assertEqual(found[-len(positions):], positions)
+        for candidate in positions:
+            self.assertIn("festen Position", candidate["warning"])
+            self.assertIn("(!)", VS.label(candidate))
+        # Auch ein "=" an einer Position steht hinter jedem Vorschlag, der nicht daran haengt.
+        others = [c for c in found if c["where"] != VS.LIST]
+        self.assertTrue([c for c in others if c["match"] == VS.NEWER])
+        self.assertEqual(positions[0]["match"], VS.SAME)
+        self.assertFalse([c for c in others if c["warning"] and "Position" in c["warning"]])
+        self.assert_verified(documents, found)
+
+    def test_the_first_entry_is_not_a_position_warning(self):
+        data = {"items": [{"v": "2.5.1"}, {"v": "1.0.0"}]}
+        found, _notes = VS.analyse([doc(json.dumps(data), "https://v.example/a.json", VS.DATA)],
+                                   "2.5.1")
+        self.assertEqual([(c["json"], c["where"], c["warning"]) for c in found],
+                         [("items.0.v", VS.PATH, "")])
+
+    def test_volatile_and_position_warnings_add_up(self):
+        data = {"items": [{"v": "1.0.0"}, {"v": "1.0.0"}, {"v": "2.5.1"}]}
+        found, _notes = VS.analyse(
+            [doc(json.dumps(data), "https://v.example/a.3f2a1c9e.json", VS.DATA)], "2.5.1")
+        position = next(c for c in found if c["where"] == VS.LIST)
+        self.assertIn("neu benannt", position["warning"])
+        self.assertIn("festen Position", position["warning"])
+
+
+BRANCH_PAGE = ('<p>Python 3.13.17</p><p>Python 3.16.0</p><p>Python 3.14.2</p>'
+               '<p>Python 3.13.18</p><p>Python 3.15.2</p>')
+
+
+class BranchTest(Verified):
+    """Wer einem Zweig folgt (3.13), will nicht die hoechste Version der ganzen Seite."""
+
+    def test_a_variant_that_stays_in_the_branch_comes_first(self):
+        documents = [doc(BRANCH_PAGE)]
+        found, _notes = VS.analyse(documents, "3.13.17")
+        branch = [c for c in found if c["branch"]]
+        free = [c for c in found if not c["branch"] and c["pick"] == "highest"]
+        self.assertTrue(branch)
+        self.assertTrue(free)
+        self.assertEqual({c["result"] for c in branch}, {"3.13.18"})
+        self.assertEqual({c["branch"] for c in branch}, {"3.13"})
+        self.assertIn("highest", branch[0]["pick"])
+        self.assertIn(r"(3\.13(?:\.\d+)+)", branch[0]["regex"])
+        self.assertEqual(found.index(branch[0]) + 1, found.index(free[0]))   # vor ihrer Vorlage
+        self.assertEqual(free[0]["result"], "3.16.0")
+        self.assert_verified(documents, found)
+
+    def test_the_label_names_the_branch(self):
+        found, _notes = VS.analyse([doc(BRANCH_PAGE)], "3.13.17")
+        branch = next(c for c in found if c["branch"])
+        self.assertIn("[Zweig 3.13]", VS.label(branch))
+
+    def test_variants_are_limited_per_document(self):
+        found, _notes = VS.analyse([doc(BRANCH_PAGE)], "3.13.17")
+        self.assertLessEqual(len([c for c in found if c["branch"]]), VS.MAX_BRANCH_VARIANTS)
+
+    def test_no_variant_with_two_numbers(self):
+        # Bei "3.13" waere der "Zweig" die Hauptversion allein.
+        found, _notes = VS.analyse([doc(BRANCH_PAGE)], "3.13")
+        self.assertEqual({c["branch"] for c in found}, {""})
+
+    def test_no_variant_with_two_numbers_even_when_a_major_version_would_fit(self):
+        # Mit der Schwelle 2 wuerde aus "3.13" der "Zweig" 3 - und "highest" ueber
+        # die ganze Seite (4.1) bekaeme eine Variante "hoechste 3.x".
+        text = "<p>Foo 3.13</p><p>Foo 4.1</p><p>Foo 3.2</p><p>Foo 3.9</p>"
+        found, _notes = VS.analyse([doc(text)], "3.13")
+        self.assertTrue([c for c in found if c["pick"] == "highest" and c["result"] == "4.1"])
+        self.assertEqual({c["branch"] for c in found}, {""})
+
+    def test_no_variant_when_the_rule_already_stays_in_the_branch(self):
+        text = "<p>Python 3.13.17</p><p>Python 3.13.18</p><p>Python 3.13.16</p>"
+        found, _notes = VS.analyse([doc(text)], "3.13.17")
+        self.assertEqual({c["branch"] for c in found}, {""})
+
+    def test_no_variant_that_yields_less_than_the_example(self):
+        # Die hoechste 3.13 der Seite ist 3.13.9: weniger als das Beispiel.
+        text = "<p>Python 3.13.9</p><p>Python 3.16.0</p><p>Python 3.13.8</p><p>Python 3.13.7</p>"
+        found, _notes = VS.analyse([doc(text)], "3.13.17")
+        self.assertEqual([c for c in found if c["branch"]], [])
+
+    def test_variants_are_only_made_for_plain_expressions(self):
+        documents = [doc('{"a": "Python 3.16.0", "b": "Python 3.13.18"}',
+                         "https://v.example/a.json", VS.DATA)]
+        found, _notes = VS.analyse(documents, "3.13.17")
+        for candidate in found:
+            if candidate["branch"]:
+                self.assertEqual((candidate["json"], candidate["xml"], candidate["replace"]),
+                                 ("", "", ""))
+
+    def test_an_example_that_is_only_a_branch_is_noticed(self):
+        text = "".join("<p>Python 3.13.{0}</p>".format(n) for n in range(5)) + "<p>Python 3.14.1</p>"
+        found, notes = VS.analyse([doc(text)], "3.13")
+        self.assertIn("vermutlich ein Zweig", notes[0])
+        self.assertIn("3.13.0", notes[0])
+        self.assertIn("3.13.4", notes[0])      # der Vorschlag fuer ein volles Beispiel
+        self.assertTrue(found)
+
+    def test_a_full_version_is_not_taken_for_a_branch(self):
+        _found, notes = VS.analyse([doc(BRANCH_PAGE)], "3.13.17")
+        self.assertFalse([note for note in notes if "Zweig" in note])
+
+    def test_two_versions_extending_the_example_are_not_enough_for_the_note(self):
+        text = "<p>Foo 3.13.1</p><p>Foo 3.13.2</p>"
+        _found, notes = VS.analyse([doc(text)], "3.13")
+        self.assertFalse([note for note in notes if "Zweig" in note])
 
 
 class IdentitiesTest(unittest.TestCase):

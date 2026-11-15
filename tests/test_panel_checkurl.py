@@ -1,4 +1,5 @@
 import gc
+import json
 import re
 import threading
 import time
@@ -15,6 +16,7 @@ panel_widgets = _load("panel_widgets", "panel_widgets.py")
 
 class DialogTestBase(unittest.TestCase):
     open_dialog = staticmethod(panel_checkurl.show_check_url)
+    SOURCE = {"checkUrl": "https://example.invalid/"}
 
     def setUp(self):
         # Zyklische Tk-Dialogobjekte duerfen nicht im naechsten Worker finalisiert werden.
@@ -36,7 +38,7 @@ class DialogTestBase(unittest.TestCase):
             begin=self.begin, finish=self.finish, emit=Mock(), refresh_tree=Mock(),
             with_note=lambda widget, text: widget)
         self.enterContext(patch.object(panel_checkurl.versioncheck, "read_source",
-                                      return_value={"checkUrl": "https://example.invalid/"}))
+                                      return_value=self.SOURCE))
         self.enterContext(patch.object(panel_checkurl.review_mod, "load_toml",
                                       return_value={"product": {"name": "Synthetic"}}))
         self.enterContext(patch.object(panel_checkurl.ofwhttp, "load_config", return_value={}))
@@ -455,6 +457,83 @@ class PageSearchDialogTest(PageSearchBase):
         self.assertIn(str(panel_checkurl.versionsearch.MAX_REQUESTS), panel_checkurl.PAGE_TIP)
 
 
+class DownloadRuleKeepsItsPageTest(PageSearchBase):
+    """Wechselt checkUrl, muss die Download-Regel ihre bisherige Seite behalten."""
+    SOURCE = {"checkUrl": "https://example.invalid/downloads/",
+              "urlRegex": 'href="([^"]*\\.exe)"'}
+
+    def apply_and_written(self):
+        self.responsive(panel_checkurl.versioncheck, "check",
+                        {"version": "1.0", "error": ""}, "\u00dcbernehmen")
+        return {call.args[2]: call.args[3] for call in self.write.call_args_list}
+
+    def test_a_new_check_address_pins_the_old_page_as_urlpage(self):
+        self.set_field("checkUrl", "https://example.invalid/api/")
+        written = self.apply_and_written()
+        self.assertEqual(written["urlPage"], "https://example.invalid/downloads/")
+        self.assertEqual(written["checkUrl"], "https://example.invalid/api/")
+        self.assertTrue(any("urlPage" in call.args[0] for call in self.env.emit.call_args_list
+                            if call.args) or any("urlPage" in str(call)
+                                                 for call in self.env.emit.mock_calls))
+
+    def test_an_unchanged_check_address_changes_nothing(self):
+        self.assertNotIn("urlPage", self.apply_and_written())
+
+
+class UrlPageAlreadySetTest(PageSearchBase):
+    SOURCE = {"checkUrl": "https://example.invalid/downloads/", "urlRegex": "x",
+              "urlPage": "https://example.invalid/own/"}
+
+    def test_an_existing_urlpage_is_left_alone(self):
+        self.set_field("checkUrl", "https://example.invalid/api/")
+        self.responsive(panel_checkurl.versioncheck, "check",
+                        {"version": "1.0", "error": ""}, "\u00dcbernehmen")
+        self.assertNotIn("urlPage", {call.args[2] for call in self.write.call_args_list})
+
+
+class ApplyReportTest(PageSearchBase):
+    """Der Probelauf nach "Uebernehmen" sagt, wenn die Regel danebenliegt."""
+
+    def logged(self):
+        return " | ".join(str(call.args[0]) for call in self.env.emit.call_args_list if call.args)
+
+    def test_a_rule_that_reports_less_than_the_local_version_is_flagged(self):
+        self.responsive(panel_checkurl.versioncheck, "check",
+                        {"version": "3.71.0", "error": ""}, "\u00dcbernehmen")
+        self.assertIn("ACHTUNG: Lokal liegt 3.72.0", self.logged())
+        self.assertIn("meldet nur 3.71.0", self.logged())
+
+    def test_a_download_error_is_shown_in_the_log(self):
+        self.responsive(panel_checkurl.versioncheck, "check",
+                        {"version": "3.72.0", "error": "",
+                         "download_error": "urlRegex passt auf nichts"}, "\u00dcbernehmen")
+        self.assertIn("ACHTUNG Download-Adresse: urlRegex passt auf nichts", self.logged())
+
+    def test_a_good_result_is_not_flagged(self):
+        self.responsive(panel_checkurl.versioncheck, "check",
+                        {"version": "3.73.0", "error": ""}, "\u00dcbernehmen")
+        self.assertNotIn("ACHTUNG", self.logged())
+
+
+class LongListHintTest(PageSearchBase):
+    def test_a_long_json_list_gets_a_hint_about_the_page_search(self):
+        entries = [{"name": "Python 3.{0}.0".format(n)} for n in range(30)]
+        self.enterContext(patch.object(panel_checkurl.ofwhttp, "get_text",
+                                      return_value=json.dumps(entries)))
+        self.button("Adresse pr\u00fcfen").invoke()
+        self.pump(lambda: self.owner is None)
+        self.assertIn("lange Liste", self.note_text())
+        self.assertIn("Seite durchsuchen", self.note_text())
+        self.assertEqual(self.listboxes()[1].get(0, "end")[-1].split(" = ")[0], "29.name")
+
+    def test_a_short_list_gets_no_hint(self):
+        self.enterContext(patch.object(panel_checkurl.ofwhttp, "get_text",
+                                      return_value='[{"name": "1.0.0"}, {"name": "1.1.0"}]'))
+        self.button("Adresse pr\u00fcfen").invoke()
+        self.pump(lambda: self.owner is None)
+        self.assertNotIn("lange Liste", self.note_text())
+
+
 class PageSearchWithoutProbeTest(PageSearchBase):
     """Ohne probe.json gilt die zuletzt gemeldete Herstellerversion als Beispiel."""
     PROBE = {}
@@ -487,6 +566,32 @@ class PageSearchTextTest(unittest.TestCase):
         self.assertIn("dieselbe Version", panel_checkurl.rule_note(candidate()))
         self.assertIn("eine Stelle k", panel_checkurl.rule_note(candidate(match="short")))
         self.assertIn("NEUER", panel_checkurl.rule_note(candidate(match="newer")))
+
+    def test_branch_note_only_for_branch_variants(self):
+        self.assertNotIn("Zweig", panel_checkurl.rule_note(candidate()))
+        note = panel_checkurl.rule_note(candidate(branch="3.13"))
+        self.assertIn("nur der Zweig 3.13", note)
+        self.assertIn("keinen Installer", note)
+
+    def test_page_to_keep(self):
+        keep = panel_checkurl.page_to_keep
+        rule = {"checkUrl": "https://a.example/dl", "urlRegex": "x"}
+        self.assertEqual(keep(rule, "https://a.example/api"), "https://a.example/dl")
+        self.assertEqual(keep(rule, "https://a.example/dl"), "")                # unveraendert
+        self.assertEqual(keep(dict(rule, urlPage="https://a.example/p"), "https://x/"), "")
+        self.assertEqual(keep({"checkUrl": "https://a.example/dl"}, "https://x/"), "")  # keine Regel
+        self.assertEqual(keep({"urlRegex": "x"}, "https://x/"), "")             # kein altes checkUrl
+
+    def test_probe_warnings(self):
+        warn = panel_checkurl.probe_warnings
+        self.assertEqual(warn({"version": "3.13.17150"}, {"version": "3.13.17150.0"}), [])
+        self.assertEqual(warn({"version": "3.13.18150"}, {"version": "3.13.17150.0"}), [])
+        self.assertEqual(warn({"version": "3.13.9"}, {}), [])
+        lines = warn({"version": "3.13.9", "download_error": "kaputt"},
+                     {"version": "3.13.17150.0"})
+        self.assertEqual(len(lines), 2)
+        self.assertIn("kaputt", lines[0])
+        self.assertIn("3.13.17150.0", lines[1])
 
     def test_rule_note_mentions_pick_source_and_warning_only_when_there_are_any(self):
         plain = panel_checkurl.rule_note(candidate())

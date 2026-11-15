@@ -426,6 +426,20 @@ class JsonSelectionTest(unittest.TestCase):
         self.assertIn("0.name", paths)
         self.assertNotIn(".0.name", paths)
 
+    def test_lange_liste_zeigt_anfang_und_ende(self):
+        # python.org fuehrt 505 Releases aufsteigend nach Datum: die ersten drei
+        # sind Python 2, die gesuchte Fassung steht hinten.
+        entries = [{"name": "Python 2.0.1"}, {"name": "Python 2.1.3"},
+                   {"name": "Python 2.2.0"}] + [{"name": "Python 3.{0}.0".format(n)}
+                                                for n in range(3, 20)]
+        paths = [path for path, _value in VC.json_selection(json.dumps(entries))]
+        self.assertEqual(paths, ["0.name", "1.name", "18.name", "19.name"])
+
+    def test_kurze_liste_zeigt_die_ersten_drei(self):
+        entries = [{"name": "v{0}.0".format(n)} for n in range(1, 7)]
+        paths = [path for path, _value in VC.json_selection(json.dumps(entries))]
+        self.assertEqual(paths, ["0.name", "1.name", "2.name"])
+
     def test_fuehrender_punkt_wird_verziehen(self):
         # Wer den alten Pfad schon eingetragen hat, soll nicht auf einen
         # raetselhaften Fehler laufen.

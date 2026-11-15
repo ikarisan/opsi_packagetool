@@ -624,3 +624,42 @@ Was nicht gebaut wurde, mit Grund:
   `analyse()` sind dafür schon getrennt.
 - **Hersteller- oder Produktwissen im Code:** Es gibt keine Liste von Seitenbauarten. Was zählt,
   ist allein die Stelle, an der die Version steht.
+
+### Nachtrag: python.org (15.11.2026)
+
+Anlass: Im Dialog war für `python3-13` mit `checkUrl = .../api/v2/downloads/release/` und dem
+Beispiel `3.13` der Ausdruck `python\-(\d+)\-(\d+)\-(\d+)` samt `checkPick = highest`
+übernommen worden. Er meldete 3.13.9, lokal lag 3.13.17, und "Download-Adresse ermitteln"
+scheiterte mit "urlRegex passt auf nichts". Gemessen:
+
+- Die Schnittstelle führt 505 Releases aufsteigend nach Datum. Die Feldauswahl zeigte nur die
+  ersten drei (Python 2.0.1 bis 2.2.0); die Vorschläge der Suche zu `3.13` waren `= 3.13.0`
+  an Listenpositionen (176 bis 183), die für immer denselben Eintrag gemeldet hätten.
+- Der Ausdruck trifft nur `release_notes_url`, bei 185 von 505 Einträgen, und nur in der
+  Schreibweise `...#python-3-13-9`. Python 3.13.10 bis 3.13.18 haben `.../release/3.13.18/...`
+  ohne Anker: der höchste Treffer blieb 3.13.9 und bleibt es.
+- Die Schnittstelle nennt 3.13.18, aber 3.13.18 gibt es nur als Quelltext, ohne
+  Windows-Installer (so steht es im Kommentar der `product.toml`). Die richtige Quelle für dieses
+  Produkt ist die Downloadseite `/downloads/windows/`, die nur Versionen mit Installer nennt;
+  dort liefert die Zweig-Variante der Suche mit Beispiel `3.13.17` genau `3.13.17`.
+- `urlRegex` suchte nach `href="...exe"` in der Antwort der Schnittstelle: weil `urlPage` leer
+  war, liest er die Antwort von `checkUrl`, und die hatte sich geändert.
+
+Was daraufhin gebaut wurde:
+
+- **Positionsvorschläge** (`checkJson 177.name`) tragen eine Warnung und stehen hinter allen
+  anderen.
+- **Beispiel, das nur ein Zweig ist:** Ein Hinweis ab drei Versionen, die so beginnen.
+- **Zweig-Variante** zu jedem `highest`-Vorschlag, der aus dem Zweig herausführt (`[Zweig 3.13]`).
+- **`source_lag()`** kennt zwei weitere Fälle: Quelle meldet weniger als lokal liegt; Quelle meldet
+  mehr, die Adresse liefert aber weiter dieselbe Datei wie lokal. Ein Beispiel für beide ist
+  genau dieser Fall. Das Zeichen `≠` in der Spalte *URL* erscheint dann, ohne dass jemand das
+  Protokoll lesen muss.
+- **Übernehmen** hält die bisherige Seite der Download-Regel als `urlPage` fest, wenn
+  `checkUrl` wechselt, und die Probe meldet `ACHTUNG`, wenn die Regel weniger als lokal liefert
+  oder die Download-Adresse nicht zu ermitteln ist.
+- **Feldauswahl** zeigt bei langen Listen Anfang und Ende.
+
+Was bewusst nicht gebaut wurde: Ob zu einer Version ein Installer existiert, weiß erst der
+Download (`downloadurl.fingerprint()`), nicht die Prüfadresse. Die Zweig-Variante warnt deshalb
+nur im Text und überlässt das Erkennen der Spalte *URL*.

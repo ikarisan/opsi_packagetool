@@ -116,6 +116,8 @@ MAX_PATHS = 8                   # davon Pfade in JSON oder XML
 MAX_NEWER_PER_DOCUMENT = 4      # und fuer neuere Versionen
 MAX_OCCURRENCES = 40            # so viele Fundstellen je Dokument ansehen
 MAX_CANDIDATES = 60
+MAX_BRANCH_VARIANTS = 2         # Zweig-Varianten je Dokument
+BRANCH_LIKE = 3                 # so viele Versionen, die mit dem Beispiel beginnen
 MAX_LEAVES = 20000              # Werte einer JSON- oder XML-Antwort
 MAX_VALUES = 5000               # Treffer eines Ausdrucks
 
@@ -127,6 +129,15 @@ ANCHOR_STEPS = (6, 10, 16, 24, 36, 52, 72, 96)
 # oder 'Download Inkscape ' sagt, was dasteht. Siehe _meaningful().
 ANCHOR_LETTERS = 3
 ANCHOR_MEANING = 4
+# Warnungen, die an einem Vorschlag haengen (analyse()).
+WARN_VOLATILE = ("Die Adresse sieht nach einer Datei aus, die bei jeder Auslieferung "
+                 "neu benannt wird - die Regel haelt dann nur bis zum naechsten "
+                 "Umbau der Seite.")
+WARN_POSITION = ("Die Regel liest den Eintrag an einer festen Position der Liste. Sie "
+                 "meldet fuer immer die Version dieses einen Eintrags - ein neuer "
+                 "Eintrag aendert daran nichts. Nur brauchbar, wenn die Position selbst "
+                 "die Aussage ist.")
+
 # Ab so vielen verschiedenen Versionen gilt ein Ausdruck als Liste.
 LIST_SIZE = 3
 # So weit zurueck wird nach dem Anfang eines HTML-Elements gesucht, und so
@@ -1058,7 +1069,8 @@ def _document_candidates(document, example):
         candidate = dict(specs)
         candidate.update({"url": document["url"], "result": result, "match": kind,
                           "role": document["role"], "via": document["via"],
-                          "where": where, "context": context, "warning": ""})
+                          "where": where, "context": context, "warning": "",
+                          "branch": ""})
         found.append(candidate)
         return True
 
@@ -1107,15 +1119,68 @@ def _document_candidates(document, example):
                         where, _context(text, hit[0], hit[1])) or added
         if hit[2] == NEWER and added:
             newer_count += 1
-    return found
+    return _branch_variants(document, found, example)
+
+
+def _branch_variants(document, found, example):
+    """
+    Zu jedem "hoechste Version"-Vorschlag, der aus dem Zweig des Beispiels
+    herausfuehrt, eine Variante, die beim Zweig bleibt.
+
+    Wer 3.13.17 hat und dem Zweig 3.13 folgen will, bekommt von "highest"
+    ueber die ganze Seite die 3.16 - richtig ist "die hoechste 3.13.x". Die
+    Variante setzt dafuer die ersten Zahlen des Beispiels fest
+    ("(3\\.13(?:\\.\\d+)+)" statt der freien Gruppe). Das ist ein
+    Ausdruck wie jeder andere und wird wie jeder geprueft; sie steht VOR
+    ihrer Vorlage.
+
+    Nur wo das Beispiel mindestens drei Zahlen hat - bei zweien waere der
+    "Zweig" die Hauptversion allein -, nur fuer reine Ausdruecke (kein
+    Pfad, kein Ersatz) und nur, wenn die Variante nicht weniger als das
+    Beispiel liefert.
+
+    @param document das Dokument, auf dem der Vorschlag entstand
+    @param found    dessen Vorschlaege
+    @param example  die bekannte Version
+    @return die Vorschlaege, die Varianten eingefuegt
+    """
+    wanted = _trimmed(version_numbers(example))
+    if len(wanted) < 3:
+        return found
+    prefix = wanted[:-1]
+    capture = "(" + r"\.".join(str(number) for number in prefix) + r"(?:\.\d+)+)"
+    result, made = [], 0
+    for candidate in found:
+        if (made < MAX_BRANCH_VARIANTS and candidate["pick"] == "highest"
+                and not candidate["json"] and not candidate["xml"]
+                and not candidate["replace"] and candidate["regex"].count(CAPTURE) == 1
+                and _trimmed(version_numbers(candidate["result"]))[:len(prefix)] != prefix):
+            specs = {"json": "", "xml": "", "replace": "", "pick": "highest",
+                     "regex": candidate["regex"].replace(CAPTURE, capture)}
+            value, kind = _check(document, specs, example)
+            if kind and _trimmed(version_numbers(value))[:len(prefix)] == prefix:
+                variant = dict(candidate)
+                variant.update(specs)
+                variant.update({"result": value, "match": kind,
+                                "branch": ".".join(str(number) for number in prefix)})
+                result.append(variant)
+                made += 1
+        result.append(candidate)
+    return result
 
 
 _ROLE_ORDER = {PAGE: 1, FRAME: 2, DATA: 3, SCRIPT: 4}
 
 
 def _rank(candidate):
-    """Sortierschluessel: Gewissheit, Haltbarkeit der Adresse, Art der Regel."""
-    return (MATCH_ORDER[candidate["match"]],
+    """
+    Sortierschluessel: zuerst alles, was nicht an einer Listenposition
+    haengt, dann Gewissheit, Haltbarkeit der Adresse, Art der Regel.
+    Ein Positionsvorschlag sieht mit "=" sicher aus und meldet doch fuer
+    immer den einen Eintrag - er gehoert nicht nach oben.
+    """
+    return (1 if candidate["where"] == LIST else 0,
+            MATCH_ORDER[candidate["match"]],
             1 if candidate["warning"] else 0,
             0 if candidate["where"] == PATH else _ROLE_ORDER.get(candidate["role"], 5),
             WHERE_ORDER[candidate["where"]])
@@ -1138,9 +1203,12 @@ def label(candidate):
         rule.append("checkRegex " + candidate["regex"])
     if candidate["pick"]:
         rule.append("checkPick " + candidate["pick"])
+    text = ", ".join(rule) or "die ganze Antwort"
+    if candidate.get("branch"):
+        text = "[Zweig {0}] {1}".format(candidate["branch"], text)
     return "{0} {1}  {2}{3}  {4}".format(
         MATCH_SIGN[candidate["match"]], candidate["result"], candidate["role"],
-        " (!)" if candidate["warning"] else "", ", ".join(rule) or "die ganze Antwort")
+        " (!)" if candidate["warning"] else "", text)
 
 
 def require_searchable(example):
@@ -1195,15 +1263,17 @@ def analyse(documents, example):
         known = known or bool(_hits(document["text"], example)[0])
         found = _document_candidates(document, example)
         for candidate in found:
+            warnings = []
             if candidate["role"] != PAGE and is_volatile(candidate["url"]):
-                candidate["warning"] = (
-                    "Die Adresse sieht nach einer Datei aus, die bei jeder Auslieferung "
-                    "neu benannt wird - die Regel haelt dann nur bis zum naechsten "
-                    "Umbau der Seite.")
+                warnings.append(WARN_VOLATILE)
+            if candidate["where"] == LIST:
+                warnings.append(WARN_POSITION)
+            candidate["warning"] = " ".join(warnings)
         document["note"] = "{0} Vorschlag/Vorschlaege".format(len(found)) if found else ""
         candidates += found
     candidates.sort(key=_rank)
     candidates = candidates[:MAX_CANDIDATES]
+    extensions = _extensions(documents, example, limit)
 
     kinds = {candidate["match"] for candidate in candidates}
     if NEWER in kinds and kinds & {SAME, SHORT}:
@@ -1233,7 +1303,41 @@ def analyse(documents, example):
             "Schreibweise der Seite als Beispiel eintragen), sie setzt die Adresse "
             "ihrer Daten erst im Browser zusammen, oder sie verschluesselt ihren "
             "Inhalt.".format(example, len(documents))))
+    if len(extensions) >= BRANCH_LIKE:
+        notes.insert(0, (
+            "'{0}' ist vermutlich ein Zweig und keine Version: auf der Seite stehen {1} "
+            "verschiedene Versionen, die so beginnen (zum Beispiel {2}). Mit einem solchen "
+            "Beispiel passen alte Eintraege als \"=\" - eine vollstaendige Version "
+            "eintragen, etwa {3}.".format(example, len(extensions), ", ".join(extensions[:3]),
+                                          extensions[-1])))
     return candidates, notes
+
+
+def _extensions(documents, example, limit):
+    """
+    Die verschiedenen Versionen in den Dokumenten, die mit den Zahlen des
+    Beispiels beginnen und laenger sind - bei einem Beispiel, das nur ein
+    Zweig ist ("3.13"), sind das alle Versionen dieses Zweigs.
+
+    @param documents die Dokumente aus collect()
+    @param example   die bekannte Version
+    @param limit     Dokumente ueber dieser Groesse werden uebergangen
+    @return Liste der Versionen, nach Zahlen sortiert, hoechstens 200
+    """
+    wanted = _trimmed(version_numbers(example))
+    found = {}
+    for document in documents:
+        if document["bytes"] > limit:
+            continue
+        for match in itertools.islice(_TOKEN.finditer(document["text"]), 20000):
+            token = match.group(0)
+            numbers = version_numbers(token)
+            if ("." in token and len(numbers) > len(wanted)
+                    and numbers[:len(wanted)] == wanted):
+                found[numbers] = token
+                if len(found) >= 200:
+                    break
+    return [found[numbers] for numbers in sorted(found)]
 
 
 def search(start_url, example, cfg=None, fetch=None, cancel=None, progress=None):

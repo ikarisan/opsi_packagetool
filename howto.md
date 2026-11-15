@@ -1140,6 +1140,24 @@ If the page shows old and new side by side, an expression that hits only the old
 offered: it would report that one version for ever. The rule reads the newest one
 (`checkPick = highest`), and a note says so.
 
+**Following a branch.** If you track a branch (Python 3.13, not Python as such), `highest` over
+the whole page gives 3.16. So for every `highest` proposal that leads out of the example's branch,
+the search adds a variant that stays in it: the first numbers of the example are fixed
+(`(3\.13(?:\.\d+)+)` instead of the free group), and the line is marked `[Zweig 3.13]`. It
+stands *before* the proposal it was made from, is checked like any other, and appears only if the
+example has at least three numbers and the variant yields at least the example. A list may
+name versions for which there is no installer (yet); after *Übernehmen*, the *URL* column
+shows `≠` if version and download drift apart.
+
+**An example that is only a branch.** `3.13` equals `3.13.0` (trailing zeros don't count), so
+a page that lists 3.13.0 would be matched at its oldest entry. If the page names three or more
+versions that begin with the example, a note says so and suggests a full version.
+
+**Proposals tied to a list position.** A rule like `checkJson 177.name` reads the 178th entry
+of a list and reports that one version for ever, however `=` it looks. Such lines carry `(!)`, a
+warning, and are sorted *behind* all others. The position `0` of a list (the first entry) is not
+treated that way.
+
 **What is read.** The page itself (including JSON embedded in it), frames and registered feeds
 (RSS, Atom, JSON), the scripts of the page, and the data addresses named in the page and in the
 scripts (`.json`, `.xml`, `/api/…`, `?version=…`). A page that loads its data with JavaScript
@@ -1178,6 +1196,19 @@ the version is in it, because *Versionen prüfen* wouldn't read it either; a not
 All requests of the search run in the background. Closing the window stops it from starting
 further requests; the one already running finishes. Changing *Beispiel* or any other field makes a
 pending result obsolete, as everywhere else in this window.
+
+**Apply.** *Übernehmen* writes the fields and then runs a trial check. Two things are
+new there. If the product reads its download address with `urlRegex` from the answer of
+`checkUrl` (`urlPage` empty) and you switch `checkUrl` to another answer, the old page is
+kept as `urlPage` - otherwise `urlRegex` would stand in front of a page it was never written
+for ("urlRegex matches nothing"). The log says so. And the trial check compares the result with
+what is there: a rule that reports *less* than the local version, or a download address that
+cannot be determined, appears as an `ACHTUNG` line in the log.
+
+**Check address (the field list).** *Adresse prüfen* offers the fields of the answer. From a long
+list (more than six entries) it shows the first two and the last two entries, not just the first
+three: python.org lists 505 releases in ascending order, and the first three are Python 2. A note
+points to *Seite durchsuchen* then.
 
 On the command line: `python bin\win\versionsearch.py <address> <version>` or
 `python bin\win\versionsearch.py <product-id> [version]`.
@@ -1306,6 +1337,12 @@ keeps the file name and size in `check.json` (`download_probe`). ≠ appears whe
   FileZilla 3.71.1 while the vendor already shipped 3.72.0), or
 * the vendor's file differs from the local one (name or size) and the source reports nothing
   newer - or no version at all, as with an address that never contains one.
+* the source reports **less** than the local file carries: it lags behind, or it reads the wrong
+  place - another branch, for instance. Measured on Python 3.13: a list of all releases whose
+  highest hit was 3.13.9 while 3.13.17 had long been local.
+* the source reports **more** than is local, but the address still delivers the same file that is
+  already local. Then there is (as yet) no installer for that version - 3.13.18 was published
+  as source only - and *Von URL laden* would fetch the old state again and again.
 
 Afterwards what counts is what *Analysieren* finds in the file, not the check source. An
 ordinary update (source newer than local) is not flagged; the *Version Hersteller* column
@@ -3487,6 +3524,24 @@ Nennt die Seite alte und neue Version nebeneinander, wird ein Ausdruck, der nur 
 trifft, *nicht* angeboten: er meldete für immer diese eine. Die Regel liest dann die neueste
 (`checkPick = highest`), und ein Hinweis sagt es.
 
+**Einem Zweig folgen.** Wer einen Zweig verfolgt (Python 3.13, nicht Python überhaupt), bekäme
+mit `highest` über die ganze Seite die 3.16. Zu jedem `highest`-Vorschlag, der aus dem Zweig des
+Beispiels herausführt, bildet die Suche deshalb eine Variante, die im Zweig bleibt: die ersten
+Zahlen des Beispiels stehen fest (`(3\.13(?:\.\d+)+)` statt der freien Gruppe), und die Zeile
+trägt `[Zweig 3.13]`. Sie steht *vor* dem Vorschlag, aus dem sie entstand, wird wie jeder geprüft
+und erscheint nur, wenn das Beispiel mindestens drei Zahlen hat und die Variante mindestens das
+Beispiel liefert. Eine Liste kann Versionen nennen, zu denen es (noch) keinen Installer gibt; nach
+*Übernehmen* zeigt die Spalte *URL* `≠`, wenn Version und Download auseinanderlaufen.
+
+**Ein Beispiel, das nur ein Zweig ist.** `3.13` ist gleich `3.13.0` (abschließende Nullen zählen
+nicht), eine Seite mit 3.13.0 träfe also am ältesten Eintrag. Nennt die Seite drei oder mehr
+Versionen, die so beginnen, sagt ein Hinweis es und schlägt eine volle Version vor.
+
+**Vorschläge an einer Listenposition.** Eine Regel wie `checkJson 177.name` liest den 178.
+Eintrag einer Liste und meldet für immer diese eine Version, so sicher das `=` auch aussieht.
+Solche Zeilen tragen `(!)` samt Warnung und stehen *hinter* allen anderen. Die Position `0`
+(der erste Eintrag) gilt nicht so.
+
 **Was gelesen wird.** Die Seite selbst (samt eingebettetem JSON), Rahmen und angemeldete Feeds
 (RSS, Atom, JSON), die Skripte der Seite und die Datenadressen, die Seite und Skripte nennen
 (`.json`, `.xml`, `/api/…`, `?version=…`). Eine Seite, die ihre Daten per JavaScript nachlädt,
@@ -3527,6 +3582,20 @@ prüfen* sie ebenfalls nicht läse; ein Hinweis sagt es.
 Alle Abrufe der Suche laufen im Hintergrund. Das Schließen des Fensters hält sie davon ab, weitere
 Abrufe zu beginnen; der gerade laufende wird noch beendet. Ändert sich *Beispiel* oder ein
 anderes Feld, ist ein ausstehendes Ergebnis hinfällig, wie sonst in diesem Fenster auch.
+
+**Übernehmen.** *Übernehmen* schreibt die Felder und läuft dann zur Probe eine Prüfung. Zwei
+Dinge sind dabei neu. Liest das Produkt seine Download-Adresse mit `urlRegex` aus der Antwort von
+`checkUrl` (`urlPage` leer) und du wechselst `checkUrl` auf eine andere Antwort, bleibt die alte
+Seite als `urlPage` stehen - sonst stünde `urlRegex` vor einer Seite, für die er nie
+geschrieben war („urlRegex passt auf nichts“). Das Protokoll sagt es. Und die Probe vergleicht
+das Ergebnis mit dem, was schon da ist: Eine Regel, die *weniger* meldet als die lokale Version,
+oder eine Download-Adresse, die sich nicht ermitteln lässt, erscheint als `ACHTUNG`-Zeile im
+Protokoll.
+
+**Prüfadresse (die Feldauswahl).** *Adresse prüfen* bietet die Felder der Antwort an. Von einer
+langen Liste (mehr als sechs Einträge) zeigt es die ersten zwei und die letzten zwei Einträge
+statt nur der ersten drei: python.org führt 505 Releases aufsteigend, und die ersten drei sind
+Python 2. Ein Hinweis verweist dann auf *Seite durchsuchen*.
 
 Auf der Kommandozeile: `python bin\win\versionsearch.py <adresse> <version>` oder
 `python bin\win\versionsearch.py <produkt-id> [version]`.
@@ -3654,6 +3723,12 @@ Download) und hält Dateiname und Größe in `check.json` fest (`download_probe`
   FileZilla 3.71.1, als der Hersteller schon 3.72.0 auslieferte), oder
 * die Datei des Herstellers von der lokalen abweicht (Name oder Größe) und die Quelle nichts
   Neueres meldet - oder gar keine Version, wie bei einer Adresse, die nie eine enthält.
+* die Quelle **weniger** meldet, als die lokale Datei trägt: Sie hinkt hinterher oder liest die
+  falsche Stelle - etwa einen anderen Zweig. Gemessen an Python 3.13: eine Liste aller Releases,
+  deren höchster Treffer 3.13.9 war, während 3.13.17 längst lokal lag.
+* die Quelle **mehr** meldet als lokal, die Adresse aber weiter dieselbe Datei liefert, die schon
+  lokal liegt. Dann gibt es zu dieser Version dort (noch) keinen Installer - 3.13.18 erschien nur
+  als Quelltext -, und *Von URL laden* holte immer wieder den alten Stand.
 
 Maßgeblich ist danach, was *Analysieren* in der Datei findet, nicht die Prüfquelle. Ein
 gewöhnliches Update (Quelle neuer als lokal) wird nicht markiert; das zeigt die Spalte

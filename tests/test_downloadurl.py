@@ -1551,6 +1551,61 @@ class SourceLagTest(unittest.TestCase):
         self.assertEqual(self.lag({"name": "Setup.exe", "size": 5},
                                   download_error="404"), "")
 
+    def test_quelle_meldet_weniger_als_lokal_liegt(self):
+        # Gemessen an Python 3.13: die Quelle las 3.13.9, lokal lag 3.13.17.
+        # Der Dateiname nennt keine Version: nur der Vergleich mit lokal sieht es.
+        text = self.lag({"name": "Setup.exe", "size": 5}, version="3.70.0")
+        self.assertIn("meldet nur 3.70.0", text)
+        self.assertIn("3.71.1", text)
+        self.assertIn("falsche Stelle", text)
+
+    def test_zu_alte_quelle_bei_einem_namen_mit_hoeherer_version(self):
+        # Hier greift schon die Pruefung am Dateinamen (Baustein 2).
+        text = self.lag({"name": "FileZilla_3.71.1_win64-setup.exe", "size": 1000},
+                        version="3.70.0")
+        self.assertIn("meldet aber nur 3.70.0", text)
+
+    PYTHON = {"name": "python-3.13.17-amd64.exe", "size": 1000, "installer_size": 1000,
+              "version": "3.13.17150.0"}
+
+    def test_zaehlweise_des_installers_ist_kein_befund(self):
+        # Die Quelle meldet 3.13.17150, der Dateiname traegt 3.13.17: gleiche Version.
+        self.assertEqual(self.lag({"name": "python-3.13.17-amd64.exe", "size": 1000},
+                                  version="3.13.17150", local=self.PYTHON), "")
+
+    def test_zu_alte_quelle_beim_python_fall(self):
+        text = self.lag({"name": "python-3.13.17-amd64.exe", "size": 1000},
+                        version="3.13.9", local=self.PYTHON)
+        self.assertIn("3.13.9", text)
+        self.assertIn("3.13.17", text)
+        self.assertIn("hinkt hinterher", text)
+
+    def test_quelle_meldet_mehr_und_die_adresse_liefert_dieselbe_datei(self):
+        # 3.13.18 erschien nur als Quelltext: die Adresse liefert weiter 3.13.17.
+        text = self.lag({"name": "python-3.13.17-amd64.exe", "size": 1000},
+                        version="3.13.18150", local=self.PYTHON)
+        self.assertIn("dieselbe Datei", text)
+        self.assertIn("python-3.13.17-amd64.exe", text)
+        self.assertIn("noch keinen Installer", text)
+
+    def test_neuere_version_und_neue_datei_ist_ein_normales_update(self):
+        self.assertEqual(self.lag({"name": "python-3.13.18-amd64.exe", "size": 1100},
+                                  version="3.13.18150", local=self.PYTHON), "")
+
+    def test_gleiche_version_und_gleiche_datei_ist_in_ordnung(self):
+        self.assertEqual(self.lag({"name": "python-3.13.17-amd64.exe", "size": 1000},
+                                  version="3.13.17150", local=self.PYTHON), "")
+
+    def test_ohne_zuordnung_zur_lokalen_datei_kein_befund_zu_alter_quelle(self):
+        local = dict(self.PYTHON, installer_size=999)       # von Hand ausgetauscht
+        self.assertEqual(self.lag({"name": "Setup.exe", "size": 5},
+                                  version="3.13.9", local=local), "")
+
+    def test_ohne_lokale_version_kein_befund_zu_alter_quelle(self):
+        local = dict(self.PYTHON, version="")
+        self.assertNotIn("meldet nur", self.lag({"name": "Setup.exe", "size": 5},
+                                                version="3.13.9", local=local))
+
     def test_ohne_kopfprobe(self):
         self.assertEqual(STATUS.source_lag({}, {"version": "1"}, self.LOCAL), "")
         self.assertEqual(STATUS.source_lag({}, {"download_probe": "x"}, self.LOCAL), "")
