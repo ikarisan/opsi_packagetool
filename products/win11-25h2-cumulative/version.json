@@ -1,23 +1,37 @@
 {
-  "kb": "KB5127648",
-  "releaseDate": "2026-10-13",
-  "targetBuild": "26200.9711",
-  "name": "Kumulatives Update 25H2 (LCU+SSU)",
-  "description": "October 13, 2026—KB5127648 (OS Builds 26300.9711, 26200.9711 and 26100.9711)",
+  "kb": "KB5134133",
+  "releaseDate": "2026-10-26",
+  "targetBuild": "26200.9725",
+  "name": "Cumulative Update for Windows 11, version 25H2 for x64-based Systems",
+  "description": "Keine Kurzbeschreibung abrufbar. Vollstaendige Release Notes siehe Changelog-Link oben.",
   "productId": "win11-25h2-cumulative",
   "files": [
     {
-      "name": "windows11.0-kb5127648-x64.msu",
-      "target": true,
-      "sha256": "8A1067C763121953876E2E0DCBF5E2C5832545A44EF6BABA362938287E05FCFB",
-      "size": 4775050195,
+      "name": "windows11.0-kb5043080-x64_953449672073f8fb99badb4cc6d5d7849b9c83e8.msu",
+      "target": false,
+      "sha256": "819632610A101AF11C72907FB13FF05B5FB4222C0E263EE9A03BCC1D1D5F26A4",
+      "size": 533761740,
       "signature": "Valid / Microsoft",
       "metadata": {
-        "kb": "KB5127648",
-        "releaseDate": "2026-10-13",
-        "targetBuild": "26200.9711",
-        "name": "Kumulatives Update 25H2 (LCU+SSU)",
-        "description": "October 13, 2026—KB5127648 (OS Builds 26300.9711, 26200.9711 and 26100.9711)"
+        "kb": "KB5043080",
+        "releaseDate": "",
+        "targetBuild": "",
+        "name": "",
+        "description": ""
+      }
+    },
+    {
+      "name": "windows11.0-kb5134133-x64_0e59d2f988a5422dfb489e97faed3b3835fc7568.msu",
+      "target": true,
+      "sha256": "CDD9D082A87C131F2ECFF346717E163C23D3DADC323FA8FAED00826D8E135872",
+      "size": 4879117191,
+      "signature": "Valid / Microsoft",
+      "metadata": {
+        "kb": "KB5134133",
+        "releaseDate": "2026-10-26",
+        "targetBuild": "26200.9725",
+        "name": "Cumulative Update for Windows 11, version 25H2 for x64-based Systems",
+        "description": "Keine Kurzbeschreibung abrufbar. Vollstaendige Release Notes siehe Changelog-Link oben."
       }
     }
   ]

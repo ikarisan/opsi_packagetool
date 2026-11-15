@@ -1,8 +1,8 @@
 {
-  "checked_at": "2026-10-16T13:23:38",
+  "checked_at": "2026-11-03T14:22:59",
   "download_error": "",
-  "download_url": "https://cdn.zabbix.com/zabbix/binaries/stable/7.4/7.4.15/zabbix_agent2-7.4.15-windows-amd64-openssl.msi",
+  "download_url": "https://cdn.zabbix.com/zabbix/binaries/stable/7.4/7.4.16/zabbix_agent2-7.4.16-windows-amd64-openssl.msi",
   "error": "",
   "url": "https://raw.githubusercontent.com/zabbix/zabbix/refs/heads/master/publiccode.yml",
-  "version": "7.4.15"
+  "version": "7.4.16"
 }

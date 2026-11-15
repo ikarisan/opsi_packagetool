@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-10-16T13:22:36",
+  "checked_at": "2026-11-13T11:45:15",
   "error": "",
   "url": "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'inkscape')%20and%20IsLatestVersion",
   "version": "1.4.4"

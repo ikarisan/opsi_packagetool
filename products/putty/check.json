@@ -1,5 +1,10 @@
 {
-  "checked_at": "2026-10-16T13:23:00",
+  "checked_at": "2026-11-15T10:38:36",
+  "download_error": "",
+  "download_probe": {
+    "name": "putty-64bit-0.85-installer.msi",
+    "size": 3846144
+  },
   "error": "",
   "url": "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'putty.install')%20and%20IsLatestVersion",
   "version": "0.85.0"

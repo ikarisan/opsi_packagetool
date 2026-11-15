@@ -1,6 +1,11 @@
 {
-  "checked_at": "2026-10-16T13:21:56",
+  "checked_at": "2026-11-15T10:31:36",
+  "download_error": "",
+  "download_probe": {
+    "name": "OpenJDK21U-jre_x64_windows_hotspot_21.0.13_9.msi",
+    "size": 35004416
+  },
   "error": "",
   "url": "https://api.adoptium.net/v3/assets/latest/21/hotspot?os=windows&jvm_impl=hotspot",
-  "version": "21.0.12.101"
+  "version": "21.0.13.9"
 }

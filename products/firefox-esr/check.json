@@ -1,6 +1,11 @@
 {
-  "checked_at": "2026-10-16T13:22:15",
+  "checked_at": "2026-11-15T10:32:53",
+  "download_error": "",
+  "download_probe": {
+    "name": "Firefox Setup 153.7.0esr.msi",
+    "size": 90484736
+  },
   "error": "",
   "url": "https://product-details.mozilla.org/1.0/firefox_versions.json",
-  "version": "153.5.0"
+  "version": "153.7.0"
 }

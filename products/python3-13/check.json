@@ -1,8 +1,12 @@
 {
-  "checked_at": "2026-10-16T13:23:03",
+  "checked_at": "2026-11-15T10:59:28",
   "download_error": "",
-  "download_url": "https://www.python.org/ftp/python/3.13.16/python-3.13.16-amd64.exe",
+  "download_probe": {
+    "name": "python-3.13.17-amd64.exe",
+    "size": 29941280
+  },
+  "download_url": "https://www.python.org/ftp/python/3.13.17/python-3.13.17-amd64.exe",
   "error": "",
-  "url": "https://endoflife.date/api/python/3.13.json",
-  "version": "3.13.16150"
+  "url": "https://www.python.org/downloads/windows/",
+  "version": "3.13.17150"
 }

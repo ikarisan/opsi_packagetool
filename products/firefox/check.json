@@ -1,6 +1,11 @@
 {
-  "checked_at": "2026-10-16T13:22:08",
+  "checked_at": "2026-11-15T10:32:21",
+  "download_error": "",
+  "download_probe": {
+    "name": "Firefox Setup 160.0.msi",
+    "size": 95997952
+  },
   "error": "",
   "url": "https://product-details.mozilla.org/1.0/firefox_versions.json",
-  "version": "158.0"
+  "version": "160.0"
 }
