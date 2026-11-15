@@ -32,6 +32,8 @@ url       = "https://download.mozilla.org/?product=firefox-esr-msi-latest-ssl&os
 checkUrl   = "https://product-details.mozilla.org/1.0/firefox_versions.json"
 checkJson  = "FIREFOX_ESR"
 checkRegex = "([0-9.]+)"
+checkXml = ""
+checkReplace = ""
 
 [detect]
 displayName    = "Mozilla Firefox ESR*"   # aus der MSI abgeleitet

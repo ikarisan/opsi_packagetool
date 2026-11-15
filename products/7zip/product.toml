@@ -26,9 +26,11 @@ version   = ""              # leer = Wert aus probe.json
 transform = ""
 url       = "https://github.com/ip7z/7zip/releases/download/26.03/7z2603-x64.msi"
 checkUrl = "https://api.github.com/repos/ip7z/7zip/releases/latest"
-checkJson = ""
+checkJson = "tag_name"
 checkRegex = "(\\d+(\\.\\d+){1,4}).*"
 urlRegex = "\"browser_download_url\":\\s*\"([^\"]*/7z\\d+\\-x64\\.msi)\""
+checkXml = ""
+checkReplace = ""
 
 [detect]
 displayName    = "7-Zip*"

@@ -33,6 +33,8 @@ checkJson = "releases.0.display-name"
 checkXml = ""
 checkRegex = "\\d+(?:\\.\\d+)+"
 checkReplace = ""
+urlPage = "https://api.github.com/repos/paintdotnet/release/releases/latest"
+urlRegex = "\"browser_download_url\":\\s*\"([^\"]*/paint\\.net\\.[\\d.]+\\.winmsi\\.x64\\.zip)\""
 
 [detect]
 displayName    = "Paint.NET*"   # aus der MSI abgeleitet

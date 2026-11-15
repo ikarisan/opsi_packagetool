@@ -34,6 +34,8 @@ checkUrl   = "https://api.github.com/repos/notepad-plus-plus/notepad-plus-plus/r
 checkJson  = "tag_name"
 checkRegex = "v?([0-9.]+)"
 urlRegex = "\"browser_download_url\":\\s*\"([^\"]*/npp\\.[\\d.]+\\.Installer\\.x64\\.msi)\""
+checkXml = ""
+checkReplace = ""
 
 [detect]
 displayName    = "Notepad++*"   # aus der MSI abgeleitet
