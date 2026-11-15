@@ -350,5 +350,34 @@ class KeyProblemTest(unittest.TestCase):
         self.assertIn('PowerShell 7 und cmd -N ""', note)
 
 
+class ReadToolManifestTest(unittest.TestCase):
+    """Server.read_tool_manifest: was ein Fehler von ssh von "kein Merkzettel" trennt."""
+
+    def server(self):
+        return TRANSPORT.Server({"server": {
+            "host": "server", "user": "opsi", "remote_path": "/repo"}}, mode="scp")
+
+    def read(self, code, output):
+        server = self.server()
+        with patch.object(server, "ssh", return_value=(code, output)):
+            return server.read_tool_manifest()
+
+    def test_liest_die_json_zeile_trotz_anmeldemeldung(self):
+        self.assertEqual(self.read(0, 'Willkommen\n{"bin/a.py": "1"}'),
+                         {"bin/a.py": "1"})
+
+    def test_fehlende_datei_heisst_leer(self):
+        # cat endet mit 1: der Server ist da, nur ohne Merkzettel.
+        self.assertEqual(self.read(1, ""), {})
+
+    def test_gescheitertes_ssh_ist_ein_fehler_und_kein_leerer_merkzettel(self):
+        # Sonst folgte eine zweite Verbindung, bei einem nicht erreichbaren
+        # Server noch einmal der ConnectTimeout.
+        with self.assertRaisesRegex(
+                TRANSPORT.TransportError,
+                r"Keine SSH-Verbindung zu opsi@server(.|\n)*No route to host"):
+            self.read(255, "ssh: connect to host server port 22: No route to host")
+
+
 if __name__ == '__main__':
     unittest.main()

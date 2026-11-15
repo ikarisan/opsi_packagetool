@@ -69,12 +69,11 @@ SEVERITY = {"error": 3, "warn": 4, "head": 5, "ok": 6, "": 6}
 # Schuetzt die Datei UND die Reihenfolge: opsi_panel.emit() haengt das
 # Einreihen ins Fenster in denselben Abschnitt. Sonst koennten Datei und
 # Fenster verschiedene Reihenfolgen zeigen, sobald zwei Arbeitsfaeden
-# gleichzeitig melden - beim Start etwa der Werkzeugabgleich.
+# gleichzeitig melden.
 LOCK = threading.RLock()
 
-# Die laufende Aktion, je Faden getrennt. Global waere falsch: der
-# Werkzeugabgleich laeuft beim Start neben dem uebrigen Betrieb und
-# ueberschriebe dessen Kennung.
+# Die laufende Aktion, je Faden getrennt. Global waere falsch: Arbeits-
+# faeden laufen nebeneinander und ueberschrieben einander die Kennung.
 _current = threading.local()
 
 _session = None

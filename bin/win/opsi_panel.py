@@ -491,7 +491,8 @@ def run_gui():
         runner = runner_mod.Runner(log=emit, bump=bump_var.get() if bump is None else bump,
                         properties=prop_var.get(), stop_on_error=stop_var.get(),
                         review_hook=review_request,
-                        require_new_version=require_new_version)
+                        require_new_version=require_new_version,
+                        tool_sync=True)
         owner = begin_task("Läuft: " + ", ".join(
             runner_mod.display_step_label(s) for s in steps))
         if owner is None:
@@ -629,7 +630,7 @@ def run_gui():
             emit("--- Auf dem Server löschen: " + ", ".join(selection))
             changed = False
             try:
-                server = runner_mod.Runner(log=emit).server()
+                server = runner_mod.Runner(log=emit, tool_sync=True).server()
                 emit("Sehe nach, was auf dem Server liegt ...")
                 findings = server.product_inventory(
                     status.depot_path(), status.product_prefix(), selection, log=emit)
@@ -677,7 +678,7 @@ def run_gui():
         emit("")
         emit("--- Serverstand abrufen" + (" (" + trigger + ")" if trigger else ""))
         try:
-            server = runner_mod.Runner(log=emit).server()
+            server = runner_mod.Runner(log=emit, tool_sync=True).server()
             prefix = status.product_prefix()
             path = status.depot_path()
             emit("Depot {0} auf {1}, Filter '{2}'".format(
@@ -1138,70 +1139,6 @@ def run_gui():
 
         threading.Thread(target=work, daemon=True).start()
 
-    def sync_tools():
-        """
-        Bringt die Skripte auf dem Server beim Start auf den aktuellen
-        Stand - bin/, common/, framework.toml, aber keine Produkte.
-
-        Warum ueberhaupt: "Paket bauen" und "Serverstand abrufen" fuehren
-        Skripte aus diesem Repository auf dem Server aus. Liegt dort eine
-        aeltere Fassung, laeuft sie stillschweigend - kein Fehler, nur
-        ein falsches Ergebnis. Die Werkzeuge sind rund 1 MB gegenueber
-        1,2 GB unter products/, der Abgleich kostet also nichts.
-
-        Gemeldet wird nur, wenn tatsaechlich etwas uebertragen wurde.
-        Ohne Serververbindung bleibt es still: das Panel soll auch ohne
-        Server uneingeschraenkt benutzbar sein, und der Verbindungstest
-        ist ein eigener Knopf.
-        """
-        owner = begin_task("Server-Werkzeuge werden abgeglichen ...")
-        if owner is None:
-            return
-        def work():
-            logfile.set_action("toolsync")
-            transferring = False
-            try:
-                runner = runner_mod.Runner(log=lambda _line: None)
-                server = runner.server()
-                local = transport.tool_manifest()
-                removed = server.read_tool_manifest()
-                new, changed, dropped = transport.manifest_difference(
-                    local, removed)
-                if not (new or changed or dropped):
-                    return
-
-                # Erst uebertragen, dann melden. Andernfalls stuende bei
-                # einem Abbruch eine Meldung im Protokoll ueber etwas,
-                # das gar nicht stattgefunden hat.
-                transferring = True
-                server.sync_tools(log=lambda _line: None, manifest=local)
-
-                emit("")
-                with logfile.block():
-                    if not removed:
-                        emit("--- Server-Werkzeuge erstmalig uebertragen "
-                             "({0} Dateien)".format(len(local)))
-                    else:
-                        emit("--- Server-Werkzeuge aktualisiert")
-                        for path in changed:
-                            emit("    geaendert: " + path)
-                        for path in new:
-                            emit("    neu      : " + path)
-                        for path in dropped:
-                            emit("    entfaellt: " + path)
-                emit("")
-            except transport.KeyProblem as exc:
-                # Ein nicht erreichbarer Server ist beim Start kein Grund zu
-                # melden - ein fehlender oder unbrauchbarer Schluessel schon:
-                # der behebt sich nicht von selbst.
-                emit("FEHLER: Server-Werkzeugabgleich nicht moeglich:\n" + str(exc))
-            except Exception as exc:  # noqa: BLE001
-                if transferring:
-                    emit("FEHLER: Server-Werkzeugabgleich unvollstaendig: " + str(exc))
-                    emit("WARNUNG: Vor dem Bauen den Werkzeugabgleich erneut ausfuehren.")
-
-        env.start(owner, work)
-
     def ensure_start_geometry():
         """
         Stellt sicher, dass beim ersten Anzeigen genug Hoehe fuer die
@@ -1220,7 +1157,6 @@ def run_gui():
     ensure_start_geometry()
     refresh_tree()
     probe_environment()
-    sync_tools()
     emit(status.project_name() + " bereit.")
     # Das Praefix entscheidet, welche Produkte auf dem Server gemeint sind.
     # Wer es lokal ueberschreibt, soll das sehen - und ein Fehler darin

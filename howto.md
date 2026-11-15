@@ -951,7 +951,7 @@ abbrechen* (stop completely on error), it stops after the first product that fai
 remaining ones count as failed.
 
 **The archive sync doesn't just unpack over the top.** This applies to the transfer as an archive
-(`scp`) and to the tool sync when the panel starts. The Python program that unpacks on the server
+(`scp`) and to the tool sync on the first access to the server. The Python program that unpacks on the server
 travels inside the archive, so you don't need to install anything there first. It checks the
 complete gzip stream, the permitted paths, and the new tool manifest before it takes over any of
 the prepared files.
@@ -1780,7 +1780,7 @@ patch level. Someone should make that decision deliberately rather than leave it
 repository on the server after *Hochladen* (upload), and which products with your prefix have
 been deployed to the depot. It's deliberately a button of its own, because the query needs a
 connection to the server, and the panel should still be usable without one. The query script
-reaches the server with the tool sync when the panel starts, or with *Hochladen*.
+reaches the server with the tool sync on the first access to the server, or with *Hochladen*.
 
 **After *Hochladen*, *Paket bauen* (build package), *Auf Depot einspielen* (deploy to depot),
 and *Server-Ordner bereinigen* (clean up server folders)**, whether on their own or as part of
@@ -1973,8 +1973,9 @@ column.
 | The archive sync reports `Sicherung behalten:` (backup kept) | taking over and the subsequent restore both failed | keep the folder named, fix the cause, and restore the old state from `previous`; don't start a new sync before that |
 | The archive sync rejects the manifest, a symlink, or a conflict between a file and a folder | proof of ownership or a safe target path is missing | check the old state and resolve the conflict deliberately; don't blindly delete the manifest or unknown files |
 | `Service address undefined` when deploying | the opsi service can't be reached, or the user isn't logged in | run `opsi-package-manager` by hand on the server once to check |
-| `Auf dem Server gibt es bin/build/... noch nicht` (bin/build/… doesn't exist on the server yet) | the tools aren't on the server yet, for example because there was no connection when the panel started | restart the panel or run *Hochladen* once |
-| `opsi-build.sh hat keine Ergebniszeile geliefert` (opsi-build.sh returned no result line) | there's a different version of the script on the server, or it stopped early | restart the panel or run *Hochladen* once; otherwise look at the lines above it in the log |
+| `Auf dem Server gibt es bin/build/... noch nicht` (bin/build/… doesn't exist on the server yet) | the tools aren't on the server yet; the sync before the first job on the server failed or hasn't happened | run the job again (it retries the sync) or run *Hochladen* once |
+| `Die Werkzeuge auf dem Server liessen sich nicht abgleichen` (the tools on the server couldn't be synced) | the server wasn't reachable on the first access, or the transfer broke off; the reason follows | sort out the connection (*Verbindung testen*), then run the job again |
+| `opsi-build.sh hat keine Ergebniszeile geliefert` (opsi-build.sh returned no result line) | there's a different version of the script on the server, or it stopped early | run *Hochladen* once; otherwise look at the lines above it in the log |
 | Client reports `failed`, and the log says ‘Produkt ist danach nicht auffindbar’ (product can't be found afterwards) | `detect.displayName` doesn't match | uninstall registry on the client |
 | Client reports `failed` with exit code 1603 | the previous version wasn't removed cleanly, or the application was still running | MSI log, see below |
 | Driver package: the log shows exit code 259 and ‘erfolgreich’ (successful) | not an error: no matching device is connected, and the driver is ready in the driver store | the line ‘Bedeutung des Exitcodes [259] …’ (meaning of exit code 259) underneath |
@@ -3332,7 +3333,7 @@ geklappt haben, meldet `opsi-build.sh` in seiner letzten Zeile
 ersten fehlgeschlagenen Produkt auf; die übrigen gelten dann als fehlgeschlagen.
 
 **Der Archiv-Abgleich packt nicht einfach drüber aus.** Das gilt für die Übertragung als Archiv
-(`scp`) und für den Werkzeugabgleich beim Start des Panels. Das Python-Programm, das auf dem
+(`scp`) und für den Werkzeugabgleich beim ersten Zugriff auf den Server. Das Python-Programm, das auf dem
 Server auspackt, reist im Archiv mit, du musst dort also vorher nichts installieren. Es prüft den
 vollständigen gzip-Strom, die erlaubten Pfade und den neuen Merkzettel der Werkzeuge, bevor es
 vorbereitete Dateien übernimmt.
@@ -4159,7 +4160,7 @@ Patchstand. Diese Entscheidung soll jemand bewusst treffen, statt sie einem Knop
 Server liegt und welche Produkte mit deinem Präfix auf dem Depot eingespielt sind. Das ist
 absichtlich ein eigener Knopf, denn die Abfrage braucht eine Verbindung zum Server, und das Panel
 soll auch ohne Verbindung benutzbar bleiben. Das Abfrageskript kommt mit dem Werkzeugabgleich beim
-Start des Panels bzw. mit *Hochladen* auf den Server.
+ersten Zugriff auf den Server bzw. mit *Hochladen* dorthin.
 
 **Nach *Hochladen*, *Paket bauen*, *Auf Depot einspielen* und *Server-Ordner bereinigen***,
 einzeln oder als Teil von *Alles ausführen*, ruft das Panel den Serverstand selbst ab, sobald
@@ -4348,8 +4349,9 @@ ist dazu da, Platz zu schaffen, nicht zum Aufräumen, und braucht deshalb keine 
 | Der Archiv-Abgleich meldet `Sicherung behalten:` | die Übernahme und das anschließende Zurückspielen sind fehlgeschlagen | das genannte Verzeichnis aufheben, die Ursache beheben und den alten Stand aus `previous` wiederherstellen; vorher keinen neuen Abgleich starten |
 | Der Archiv-Abgleich lehnt Merkzettel, Symlink oder einen Konflikt zwischen Datei und Verzeichnis ab | es fehlt der Nachweis, wem die Datei gehört, oder ein sicherer Zielpfad | den alten Stand prüfen und den Konflikt gezielt klären; nicht blind den Merkzettel oder unbekannte Dateien löschen |
 | `Service address undefined` beim Einspielen | der opsi-Dienst ist nicht erreichbar oder der Benutzer nicht angemeldet | auf dem Server `opsi-package-manager` einmal von Hand prüfen |
-| `Auf dem Server gibt es bin/build/... noch nicht` | die Werkzeuge sind noch nicht auf dem Server, etwa weil beim Start des Panels keine Verbindung bestand | Panel neu starten oder einmal *Hochladen* |
-| `opsi-build.sh hat keine Ergebniszeile geliefert` | auf dem Server liegt eine andere Fassung des Skripts, oder es ist vorher abgebrochen | Panel neu starten oder einmal *Hochladen*; sonst die Zeilen darüber im Protokoll ansehen |
+| `Auf dem Server gibt es bin/build/... noch nicht` | die Werkzeuge sind noch nicht auf dem Server; der Abgleich vor dem ersten Auftrag am Server ist gescheitert oder hat nicht stattgefunden | den Auftrag wiederholen (er versucht den Abgleich erneut) oder einmal *Hochladen* |
+| `Die Werkzeuge auf dem Server liessen sich nicht abgleichen` | der Server war beim ersten Zugriff nicht erreichbar oder die Übertragung brach ab; der Grund steht dahinter | Verbindung klären (*Verbindung testen*), dann den Auftrag wiederholen |
+| `opsi-build.sh hat keine Ergebniszeile geliefert` | auf dem Server liegt eine andere Fassung des Skripts, oder es ist vorher abgebrochen | einmal *Hochladen*; sonst die Zeilen darüber im Protokoll ansehen |
 | Client meldet `failed`, das Log zeigt „Produkt ist danach nicht auffindbar“ | `detect.displayName` passt nicht | Uninstall-Registry auf dem Client |
 | Client meldet `failed` mit Exitcode 1603 | die Vorversion wurde nicht sauber entfernt, oder das Programm lief noch | MSI-Log, siehe unten |
 | Treiberpaket: Log zeigt Exitcode 259 und „erfolgreich“ | kein Fehler: Es ist kein passendes Gerät angeschlossen, der Treiber liegt im Treiberspeicher bereit | die Zeile „Bedeutung des Exitcodes [259] …“ darunter |

@@ -425,13 +425,19 @@ don't get a warning followed by carrying on regardless. Products you deliberatel
 analysis window are counted separately from failures and take no part in any further step.
 Product or analysis data that's already been saved isn't rolled back.
 
-**The panel syncs the tools when it starts.** `bin/`, `common/`, `framework.toml`, and
-`framework.local.toml` are uploaded as soon as they differ from the manifest on the server;
-products aren't. This sync also removes unchanged tools that the previous manifest says have
-been dropped; old tools that were modified on the server are kept, with a warning. *Paket
-bauen* (build package) and *Serverstand abrufen* (fetch server status) run scripts from this
-repository on the server, and an older copy there would quietly produce wrong results. Without
-a connection to the server, the sync stays silent.
+**The panel syncs the tools on the first access to the server, not when it starts.** `bin/`,
+`common/`, `framework.toml`, and `framework.local.toml` are uploaded as soon as they differ from
+the manifest on the server; products aren't. This sync also removes unchanged tools that the
+previous manifest says have been dropped; old tools that were modified on the server are kept,
+with a warning. *Paket bauen* (build package) and *Serverstand abrufen* (fetch server status) run
+scripts from this repository on the server, and an older copy there would quietly produce wrong
+results. The server may sit in another network than the one where versions are checked and
+installers downloaded, so the panel starts without calling it: checking versions, downloading and
+analysing never touch the server, and neither do *Verbindung testen* (test connection) or *Public
+Key anzeigen* (show public key). The sync happens once per session and server, at the start of
+the first job that needs the server. If it fails, that job fails with the reason - it doesn't
+carry on with old scripts - and the next job tries again. *Hochladen* (upload) carries the tools
+with it and counts as the sync.
 
 **‘Info → Version anzeigen’ (show version) doesn't need git.** The version comes from
 `framework.toml`; the exact state comes from the first source that has something to say:
@@ -523,7 +529,7 @@ only released once they've arrived in full and the SSH session has ended cleanly
 file on its own doesn't count as a package.
 
 **Only the job that's running may release the panel again.** Every job gets its own ID,
-including the tool sync at start-up. A dialog that's already open can't start a second job in
+including the tool sync. A dialog that's already open can't start a second job in
 the meantime or write product data. If you close a download dialog, the lock stays in place
 until its work has finished; late results no longer change the closed window.
 
@@ -675,7 +681,7 @@ there is written without umlauts. `product.toml` and the documentation may conta
 python -m unittest discover -s tests
 ```
 
-As of November 2026 there are about 1,400 tests in 30 files:
+As of November 2026 there are about 1,400 tests in 31 files:
 
 | File | What it tests |
 |---|---|
@@ -703,6 +709,7 @@ As of November 2026 there are about 1,400 tests in 30 files:
 | `test_panel_buttons.py` | every button and menu item in the main window, triggered once with real background threads, in a throwaway repository, without network, SSH, or subprocesses; no job may hang or raise an error in the window |
 | `test_framework_local.py` | `framework.local.toml`: overriding just the prefix, typos and wrong types as errors, `[framework]` can't be changed locally, no silently empty prefix in the panel, entry in `.gitignore` |
 | `test_depot_list.py` | server state, built packages, version comparison and sorting of the comparison symbols; from the panel: the order of a run, package version, server and tool sync; showing the version without git, from `.git`, and from an archive |
+| `test_toolsync.py` | the tool sync on the first access to the server: once per session and server, not for the connection test, failure raises, *Hochladen* counts as the sync |
 | `test_product_remove.py` | locks when deleting, how `opsi-package-manager` is called |
 | `test_opsi_build.py` | `opsi-build.sh` with `--no-package` in a throwaway repository; result line and safe `--bump`, if `bash` and `python3` are available |
 | `test_panel_table.py` | the product list on a real Tk tree in a hidden window: rows from `products/`, comparison symbols, sorting, server-only rows, selection |
@@ -1219,13 +1226,19 @@ Analysefenster bewusst überspringt, werden getrennt von den Fehlern gezählt un
 weiteren Schritt teil. Schon gespeicherte Produkt- oder Analysedaten werden dadurch nicht
 zurückgenommen.
 
-**Das Panel gleicht beim Start die Werkzeuge ab.** `bin/`, `common/`, `framework.toml` und
-`framework.local.toml` gehen auf den Server, sobald sie sich vom dortigen Merkzettel
-unterscheiden – Produkte nicht. Dabei werden auch unveränderte Werkzeuge entfernt, die laut
+**Das Panel gleicht die Werkzeuge beim ersten Zugriff auf den Server ab, nicht beim Start.**
+`bin/`, `common/`, `framework.toml` und `framework.local.toml` gehen auf den Server, sobald sie
+sich vom dortigen Merkzettel unterscheiden – Produkte nicht. Dabei werden auch unveränderte Werkzeuge entfernt, die laut
 bisherigem Merkzettel weggefallen sind; auf dem Server angepasste alte Werkzeuge bleiben mit
 einer Warnung stehen. *Paket bauen* und *Serverstand abrufen* führen Skripte aus diesem
 Repository auf dem Server aus, und eine ältere Fassung dort würde still falsche Ergebnisse
-liefern. Ohne Serververbindung bleibt der Abgleich stumm.
+liefern. Der Server kann in einem anderen Netz liegen als dort, wo Versionen geprüft und Installer
+geladen werden; deshalb ruft das Panel ihn beim Start nicht an: Versionen prüfen, Laden und
+Analysieren berühren den Server nie, ebenso wenig *Verbindung testen* und *Public Key anzeigen*.
+Der Abgleich läuft einmal je Sitzung und Server, zu Beginn des ersten Auftrags, der den Server
+braucht. Scheitert er, scheitert dieser Auftrag mit dem Grund – er arbeitet nicht mit alten
+Skripten weiter –, und der nächste Auftrag versucht es erneut. *Hochladen* bringt die Werkzeuge
+mit und zählt als Abgleich.
 
 **„Info → Version anzeigen“ braucht kein git.** Die Version kommt aus `framework.toml`, der
 genaue Stand aus der ersten Quelle, die etwas liefert: `git-stand.txt` in einem entpackten
@@ -1320,7 +1333,7 @@ freigegeben, wenn sie vollständig angekommen sind und die SSH-Verbindung sauber
 Eine Prüfsummendatei allein zählt nicht als Paket.
 
 **Nur der laufende Auftrag darf das Panel wieder freigeben.** Jeder Auftrag bekommt eine eigene
-Kennung, auch der Werkzeugabgleich beim Start. Aus einem bereits geöffneten Dialog lässt sich
+Kennung, auch der Werkzeugabgleich. Aus einem bereits geöffneten Dialog lässt sich
 währenddessen kein zweiter Auftrag starten, und er kann keine Produktdaten schreiben. Schließt
 man einen Download-Dialog, bleibt die Sperre bestehen, bis seine laufende Arbeit fertig ist;
 späte Ergebnisse ändern am geschlossenen Fenster nichts mehr.
@@ -1474,7 +1487,7 @@ enthalten.
 python -m unittest discover -s tests
 ```
 
-Stand November 2026 sind es rund 1 400 Tests in 30 Dateien:
+Stand November 2026 sind es rund 1 400 Tests in 31 Dateien:
 
 | Datei | Was geprüft wird |
 |---|---|
@@ -1502,6 +1515,7 @@ Stand November 2026 sind es rund 1 400 Tests in 30 Dateien:
 | `test_panel_buttons.py` | jeder Knopf und jeder Menüpunkt des Hauptfensters, einmal ausgelöst, mit echten Hintergrundthreads, in einem Wegwerf-Repository und ohne Netz, SSH oder Unterprozesse; kein Auftrag darf hängen bleiben oder einen Fehler im Fenster auslösen |
 | `test_framework_local.py` | `framework.local.toml`: nur das Präfix überschreiben, Tippfehler und falsche Typen als Fehler, `[framework]` lokal nicht änderbar, kein stilles leeres Präfix im Panel, Eintrag in `.gitignore` |
 | `test_depot_list.py` | Serverstand, gebaute Pakete, Versionsvergleich und Sortierung der Vergleichszeichen; aus dem Panel: Reihenfolge eines Durchlaufs, Paketversion, Server- und Werkzeugabgleich; *Version anzeigen* ohne git, aus `.git` und aus einem Archiv |
+| `test_toolsync.py` | der Werkzeugabgleich beim ersten Zugriff auf den Server: einmal je Sitzung und Server, nicht beim Verbindungstest, Scheitern löst eine Ausnahme aus, *Hochladen* zählt als Abgleich |
 | `test_product_remove.py` | Sperren beim Löschen, Aufruf von `opsi-package-manager` |
 | `test_opsi_build.py` | `opsi-build.sh` mit `--no-package` in einem Wegwerf-Repository; Ergebniszeile und sicheres `--bump`, sofern `bash` und `python3` vorhanden sind |
 | `test_panel_table.py` | die Produktliste an einem echten Tk-Baum in einem versteckten Fenster: Zeilen aus `products/`, Vergleichszeichen, Sortierung, Zeilen nur vom Server, Auswahl |

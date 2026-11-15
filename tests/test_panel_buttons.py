@@ -154,6 +154,7 @@ class PanelButtonsTest(unittest.TestCase):
             server_may_have_changed = False
 
             def __init__(self, *_a, **_k):
+                test.messages.append(("Runner.neu",))
                 self.stop_flag = FakeFlag()
                 self.config = {}
 
@@ -290,7 +291,13 @@ class PanelButtonsTest(unittest.TestCase):
         self.assertTrue(self.roots, "Es wurde kein Fenster aufgebaut.")
         root = self.roots[0]
         self.addCleanup(lambda: root.destroy() if root.winfo_exists() else None)
-        self.assertTrue(self.settle(root), "Der Start-Werkzeugabgleich endet nicht.")
+        self.assertTrue(self.settle(root), "Ein Auftrag beim Start endet nicht.")
+        # Der Server kann in einem anderen Netz liegen: Versionspruefung und
+        # Download laufen dort, wo er nicht erreichbar ist. Der Werkzeug-
+        # abgleich beginnt deshalb erst mit der ersten Serverarbeit - beim Start
+        # darf noch kein Runner angelegt worden sein.
+        self.assertEqual([entry for entry in self.messages if entry[0] == "Runner.neu"], [],
+                         "Der Start hat einen Runner angelegt und damit den Server angerufen.")
         self.assertTrue(self.select_demo(root), "Das Wegwerfprodukt fehlt in der Liste.")
 
         buttons = self.buttons(root)

@@ -203,6 +203,11 @@ def classify_key_check(returncode, output):
 # So viele Zeilen der Ausgabe nennt eine Fehlermeldung von run().
 ERROR_TAIL_LINES = 8
 
+# Rueckgabewert von ssh, wenn ssh selbst scheitert - Verbindung, Anmeldung,
+# Schluessel. Ein Befehl auf dem Server meldet seinen eigenen Wert, und
+# "cat" kommt nie auf 255.
+SSH_FAILED = 255
+
 
 # Der gerade laufende Unterprozess, damit die Oberflaeche ihn abbrechen
 # kann. Es laeuft immer hoechstens einer.
@@ -900,6 +905,15 @@ class Server:
         code, output = self.ssh(
             "cat {0} 2>/dev/null".format(shlex.quote(self.remote + "/" + TOOL_STAMP)),
             log=quiet, check=False)
+        if code == SSH_FAILED:
+            # ssh selbst ist gescheitert (kein Weg zum Server, Anmeldung
+            # abgelehnt). Als "kein Merkzettel" gelesen, folgte darauf eine
+            # zweite Verbindung - bei einem nicht erreichbaren Server noch
+            # einmal der ConnectTimeout, bis dieselbe Fehlermeldung kommt.
+            tail = [line for line in output.splitlines() if line.strip()][-ERROR_TAIL_LINES:]
+            raise TransportError(
+                "Keine SSH-Verbindung zu " + self.target
+                + ("\nLetzte Ausgabe:\n    " + "\n    ".join(tail) if tail else ""))
         if code != 0:
             return {}
         # Eine Anmeldemeldung des Servers (motd) wuerde sonst stoeren -

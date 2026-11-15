@@ -197,8 +197,8 @@ class ActionTest(unittest.TestCase):
         self.assertEqual(LOGFILE.current_action(), '-')
 
     def test_jeder_faden_fuer_sich(self):
-        # Der Werkzeugabgleich laeuft beim Start neben dem uebrigen
-        # Betrieb; global gefuehrt wuerde er dessen Kennung ueberschreiben.
+        # Arbeitsfaeden laufen nebeneinander; global gefuehrt wuerde einer
+        # die Kennung des anderen ueberschreiben.
         gesehen = {}
 
         def lauf(name):

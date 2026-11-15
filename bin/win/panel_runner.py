@@ -256,10 +256,31 @@ def read_result(output):
 IMAGE_MESSAGES = "__bildmeldungen__"
 
 
+# Werkzeugabgleich (siehe Runner.ensure_tools): die Server, auf denen die
+# Skripte in dieser Sitzung schon stimmen, als "benutzer@host:pfad". Je
+# Prozess und nicht je Runner - jeder Knopfdruck legt einen neuen Runner an.
+_TOOLS_LOCK = threading.Lock()
+_TOOLS_CURRENT = set()
+
+
+def _tools_key(server):
+    """Die Kennung eines Ziels fuer _TOOLS_CURRENT."""
+    return "{0}:{1}".format(server.target, server.remote)
+
+
 class Runner:
     def __init__(self, log=print, bump=False, properties="keep",
-                 stop_on_error=False, review_hook=None, require_new_version=False):
+                 stop_on_error=False, review_hook=None, require_new_version=False,
+                 tool_sync=False):
+        """
+        @param tool_sync True: vor der ersten Arbeit am Server gleicht der
+                          Runner dort die Skripte ab (ensure_tools). Das
+                          Panel setzt es; die Kommandozeile und alles, was nur
+                          den Schluessel anzeigt oder die Verbindung pruefen
+                          soll, laesst es aus.
+        """
         self.log = log
+        self.tool_sync = tool_sync
         self.bump = bump
         # Fuer "Ausstehendes -> Neue Herstellerversionen uebernehmen": hat
         # die frisch geladene Datei dieselbe Version wie vorher, wird das
@@ -298,7 +319,22 @@ class Runner:
             self._config = ofwhttp.load_config()
         return self._config
 
-    def server(self):
+    def server(self, tool_sync=None):
+        """
+        Der Server dieses Laufs - und, wenn der Runner es soll, mit den
+        Skripten auf dem aktuellen Stand.
+
+        Hier laeuft jeder Weg zum Server durch; deshalb sitzt der Werkzeug-
+        abgleich hier und nicht beim Start des Panels: Wer nur Versionen
+        prueft und Installer laedt, braucht den Server gar nicht - er kann in
+        einem anderen Netz liegen. Der Abgleich beginnt mit dem ersten Zugriff
+        und nur einmal je Sitzung und Ziel.
+
+        @param tool_sync None: so, wie der Runner angelegt wurde; False:
+                          nur das Objekt, ohne Verbindung (Verbindungstest,
+                          Anzeige des Schluessels)
+        @throws transport.TransportError wenn der Abgleich scheitert
+        """
         if self._server is None:
             if not os.path.isfile(ofwhttp.CONFIG_PATH):
                 raise transport.TransportError(
@@ -307,7 +343,71 @@ class Runner:
                     "    copy bin\\win\\config.example.toml bin\\win\\config.toml"
                 )
             self._server = transport.Server(self.config)
+        if self.tool_sync if tool_sync is None else tool_sync:
+            self.ensure_tools(self._server)
         return self._server
+
+    def ensure_tools(self, server):
+        """
+        Bringt die Skripte auf dem Server auf den Stand dieses Repositorys -
+        bin/, common/, framework.toml, aber keine Produkte. Beim ersten
+        Zugriff einer Sitzung auf diesen Server, danach nicht mehr.
+
+        Warum ueberhaupt: "Paket bauen" und "Serverstand abrufen" fuehren
+        Skripte aus diesem Repository auf dem Server aus. Liegt dort eine
+        aeltere Fassung, laeuft sie stillschweigend - kein Fehler, nur ein
+        falsches Ergebnis. Die Werkzeuge sind rund 1 MB gegenueber 1,2 GB
+        unter products/, der Abgleich kostet also nichts.
+
+        Gemeldet wird nur, wenn etwas uebertragen wurde. Scheitert der Abgleich,
+        ist der Server nicht erreichbar oder nur halb beschrieben: dann
+        wuerde die Arbeit, die ihn braucht, mit denselben Skripten laufen
+        und still ein falsches Ergebnis liefern - deshalb eine Ausnahme statt
+        eines stillen Weitermachens. Gemerkt wird nur ein Erfolg: der
+        naechste Zugriff versucht es erneut.
+
+        @param server das Objekt aus server()
+        @throws transport.KeyProblem  Schluessel fehlt oder ist unbrauchbar
+        @throws transport.TransportError sonst bei jedem Fehler des Abgleichs
+        """
+        key = _tools_key(server)
+        with _TOOLS_LOCK:
+            if key in _TOOLS_CURRENT:
+                return
+            self.check_stop()
+            previous = logfile.set_action("toolsync")
+            try:
+                local = transport.tool_manifest()
+                removed = server.read_tool_manifest()
+                new, changed, dropped = transport.manifest_difference(local, removed)
+                if new or changed or dropped:
+                    # Erst uebertragen, dann melden. Andernfalls stuende bei
+                    # einem Abbruch eine Meldung im Protokoll ueber etwas,
+                    # das gar nicht stattgefunden hat.
+                    server.sync_tools(log=lambda _line: None, manifest=local)
+                    self.log("")
+                    with logfile.block():
+                        if not removed:
+                            self.log("--- Server-Werkzeuge erstmalig uebertragen "
+                                     "({0} Dateien)".format(len(local)))
+                        else:
+                            self.log("--- Server-Werkzeuge aktualisiert")
+                            for path in changed:
+                                self.log("    geaendert: " + path)
+                            for path in new:
+                                self.log("    neu      : " + path)
+                            for path in dropped:
+                                self.log("    entfaellt: " + path)
+                    self.log("")
+                _TOOLS_CURRENT.add(key)
+            except transport.KeyProblem:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                raise transport.TransportError(
+                    "Die Werkzeuge auf dem Server liessen sich nicht abgleichen: "
+                    + str(exc)) from exc
+            finally:
+                logfile.set_action(previous)
 
     # --- Einzelschritte ----------------------------------------------
 
@@ -533,11 +633,16 @@ class Runner:
         if self._synced:
             self.log("--- " + STEP_LABELS["sync"] + ": in diesem Durchgang bereits erledigt")
             return
-        server = self.server()
+        # Ohne eigenen Werkzeugabgleich: ein Hochladen uebertraegt die
+        # Werkzeuge ohnehin mit (siehe Server.sync_up) - sie zweimal zu
+        # schicken waere nur ein zweiter Verbindungsaufbau.
+        server = self.server(tool_sync=False)
         self.log("--- " + STEP_LABELS["sync"] + " nach {0}:{1}  ({2})".format(
             server.target, server.remote, transport.mode_description(server.mode)))
         server.sync_up(log=self.log, products=products)
         self._synced = True
+        with _TOOLS_LOCK:
+            _TOOLS_CURRENT.add(_tools_key(server))
 
     # Die Serverschritte arbeiten je Phase fuer ALLE Produkte in einer
     # Verbindung. Frueher waren es bis zu vier Verbindungen je Produkt -
