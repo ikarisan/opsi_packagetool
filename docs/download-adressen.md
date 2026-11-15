@@ -546,6 +546,17 @@ Signaturen ändern sich täglich, die Adresse nennt keine Version). Bei `vcredis
 `webview2`, `edge`, `chrome`, `firefox` und `vscode` weicht die Herstellerdatei ebenfalls ab,
 dort zeigt aber „Version Hersteller“ das anstehende Update schon.
 
+Die vier Produkte, an denen das gemessen wurde, sind umgestellt (Commit `9d34780`, reine
+Änderungen in `product.toml`, Herstellerseiten statt Chocolatey):
+
+- `filezilla`: Version aus der Downloadseite des Herstellers. Der Download bleibt Handarbeit,
+  weil die Seite ihren Inhalt samt Link im Browser entschlüsselt.
+- `pdfxchange-v11`: Version von der Downloadseite, Adresse als Vorlage mit `{version}` in
+  `[source] url` - ohne `key=`, eine unbekannte Version ergibt 404.
+- `inkscape`: Version aus dem Titel von `/release/`, Adresse über `urlPage`, `urlRegex` und
+  `urlPick = "highest"` (die Endfassung gewinnt gegen eine Vorabfassung).
+- `tortoise-git`: Version und Adresse von der Downloadseite, `urlPage` leer.
+
 Was nicht gebaut wurde, mit Grund:
 
 - **Ausweichen auf die höchste Version mit vorhandener Datei.** Wäre eine Rückfallkette über
@@ -554,8 +565,6 @@ Was nicht gebaut wurde, mit Grund:
 - **ETag und Datum als Teil des Fingerabdrucks.** Nicht jeder Server liefert sie, und ohne
   einen lokal festgehaltenen Wert beim Laden gäbe es nichts zu vergleichen. Eine neu gebaute
   Datei von genau gleicher Größe und gleichem Namen bleibt deshalb unbemerkt.
-- **Die Produkte umstellen** (`filezilla`, `pdfxchange-v11`, `inkscape`, `tortoise-git` auf
-  Herstellerseiten statt Chocolatey): das sind reine Dateiänderungen in `product.toml`.
 
 ## Die Prüfregel aus einer bekannten Version ableiten (15.11.2026)
 
