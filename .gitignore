@@ -1,3 +1,6 @@
+# KI spezifisch
+/.github/skills/*
+
 # Generierte Build-Verzeichnisse
 #
 # Nicht "/build/", sondern "/build/*": ein ausgeschlossenes Verzeichnis
