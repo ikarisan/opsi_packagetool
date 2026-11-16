@@ -93,7 +93,9 @@ class PanelButtonsTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         for rel, text in (("framework.toml", FRAMEWORK),
                           ("products/demo/product.toml", PRODUCT),
-                          ("products/demo/files/demo-x64.msi", "keine echte MSI")):
+                          ("products/demo/files/demo-x64.msi", "keine echte MSI"),
+                          ("dist/test_demo_1.0-1.opsi", "altes Paket"),
+                          ("dist/test_demo_2.0-1.opsi", "neues Paket")):
             path = os.path.join(self.tmp, *rel.split("/"))
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8", newline="\n") as handle:
@@ -129,6 +131,7 @@ class PanelButtonsTest(unittest.TestCase):
         runner_mod = importlib.import_module("panel_runner")
         transport = importlib.import_module("transport")
         ofwhttp = importlib.import_module("ofwhttp")
+        panel_dist = importlib.import_module("panel_dist")
 
         # Jedes Modul, das ins echte Repository zeigt, zeigt jetzt ins
         # Wegwerf-Repository. Die echte config.toml bleibt ungelesen.
@@ -167,6 +170,8 @@ class PanelButtonsTest(unittest.TestCase):
 
         self.patch(runner_mod, "Runner", FakeRunner)
         self.patch(transport, "Server", _blocked)
+        self.patch(panel_dist, "show_preview", lambda _root, plan:
+                   test.messages.append(("dist_preview", plan.files)) or False)
 
         def answer(kind, default):
             def reply(*args, **_kwargs):
@@ -290,7 +295,14 @@ class PanelButtonsTest(unittest.TestCase):
             self.fail("run_gui: " + traceback.format_exc())
         self.assertTrue(self.roots, "Es wurde kein Fenster aufgebaut.")
         root = self.roots[0]
-        self.addCleanup(lambda: root.destroy() if root.winfo_exists() else None)
+
+        def close_root():
+            if root.winfo_exists():
+                for after_id in root.tk.call("after", "info"):
+                    root.after_cancel(after_id)
+                root.destroy()
+
+        self.addCleanup(close_root)
         self.assertTrue(self.settle(root), "Ein Auftrag beim Start endet nicht.")
         # Der Server kann in einem anderen Netz liegen: Versionspruefung und
         # Download laufen dort, wo er nicht erreichbar ist. Der Werkzeug-
@@ -336,6 +348,10 @@ class PanelButtonsTest(unittest.TestCase):
         # am 17.10.2026: 19 Knoepfe, 15 Menuepunkte.
         self.assertGreaterEqual(len(buttons), 15, "zu wenige Knoepfe gefunden")
         self.assertGreaterEqual(len(entries), 12, "zu wenige Menuepunkte gefunden")
+        self.assertIn("/Client/Dist-Ordner aufräumen ...", [label for label, _, _ in entries])
+        previews = [entry[1] for entry in self.messages if entry[0] == "dist_preview"]
+        self.assertEqual(previews, [(("test_demo_1.0-1.opsi", len("altes Paket")),)])
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "dist", "test_demo_1.0-1.opsi")))
         self.assertEqual(self.errors, [], "\n".join(
             "{0}: {1}".format(*error) for error in self.errors))
 

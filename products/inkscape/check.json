@@ -1,6 +1,12 @@
 {
-  "checked_at": "2026-11-13T11:45:15",
+  "checked_at": "2026-11-16T07:39:21",
+  "download_error": "",
+  "download_probe": {
+    "name": "inkscape-1.4.4_2026-05-05_dcaf3e7-x64.signed_xMx7DJV.msi",
+    "size": 170323968
+  },
+  "download_url": "https://inkscape.org/gallery/item/59504/inkscape-1.4.4_2026-05-05_dcaf3e7-x64.signed_xMx7DJV.msi",
   "error": "",
-  "url": "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'inkscape')%20and%20IsLatestVersion",
+  "url": "https://inkscape.org/release/",
   "version": "1.4.4"
 }

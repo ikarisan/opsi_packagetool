@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-10-18T11:17:59",
+  "checked_at": "2026-11-16T07:39:15",
   "error": "",
-  "url": "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'filezilla')%20and%20IsLatestVersion",
-  "version": "3.71.1"
+  "url": "https://filezilla-project.org/download.php?type=client",
+  "version": "3.72.0"
 }

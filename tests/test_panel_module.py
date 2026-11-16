@@ -29,6 +29,7 @@ PANEL_MODULE = (
     'panel_runner',
     'panel_widgets',
     'panel_remove',
+    'panel_dist',
     'panel_msu',
     'panel_package',
     'panel_checkurl',

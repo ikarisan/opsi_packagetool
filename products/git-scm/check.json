@@ -1,8 +1,12 @@
 {
-  "checked_at": "2026-11-03T19:15:53",
+  "checked_at": "2026-11-16T07:39:17",
   "download_error": "",
-  "download_url": "https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.4/Git-2.56.0.4-64-bit.exe",
+  "download_probe": {
+    "name": "Git-2.56.1-64-bit.exe",
+    "size": 66870448
+  },
+  "download_url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.1/Git-2.56.1-64-bit.exe",
   "error": "",
   "url": "https://api.github.com/repos/git-for-windows/git/releases/latest",
-  "version": "2.56.0.4"
+  "version": "2.56.1"
 }

@@ -1,6 +1,11 @@
 {
-  "checked_at": "2026-11-09T16:10:13",
+  "checked_at": "2026-11-16T07:39:28",
+  "download_error": "",
+  "download_probe": {
+    "name": "VC_redist.x64.exe",
+    "size": 18863624
+  },
   "error": "",
   "url": "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'vcredist140')%20and%20IsLatestVersion",
-  "version": "14.51.36247"
+  "version": "14.52.37029"
 }

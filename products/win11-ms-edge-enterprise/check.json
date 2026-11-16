@@ -1,6 +1,11 @@
 {
-  "checked_at": "2026-11-09T16:14:32",
+  "checked_at": "2026-11-16T07:39:30",
+  "download_error": "",
+  "download_probe": {
+    "name": "MicrosoftEdgeEnterpriseX64.msi",
+    "size": 215552000
+  },
   "error": "",
   "url": "https://edgeupdates.microsoft.com/api/products?view=enterprise",
-  "version": "157.0.4341.42"
+  "version": "157.0.4341.60"
 }

@@ -1,6 +1,10 @@
 {
-  "checked_at": "2026-10-16T13:23:34",
+  "checked_at": "2026-11-16T07:39:31",
   "download_error": "",
+  "download_probe": {
+    "name": "xca-2.9.0-win64.msi",
+    "size": 26955776
+  },
   "download_url": "https://github.com/chris2511/xca/releases/download/RELEASE.2.9.0/xca-2.9.0-win64.msi",
   "error": "",
   "url": "https://api.github.com/repos/chris2511/xca/releases/latest",

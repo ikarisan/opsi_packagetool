@@ -1,4 +1,0 @@
-Platzhalter, damit dist/ auch im frischen Klon vorhanden ist.
-
-Hierhin holt "Paket abholen" die fertigen .opsi-, .opsi.md5- und
-.opsi.zsync-Dateien vom Server. Nicht versioniert.

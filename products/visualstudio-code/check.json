@@ -1,6 +1,11 @@
 {
-  "checked_at": "2026-10-16T13:23:22",
+  "checked_at": "2026-11-16T07:39:28",
+  "download_error": "",
+  "download_probe": {
+    "name": "VSCodeSetup-x64-1.146.0.exe",
+    "size": 286108016
+  },
   "error": "",
   "url": "https://update.code.visualstudio.com/api/releases/stable",
-  "version": "1.142.0"
+  "version": "1.146.0"
 }

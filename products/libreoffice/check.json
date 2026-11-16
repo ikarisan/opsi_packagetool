@@ -1,8 +1,12 @@
 {
-  "checked_at": "2026-11-03T14:21:27",
+  "checked_at": "2026-11-16T07:39:24",
   "download_error": "",
-  "download_url": "https://download.documentfoundation.org/libreoffice/stable/26.8.1/win/x86_64/LibreOffice_26.8.1_Win_x86-64.msi",
+  "download_probe": {
+    "name": "LibreOffice_26.8.3_Win_x86-64.msi",
+    "size": 376311808
+  },
+  "download_url": "https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86_64/LibreOffice_26.8.3_Win_x86-64.msi",
   "error": "",
-  "url": "https://endoflife.date/api/libreoffice.json",
-  "version": "26.8.1"
+  "url": "https://download.documentfoundation.org/libreoffice/stable/",
+  "version": "26.8.3"
 }

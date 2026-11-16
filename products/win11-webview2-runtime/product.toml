@@ -22,7 +22,7 @@ version = 1
 [source]
 installer = "files/win11-webview2-runtime-x64.exe"
 type      = "generic"
-version   = "157.0.4341.42"   # leer = Wert aus probe.json (1.3.265.7)
+version   = "157.0.4341.60"   # leer = Wert aus probe.json (1.3.265.7)
 transform = ""
 url       = "https://go.microsoft.com/fwlink/?linkid=2124701"
 # Versionspruefung ueber Chocolatey. Dieselbe Nummer wie Edge, aber

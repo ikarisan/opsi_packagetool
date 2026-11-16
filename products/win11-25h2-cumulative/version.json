@@ -1,8 +1,8 @@
 {
-  "kb": "KB5134133",
-  "releaseDate": "2026-10-26",
-  "targetBuild": "26200.9725",
-  "name": "Cumulative Update for Windows 11, version 25H2 for x64-based Systems",
+  "kb": "KB5132061",
+  "releaseDate": "2026-11-10",
+  "targetBuild": "26200.9974",
+  "name": "Kumulatives Update 25H2 (LCU+SSU)",
   "description": "Keine Kurzbeschreibung abrufbar. Vollstaendige Release Notes siehe Changelog-Link oben.",
   "productId": "win11-25h2-cumulative",
   "files": [
@@ -21,16 +21,16 @@
       }
     },
     {
-      "name": "windows11.0-kb5134133-x64_0e59d2f988a5422dfb489e97faed3b3835fc7568.msu",
+      "name": "windows11.0-kb5132061-x64_aedc878e9e078df2ec7e2cfb98dd5b21831cdbcc.msu",
       "target": true,
-      "sha256": "CDD9D082A87C131F2ECFF346717E163C23D3DADC323FA8FAED00826D8E135872",
-      "size": 4879117191,
+      "sha256": "8966A4EA203519C0E082DC1193580B723EC86E21BD72009AC9781E8014AE798B",
+      "size": 4730812571,
       "signature": "Valid / Microsoft",
       "metadata": {
-        "kb": "KB5134133",
-        "releaseDate": "2026-10-26",
-        "targetBuild": "26200.9725",
-        "name": "Cumulative Update for Windows 11, version 25H2 for x64-based Systems",
+        "kb": "KB5132061",
+        "releaseDate": "2026-11-10",
+        "targetBuild": "26200.9974",
+        "name": "Kumulatives Update 25H2 (LCU+SSU)",
         "description": "Keine Kurzbeschreibung abrufbar. Vollstaendige Release Notes siehe Changelog-Link oben."
       }
     }

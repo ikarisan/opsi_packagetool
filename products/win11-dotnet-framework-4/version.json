@@ -1,17 +1,24 @@
 {
-  "kb": "KB5120708",
-  "releaseDate": "2026-08-11",
+  "kb": "KB5127690",
+  "releaseDate": "2026-10-13",
   "targetBuild": "",
-  "name": ".NET Framework Update (Windows 11 25H2)",
-  "description": "Cumulative Update for .NET Framework 3.5 and 4.8.1 for Windows 11, version 25H2",
+  "name": ".NET Framework kumulativ (25H2)",
+  "description": "Keine Kurzbeschreibung abrufbar. Vollstaendige Release Notes siehe Changelog-Link oben.",
   "productId": "win11-dotnet-framework-4",
   "files": [
     {
-      "name": "windows11.0-kb5120708-x64-ndp481.msu",
+      "name": "windows11.0-kb5127690-x64-ndp481_2799c97224d973d4b106f7b02cf27a493c38ed95.msu",
       "target": true,
-      "sha256": "F00226BBD7044755B96082C35B7239CF7D094A879B62D657C9065DCA628B9E86",
-      "size": 96744203,
-      "signature": "Valid / Microsoft"
+      "sha256": "9B4275E77133E8D1D30ACAABFBFF1A71D84309FC70ED5C7010598A95C9925D9B",
+      "size": 96802789,
+      "signature": "Valid / Microsoft",
+      "metadata": {
+        "kb": "KB5127690",
+        "releaseDate": "2026-10-13",
+        "targetBuild": "",
+        "name": ".NET Framework kumulativ (25H2)",
+        "description": "Keine Kurzbeschreibung abrufbar. Vollstaendige Release Notes siehe Changelog-Link oben."
+      }
     }
   ]
 }

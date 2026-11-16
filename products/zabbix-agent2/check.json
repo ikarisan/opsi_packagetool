@@ -1,8 +1,12 @@
 {
-  "checked_at": "2026-11-03T14:22:59",
+  "checked_at": "2026-11-16T07:39:31",
   "download_error": "",
+  "download_probe": {
+    "name": "zabbix_agent2-7.4.16-windows-amd64-openssl.msi",
+    "size": 18423808
+  },
   "download_url": "https://cdn.zabbix.com/zabbix/binaries/stable/7.4/7.4.16/zabbix_agent2-7.4.16-windows-amd64-openssl.msi",
   "error": "",
-  "url": "https://raw.githubusercontent.com/zabbix/zabbix/refs/heads/master/publiccode.yml",
+  "url": "https://cdn.zabbix.com/zabbix/binaries/stable/7.4/",
   "version": "7.4.16"
 }

@@ -31,6 +31,7 @@ daneben:
   panel_checkurl.py Pruefadresse suchen und eintragen
   panel_downloadurl.py  Download-Adresse ermitteln statt fest eintragen
   panel_remove.py     Produkt auf dem Server entfernen
+  panel_dist.py       lokale Pakete mit Vorschau aufraeumen
 
 Die Dialoge bekommen ueber bausteine.Umgebung die Handvoll Dinge, die sie
 vom Fenster brauchen. Damit kennt das Fenster seine Dialoge, aber kein
@@ -49,6 +50,7 @@ import ofwhttp                         # noqa: E402
 import panel_runner as runner_mod      # noqa: E402
 import panel_widgets as widgets_mod    # noqa: E402
 import panel_remove                    # noqa: E402
+import panel_dist                      # noqa: E402
 import panel_msu                       # noqa: E402
 import panel_package                   # noqa: E402
 import panel_checkurl                  # noqa: E402
@@ -303,6 +305,15 @@ def run_gui():
             raise box["error"]
         return box["value"]
 
+    def dist_request(plan):
+        event = threading.Event()
+        box = {"value": False}
+        messages.put(("dist_preview", plan, event, box))
+        event.wait()
+        if "error" in box:
+            raise box["error"]
+        return box["value"]
+
     def report_callback_exception(exc_type, exc, tb):
         details = "".join(traceback.format_exception(exc_type, exc, tb))
         emit("FEHLER im Fenster:\n" + details)
@@ -355,6 +366,15 @@ def run_gui():
                     _tag, check_result, event, box = line
                     try:
                         box["value"] = panel_review.show_review(root, check_result)
+                    except Exception as error:
+                        box["error"] = error
+                        raise
+                    finally:
+                        event.set()
+                elif line[0] == "dist_preview":
+                    _tag, plan, event, box = line
+                    try:
+                        box["value"] = panel_dist.show_preview(root, plan)
                     except Exception as error:
                         box["error"] = error
                         raise
@@ -603,6 +623,19 @@ def run_gui():
             emit("Es läuft bereits eine Aufgabe.")
             return
         panel_msu.show_msu(env)
+
+    def do_dist_cleanup():
+        owner = begin_task("Lokaler Dist-Ordner wird geprüft ...")
+        if owner is None:
+            return
+
+        def work():
+            logfile.set_action("dist-cleanup")
+            directory = status.dist_directory(ofwhttp.load_config())
+            panel_dist.run_cleanup(directory, dist_request, emit,
+                                   cancelled=lambda: state["cancelled"])
+
+        env.start(owner, work)
 
     def do_delete():
         """
@@ -1059,12 +1092,16 @@ def run_gui():
     menu_server.add_separator()
     menu_server.add_command(label="Server-Ordner bereinigen",
                              command=lambda: start(["cleanup"]))
-    # Bewusst ins Menue und nicht in die Knopfleiste: das Einzige im
-    # Panel, das etwas unwiederbringlich entfernt. Ein Knopf neben
-    # "Liste neu lesen" waere zu leicht zu treffen.
+    # Bewusst ins Menue und nicht in die Knopfleiste: Diese Aktion
+    # entfernt unwiederbringlich und waere dort zu leicht zu treffen.
     menu_server.add_command(label="Produkt auf dem Server löschen ...",
                              command=do_delete)
     menubar.add_cascade(label="Server", menu=menu_server)
+
+    menu_client = tk.Menu(menubar, tearoff=0)
+    menu_client.add_command(label="Dist-Ordner aufräumen ...",
+                            command=do_dist_cleanup)
+    menubar.add_cascade(label="Client", menu=menu_client)
 
     menu_info = tk.Menu(menubar, tearoff=0)
     menu_info.add_command(
@@ -1090,6 +1127,7 @@ def run_gui():
         (menu_server, "Serverstand abrufen"),
         (menu_server, "Server-Ordner bereinigen"),
         (menu_server, "Produkt auf dem Server löschen ..."),
+        (menu_client, "Dist-Ordner aufräumen ..."),
     ]
 
     # --- Startzustand ------------------------------------------------

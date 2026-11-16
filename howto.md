@@ -855,6 +855,12 @@ In the panel, choose *Alles ausführen* (run everything). This runs *Von URL lad
 *Analysieren* → *Hochladen* (upload) → *Paket bauen* (build package) → *Paket abholen* (fetch
 package). The finished package is then in `dist/`.
 
+*Client → Dist-Ordner aufräumen …* checks the local `dist/` folder (or
+`[local] dist_dir`) for all products. It keeps the newest product version and
+package revision, and previews older `.opsi` files and their `.md5` and
+`.zsync` companions before deletion. Unclear versions are left untouched.
+The action does not change the server or depot.
+
 To build only, without the panel, directly on the server:
 
 ```bash
@@ -3242,6 +3248,13 @@ eventuell Voraussetzungen. Daraus ergibt sich meist sofort der richtige Typ.
 
 Im Panel *Alles ausführen* wählen. Das erledigt nacheinander *Von URL laden* → *Analysieren* →
 *Hochladen* → *Paket bauen* → *Paket abholen*. Das fertige Paket liegt danach in `dist/`.
+
+*Client → Dist-Ordner aufräumen …* prüft den lokalen Ordner `dist/` (bzw.
+`[local] dist_dir`) für alle Produkte. Die neueste Produktversion und
+Paketrevision bleiben erhalten; ältere `.opsi`-Dateien und ihre `.md5`- und
+`.zsync`-Begleitdateien werden vor dem Löschen angezeigt. Bei unklaren
+Versionen bleibt das Produkt unangetastet. Server und Depot werden nicht
+verändert.
 
 Nur bauen, ohne Panel, direkt auf dem Server:
 

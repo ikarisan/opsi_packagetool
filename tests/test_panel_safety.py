@@ -2,6 +2,7 @@ import ast
 import os
 import queue
 import sys
+import tempfile
 import threading
 import types
 import unittest
@@ -12,6 +13,7 @@ from test_review import REVIEW
 import ofwhttp
 import panel_widgets
 import panel_table
+import panel_dist
 from test_depot_list import RUNNER
 
 
@@ -186,6 +188,46 @@ class PanelSafetyTest(unittest.TestCase):
                 })
                 namespace[name]()
                 dialog.assert_not_called()
+
+    def test_dist_cleanup_uses_configured_directory_and_respects_preview(self):
+        for confirmed in (False, True):
+            with self.subTest(confirmed=confirmed), tempfile.TemporaryDirectory() as dist:
+                for name in ("foo_1.0-1.opsi", "foo_2.0-1.opsi"):
+                    with open(os.path.join(dist, name), "wb") as handle:
+                        handle.write(b"package")
+                previews = []
+                namespace = self.functions({"do_dist_cleanup"}, {
+                    "begin_task": Mock(return_value=object()),
+                    "state": {"cancelled": False},
+                    "env": types.SimpleNamespace(start=lambda owner, work: work()),
+                    "logfile": Mock(), "emit": Mock(),
+                    "ofwhttp": types.SimpleNamespace(load_config=lambda: {
+                        "local": {"dist_dir": dist}}),
+                    "status": types.SimpleNamespace(dist_directory=lambda cfg:
+                                                    cfg["local"]["dist_dir"]),
+                    "panel_dist": panel_dist,
+                    "dist_request": lambda plan: previews.append(plan) or confirmed,
+                })
+                namespace["do_dist_cleanup"]()
+                self.assertEqual(len(previews), 1)
+                self.assertEqual(os.path.exists(os.path.join(dist, "foo_1.0-1.opsi")),
+                                 not confirmed)
+                self.assertTrue(os.path.exists(os.path.join(dist, "foo_2.0-1.opsi")))
+
+    def test_dist_preview_failure_releases_worker_and_is_propagated(self):
+        messages = queue.Queue()
+        event = threading.Event()
+        box = {}
+        messages.put(("dist_preview", object(), event, box))
+        namespace = self.functions({"drain_messages"}, {
+            "queue": queue, "messages": messages, "root": Mock(),
+            "panel_dist": types.SimpleNamespace(
+                show_preview=Mock(side_effect=ValueError("Vorschau"))),
+        })
+        with self.assertRaisesRegex(ValueError, "Vorschau"):
+            namespace["drain_messages"]()
+        self.assertTrue(event.is_set())
+        self.assertIsInstance(box.get("error"), ValueError)
 
     def connection_test(self, mode, native_error=None, wsl_error=None, cancelled=False,
                         config=None):

@@ -1,6 +1,11 @@
 {
-  "checked_at": "2026-09-19T12:41:04",
-  "error": "Das Ergebnis sieht nicht nach einer Version aus:\n  publiccodeYmlVersion: 0.5.0 name: Zabbix Monitoring and Observability Platform url: https://github.com/zabbix/zabbix sof ...\n  Meist fehlt checkJson oder checkRegex.",
-  "url": "https://raw.githubusercontent.com/zabbix/zabbix/refs/heads/master/publiccode.yml",
+  "checked_at": "2026-11-16T07:39:32",
+  "download_error": "",
+  "download_probe": {
+    "name": "zabbix_agent2-7.0.31-windows-amd64-openssl.msi",
+    "size": 18415616
+  },
+  "error": "",
+  "url": "",
   "version": ""
 }

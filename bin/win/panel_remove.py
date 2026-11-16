@@ -2,8 +2,8 @@
 """
 panel_remove.py - das Fenster zum Entfernen eines Produkts vom Server.
 
-Das Einzige im Panel, das etwas unwiederbringlich entfernt. Deshalb
-zeigt das Fenster erst, WAS gefunden wurde - Depot, Repository,
+Diese Aktion entfernt unwiederbringlich. Deshalb zeigt das Fenster erst,
+WAS gefunden wurde - Depot, Repository,
 Arbeitsverzeichnis, jeweils mit Groesse -, und erst danach laesst es
 loeschen; die Produkt-ID muss dafuer abgetippt werden.
 
