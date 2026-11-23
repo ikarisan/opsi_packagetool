@@ -69,6 +69,7 @@ import itertools
 import json
 import os
 import re
+import socket
 import sys
 import time
 import urllib.parse
@@ -324,16 +325,57 @@ class _PageParser(html.parser.HTMLParser):
             self.inline.append(data)
 
 
-def _allowed(url, start_host):
+def _resolve(host):
+    """
+    Alle Adressen, auf die ein Rechnername zeigt.
+
+    @param host Rechnername
+    @return sortierte Liste von Adressen als Text; leer, wenn sich der Name
+            hier nicht aufloesen laesst (etwa weil nur ein Proxy ihn kennt)
+    """
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return []
+    return sorted({str(info[4][0]) for info in infos})
+
+
+def _names_public_only(host, resolve):
+    """
+    Ob ein Rechnername nur auf oeffentliche Adressen zeigt.
+
+    Eine einzige private Adresse unter mehreren genuegt, um ihn abzulehnen:
+    welche davon der Abruf spaeter nimmt, steht hier nicht fest. Laesst sich
+    der Name nicht aufloesen, gilt er als in Ordnung - ein Proxy loest ihn
+    selbst auf, und ohne Proxy scheitert der Abruf ohnehin.
+
+    @param host    Rechnername (keine Adresse)
+    @param resolve Funktion host -> Liste von Adressen
+    @return False, wenn mindestens eine Adresse nicht oeffentlich ist
+    """
+    for found in resolve(host):
+        try:
+            if not ipaddress.ip_address(found).is_global:
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def _allowed(url, start_host, resolve=None):
     """
     Ob eine Adresse abgerufen werden darf, die auf einer Seite stand.
 
     Nur http(s). Eine nackte Adresse aus einem privaten Netz oder
     "localhost" nur, wenn die Seite selbst dort liegt: eine fremde Seite
     soll diesen Rechner nicht dazu bringen, im eigenen Netz anzuklopfen.
+    Das gilt auch fuer einen Namen, der auf eine solche Adresse zeigt
+    (intern.fremd.example -> 192.168.0.5): ein Name sagt nichts darueber,
+    wohin er fuehrt.
 
     @param url        vollstaendige Adresse
     @param start_host Rechnername der Seite, von der die Suche ausgeht
+    @param resolve    Funktion host -> Liste von Adressen; None = _resolve
     @return True, wenn der Abruf in Ordnung ist
     """
     try:
@@ -350,7 +392,7 @@ def _allowed(url, start_host):
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
-        return True
+        return _names_public_only(host, resolve or _resolve)
     return address.is_global
 
 
@@ -500,10 +542,18 @@ def collect(start_url, cfg=None, fetch=None, cancel=None, progress=None):
         documents.append(document)
         return document
 
+    resolved = {}
+
+    def resolve(host):
+        """Je Rechnername nur eine Abfrage; sie kann Sekunden dauern."""
+        if host not in resolved:
+            resolved[host] = _resolve(host)
+        return resolved[host]
+
     def fresh(urls):
         result = []
         for url in urls:
-            if url and url not in seen and _allowed(url, start_host):
+            if url and url not in seen and _allowed(url, start_host, resolve):
                 seen.add(url)
                 result.append(url)
         return result

@@ -1170,7 +1170,10 @@ scripts (`.json`, `.xml`, `/api/…`, `?version=…`). A page that loads its dat
 usually names the address of that data in a script, and then it is found. Plain links aren't
 followed, and a page that is already JSON or XML loads nothing further. Limits: 24 requests and 90
 seconds in all, a script up to 4 MB, a page up to 8 MB. An address in a private network is
-requested only if the page itself lives there. A response larger than 1 MB isn't offered even if
+requested only if the page itself lives there - and that includes a name that points to one
+(`intern.other.example` resolving to 192.168.0.5): the name is looked up first, once per name, and
+refused if any of its addresses isn't public. A name that can't be looked up here (a proxy
+resolves it) isn't refused. A response larger than 1 MB isn't offered even if
 the version is in it, because *Versionen prüfen* wouldn't read it either; a note says so.
 
 **How a rule is built.**
@@ -3562,7 +3565,10 @@ Solche Zeilen tragen `(!)` samt Warnung und stehen *hinter* allen anderen. Die P
 nennt die Adresse dieser Daten meist in einem Skript; dann wird sie gefunden. Gewöhnlichen
 Verweisen wird nicht gefolgt, und eine Seite, die selbst schon JSON oder XML ist, lädt nichts
 weiter nach. Grenzen: insgesamt 24 Abrufe und 90 Sekunden, ein Skript bis 4 MB, eine Seite bis
-8 MB. Eine Adresse im privaten Netz wird nur abgerufen, wenn die Seite selbst dort liegt. Eine
+8 MB. Eine Adresse im privaten Netz wird nur abgerufen, wenn die Seite selbst dort liegt - auch ein
+Name, der auf eine solche zeigt (`intern.fremd.example` auf 192.168.0.5): Der Name wird vorher
+aufgelöst, einmal je Name, und abgelehnt, sobald eine seiner Adressen nicht öffentlich ist. Ein
+Name, der sich hier nicht auflösen lässt (ein Proxy löst ihn auf), wird nicht abgelehnt. Eine
 Antwort über 1 MB wird auch dann nicht angeboten, wenn die Version darin steht, weil *Versionen
 prüfen* sie ebenfalls nicht läse; ein Hinweis sagt es.
 

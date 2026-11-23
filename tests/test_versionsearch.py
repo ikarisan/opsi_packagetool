@@ -21,10 +21,26 @@ from unittest.mock import patch
 from test_downloadurl import _load
 
 VS = _load("versionsearch", "versionsearch.py")
+_real_resolve = VS._resolve      # vor setUpModule, das die Vorgabe sperrt
 VC = _load("versioncheck", "versioncheck.py")
 PROBE_DIR = os.path.join(os.path.dirname(__file__), "..", "bin", "win")
 
 BASE = "https://v.example/download"
+
+
+def _no_real_dns(host):
+    raise AssertionError("echte DNS-Abfrage im Test: " + host)
+
+
+def setUpModule():
+    """Jeder Test, der einen Namen aufloesen laesst, sagt selbst, wohin er zeigt."""
+    global _dns_guard
+    _dns_guard = patch.object(VS, "_resolve", _no_real_dns)
+    _dns_guard.start()
+
+
+def tearDownModule():
+    _dns_guard.stop()
 
 
 def doc(text, url=BASE, role=None, via=""):
@@ -164,6 +180,91 @@ class AddressTest(unittest.TestCase):
         self.assertFalse(VS.is_volatile("https://x.example/v1.2.3/data.json"))
         self.assertFalse(VS.is_volatile("https://x.example/a.12345678.js"))   # nur Ziffern
         self.assertFalse(VS.is_volatile("https://x.example/a.abcdefab.js"))   # nur Buchstaben
+
+
+def names(mapping):
+    """Ein Aufloeser, der nur kennt, was in mapping steht: Name -> Liste von Adressen."""
+    calls = []
+
+    def resolve(host):
+        calls.append(host)
+        return list(mapping.get(host, []))
+
+    resolve.calls = calls
+    return resolve
+
+
+class NameResolutionTest(unittest.TestCase):
+    """Ein Name sagt nichts darueber, wohin er fuehrt: intern.fremd.example kann auf 192.168.0.5 zeigen."""
+
+    def allowed(self, url, mapping, start="example.com"):
+        return VS._allowed(url, start, names(mapping))
+
+    def test_name_pointing_to_a_private_address_is_refused(self):
+        for address in ("10.0.0.5", "192.168.201.6", "172.16.0.1", "127.0.0.1",
+                        "169.254.169.254", "::1", "fd00::1", "fe80::1%eth0", "100.64.0.1"):
+            self.assertFalse(self.allowed("https://rebind.example/x.json",
+                                          {"rebind.example": [address]}), address)
+
+    def test_one_private_address_among_public_ones_is_enough(self):
+        self.assertFalse(self.allowed("https://mixed.example/x",
+                                      {"mixed.example": ["93.184.216.34", "10.0.0.5"]}))
+
+    def test_name_pointing_to_public_addresses_is_allowed(self):
+        self.assertTrue(self.allowed("https://cdn.example/x",
+                                     {"cdn.example": ["93.184.216.34", "2606:2800:220:1::1"]}))
+
+    def test_unresolvable_name_is_not_refused(self):
+        # Ein Proxy loest den Namen selbst auf; ohne Proxy scheitert der Abruf ohnehin.
+        self.assertTrue(self.allowed("https://only-via-proxy.example/x", {}))
+
+    def test_garbage_from_the_resolver_is_refused(self):
+        self.assertFalse(self.allowed("https://odd.example/x", {"odd.example": ["kein-text"]}))
+
+    def test_the_page_itself_and_literal_addresses_are_not_looked_up(self):
+        resolve = names({"example.com": ["10.0.0.5"]})
+        self.assertTrue(VS._allowed("https://example.com/x", "example.com", resolve))
+        for url in ("http://10.0.0.1/x", "http://[::1]/x", "http://localhost/x",
+                    "http://app.localhost/x", "https://93.184.216.34/x"):
+            VS._allowed(url, "example.com", resolve)
+        self.assertEqual(resolve.calls, [])
+
+    def test_a_page_in_a_private_network_may_use_its_own_name(self):
+        resolve = names({"intern.firma.example": ["10.0.0.5"]})
+        self.assertTrue(VS._allowed("https://intern.firma.example/x", "intern.firma.example",
+                                    resolve))
+
+    def test_default_resolver_returns_addresses_as_text(self):
+        with patch.object(VS.socket, "getaddrinfo", return_value=[
+                (2, 1, 6, "", ("93.184.216.34", 0)), (10, 1, 6, "", ("2606:2800::1", 0, 0, 0)),
+                (2, 1, 6, "", ("93.184.216.34", 0))]):
+            found = _real_resolve("x.example")
+        self.assertEqual(found, ["2606:2800::1", "93.184.216.34"])
+
+    def test_default_resolver_gives_nothing_when_the_lookup_fails(self):
+        with patch.object(VS.socket, "getaddrinfo", side_effect=OSError("kein DNS")):
+            self.assertEqual(_real_resolve("x.example"), [])
+        with patch.object(VS.socket, "getaddrinfo", side_effect=UnicodeError("idna")):
+            self.assertEqual(_real_resolve("x.example"), [])
+
+    def test_collect_does_not_fetch_what_a_foreign_name_points_to_in_the_own_network(self):
+        page = ('<html><script src="https://rebind.example/evil.js"></script>'
+                '<script src="https://cdn.example/lib.js"></script></html>')
+        net = FakeNet({BASE: page, "https://cdn.example/lib.js": ""})
+        mapping = {"rebind.example": ["192.168.201.6"], "cdn.example": ["93.184.216.34"]}
+        with patch.object(VS, "_resolve", names(mapping)):
+            documents, _notes = VS.collect(BASE, fetch=net)
+        self.assertEqual(net.calls, [BASE, "https://cdn.example/lib.js"])
+        self.assertEqual(len(documents), 2)
+
+    def test_collect_asks_once_per_name(self):
+        page = ('<html><script src="https://cdn.example/a.js"></script>'
+                '<script src="https://cdn.example/b.js"></script></html>')
+        net = FakeNet({BASE: page, "https://cdn.example/a.js": "", "https://cdn.example/b.js": ""})
+        resolve = names({"cdn.example": ["93.184.216.34"]})
+        with patch.object(VS, "_resolve", resolve):
+            VS.collect(BASE, fetch=net)
+        self.assertEqual(resolve.calls, ["cdn.example"])
 
 
 # ---------------------------------------------------------------------
