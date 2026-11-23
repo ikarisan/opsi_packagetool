@@ -1353,6 +1353,16 @@ keeps the file name and size in `check.json` (`download_probe`). ≠ appears whe
   already local. Then there is (as yet) no installer for that version - 3.13.18 was published
   as source only - and *Von URL laden* would fetch the old state again and again.
 
+**Same file, different notation.** Sometimes the check source reads the right release and the
+MSI simply writes it differently. Eclipse Temurin: the patch release 21.0.13.1+2 is 21.0.13.10002
+in the MSI, but the API reports 21.0.13.1.2 (and 21.0.12.1+1 was 21.0.12.101 - the padding
+changes from release to release, so no rule can reproduce it). If the vendor delivers exactly the
+local file (same name and size) and its name contains the reported version's numbers (at least
+three, in this order), the column between *Version Hersteller* and *Version lokal* shows ✓
+instead of an arrow, its mouse-over says why, and the source is not reported as lagging behind.
+A source that reads the wrong place doesn't qualify: python-3.13.17-amd64.exe doesn't contain
+3.13.9.
+
 Afterwards what counts is what *Analysieren* finds in the file, not the check source. An
 ordinary update (source newer than local) is not flagged; the *Version Hersteller* column
 shows it. The comparison only holds for a file that came from the vendor's address: one you
@@ -3749,6 +3759,16 @@ Download) und hält Dateiname und Größe in `check.json` fest (`download_probe`
 * die Quelle **mehr** meldet als lokal, die Adresse aber weiter dieselbe Datei liefert, die schon
   lokal liegt. Dann gibt es zu dieser Version dort (noch) keinen Installer - 3.13.18 erschien nur
   als Quelltext -, und *Von URL laden* holte immer wieder den alten Stand.
+
+**Dieselbe Datei, andere Schreibweise.** Manchmal liest die Prüfquelle den richtigen Release, und
+die MSI schreibt ihn nur anders. Eclipse Temurin: Der Patch-Release 21.0.13.1+2 ist in der MSI
+21.0.13.10002, die API meldet aber 21.0.13.1.2 (und 21.0.12.1+1 war 21.0.12.101 - die Füllbreite
+wechselt von Release zu Release, keine Regel kann das nachbilden). Liefert der Hersteller genau die
+lokale Datei aus (gleicher Name und gleiche Größe) und nennt ihr Name die Zahlen der gemeldeten
+Version (mindestens drei, in dieser Reihenfolge), zeigt die Spalte zwischen *Version Hersteller*
+und *Version lokal* ein ✓ statt eines Pfeils, ihr Mouse-Over sagt warum, und die Quelle gilt nicht
+als hinterherhinkend. Eine Quelle, die an der falschen Stelle liest, besteht das nicht:
+python-3.13.17-amd64.exe enthält nicht 3.13.9.
 
 Maßgeblich ist danach, was *Analysieren* in der Datei findet, nicht die Prüfquelle. Ein
 gewöhnliches Update (Quelle neuer als lokal) wird nicht markiert; das zeigt die Spalte

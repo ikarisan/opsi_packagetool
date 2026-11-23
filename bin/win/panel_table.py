@@ -113,6 +113,23 @@ WIDTHS = {"type": 85, "url": 50, "vendor": 120, "vendor_local": 34,
           "probe": 85}
 
 
+# Der Mouse-Over-Text der Spalte zwischen "Version Hersteller" und "Version lokal".
+VENDOR_TEXTS = {
+    status.V_SAME[0]: "Das Paket ist auf dem Stand des Herstellers.",
+    status.V_NEWER[0]: "Beim Hersteller gibt es eine neuere Version. „Von URL "
+                       "laden“ und „Analysieren“ stehen an.",
+    status.V_OLDER[0]: "Lokal liegt eine neuere Version als beim Hersteller - "
+                       "etwa eine Vorabfassung oder eine zurückgezogene Version.",
+    "?": "Die Versionen lassen sich nicht vergleichen, weil eine davon "
+         "nicht lesbar ist.",
+}
+# Statt des Pfeils bei gleicher Datei und anderer Schreibweise.
+NOTATION_NOTE = ("✓ Dieselbe Datei: Der Hersteller liefert genau die lokale Datei, und "
+                 "ihr Name nennt die gemeldete Version. Die Zahlen unterscheiden sich "
+                 "nur in der Schreibweise - die MSI führt die Version anders als die "
+                 "Prüfquelle. Es gibt nichts zu laden.")
+
+
 class ProductTable:
     """
     Die Produktliste als eigenes Ding.
@@ -171,6 +188,7 @@ class ProductTable:
         # zum Zeichen in der Spalte Download (Mouse-Over) und ob es
         # ueberhaupt etwas zu laden gibt (Ausgrauen des Knopfes).
         self.download_notes = {}
+        self.vendor_notes = {}
         self.fetchable = set()
         # Je lokales Produkt die Zeichen der Vergleichsspalten - fuer
         # "Ausstehendes" (panel_pending.plan()).
@@ -224,6 +242,7 @@ class ProductTable:
         queried = self.queried
         seen = set()
         self.download_notes = {}
+        self.vendor_notes = {}
         self.fetchable = set()
         self.pending_rows = []
         try:
@@ -271,6 +290,12 @@ class ProductTable:
                 uploaded.get("built") if uploaded else None)
             values["vendor_local"], cells["vendor_local"] = (
                 status.comparison_vendor(values["vendor"], values["version"]))
+            if (info["vendor_notation"]
+                    and values["vendor_local"] in (status.V_NEWER[0], status.V_OLDER[0])):
+                # Dieselbe Datei, nur anders geschrieben: kein Pfeil. Die Zelle
+                # sagt es, sonst fragt man sich, warum die Zahlen nicht gleich sind.
+                values["vendor_local"], cells["vendor_local"] = status.V_SAME
+                self.vendor_notes[product_id] = NOTATION_NOTE
             values["url"] = info["download"]
             cells["url"] = info["download_tag"]
             self.download_notes[product_id] = info["download_note"]
@@ -415,15 +440,8 @@ class ProductTable:
             # Je Zeile ein eigener Text: er nennt die Versionsnummer in
             # genau dieser Adresse bzw. die zuletzt ermittelte Adresse.
             "url": lambda line, _content: self.download_notes.get(line, ""),
-            "vendor_local": {
-                status.V_SAME[0]: "Das Paket ist auf dem Stand des Herstellers.",
-                status.V_NEWER[0]: "Beim Hersteller gibt es eine neuere Version. „Von URL "
-                            "laden“ und „Analysieren“ stehen an.",
-                status.V_OLDER[0]: "Lokal liegt eine neuere Version als beim Hersteller - "
-                             "etwa eine Vorabfassung oder eine zurückgezogene Version.",
-                "?": "Die Versionen lassen sich nicht vergleichen, weil eine davon "
-                     "nicht lesbar ist.",
-            },
+            "vendor_local": lambda line, content: (
+                self.vendor_notes.get(line) or VENDOR_TEXTS.get(content, "")),
             "local_server": {
                 status.V_SAME[0]: "Stimmt mit dem OPSI-Paket auf dem Server überein.",
                 status.V_BUILD[0]: "Dateien übertragen, aber „Paket bauen“ muss "

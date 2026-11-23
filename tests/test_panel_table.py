@@ -147,6 +147,74 @@ class ProductTableTest(unittest.TestCase):
         self.assertEqual(self.column('alpha', 'vendor'), '1.2 ?')
         self.assertEqual(self.column('alpha', 'vendor_local'), '?')
 
+    JRE_NAME = 'OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.msi'
+
+    def jre(self, vendor='21.0.13.1.2', delivered=JRE_NAME):
+        """
+        Eclipse Temurin 21.0.13.1+2: die MSI fuehrt 21.0.13.10002, die Pruefquelle
+        meldet 21.0.13.1.2, und beim Hersteller liegt die lokale Datei.
+        """
+        self.product('jre', '21.0.13.10002', 1)
+        self.write(os.path.join('products', 'jre', 'probe.json'),
+                   '{"version": "21.0.13.10002", "size": 2048, "installer": "jre.msi", '
+                   '"vendor_filename": "%s", "vendor_filename_size": 2048}' % self.JRE_NAME)
+        self.write(os.path.join('products', 'jre', 'check.json'),
+                   '{"version": "%s", "error": "", "download_error": "", '
+                   '"download_probe": {"name": "%s", "size": 2048}}' % (vendor, delivered))
+
+    def test_gleiche_datei_in_anderer_schreibweise_zeigt_keinen_pfeil(self):
+        self.jre()
+        self.table.refresh()
+        self.assertEqual(self.column('jre', 'vendor'), '21.0.13.1.2')
+        self.assertEqual(self.column('jre', 'version'), '21.0.13.10002-1')
+        self.assertEqual(self.column('jre', 'vendor_local'), STATUS.V_SAME[0])
+        self.assertIn('Dieselbe Datei', self.table.vendor_notes['jre'])
+
+    def test_gleiche_datei_bei_neuerer_zahl_zeigt_ebenfalls_keinen_pfeil(self):
+        # Die Schreibweise kann auch "mehr" ergeben: 21.0.13.1.2 gegen 21.0.13.1.
+        self.jre()
+        self.write(os.path.join('products', 'jre', 'product.toml'),
+                   '[source]\ninstaller = "files/jre.msi"\ntype = "msi"\n'
+                   'version = "21.0.13.1"\n\n[package]\nversion = 1\n')
+        self.table.refresh()
+        self.assertEqual(STATUS.comparison_vendor('21.0.13.1.2', '21.0.13.1')[0],
+                         STATUS.V_NEWER[0])
+        self.assertEqual(self.column('jre', 'vendor_local'), STATUS.V_SAME[0])
+
+    def test_der_hinweis_zur_schreibweise_bleibt_nicht_stehen(self):
+        self.jre()
+        self.table.refresh()
+        self.assertIn('jre', self.table.vendor_notes)
+        self.jre(delivered='OpenJDK21U-jre_x64_windows_hotspot_21.0.14_7.msi')
+        self.table.refresh()
+        self.assertNotIn('jre', self.table.vendor_notes)
+
+    def test_liest_die_regel_daneben_bleibt_der_pfeil(self):
+        # Die Quelle meldet 3.13.9, der Dateiname (= die lokale Datei) nennt 21.0.13.1.2.
+        self.jre(vendor='3.13.9', delivered=self.JRE_NAME)
+        self.table.refresh()
+        self.assertEqual(self.column('jre', 'vendor_local'), STATUS.V_OLDER[0])
+        self.assertNotIn('jre', self.table.vendor_notes)
+
+    def test_andere_datei_beim_hersteller_zeigt_den_pfeil(self):
+        self.jre(delivered='OpenJDK21U-jre_x64_windows_hotspot_21.0.14_7.msi')
+        self.table.refresh()
+        self.assertEqual(self.column('jre', 'vendor_local'), STATUS.V_OLDER[0])
+
+    def test_mouse_over_nennt_die_schreibweise_je_zeile(self):
+        self.jre()
+        self.product('alpha', '1.2', 3)
+        self.write(os.path.join('products', 'alpha', 'check.json'),
+                   '{"version": "1.2", "error": ""}')
+        self.table.refresh()
+        with patch.object(TABLE.widgets_mod, 'HeadingNotes') as notes:
+            self.table.notes(lambda *_args: None)
+        text = notes.call_args.kwargs['cells']['vendor_local']
+        self.assertIn('Dieselbe Datei', text('jre', STATUS.V_SAME[0]))
+        self.assertEqual(text('alpha', STATUS.V_SAME[0]),
+                         TABLE.VENDOR_TEXTS[STATUS.V_SAME[0]])
+        self.assertEqual(text('alpha', STATUS.V_NEWER[0]), TABLE.VENDOR_TEXTS[STATUS.V_NEWER[0]])
+
     def test_invalid_boolean_is_visible_without_breaking_table_refresh(self):
         self.write(os.path.join('products', 'alpha', 'product.toml'),
                    '[product]\nlicenseRequired = "false"\n'

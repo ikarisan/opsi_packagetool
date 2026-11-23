@@ -663,6 +663,79 @@ def _megabytes(size):
     return "{0:.1f} MB".format(size / 1048576)
 
 
+# So viele Zahlen muss eine Version mindestens haben, damit ihr Auftauchen im
+# Dateinamen etwas beweist. "3.13" steht auch in python-3.13.17-amd64.exe.
+RELEASE_NUMBERS = 3
+
+
+def carries_version(name, version):
+    """
+    Ob ein Dateiname die Zahlen einer Version nennt - hintereinander und in
+    dieser Reihenfolge.
+
+    OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.msi nennt 21.0.13.1.2,
+    obwohl zwischen der 1 und der 2 ein Unterstrich steht und davor "21" und
+    "64" anderes bedeuten. python-3.13.17-amd64.exe nennt dagegen nicht
+    3.13.9: dort liest die Pruefregel die falsche Stelle.
+
+    @param name    Dateiname beim Hersteller
+    @param version die gemeldete Version
+    @return True, wenn mindestens RELEASE_NUMBERS Zahlen darin stehen
+    """
+    wanted = tuple(int(number) for number in re.findall(r"\d+", str(version or "")))
+    have = tuple(int(number) for number in re.findall(r"\d+", str(name or "")))
+    if len(wanted) < RELEASE_NUMBERS:
+        return False
+    return any(have[start:start + len(wanted)] == wanted
+               for start in range(len(have) - len(wanted) + 1))
+
+
+def vendor_file_is_local(check, local):
+    """
+    Ob die Datei, die der Hersteller jetzt unter der Adresse ausliefert,
+    genau die lokale ist: derselbe Name und, wo bekannt, dieselbe Groesse.
+
+    Das gilt nur, wo sich die lokale Datei sicher einer Herstellerdatei
+    zuordnen laesst (siehe source_lag) und nie fuer Archive.
+
+    @param check Inhalt von check.json
+    @param local wie bei source_lag()
+    @return True oder False
+    """
+    probe = check.get("download_probe")
+    if check.get("download_error") or not isinstance(probe, dict) or not probe:
+        return False
+    name = str(probe.get("name") or "").strip()
+    known = str(local.get("name") or "").strip()
+    kept = int(local.get("size") or 0)
+    if (not name or name.lower().endswith(".zip") or not known or not kept
+            or kept != int(local.get("installer_size") or 0)):
+        return False
+    size = int(probe.get("size") or 0)
+    return name == known and (not size or size == kept)
+
+
+def vendor_notation_only(check, local, vendor):
+    """
+    Ob sich "Version Hersteller" und "Version lokal" nur in der Schreibweise
+    unterscheiden: dieselbe Datei, und ihr Name nennt die gemeldete Version.
+
+    Die Pruefregel liest dann den richtigen Release; die MSI fuehrt ihn bloss
+    anders. Gemessen an Eclipse Temurin: der Release 21.0.13.1+2 steht in der
+    MSI als 21.0.13.10002, der 21.0.12.1+1 als 21.0.12.101 - die Fuellbreite
+    wechselt, und keine Regel kann das nachbilden. Ein Zeichen "Hersteller
+    aelter" oder "Hersteller neuer" waere hier falsch.
+
+    @param check  Inhalt von check.json
+    @param local  wie bei source_lag()
+    @param vendor die gemeldete Version
+    @return True, wenn nur die Schreibweise abweicht
+    """
+    if not vendor or not vendor_file_is_local(check, local):
+        return False
+    return carries_version(str(check["download_probe"].get("name") or ""), vendor)
+
+
 def source_lag(source, check, local):
     """
     Ob die Prüfquelle der Datei beim Hersteller hinterherhinkt - ein Text,
@@ -726,7 +799,9 @@ def source_lag(source, check, local):
     local_version = str(local.get("version") or "").strip()
     relation = (comparison_vendor(vendor, local_version)[0]
                 if vendor and local_version else "")
-    if relation == V_OLDER[0]:
+    # Nennt der Name der Datei die gemeldete Version, liest die Regel den
+    # richtigen Release - dann ist "weniger" nur eine andere Schreibweise.
+    if relation == V_OLDER[0] and not carries_version(name, vendor):
         return ("Die Prüfquelle meldet nur {0}, die lokale Datei ({1}) trägt aber {2}. "
                 "Die Quelle liefert vermutlich nicht die neueste Version: sie hinkt "
                 "hinterher, oder die Regel liest die falsche Stelle (etwa einen "
@@ -1011,6 +1086,7 @@ def product_status(product_id, dist_dir=None):
         "needs_installer": True,
         "download": "", "download_tag": "", "download_note": "",
         "can_fetch": False, "url_warning": "", "source_lag": "",
+        "vendor_notation": False,
         "problem": "",
         "vendor": "", "vendor_checked": "", "vendor_error": "",
     }
@@ -1081,10 +1157,14 @@ def product_status(product_id, dist_dir=None):
     # fuer dieses Produkt ueberhaupt etwas zu tun hat.
     vendor_char = comparison_vendor(info["vendor"], info["version"])[0]
     if info["needs_installer"]:
-        info["source_lag"] = source_lag(source, check_result, {
+        local_file = {
             "name": probe_data.get("vendor_filename", ""),
             "size": probe_data.get("vendor_filename_size", 0),
-            "installer_size": size, "version": info["version"]})
+            "installer_size": size, "version": info["version"]}
+        info["source_lag"] = source_lag(source, check_result, local_file)
+        if not info["vendor_error"]:
+            info["vendor_notation"] = vendor_notation_only(
+                check_result, local_file, info["vendor"])
     (info["download"], info["download_tag"],
      info["download_note"]) = download_state(
         source, check_result, vendor_char, info["needs_installer"],

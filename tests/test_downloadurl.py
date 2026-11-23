@@ -1596,6 +1596,30 @@ class SourceLagTest(unittest.TestCase):
         self.assertEqual(self.lag({"name": "python-3.13.17-amd64.exe", "size": 1000},
                                   version="3.13.17150", local=self.PYTHON), "")
 
+    # Eclipse Temurin: der Release 21.0.13.1+2 steht in der MSI als 21.0.13.10002.
+    JRE_NAME = "OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.msi"
+    JRE = {"name": JRE_NAME, "size": 35024896, "installer_size": 35024896,
+           "version": "21.0.13.10002"}
+
+    def test_andere_schreibweise_bei_gleicher_datei_ist_kein_befund(self):
+        # Die Regel liest den richtigen Release (der Name nennt 21.0.13.1.2);
+        # die MSI schreibt ihn nur anders. "hinkt hinterher" waere falsch.
+        self.assertEqual(self.lag({"name": self.JRE_NAME, "size": 35024896},
+                                  version="21.0.13.1.2", local=self.JRE), "")
+
+    def test_andere_schreibweise_aendert_nichts_am_python_fall(self):
+        # Hier nennt der Name 3.13.17, die Quelle aber 3.13.9: die Regel liest daneben.
+        text = self.lag({"name": "python-3.13.17-amd64.exe", "size": 1000},
+                        version="3.13.9", local=self.PYTHON)
+        self.assertIn("hinkt hinterher", text)
+
+    def test_andere_schreibweise_und_neue_datei_bleibt_ein_befund(self):
+        # Die Datei ist eine andere als lokal, und die Quelle meldet "weniger":
+        # das Zeichen der Spalte Version zeigt es nicht, also sagt es dieser Text.
+        text = self.lag({"name": "OpenJDK21U-jre_x64_windows_hotspot_21.0.12.1_1.msi",
+                         "size": 35000000}, version="21.0.12.1.1", local=self.JRE)
+        self.assertIn("andere Datei", text)
+
     def test_ohne_zuordnung_zur_lokalen_datei_kein_befund_zu_alter_quelle(self):
         local = dict(self.PYTHON, installer_size=999)       # von Hand ausgetauscht
         self.assertEqual(self.lag({"name": "Setup.exe", "size": 5},
@@ -1609,6 +1633,70 @@ class SourceLagTest(unittest.TestCase):
     def test_ohne_kopfprobe(self):
         self.assertEqual(STATUS.source_lag({}, {"version": "1"}, self.LOCAL), "")
         self.assertEqual(STATUS.source_lag({}, {"download_probe": "x"}, self.LOCAL), "")
+
+
+class ReleaseInNameTest(unittest.TestCase):
+    """carries_version() und vendor_notation_only(): dieselbe Datei, nur anders geschrieben."""
+
+    JRE_NAME = SourceLagTest.JRE_NAME
+
+    def test_zahlen_hintereinander_im_namen(self):
+        self.assertTrue(STATUS.carries_version(self.JRE_NAME, "21.0.13.1.2"))
+        self.assertTrue(STATUS.carries_version("Git-2.56.0.2-64-bit.exe", "2.56.0.2"))
+        self.assertTrue(STATUS.carries_version("python-3.13.17-amd64.exe", "3.13.17"))
+
+    def test_die_falsche_version_steht_nicht_im_namen(self):
+        self.assertFalse(STATUS.carries_version("python-3.13.17-amd64.exe", "3.13.9"))
+        self.assertFalse(STATUS.carries_version(self.JRE_NAME, "21.0.13.100000002"))
+
+    def test_reihenfolge_zaehlt(self):
+        self.assertFalse(STATUS.carries_version(self.JRE_NAME, "21.0.13.2.1"))
+
+    def test_ein_zweig_oder_zwei_zahlen_beweisen_nichts(self):
+        self.assertFalse(STATUS.carries_version("python-3.13.17-amd64.exe", "3.13"))
+        self.assertFalse(STATUS.carries_version("Firefox Setup 156.0.msi", "156.0"))
+
+    def test_nichts_ist_kein_treffer(self):
+        for name, version in ((None, "1.2.3"), ("a-1.2.3.msi", None), ("", ""), ("a.msi", "")):
+            self.assertFalse(STATUS.carries_version(name, version), (name, version))
+
+    LOCAL = {"name": JRE_NAME, "size": 100, "installer_size": 100, "version": "21.0.13.10002"}
+
+    def notation(self, probe, vendor="21.0.13.1.2", local=None, **extra):
+        check = {"version": vendor, "error": "", "download_error": "", "download_probe": probe}
+        check.update(extra)
+        return STATUS.vendor_notation_only(check, self.LOCAL if local is None else local, vendor)
+
+    def test_dieselbe_datei_mit_der_gemeldeten_version_im_namen(self):
+        self.assertTrue(self.notation({"name": self.JRE_NAME, "size": 100}))
+
+    def test_unbekannte_groesse_beim_hersteller_genuegt_der_name(self):
+        self.assertTrue(self.notation({"name": self.JRE_NAME, "size": 0}))
+
+    def test_andere_groesse_ist_eine_andere_datei(self):
+        self.assertFalse(self.notation({"name": self.JRE_NAME, "size": 101}))
+
+    def test_anderer_name_ist_eine_andere_datei(self):
+        self.assertFalse(self.notation(
+            {"name": "OpenJDK21U-jre_x64_windows_hotspot_21.0.14_7.msi", "size": 100},
+            vendor="21.0.14.7"))
+
+    def test_die_regel_liest_daneben(self):
+        local = dict(self.LOCAL, name="python-3.13.17-amd64.exe", version="3.13.17150.0")
+        self.assertFalse(self.notation({"name": "python-3.13.17-amd64.exe", "size": 100},
+                                       vendor="3.13.9", local=local))
+
+    def test_ohne_vendor_ohne_zuordnung_ohne_probe_und_bei_fehlern(self):
+        probe = {"name": self.JRE_NAME, "size": 100}
+        self.assertFalse(self.notation(probe, vendor=""))
+        self.assertFalse(self.notation(probe, local=dict(self.LOCAL, installer_size=99)))
+        self.assertFalse(self.notation(probe, local={}))
+        self.assertFalse(self.notation({}))
+        self.assertFalse(self.notation(probe, download_error="404"))
+
+    def test_archive_werden_nicht_verglichen(self):
+        self.assertFalse(self.notation({"name": "jre-21.0.13.1.2.zip", "size": 100},
+                                       local=dict(self.LOCAL, name="jre-21.0.13.1.2.zip")))
 
 
 class LagColumnTest(unittest.TestCase):
