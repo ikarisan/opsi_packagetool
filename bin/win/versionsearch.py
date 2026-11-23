@@ -149,7 +149,13 @@ TAG_NEAR = 80
 # Eine Version im Text: Zahlen mit EINEM Trennzeichen. Gemischt wird
 # nicht - in "Git-2.47.0-64-bit" ist 2.47.0 die Version und nicht
 # 2.47.0-64.
-_TOKEN = re.compile(r"\d+(?:\.\d+)+|\d+(?:_\d+)+|\d+(?:-\d+)+")
+#
+# Das (?<!\d) vorn ist keine Zierde: ohne es versucht der Ausdruck in einer
+# langen Ziffernfolge ("1234567890..." - eingebettete Daten) an JEDER Stelle,
+# die ganze Rest-Folge zu verbrauchen und wieder abzugeben. Das waechst mit
+# dem Quadrat; gemessen: 400 000 Zeichen brauchten ueber 40 Sekunden. Eine
+# Version beginnt ohnehin nicht mitten in einer Zahl.
+_TOKEN = re.compile(r"(?<!\d)(?:\d+(?:\.\d+)+|\d+(?:_\d+)+|\d+(?:-\d+)+)")
 
 # Was im Ausdruck die Version einfaengt, wenn sie mit Punkten dasteht.
 CAPTURE = r"(\d+(?:\.\d+)+)"

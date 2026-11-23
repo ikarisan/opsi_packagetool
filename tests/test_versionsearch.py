@@ -268,6 +268,58 @@ class NameResolutionTest(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------
+# Laufzeit
+# ---------------------------------------------------------------------
+
+# Der Ausdruck, bevor ihm (?<!\d) vorangestellt wurde.
+_OLD_TOKEN = re.compile(r"\d+(?:\.\d+)+|\d+(?:_\d+)+|\d+(?:-\d+)+")
+
+SLOW_CHILD = r"""
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import versionsearch as vs
+digits = "1234567890" * 40000
+text = "<html><body>" + digits + "<p>Version   3.72.0 released</p>" + digits + "</body></html>"
+document = {"url": "https://v.example/p", "text": text, "role": vs.PAGE, "via": "",
+            "bytes": len(text), "note": ""}
+started = time.time()
+candidates, _notes = vs.analyse([document], "3.72.0")
+print(len(candidates), round(time.time() - started, 1))
+"""
+
+
+class RunTimeTest(unittest.TestCase):
+    """
+    Eine lange Ziffernfolge (eingebettete Daten) darf die Suche nicht lahmlegen.
+
+    Der Token-Ausdruck verbrauchte in "1234567890..." an jeder Stelle die ganze
+    Rest-Folge und gab sie wieder ab - quadratisch. Gemessen: 400 000 Zeichen
+    brauchten ueber 40 Sekunden.
+    """
+
+    def test_token_finds_what_it_found_before(self):
+        import random
+        rnd = random.Random(2026)
+        for _ in range(3000):
+            text = "".join(rnd.choice("0123456789..__-- ab") for _ in range(rnd.randint(0, 40)))
+            self.assertEqual([m.span() for m in VS._TOKEN.finditer(text)],
+                             [m.span() for m in _OLD_TOKEN.finditer(text)], text)
+
+    def test_a_long_run_of_digits_is_not_quadratic(self):
+        # In einem eigenen Prozess mit Zeitgrenze: kippt es zurueck, haengt sonst die ganze Suite.
+        import subprocess
+        try:
+            run = subprocess.run([sys.executable, "-I", "-c", SLOW_CHILD, PROBE_DIR],
+                                 capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            self.fail("Die Suche braucht auf 800 000 Ziffern ueber 30 Sekunden.")
+        self.assertEqual(run.returncode, 0, run.stderr[-300:])
+        found, seconds = run.stdout.split()
+        self.assertGreaterEqual(int(found), 1)
+        self.assertLess(float(seconds), 20)
+
+
+# ---------------------------------------------------------------------
 # Sammeln
 # ---------------------------------------------------------------------
 
