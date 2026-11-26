@@ -1,12 +1,12 @@
 {
-  "checked_at": "2026-11-16T07:39:28",
+  "checked_at": "2026-11-25T15:33:44",
   "download_error": "",
   "download_probe": {
-    "name": "TortoiseGit-2.19.1.0-64bit.msi",
-    "size": 19222528
+    "name": "TortoiseGit-2.19.2.0-64bit.msi",
+    "size": 18575360
   },
-  "download_url": "https://download.tortoisegit.org/tgit/2.19.0.0/TortoiseGit-2.19.1.0-64bit.msi",
+  "download_url": "https://download.tortoisegit.org/tgit/2.19.0.0/TortoiseGit-2.19.2.0-64bit.msi",
   "error": "",
   "url": "https://tortoisegit.org/download/",
-  "version": "2.19.1.0"
+  "version": "2.19.2.0"
 }

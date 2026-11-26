@@ -34,6 +34,14 @@ if $DetectMode$ = "kb"
 	Sub_ofw_detect_kb
 endif
 
+; --- 0aa. Erkennung ueber die CBS-Paketidentitaet --------------------
+; Nicht jede MSU fuehrt ihre KB-Nummer im CBS-Paketnamen. Die vollstaendige
+; assemblyIdentity aus der MSU wird exakt mit dem installierten Paketnamen
+; verglichen, damit ein aelteres Rollup derselben Produktfamilie nicht reicht.
+if $DetectMode$ = "package"
+	Sub_ofw_detect_package
+endif
+
 ; --- 0b. Erkennung ueber die BIOS-Version ----------------------------
 ; Eine Firmware steht in keinem Uninstall-Schluessel. Massgeblich ist,
 ; was die laufende Firmware ueber sich selbst meldet.
@@ -309,6 +317,47 @@ else
 endif
 
 ; ---------------------------------------------------------------------
+; Sub_ofw_detect_package
+; Prueft genau die CBS-Paketidentitaet, die beim MSU-Import aus update.xml
+; gelesen wurde. Ein aelteres Rollup derselben Familie reicht nicht.
+; ---------------------------------------------------------------------
+[Sub_ofw_detect_package]
+comment "Erkennung ueber CBS-Paketidentitaet " + $DetectPackageName$ + "."
+Set $OfwList$ = powershellCall('try { $z = @(Get-WindowsPackage -Online -ErrorAction Stop | Where-Object { $_.PackageName -ieq "' + $DetectPackageName$ + '" } | ForEach-Object { [string]$_.PackageState }); "OFW-PAKET-ZUSTAND:" + ($z -join ",") } catch { "OFW-PAKET-FEHLER:" + $_.Exception.Message }')
+Set $OfwTmp$  = takeFirstStringContaining($OfwList$, "OFW-PAKET-ZUSTAND:")
+Set $OfwTmp2$ = takeFirstStringContaining($OfwList$, "OFW-PAKET-FEHLER:")
+if $OfwTmp$ = ""
+	if $OfwTmp2$ = ""
+		LogWarning "ofw: Get-WindowsPackage lieferte keine verwertbare Antwort. Ob " + $DetectPackageName$ + " installiert ist, laesst sich nicht sagen - das Update wird eingespielt, DISM entscheidet selbst."
+	else
+		LogWarning "ofw: Get-WindowsPackage ist gescheitert (" + stringReplace($OfwTmp2$, "OFW-PAKET-FEHLER:", "") + "). Ob " + $DetectPackageName$ + " installiert ist, laesst sich nicht sagen - das Update wird eingespielt, DISM entscheidet selbst."
+	endif
+else
+	Set $OfwTmp$ = trim(stringReplace($OfwTmp$, "OFW-PAKET-ZUSTAND:", ""))
+	if $OfwTmp$ = ""
+		comment $DetectPackageName$ + " ist auf diesem Client nicht als Paket eingetragen."
+	else
+		comment "Zustand des Pakets " + $DetectPackageName$ + ": " + $OfwTmp$
+		Set $OfwTmp2$ = "," + lower($OfwTmp$) + ","
+		if not(strPos($OfwTmp2$, ",installed,") = "0")
+			Set $FoundAny$    = "true"
+			Set $FoundSource$ = "DISM-Paketliste (" + $DetectPackageName$ + ", Zustand Installed)"
+		else
+			if not(strPos($OfwTmp2$, ",superseded,") = "0")
+				Set $FoundAny$    = "true"
+				Set $FoundSource$ = "DISM-Paketliste (" + $DetectPackageName$ + ", Zustand Superseded)"
+			else
+				comment $DetectPackageName$ + " ist eingetragen, aber weder installiert noch ersetzt - es gilt als nicht vorhanden."
+			endif
+		endif
+		if $FoundAny$ = "true"
+			Set $FoundVersion$     = $ProductVersion$
+			Set $FoundDisplayName$ = $ProductName$
+		endif
+	endif
+endif
+
+; ---------------------------------------------------------------------
 ; Sub_ofw_detect_bios
 ; Die Version der laufenden Firmware, wie sie Win32_BIOS meldet - also
 ; das, was auch das BIOS-Setup anzeigt.
@@ -548,10 +597,14 @@ else
 	if $DetectMode$ = "kb"
 		Sub_ofw_decide_first_run_kb
 	else
-		if $DetectMode$ = "bios"
-			Sub_ofw_decide_first_run_bios
+		if $DetectMode$ = "package"
+			Sub_ofw_decide_first_run_package
 		else
-			Sub_ofw_decide_first_run_marker
+			if $DetectMode$ = "bios"
+				Sub_ofw_decide_first_run_bios
+			else
+				Sub_ofw_decide_first_run_marker
+			endif
 		endif
 	endif
 endif
@@ -578,6 +631,16 @@ if $FoundAny$ = "true"
 	comment "Entscheidung: nichts zu tun - " + $SkipReason$ + "."
 else
 	comment "Entscheidung: " + $DetectKb$ + " fehlt - Update wird eingespielt."
+	Set $DoInstall$ = "true"
+endif
+
+[Sub_ofw_decide_first_run_package]
+if $FoundAny$ = "true"
+	Set $OfwSkipped$ = "true"
+	Set $SkipReason$ = $DetectPackageName$ + " ist bereits als Paket installiert"
+	comment "Entscheidung: nichts zu tun - " + $SkipReason$ + "."
+else
+	comment "Entscheidung: CBS-Paket " + $DetectPackageName$ + " fehlt - Update wird eingespielt."
 	Set $DoInstall$ = "true"
 endif
 
@@ -644,10 +707,14 @@ else
 	if $DetectMode$ = "kb"
 		Sub_ofw_verify_reboot_kb
 	else
-		if $DetectMode$ = "bios"
-			Sub_ofw_verify_reboot_bios
+		if $DetectMode$ = "package"
+			Sub_ofw_verify_reboot_package
 		else
-			Sub_ofw_verify_reboot_changed
+			if $DetectMode$ = "bios"
+				Sub_ofw_verify_reboot_bios
+			else
+				Sub_ofw_verify_reboot_changed
+			endif
 		endif
 	endif
 endif
@@ -701,6 +768,13 @@ if $FoundAny$ = "true"
 	Set $OfwTmp2$ = "ja"
 endif
 Set $OfwFailMsg$ = "Das Update wurde eingespielt und der Rechner neu gestartet, aber " + $DetectKb$ + " ist weiterhin nicht als installiertes Paket eingetragen."
+
+[Sub_ofw_verify_reboot_package]
+comment "  erwartet: " + $DetectPackageName$ + " als installiertes Paket   gefunden: " + $FoundSource$
+if $FoundAny$ = "true"
+	Set $OfwTmp2$ = "ja"
+endif
+Set $OfwFailMsg$ = "Das Update wurde eingespielt und der Rechner neu gestartet, aber die CBS-Paketidentitaet " + $DetectPackageName$ + " ist weiterhin nicht als installiertes Paket eingetragen."
 
 ; ---------------------------------------------------------------------
 ; Sub_ofw_verify_reboot_bios

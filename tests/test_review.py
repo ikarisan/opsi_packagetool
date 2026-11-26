@@ -220,6 +220,63 @@ class KbDetectionTest(unittest.TestCase):
         self.assertFalse(any(z.startswith('OFW-KB-ZUSTAND:') for z in output), output)
 
 
+class PackageDetectionTest(unittest.TestCase):
+    PACKAGE = (
+        'Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1')
+
+    def setUp(self):
+        path = os.path.join(os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA',
+                            'ofw-detect.opsiinc')
+        with io.open(path, encoding='utf-8') as handle:
+            text = handle.read()
+        self.block = text.split('\n[Sub_ofw_detect_package]', 1)[1].split('\n[Sub_', 1)[0]
+
+    def execute(self, dummy):
+        import shutil
+        import subprocess
+        powershell = shutil.which('powershell') or shutil.which('pwsh')
+        if not powershell:
+            self.skipTest('PowerShell ist nicht verfuegbar')
+        with tempfile.TemporaryDirectory() as folder:
+            script = os.path.join(folder, 'probe.ps1')
+            with io.open(script, 'w', encoding='utf-8-sig') as handle:
+                handle.write(dummy + '\n' + self.command() + '\n')
+            run = subprocess.run([powershell, '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                                  '-File', script], capture_output=True, text=True,
+                                 timeout=120)
+        return [line.strip() for line in run.stdout.splitlines() if line.strip()]
+
+    @staticmethod
+    def packages(*entries):
+        objects = ', '.join(
+            "[pscustomobject]@{{PackageName='{0}'; PackageState='{1}'}}".format(name, state)
+            for name, state in entries)
+        return ('function Get-WindowsPackage { [CmdletBinding()] param([switch]$Online) '
+                '@(' + objects + ') }')
+
+    def command(self):
+        line = next(z for z in self.block.splitlines() if 'powershellCall(' in z)
+        command = line.split("powershellCall('", 1)[1].rsplit("')", 1)[0]
+        return command.replace("' + $DetectPackageName$ + '", self.PACKAGE)
+
+    def test_exakte_neue_paketversion_zaehlt(self):
+        output = self.execute(self.packages(
+            ('Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9343.3',
+             'Superseded'),
+            (self.PACKAGE, 'Installed')))
+        self.assertIn('OFW-PAKET-ZUSTAND:Installed', output)
+
+    def test_altes_superseded_paket_zaehlt_nicht(self):
+        output = self.execute(self.packages(
+            ('Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9343.3',
+             'Superseded')))
+        self.assertIn('OFW-PAKET-ZUSTAND:', output)
+
+    def test_exakte_superseded_identitaet_zaehlt(self):
+        output = self.execute(self.packages((self.PACKAGE, 'Superseded')))
+        self.assertIn('OFW-PAKET-ZUSTAND:Superseded', output)
+
+
 class ProductFixture(unittest.TestCase):
     """
     Basis fuer alles, was collect() braucht: ein Produkt in einem
@@ -577,6 +634,24 @@ class MsuDetectionRouteTest(ProductFixture):
 
         self.assertEqual(self.error('update'), [])
 
+    def test_dotnet_rollup_mit_cbs_paketidentitaet_ist_in_ordnung(self):
+        self._create('mode = "package"\n'
+                     'packageName = "Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1"')
+
+        self.assertEqual(self.error('update'), [])
+
+    def test_paketmodus_ohne_identitaet_wird_abgelehnt(self):
+        self._create('mode = "package"')
+        error = self.error('update')
+
+        self.assertTrue(any('packageName' in message for message in error))
+
+    def test_ungueltige_cbs_paketidentitaet_wird_abgelehnt(self):
+        self._create('mode = "package"\npackageName = "Package_for_DotNetRollup_481"')
+        error = self.error('update')
+
+        self.assertTrue(any('CBS-Form' in message for message in error))
+
     def test_ohne_beides_bleibt_es_ein_fehler(self):
         self._create('displayName = ""')
         error = self.error('update')
@@ -620,6 +695,15 @@ class MsuDetectionRouteTest(ProductFixture):
         self.assertIn('detect.kb', fields)
         self.assertEqual(fields['detect.kb']['previous'], 'KB5120708')
         self.assertIn('msu', fields['detect.kb']['only_on_installer_type'])
+
+    def test_cbs_paketidentitaet_steht_im_fenster(self):
+        package_name = (
+            'Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1')
+        self._create('mode = "package"\npackageName = "' + package_name + '"')
+        fields = self.fields('update')
+
+        self.assertEqual(fields['detect.packageName']['previous'], package_name)
+        self.assertIn('msu', fields['detect.packageName']['only_on_installer_type'])
 
 
 ONLY_INSTALLABLE = '''\

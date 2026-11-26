@@ -25,6 +25,7 @@ NEW_INFO = {
     "kb": "KB5127648", "version": "2026.10.13", "build": "26200.9711",
     "name": "October", "description": "October KB5127648",
 }
+PACKAGE_NAME = "Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1"
 
 
 class Variable:
@@ -135,6 +136,48 @@ class TargetMetadataTest(MsuFixture):
         self.assertEqual(stored["kb"], NEW_INFO["kb"])
         self.assertEqual(values, dict(NEW_INFO, build="", kb=""))
 
+    def test_package_identity_is_saved_and_used_for_detection(self):
+        package_name = (
+            "Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1")
+        info = dict(NEW_INFO, build="", package_name=package_name)
+        entries = [{"source": self.new, "name": NEW, "target": True,
+                    "info": info}]
+        values = dict(info, product_id="demo", build="", kb="")
+
+        MSU.apply("demo", entries, values, log=lambda text: None)
+
+        with (self.product / "product.toml").open("rb") as handle:
+            config = tomllib.load(handle)
+        stored = json.loads((self.product / "version.json").read_text(encoding="utf-8"))
+        self.assertEqual(config["detect"], {
+            "mode": "package", "packageName": package_name})
+        self.assertEqual(stored["packageName"], package_name)
+        self.assertEqual(stored["files"][0]["metadata"]["packageName"], package_name)
+
+    def test_package_identity_can_replace_missing_kb(self):
+        package_name = (
+            "Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1")
+        values = dict(NEW_INFO, product_id="demo", build="", kb="",
+                      package_name=package_name)
+
+        self.assertEqual(MSU.check(values, [self.new], NEW,
+                                   target_info=values), [])
+
+    def test_conflicting_package_identity_blocks_apply(self):
+        package_name = (
+            "Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1")
+        wrong_name = package_name.replace("10.0.9363.1", "10.0.9000.1")
+        before = (self.product / "version.json").read_bytes()
+        with self.assertRaisesRegex(MSU.MsuError, "Paketidentitaet"):
+            MSU.apply(
+                "demo",
+                [{"source": self.new, "name": NEW, "target": True,
+                                    "info": dict(NEW_INFO, build="", package_name=package_name)}],
+                dict(NEW_INFO, product_id="demo", build="", kb="",
+                     package_name=wrong_name),
+                log=lambda text: None)
+        self.assertEqual((self.product / "version.json").read_bytes(), before)
+
     def test_suggestion_never_borrows_values_from_checkpoint(self):
         plain = self.root / "target-kb5000000.msu"
         plain.write_bytes(b"unknown")
@@ -230,7 +273,7 @@ class MsuDialogLogicTest(MsuFixture):
             "template_var": Variable("demo"), "product_var": Variable("demo"),
             "finding_var": Variable(), "apply_button": Mock(), "items": Mock(),
             "env": types.SimpleNamespace(emit=Mock()),
-            **{name + "_var": Variable() for name in ("version", "build", "kb", "name")},
+            **{name + "_var": Variable() for name in ("version", "build", "kb", "package_name", "name")},
         }
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), "exec"),
              self.namespace)
@@ -277,6 +320,41 @@ class MsuDialogLogicTest(MsuFixture):
         values = self.values()
         for field in ("version", "build", "kb", "description"):
             self.assertEqual(values[field], NEW_INFO[field], field)
+
+    def test_import_reads_package_identity_from_msu(self):
+        info = dict(NEW_INFO, build="", package_name=PACKAGE_NAME)
+        with patch.object(MSU, "knowledge_about", return_value=info):
+            self.call("take_in", [self.new])
+        self.select_target(NEW)
+        self.assertEqual(self.values()["package_name"], PACKAGE_NAME)
+        self.assertEqual(self.namespace["files"][NEW]["info"]["package_name"],
+                         PACKAGE_NAME)
+
+    def test_existing_msu_without_saved_identity_is_analyzed(self):
+        with patch.object(MSU, "package_name_from_msu", return_value=PACKAGE_NAME):
+            self.call("load_existing")
+        self.assertEqual(self.values()["package_name"], PACKAGE_NAME)
+
+    def test_selecting_existing_msu_reads_its_identity(self):
+        self.namespace["files"][OLD]["info"]["package_name"] = ""
+        with patch.object(MSU, "package_name_from_msu", return_value=PACKAGE_NAME):
+            self.select_target(OLD)
+        self.assertEqual(self.values()["package_name"], PACKAGE_NAME)
+
+    def test_save_reload_preserves_package_detection(self):
+        info = dict(NEW_INFO, build="", package_name=PACKAGE_NAME)
+        with patch.object(MSU, "knowledge_about", return_value=info):
+            self.call("take_in", [self.new])
+        self.select_target(NEW)
+        self.namespace["build_var"].set("")
+        self.call("on_input", "build")
+        self.save()
+        self.call("load_existing")
+        with (self.product / "product.toml").open("rb") as handle:
+            config = tomllib.load(handle)
+        self.assertEqual(config["detect"], {
+            "mode": "package", "packageName": PACKAGE_NAME})
+        self.assertEqual(self.values()["package_name"], PACKAGE_NAME)
 
     def test_older_checkpoint_keeps_current_target_and_metadata(self):
         checkpoint = self.download(CHECKPOINT, {
@@ -451,6 +529,10 @@ class MsuTkTest(MsuFixture):
     def add(self, path):
         with patch("tkinter.filedialog.askopenfilenames", return_value=(path,)):
             self.button("Hinzuf\u00fcgen ...").invoke()
+
+    def test_cbs_package_identity_is_visible_and_read_only(self):
+        field = self.field("CBS-Paketidentität:")
+        self.assertEqual(str(field.cget("state")), "readonly")
 
     def test_live_case_updates_fields_and_passes_coherent_description_to_worker(self):
         self.assertEqual(self.field("oder KB-Nummer:").get(), OLD_INFO["kb"])

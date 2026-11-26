@@ -465,7 +465,7 @@ VALID_TYPES = tuple(INSTALLER_TYPES)
 #   ""         die Registry-Kaskade aus ofw-detect (Uninstall-Eintrag,
 #              Programmdatei, opsi-Marker), ggf. vorweg
 #              [detect] versionCommand.
-DETECT_MODES = ("", "osbuild", "kb", "bios")
+DETECT_MODES = ("", "osbuild", "kb", "package", "bios")
 
 
 def resolve_detect_mode(spec, detect):
@@ -493,6 +493,8 @@ def resolve_detect_mode(spec, detect):
     if mode == "osbuild" and not str(detect.get("targetBuild", "")).strip():
         # Kein Zielbuild angegeben - dann ist es kein Kumulativupdate.
         # Was product.toml stattdessen anbietet, entscheidet.
+        if str(detect.get("packageName", "")).strip():
+            return "package"
         if str(detect.get("kb", "")).strip():
             return "kb"
         if str(detect.get("versionCommand", "")).strip():
@@ -518,6 +520,30 @@ def configuration_errors(cfg):
     installer = cfg.get("source", {}).get("installer", "")
     if not isinstance(installer, str) or installer != installer.strip():
         errors.append("[source] installer muss ein Text ohne aeussere Leerzeichen sein.")
+
+    source_type = str(cfg.get("source", {}).get("type", "")).strip()
+    detect = cfg.get("detect", {})
+    package_name = str(detect.get("packageName", "")).strip()
+    if source_type in INSTALLER_TYPES:
+        try:
+            detect_mode = resolve_detect_mode(INSTALLER_TYPES[source_type], detect)
+        except BuildError as exc:
+            errors.append(str(exc))
+            detect_mode = ""
+        if detect_mode == "package":
+            if source_type != "msu":
+                errors.append('Der Erkennungsweg "package" ist nur fuer MSU-Produkte verfuegbar.')
+            if not package_name:
+                errors.append(
+                    'Der Erkennungsweg ist "package", aber [detect] packageName fehlt.')
+        if package_name and not re.fullmatch(
+            r"[A-Za-z0-9._-]+~[0-9A-Fa-f]{16}~[A-Za-z0-9_-]+~"
+            r"[A-Za-z0-9-]*~\d+(?:\.\d+)+",
+                package_name):
+            errors.append(
+                "[detect] packageName hat nicht die erwartete CBS-Form "
+                "Name~PublicKeyToken~Architektur~Sprache~Version: "
+                + package_name)
     return errors
 
 
@@ -2118,6 +2144,7 @@ def _build(root, product_id, build_dir):
     # Client auffallen, und dort als Fehlschlag NACH dem Neustart.
     detect_mode = resolve_detect_mode(spec, detect)
     detect_kb = str(detect.get("kb", "")).strip().upper()
+    detect_package_name = str(detect.get("packageName", "")).strip()
 
     # Laesst sich das Produkt entfernen? Der Typ gibt eine Vorgabe, das
     # Produkt entscheidet. Zwei Dinge haengen daran:
@@ -2158,6 +2185,21 @@ def _build(root, product_id, build_dir):
             '    kb = "KB5120708"    # so, wie sie im Dateinamen des '
             "Updates steht".format(product_id)
         )
+
+    if detect_mode == "package" and not detect_package_name:
+        raise BuildError(
+            'Der Erkennungsweg ist "package", aber [detect] packageName fehlt.\n'
+            "Die CBS-Paketidentitaet steht in der XML-Datei innerhalb der MSU."
+        )
+
+    if detect_package_name and not re.fullmatch(
+            r"[A-Za-z0-9._-]+~[0-9A-Fa-f]{16}~[A-Za-z0-9_-]+~"
+            r"[A-Za-z0-9-]*~\d+(?:\.\d+)+",
+            detect_package_name):
+        raise BuildError(
+            "[detect] packageName hat nicht die erwartete CBS-Form "
+            "Name~PublicKeyToken~Architektur~Sprache~Version: "
+            + detect_package_name)
 
     if detect_kb and not re.fullmatch(r"KB\d{6,8}", detect_kb):
         raise BuildError(
@@ -2258,6 +2300,7 @@ def _build(root, product_id, build_dir):
         set_line("DetectMode", detect_mode),
         set_line("DetectTargetBuild", str(detect.get("targetBuild", ""))),
         set_line("DetectKb", detect_kb),
+        set_line("DetectPackageName", detect_package_name),
         # PowerShell-Zeile, die die installierte Version ausgibt. Fuer
         # Produkte, die keinen Uninstall-Eintrag hinterlassen - etwa
         # Defender-Signaturen. Leer = die Registry-Kaskade entscheidet.

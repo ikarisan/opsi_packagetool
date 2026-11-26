@@ -204,6 +204,10 @@ def show_msu(env):
         selection = items.selection()
         if selection:
             target_name["value"] = selection[0]
+            target = files[target_name["value"]]
+            if not target["info"].get("package_name"):
+                target["info"]["package_name"] = msuimport_mod.package_name_from_msu(
+                    target["source"])
             apply_suggestion()
             draw_items()
 
@@ -232,6 +236,7 @@ def show_msu(env):
     version_var = tk.StringVar()
     build_var = tk.StringVar()
     kb_var = tk.StringVar()
+    package_name_var = tk.StringVar()
     name_var = tk.StringVar()
 
     ttk.Label(specs, text="Version (Erscheinungsdatum):").grid(
@@ -242,11 +247,8 @@ def show_msu(env):
               text="JJJJ.MM.TT, z. B. 2026.06.09").grid(
         row=0, column=2, sticky="w", padx=(8, 0))
 
-    # Zwei Wege, dasselbe zu erkennen, und ein Produkt braucht genau
-    # einen davon. Nur ein Kumulativupdate hinterlaesst eine neue
-    # Windows-Buildnummer; ein .NET-Rollup oder ein
-    # Servicing-Stack-Update aendert sie nicht. Fuer die wird
-    # gefragt, ob DISM das Paket als installiert fuehrt.
+    # Kumulativupdates werden ueber den Build, andere Updates bevorzugt
+    # ueber ihre CBS-Paketidentitaet erkannt. Die KB bleibt Rueckfallweg.
     ttk.Label(specs, text="Ziel-Buildnummer:").grid(
         row=1, column=0, sticky="w", pady=3)
     ttk.Entry(specs, textvariable=build_var, width=20).grid(
@@ -265,10 +267,19 @@ def show_msu(env):
                    "sie aendern den Windows-Build nicht").grid(
         row=2, column=2, sticky="w", padx=(8, 0))
 
-    ttk.Label(specs, text="Anzeigename:").grid(
+    ttk.Label(specs, text="CBS-Paketidentität:").grid(
         row=3, column=0, sticky="w", pady=3)
+    package_name_entry = ttk.Entry(
+        specs, textvariable=package_name_var, width=58, state="readonly")
+    package_name_entry.grid(row=3, column=1, columnspan=2, sticky="we", pady=3)
+    env.with_note(package_name_entry,
+                  "Wird beim Lesen der MSU aus update.xml ermittelt. Es wird nur "
+                  "das XML-Metadatenelement extrahiert, nicht das Update-CAB.")
+
+    ttk.Label(specs, text="Anzeigename:").grid(
+        row=4, column=0, sticky="w", pady=3)
     ttk.Entry(specs, textvariable=name_var, width=44).grid(
-        row=3, column=1, columnspan=2, sticky="we", pady=3)
+        row=4, column=1, columnspan=2, sticky="we", pady=3)
 
     finding_var = tk.StringVar()
     finding = ttk.Label(frame, textvariable=finding_var, foreground="#8a1f1f",
@@ -280,7 +291,8 @@ def show_msu(env):
     # neu hinzugefuegten Datei ueberschrieben werden - schliesslich
     # bringt ein neues Update eine neue Version und Buildnummer mit -,
     # eine Eingabe von Hand dagegen nie.
-    field_source = {"version": "", "build": "", "kb": "", "name": ""}
+    field_source = {"version": "", "build": "", "kb": "",
+                    "package_name": "", "name": ""}
     silent_substitution = {"active": False}
     side_values = {"description": ""}
 
@@ -302,6 +314,8 @@ def show_msu(env):
                 ("version", version_var, info.get("version", "")),
                 ("build", build_var, info.get("build", "")),
                 ("kb", kb_var, info.get("kb", "")),
+                ("package_name", package_name_var,
+                 info.get("package_name", "")),
                 ("name", name_var, info.get("name", ""))):
             if may_overwrite(field):
                 set_value(var, field, value, info.get("origin", "datei"))
@@ -318,6 +332,7 @@ def show_msu(env):
             "version": version_var.get().strip(),
             "build": build_var.get().strip(),
             "kb": kb_var.get().strip().upper(),
+            "package_name": package_name_var.get().strip(),
             "name": name_var.get().strip(),
             "description": side_values["description"],
         }
@@ -341,7 +356,8 @@ def show_msu(env):
         check_inputs()
 
     for field, var in (("version", version_var), ("build", build_var),
-                      ("kb", kb_var), ("name", name_var),
+                      ("kb", kb_var), ("package_name", package_name_var),
+                      ("name", name_var),
                       ("", product_var)):
         var.trace_add("write",
                       lambda *_a, _f=field: on_input(_f))
@@ -445,8 +461,15 @@ def show_msu(env):
         for field, var, value in (("version", version_var, known.get("version")),
                                 ("build", build_var, known.get("build")),
                                 ("kb", kb_var, known.get("kb")),
+                                ("package_name", package_name_var,
+                                 known.get("package_name")),
                                 ("name", name_var, known.get("name"))):
             set_value(var, field, value or "", "produkt" if value else "")
+        if target_name["value"] in files:
+            target_info = files[target_name["value"]]["info"]
+            if not target_info.get("package_name"):
+                target_info["package_name"] = msuimport_mod.package_name_from_msu(
+                    files[target_name["value"]]["source"])
         apply_suggestion()
         draw_items()
 
@@ -455,7 +478,8 @@ def show_msu(env):
         target_name["value"] = ""
         side_values["description"] = ""
         for field, var in (("version", version_var), ("build", build_var),
-                          ("kb", kb_var), ("name", name_var)):
+                          ("kb", kb_var), ("package_name", package_name_var),
+                          ("name", name_var)):
             set_value(var, field, "", "")
         draw_items()
 

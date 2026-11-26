@@ -28,6 +28,7 @@ DefVar $DetectExePath$
 DefVar $DetectMode$
 DefVar $DetectTargetBuild$
 DefVar $DetectKb$
+DefVar $DetectPackageName$
 DefVar $DetectVersionCommand$
 DefVar $VerifyAfterReboot$
 DefVar $BlockingProcesses$

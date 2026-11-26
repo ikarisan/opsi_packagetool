@@ -19,6 +19,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 MODULE_PATH = os.path.join(os.path.dirname(__file__), '..', 'bin', 'win',
@@ -99,6 +100,58 @@ class ReadmeTest(unittest.TestCase):
         self.assertEqual(info.get('kb'), 'KB5094126')
         self.assertFalse(info.get('build'))
         self.assertFalse(info.get('version'))
+
+
+class PackageIdentityTest(unittest.TestCase):
+    XML = b'''<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="urn:schemas-microsoft-com:asm.v3" action="install">
+  <assemblyIdentity name="Package_for_DotNetRollup_481"
+    version="10.0.9363.1" language="neutral" processorArchitecture="amd64"
+    publicKeyToken="31bf3856ad364e35" />
+  <source location="%configsetroot%\\Windows11.0-KB5127690-x64-NDP481.CAB" />
+</package>
+'''
+    EXPECTED = (
+        'Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1')
+
+    def test_builds_cbs_package_name_from_update_xml(self):
+        self.assertEqual(MSU.package_name_from_xml(self.XML), self.EXPECTED)
+
+    def test_rejects_package_name_with_quotes(self):
+        malicious = self.XML.replace(
+            b"Package_for_DotNetRollup_481",
+            b"Package_&quot;for_DotNetRollup_481")
+        self.assertEqual(MSU.package_name_from_xml(malicious), "")
+
+    def test_extracts_only_xml_member_from_msu(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = os.path.join(tmpdir, 'update.msu')
+            with open(path, 'wb') as handle:
+                handle.write(b'not expanded by the test double')
+
+            def expand_xml(command, **kwargs):
+                self.assertEqual(command[1], '-F:*.xml')
+                self.assertEqual(command[2], path)
+                self.assertTrue(os.path.isdir(command[3]))
+                self.assertFalse(kwargs.get("text", False))
+                with open(os.path.join(command[3], 'update.xml'), 'wb') as handle:
+                    handle.write(self.XML)
+                return type('Completed', (), {'returncode': 0})()
+
+            with patch.object(MSU.subprocess, 'run', side_effect=expand_xml) as run:
+                result = MSU.package_name_from_msu(path)
+
+        self.assertEqual(result, self.EXPECTED)
+        run.assert_called_once()
+
+    def test_knowledge_about_adds_identity_from_the_msu(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = _folder(tmpdir, readme=None)
+            with patch.object(MSU, 'package_name_from_msu',
+                              return_value=self.EXPECTED):
+                info = MSU.knowledge_about(path, {})
+
+        self.assertEqual(info['package_name'], self.EXPECTED)
 
 
 class SourceOrderTest(unittest.TestCase):

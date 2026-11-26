@@ -1,5 +1,6 @@
 {
   "kb": "KB5127690",
+  "packageName": "Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1",
   "releaseDate": "2026-10-13",
   "targetBuild": "",
   "name": ".NET Framework kumulativ (25H2)",
@@ -14,6 +15,7 @@
       "signature": "Valid / Microsoft",
       "metadata": {
         "kb": "KB5127690",
+        "packageName": "Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1",
         "releaseDate": "2026-10-13",
         "targetBuild": "",
         "name": ".NET Framework kumulativ (25H2)",

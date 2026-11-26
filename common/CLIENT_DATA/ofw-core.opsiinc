@@ -162,13 +162,17 @@ else
 	if $DetectMode$ = "kb"
 		comment "Erkennung    : DISM-Paketliste, gesucht wird " + $DetectKb$
 	else
-		if $DetectMode$ = "bios"
-			comment "Erkennung    : BIOS-Version laut Win32_BIOS, Ziel " + $ProductVersion$
+		if $DetectMode$ = "package"
+			comment "Erkennung    : DISM-CBS-Paketidentitaet, gesucht wird " + $DetectPackageName$
 		else
-			if not($DetectVersionCommand$ = "")
-				comment "Erkennung    : Versionsbefehl aus product.toml"
+			if $DetectMode$ = "bios"
+				comment "Erkennung    : BIOS-Version laut Win32_BIOS, Ziel " + $ProductVersion$
 			else
-				comment "Erkennung    : " + $DetectDisplayName$ + "   (Modus: " + $DetectMatchMode$ + ")"
+				if not($DetectVersionCommand$ = "")
+					comment "Erkennung    : Versionsbefehl aus product.toml"
+				else
+					comment "Erkennung    : " + $DetectDisplayName$ + "   (Modus: " + $DetectMatchMode$ + ")"
+				endif
 			endif
 		endif
 	endif
@@ -955,7 +959,11 @@ if $Stage$ = "awaiting-reboot"
 	if $DetectMode$ = "bios"
 		LogWarning "ofw: ACHTUNG - die Firmware ist bereitgestellt, aber noch nicht geflasht. Das geschieht beim naechsten Neustart; bis dahin laeuft weiterhin BIOS " + $DetectedBefore$ + ". Die Nachpruefung holt das Skript beim naechsten Lauf nach."
 	else
-		LogWarning "ofw: ACHTUNG - das Update ist abgelegt, aber noch nicht angewendet. Bis zum naechsten Neustart ist dieser Client NICHT auf Build " + $DetectTargetBuild$ + ". Die Nachpruefung holt das Skript beim naechsten Lauf nach."
+		if $DetectMode$ = "package"
+			LogWarning "ofw: ACHTUNG - das Update ist abgelegt, aber noch nicht angewendet. Die CBS-Paketidentitaet " + $DetectPackageName$ + " ist bis zum Neustart noch nicht installiert. Die Nachpruefung holt das Skript beim naechsten Lauf nach."
+		else
+			LogWarning "ofw: ACHTUNG - das Update ist abgelegt, aber noch nicht angewendet. Bis zum naechsten Neustart ist dieser Client NICHT auf Build " + $DetectTargetBuild$ + ". Die Nachpruefung holt das Skript beim naechsten Lauf nach."
+		endif
 	endif
 endif
 

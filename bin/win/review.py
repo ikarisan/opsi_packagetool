@@ -209,7 +209,7 @@ GROUPS = ("Produkt", "Herkunft", "Erkennung", "Installeraufruf", "Properties", "
 # Die Erkennungswege - dieselben wie DETECT_MODES in generate.py; ein Test
 # haelt beide gleich. Hier als Abschrift, weil der Katalog beim Laden des
 # Moduls feststehen muss und generate.py nur bei Bedarf geladen wird.
-DETECT_ROUTES = ("", "osbuild", "kb", "bios")
+DETECT_ROUTES = ("", "osbuild", "kb", "package", "bios")
 
 # Die Mouse-Over-Texte der Download-Felder - im Bestaetigungsfenster und
 # im Dialog "Download-Adresse einrichten". Ohne sie weiss niemand, was in
@@ -394,6 +394,11 @@ FIELDS = (
      "group": "Erkennung",
      "label": "KB-Nummer (statt Ziel-Buildnummer)",
      "only_on_rule": ("detect_mode", "osbuild")},
+    {"key": "packageName", "section": "detect", "kind": "text",
+     "group": "Erkennung",
+     "label": "CBS-Paketidentität (aus MSU-Metadaten)",
+        "only_on_installer_type": ("msu",),
+     "only_on_rule": ("detect_mode", "package")},
 
     # Die drei Felder, die den Installeraufruf verlaengern. Sie greifen zu
     # verschiedenen Zeitpunkten und bei verschiedenen Typen - deshalb

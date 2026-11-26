@@ -22,7 +22,7 @@ licenseRequired = false
 min_os_build    = "26200"
 
 [package]
-version = 11
+version = 13
 
 [source]
 type      = "msu"
@@ -32,15 +32,16 @@ installer = "files/windows11.0-kb5127690-x64-ndp481_2799c97224d973d4b106f7b02cf2
 version   = "2026.10.13"
 
 [detect]
-# Dieses Update aendert die Windows-Buildnummer nicht - deshalb steht
-# hier kein targetBuild. Erkannt wird es daran, ob DISM das Paket mit
-# dieser KB-Nummer als installiert fuehrt.
+# Dieses Update aendert die Windows-Buildnummer nicht. Die KB-Nummer
+# steht nicht im CBS-Paketnamen; massgeblich ist die Identitaet aus
+# update.xml in der MSU.
 #
 # Nicht ueber die .NET-Release-Nummer unter NDP\v4\Full: die bezeichnet
 # die .NET-Fassung (4.8.1) und bleibt bei einem monatlichen
 # Sicherheitsrollup unveraendert. Der Nachweis nach dem Neustart haette
 # damit nie etwas zu vergleichen gehabt.
-kb = "KB5127690"
+mode = "package"
+packageName = "Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1"
 
 [install]
 exitCodesOk       = [0]

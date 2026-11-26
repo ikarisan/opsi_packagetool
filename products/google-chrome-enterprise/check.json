@@ -1,11 +1,11 @@
 {
-  "checked_at": "2026-11-16T07:39:17",
+  "checked_at": "2026-11-25T15:30:50",
   "download_error": "",
   "download_probe": {
     "name": "googlechromestandaloneenterprise64.msi",
-    "size": 171634688
+    "size": 175624192
   },
   "error": "",
   "url": "https://versionhistory.googleapis.com/v1/chrome/platforms/win64/channels/stable/versions/all/releases?filter=endtime%3Dnone,fraction%3E%3D0.5&order_by=version%20desc",
-  "version": "157.0.8103.79"
+  "version": "158.0.8127.89"
 }

@@ -62,7 +62,8 @@ Bei 5 GB dauert das einige Minuten: kopieren, SHA256 prüfen, `product.toml` sch
 |---|---|---|
 | **Version** | `2026.06.09` | das Erscheinungsdatum. Das ist es, was opsi zwischen zwei Ausgaben vergleicht — die Datei selbst trägt keine Version |
 | **Ziel-Buildnummer** | `26200.9168` | nur beim Kumulativupdate. Daran entscheidet der Client, ob das Update nötig ist, und daran weist er nach dem Neustart nach, dass es ankam |
-| **oder KB-Nummer** | `KB5120708` | für jede andere `.msu` — siehe unten |
+| **KB-Nummer** | `KB5120708` | bleibt als Update-Metadatum erhalten und ist der Rückfallweg, wenn die MSU keine CBS-Paketidentität enthält |
+| **CBS-Paketidentität** | automatisch aus der MSU | bevorzugter Nachweis für .NET-Rollups und andere Updates ohne Ziel-Build |
 | **Anzeigename** | | wie das Produkt in opsi heißt |
 
 *Übernehmen* bleibt gesperrt, solange etwas fehlt oder die Form nicht stimmt; der Grund
@@ -79,23 +80,28 @@ und im Changelog als „OS Builds 26200.9168 and …". Die Angabe aus der Regist
 (`10.0.26200.9168`) muss **ohne** das führende `10.0.` eingetragen werden; das Fenster
 sagt das auch.
 
-#### Buildnummer oder KB-Nummer — welches von beiden
+#### Buildnummer, CBS-Paketidentität oder KB-Nummer
 
-Genau eines, nie beide. Die Frage ist nicht, wie die Datei heißt, sondern was sie am
-System verändert:
+Die GUI liest die CBS-Paketidentität aus dem kleinen XML-Metadatenelement in der MSU.
+Das Update-CAB und die eigentliche Payload werden dafür nicht entpackt. Die Identität
+erscheint im Dialog und wird in `product.toml` gespeichert. Die Frage ist nicht, wie die
+Datei heißt, sondern was sie am System verändert:
 
 | Was du hast | Erkennung | Warum |
 |---|---|---|
 | Kumulativupdate (LCU) | **Ziel-Buildnummer** | nur das ändert `CurrentBuild`/`UBR` |
-| .NET-Rollup | **KB-Nummer** | lässt die Windows-Buildnummer unberührt |
-| Servicing-Stack-Update (SSU) | **KB-Nummer** | dito |
-| Defender-Plattform | **KB-Nummer** | dito |
+| .NET-Rollup | **CBS-Paketidentität** | lässt die Windows-Buildnummer unberührt; der CBS-Name enthält oft nicht die KB-Nummer |
+| Servicing-Stack-Update (SSU) | **CBS-Paketidentität**, sonst KB | dito |
+| Defender-Plattform | **CBS-Paketidentität**, sonst KB | dito |
 
-Bei der KB-Nummer fragt der Client `Get-WindowsPackage -Online`, in welchem Zustand die
-Pakete mit dieser Nummer geführt werden. Der Weg braucht keinen von Hand eingetragenen
-Zielwert und funktioniert auch dort, wo sich schlicht **gar keine** Versionsnummer bewegt —
-ein .NET-Sicherheitsrollup lässt die Release-Nummer unter `NDP\v4\Full` unverändert, die
-bezeichnet nämlich die .NET-Fassung (4.8.1) und nicht den Patchstand.
+Mit CBS-Paketidentität fragt der Client `Get-WindowsPackage -Online` nach dem exakten
+Paketnamen. Nur dieses Paket zählt; ein älteres, gleichnamiges Rollup mit anderer Version
+reicht nicht. Die KB-Erkennung bleibt als Fallback erhalten.
+
+Das ist wichtig, weil ein .NET-Sicherheitsrollup die Release-Nummer unter `NDP\v4\Full`
+unverändert lässt: Sie bezeichnet die .NET-Fassung (4.8.1), nicht den Patchstand. Außerdem
+heißt das installierte CBS-Paket zum Beispiel `Package_for_DotNetRollup_481~…~10.0.9363.1`;
+die KB steht dort nicht zwingend im Namen.
 
 | Zustand | gilt als | Warum |
 |---|---|---|
@@ -105,22 +111,23 @@ bezeichnet nämlich die .NET-Fassung (4.8.1) und nicht den Patchstand.
 | kein Paket mit dieser Nummer | nicht vorhanden | |
 
 Alle Zustände kommen aus **einer** Abfrage, hinter einer eigenen Kennung
-(`OFW-KB-ZUSTAND:Installed,Superseded`) und stehen so auch im Log. Fehlt die Kennung —
+(`OFW-PAKET-ZUSTAND:Installed,Superseded`) und stehen so auch im Log. Fehlt die Kennung —
 `Get-WindowsPackage` scheitert oder antwortet nicht —, gilt das Ergebnis als unbekannt:
 Das Log warnt, das Update wird eingespielt, und DISM entscheidet selbst. Unbekannt darf
 nie „vorhanden" heißen; eine frühere Fassung mit zwei getrennten Abfragen tat genau das,
 wenn die erste scheiterte und die zweite `0` lieferte.
 
-Die KB-Nummer wird aus dem Dateinamen vorbelegt
-(`windows11.0-kb5120708-x64-ndp481.msu` → `KB5120708`).
+Die KB-Nummer wird weiter aus dem Dateinamen vorbelegt
+(`windows11.0-kb5120708-x64-ndp481.msu` → `KB5120708`) und in den Update-Metadaten
+behalten. Für die Erkennung wird die automatisch gelesene CBS-Identität bevorzugt.
 
 ### 1.4 Was dabei entsteht
 
 ```
 products/win11-25h2-cumulative/
-    product.toml      Typ msu, Version, targetBuild bzw. kb, Properties
+   product.toml      Typ msu, Version, targetBuild bzw. packageName oder kb, Properties
     probe.json        aus dem Analysieren
-    version.json      Pruefsumme, Groesse, KB-Nummer
+   version.json      Pruefsumme, Groesse, KB-Nummer und CBS-Paketidentitaet
     files/
         windows11.0-kb5094126-x64.msu
 ```
@@ -157,7 +164,7 @@ komprimierten Inhalt bringt fast nichts — die Zeit geht trotzdem drauf.
 
 **Fang mit dem kleinen Fall an.** Das .NET-Rollup (96 MB) benutzt denselben Typ, denselben
 Weg und dieselbe zweistufige Nachprüfung, ist aber in Minuten durch statt in Stunden. Es
-wird über die KB-Nummer erkannt statt über die Buildnummer — sonst ändert sich nichts.
+wird über die CBS-Paketidentität erkannt statt über die Buildnummer — sonst ändert sich nichts.
 
 ---
 
@@ -263,9 +270,9 @@ Begründung in Abschnitt 8.
 **`[detect] targetBuild` von Hand**, außer du weißt genau, welchen Build die Datei
 hinterlässt. Der Wert ist der Angelpunkt der ganzen Nachprüfung.
 
-**`[detect] targetBuild` und `[detect] kb` zugleich.** Der Client vergleicht dann die
-Buildnummer und lässt die KB-Nummer liegen. Bei allem außer einem Kumulativupdate sucht er
-damit nach etwas, das dieses Update gar nicht verändert. Das Review warnt davor.
+**`[detect] targetBuild` und einen anderen Erkennungsweg zugleich.** Der Ziel-Build hat
+Vorrang. Bei allem außer einem Kumulativupdate sucht der Client damit nach etwas, das
+dieses Update gar nicht verändert. Das Review warnt vor widersprüchlichen Angaben.
 
 ### Dateien hinzufügen oder entfernen
 
@@ -471,7 +478,7 @@ Anders als bei jedem anderen Paket läuft das Skript **zweimal**:
 ```
 Lauf 1  (Merker Stage leer)
   Preflight      64 Bit, min_os_build, minSpaceMB, ausstehender Neustart
-  Erkennung      Build bzw. KB-Nummer -> schon drauf? dann uebersprungen, fertig
+   Erkennung      Build, CBS-Paketidentitaet oder KB -> schon drauf? dann uebersprungen, fertig
   copy_to_local  Pflicht
   DISM /Online /Add-Package ...   -> Exitcode 0 oder 3010
   Merker         Stage="awaiting-reboot", Attempt=1,
@@ -480,9 +487,10 @@ Lauf 1  (Merker Stage leer)
                  -> ActionRequest bleibt stehen
 
 Lauf 2  (Merker Stage="awaiting-reboot", laeuft nach dem Neustart von selbst)
-  Nachweis       osbuild: CurrentBuild+UBR >= targetBuild ?
-                 kb     : KB im Zustand Installed oder Superseded ?
-                 sonst  : Wert ungleich DetectedBefore ?
+   Nachweis       osbuild : CurrentBuild+UBR >= targetBuild ?
+                         package : exakte CBS-Identitaet Installed oder Superseded ?
+                         kb      : KB im Zustand Installed oder Superseded ?
+                         sonst   : Wert ungleich DetectedBefore ?
      ja      ->  Merker Stage="done", Erfolg
      nein    ->  steht noch ein Neustart aus und Attempt < 2 ?
                     ja   -> Attempt=2, noch einmal neu starten

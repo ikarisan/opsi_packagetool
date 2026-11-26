@@ -39,6 +39,8 @@ import re
 import shutil
 import sys
 import tempfile
+import subprocess
+import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if os.path.join(ROOT, "bin", "win") not in sys.path:
@@ -59,6 +61,9 @@ BUILD_PATTERN = re.compile(r"\((\d{5}\.\d+)\)")
 BUILD_FORM = re.compile(r"^\d{5}\.\d+$")
 DATE_FORM = re.compile(r"^\d{4}\.\d{2}\.\d{2}$")
 KB_IN_NAMES = re.compile(r"kb(\d{6,8})", re.IGNORECASE)
+CBS_PACKAGE_NAME_FORM = re.compile(
+    r"[A-Za-z0-9._-]+~[0-9A-Fa-f]{16}~[A-Za-z0-9_-]+~[A-Za-z0-9-]*~"
+    r"\d+(?:\.\d+)+")
 
 
 # ---------------------------------------------------------------------
@@ -151,6 +156,68 @@ def kb_from_file_name(name):
     return ("KB" + match.group(1)) if match else ""
 
 
+def package_name_from_xml(xml_data):
+    """CBS-Paketidentitaet aus dem Update-XML eines MSU-Containers."""
+    try:
+        root = ET.fromstring(xml_data)
+    except (ET.ParseError, TypeError, ValueError):
+        return ""
+
+    identities = []
+    for package in root.iter():
+        if package.tag.rsplit("}", 1)[-1].lower() != "package":
+            continue
+        children = list(package)
+        identity = next((child for child in children
+                         if child.tag.rsplit("}", 1)[-1].lower()
+                         == "assemblyidentity"), None)
+        source = next((child for child in children
+                       if child.tag.rsplit("}", 1)[-1].lower() == "source"), None)
+        location = str(source.get("location", "")) if source is not None else ""
+        if identity is None or not location.lower().endswith(".cab"):
+            continue
+        attributes = {key.lower(): str(value).strip()
+                      for key, value in identity.attrib.items()}
+        name = attributes.get("name", "")
+        version = attributes.get("version", "")
+        token = attributes.get("publickeytoken", "")
+        architecture = attributes.get("processorarchitecture", "")
+        language = attributes.get("language", "")
+        if not (name and version and token and architecture):
+            continue
+        if not re.fullmatch(r"[0-9A-Fa-f]{16}", token):
+            continue
+        if not re.fullmatch(r"\d+(?:\.\d+)+", version):
+            continue
+        if language.lower() == "neutral":
+            language = ""
+        package_name = "~".join((name, token.lower(), architecture.lower(),
+                                 language.lower(), version))
+        if CBS_PACKAGE_NAME_FORM.fullmatch(package_name):
+            identities.append(package_name)
+    return identities[0] if len(identities) == 1 else ""
+
+
+def package_name_from_msu(path):
+    """Liest nur das XML-Mitglied des MSU-Containers, nicht dessen Payload."""
+    try:
+        with tempfile.TemporaryDirectory(prefix=".ofw-msu-meta-") as folder:
+            result = subprocess.run(
+                ["expand.exe", "-F:*.xml", os.path.abspath(path), folder],
+                capture_output=True, timeout=30, check=False)
+            if result.returncode != 0:
+                return ""
+            xml_files = [os.path.join(folder, name) for name in os.listdir(folder)
+                         if name.lower().endswith(".xml")
+                         and os.path.isfile(os.path.join(folder, name))]
+            if len(xml_files) != 1:
+                return ""
+            with open(xml_files[0], "rb") as handle:
+                return package_name_from_xml(handle.read())
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 # ---------------------------------------------------------------------
 # Begleitdateien neben der .msu
 # ---------------------------------------------------------------------
@@ -228,6 +295,7 @@ def json_metadata(data):
         "name": str(data.get("name") or ""),
         "description": str(data.get("description") or ""),
         "product_id": str(data.get("productId") or ""),
+        "package_name": str(data.get("packageName") or data.get("package_name") or ""),
     }
 
 
@@ -365,6 +433,7 @@ def write_version_json(product_dir, values, entries):
                 "targetBuild": metadata.get("build", ""),
                 "name": metadata.get("name", ""),
                 "description": metadata.get("description", ""),
+                "packageName": metadata.get("package_name", ""),
             }
         elif old.get("metadata"):
             record["metadata"] = old["metadata"]
@@ -381,6 +450,7 @@ def write_version_json(product_dir, values, entries):
         "name": values.get("name", ""),
         "description": values.get("description", ""),
         "productId": values.get("product_id", ""),
+        "packageName": values.get("package_name", ""),
         "files": files,
     }
     with io.open(path, "w", encoding="utf-8", newline="\n") as handle:
@@ -400,7 +470,7 @@ def known_product(product_id, root=None):
     root = root or ROOT
     product_dir = os.path.join(root, "products", product_id)
     info = {"version": "", "build": "", "name": "", "description": "",
-            "kb": "", "files": {}}
+            "kb": "", "package_name": "", "files": {}}
 
     toml_path = os.path.join(product_dir, "product.toml")
     if os.path.isfile(toml_path):
@@ -411,6 +481,7 @@ def known_product(product_id, root=None):
             info["version"] = str(cfg.get("source", {}).get("version", ""))
             info["build"] = str(cfg.get("detect", {}).get("targetBuild", ""))
             info["kb"] = str(cfg.get("detect", {}).get("kb", ""))
+            info["package_name"] = str(cfg.get("detect", {}).get("packageName", ""))
             info["name"] = str(cfg.get("product", {}).get("name", ""))
             info["description"] = str(cfg.get("product", {}).get("description", ""))
         except Exception:  # noqa: BLE001 - eine kaputte Datei blockiert hier nichts
@@ -427,6 +498,8 @@ def known_product(product_id, root=None):
                 info["version"] = date_as_version(data.get("releaseDate"))
             if not info["build"]:
                 info["build"] = str(data.get("targetBuild") or "")
+            if not info["package_name"]:
+                info["package_name"] = str(data.get("packageName") or "")
             if not info["description"]:
                 info["description"] = str(data.get("description") or "")
             for file in data.get("files") or []:
@@ -443,7 +516,8 @@ def product_file_info(known, name, target):
     info = json_metadata({} if metadata is None else metadata)
     if name == target:
         info.update({key: known.get(key, "")
-                     for key in ("version", "build", "kb", "name", "description")})
+                     for key in ("version", "build", "kb", "name", "description",
+                                 "package_name")})
     info["kb"] = kb_from_file_name(name) or info.get("kb", "")
     info["origin"] = "produkt"
     return info
@@ -526,6 +600,9 @@ def knowledge_about(path, index):
             info["origin"] = "manifest.json"
     if not info.get("kb"):
         info["kb"] = kb_from_file_name(path)
+    package_name = package_name_from_msu(path)
+    if package_name:
+        info["package_name"] = package_name
     return info
 
 
@@ -546,7 +623,8 @@ def target_errors(values, target, info):
         errors.append("Die KB-Nummer " + kb + " passt nicht zur Zieldatei "
                       + target + " (" + expected + ").")
     for field, label in (("version", "Erscheinungsdatum"), ("build", "Ziel-Buildnummer"),
-                         ("description", "Beschreibung")):
+                         ("description", "Beschreibung"),
+                         ("package_name", "CBS-Paketidentitaet")):
         expected_value = str(info.get(field, "")).strip()
         actual = str(values.get(field, "")).strip()
         if expected_value and actual != expected_value:
@@ -566,7 +644,8 @@ def suggestion(files, index):
     """
     info = knowledge_about(files[0], index) if files else {}
     values = {field: info.get(field, "") for field in
-              ("version", "build", "kb", "name", "product_id", "description")}
+              ("version", "build", "kb", "name", "product_id", "description",
+               "package_name")}
     values["sources"] = {field: info.get("origin", "") for field, value in values.items()
                          if value}
     return values
@@ -603,7 +682,8 @@ def check(values, files, target, target_build="", target_info=None):
 
     build = str(values.get("build", "")).strip()
     kb = str(values.get("kb", "")).strip().upper()
-    if not build and not kb:
+    package_name = str(values.get("package_name", "")).strip()
+    if not build and not kb and not package_name:
         # Ohne eines von beiden kann der Client weder entscheiden noch
         # nachweisen. Welches von beiden, haengt an der Art des Updates:
         # nur ein Kumulativupdate aendert die Windows-Buildnummer.
@@ -612,7 +692,8 @@ def check(values, files, target, target_build="", target_info=None):
             "schon drauf ist. Bei einem Kumulativupdate ist das die "
             "Ziel-Buildnummer aus dem Titel, z. B. '(26200.9168)'. Ein "
             ".NET-Rollup oder ein Servicing-Stack-Update aendert die "
-            "Buildnummer nicht - dafuer die KB-Nummer eintragen."
+            "Buildnummer nicht - dafuer die CBS-Paketidentitaet oder KB-Nummer "
+            "eintragen."
         )
     elif build and not BUILD_FORM.match(build):
         note = ""
@@ -725,7 +806,7 @@ TEMPLATE = '''\
 # {title}
 # ---------------------------------------------------------------------
 # Angelegt von bin/win/msuimport.py. Beim naechsten Update erneut
-# uebernehmen: dann werden installer, version und targetBuild
+# uebernehmen: dann werden installer, version und Erkennung
 # ausgetauscht, alles andere bleibt so, wie du es eingestellt hast.
 #
 # Warum dieses Paket anders funktioniert als die uebrigen:
@@ -738,7 +819,7 @@ name            = {name}
 description     = {description}
 advice          = """Spielt das Update offline per DISM ein.
 Es wirkt erst nach einem Neustart - bis dahin ist der Client NICHT gepatcht.
-Nach dem Neustart laeuft dieses Paket noch einmal und prueft die Buildnummer nach."""
+Nach dem Neustart laeuft dieses Paket noch einmal und prueft den Zielstand nach."""
 priority        = 0
 licenseRequired = false
 min_os_build    = {min_build}
@@ -786,11 +867,16 @@ def refresh_toml(path, values, log):
     Update zu Update aendern. Prozessliste, Platzbedarf und Properties
     hat jemand bewusst eingestellt und bleiben unberuehrt.
     """
+    package_name = str(values.get("package_name", "")).strip()
+    build = str(values.get("build", "")).strip()
+    detection_mode = "package" if package_name and not build else ""
     to_set = {
         ("source", "installer"): "files/" + values["file"],
         ("source", "version"): values["version"],
-        ("detect", "targetBuild"): values.get("build", ""),
-        ("detect", "kb"): "" if values.get("build") else values.get("kb", ""),
+        ("detect", "targetBuild"): build,
+        ("detect", "kb"): "" if build or package_name else values.get("kb", ""),
+        ("detect", "packageName"): package_name if not build else "",
+        ("detect", "mode"): detection_mode,
     }
     for (section, key), value in to_set.items():
         kind = "text" if value else "ganzzahl"
@@ -807,8 +893,14 @@ def apply(product_id, entries, values, log=print):
     values = dict(values)
     values["kb"] = str(values.get("kb") or kb_from_file_name(target["name"])
                        or (target.get("info") or {}).get("kb") or "").strip().upper()
-    if not str(values.get("build", "")).strip() and not values["kb"]:
-        raise MsuError("Es fehlt die Ziel-Buildnummer oder KB-Nummer der Zieldatei.")
+    values["package_name"] = str(
+        values.get("package_name") or (target.get("info") or {}).get("package_name")
+        or "").strip()
+    if (not str(values.get("build", "")).strip() and not values["kb"]
+            and not values["package_name"]):
+        raise MsuError(
+            "Es fehlt die Ziel-Buildnummer, CBS-Paketidentitaet oder KB-Nummer "
+            "der Zieldatei.")
     for entry in entries:
         name = entry["name"]
         if not name.lower().endswith(".msu") or "/" in name or "\\" in name:
@@ -958,6 +1050,7 @@ def _apply(product_id, entries, values, log, product_dir):
 
     build = str(values.get("build", "")).strip()
     kb = str(values.get("kb", "")).strip().upper()
+    package_name = str(values.get("package_name", "")).strip()
 
     # Der Erkennungsweg. Ein Kumulativupdate hinterlaesst eine neue
     # Windows-Buildnummer und wird daran erkannt. Jede andere .msu -
@@ -972,6 +1065,15 @@ def _apply(product_id, entries, values, log, product_dir):
             "# vorher (ist das Update noetig?) und nachher (ist es "
             "angekommen?).\n"
             "targetBuild = " + review.toml_value("text", build)
+        )
+    elif package_name:
+        detection = (
+            "# Dieses Update aendert die Windows-Buildnummer nicht. Erkannt "
+            "wird es\n"
+            "# an der CBS-Paketidentitaet, die DISM nach der Installation "
+            "meldet.\n"
+            "mode = \"package\"\n"
+            "packageName = " + review.toml_value("text", package_name)
         )
     else:
         detection = (
@@ -990,6 +1092,7 @@ def _apply(product_id, entries, values, log, product_dir):
         "version": values["version"],
         "build": build,
         "kb": kb,
+        "package_name": package_name,
         "detection": detection,
         # Die Zahl vor dem Punkt ist die Kennung der Windows-Ausgabe
         # (26200 = 25H2). Aelteres darf das Update nicht bekommen. Ohne

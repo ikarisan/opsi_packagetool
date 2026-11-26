@@ -10,7 +10,9 @@ enthalten kann.
 """
 
 import importlib.util
+import json
 import os
+import shutil
 import tempfile
 import unittest
 
@@ -882,6 +884,40 @@ class DetectionRouteTest(unittest.TestCase):
         self.assertEqual(
             GEN.resolve_detect_mode(self.MSU, {'kb': 'KB5120708'}), 'kb')
 
+    def test_msu_mit_cbs_paketidentitaet_nimmt_paketmodus(self):
+        self.assertEqual(
+            GEN.resolve_detect_mode(
+                self.MSU,
+                {'packageName': 'Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1'}),
+            'package')
+
+    def test_cbs_identitaet_hat_vorrang_vor_kb_metadatum(self):
+        self.assertEqual(
+            GEN.resolve_detect_mode(
+                self.MSU,
+                {'packageName': 'Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1',
+                 'kb': 'KB5127690'}),
+            'package')
+
+    def test_paketidentitaet_mit_quote_wird_abgelehnt(self):
+        errors = GEN.configuration_errors({
+            'source': {'type': 'msu', 'installer': 'files/update.msu'},
+            'detect': {
+                'mode': 'package',
+                'packageName': 'Package_"bad~31bf3856ad364e35~amd64~~10.0.1.0',
+            },
+        })
+
+        self.assertTrue(any('CBS-Form' in error for error in errors))
+
+    def test_zielbuild_hat_vorrang_vor_cbs_paketidentitaet(self):
+        self.assertEqual(
+            GEN.resolve_detect_mode(
+                self.MSU,
+                {'targetBuild': '26200.9168',
+                 'packageName': 'Package_for_RollupFix~31bf3856ad364e35~amd64~~1.0'}),
+            'osbuild')
+
     def test_msu_mit_versionsbefehl_nimmt_die_registry_kaskade(self):
         self.assertEqual(
             GEN.resolve_detect_mode(self.MSU, {'versionCommand': '(x).Y'}), '')
@@ -912,6 +948,50 @@ class DetectionRouteTest(unittest.TestCase):
     def test_andere_typen_bleiben_bei_der_registry_kaskade(self):
         for detect in ({}, {'kb': 'KB5120708'}, {'displayName': 'X*'}):
             self.assertEqual(GEN.resolve_detect_mode(self.MSI, detect), '')
+
+
+class PackageIdentityBuildTest(unittest.TestCase):
+    PACKAGE_NAME = (
+        "Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1")
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = self.temporary.name
+        repository = os.path.dirname(os.path.dirname(__file__))
+        shutil.copytree(os.path.join(repository, "common"),
+                        os.path.join(self.root, "common"))
+        self.product = os.path.join(self.root, "products", "dotnet-test")
+        files = os.path.join(self.product, "files")
+        os.makedirs(files)
+        with open(os.path.join(files, "update.msu"), "wb") as handle:
+            handle.write(b"test msu")
+        with open(os.path.join(self.product, "probe.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump({"installer": "update.msu", "size": 8,
+                       "detected_type": "msu"}, handle)
+        with open(os.path.join(self.product, "product.toml"), "w",
+                  encoding="utf-8") as handle:
+            handle.write(
+                '[product]\nid = "dotnet-test"\nname = "DotNet Test"\n'
+                '[package]\nversion = 1\n'
+                '[source]\ntype = "msu"\ninstaller = "files/update.msu"\n'
+                'version = "2026.10.13"\n'
+                '[detect]\nmode = "package"\npackageName = "'
+                + self.PACKAGE_NAME + '"\n'
+                '[install]\nexitCodesOk = [0]\n')
+
+    def test_build_passes_package_identity_to_client_script(self):
+        built, _version, _package_version, _warnings = GEN.build(
+            self.root, "dotnet-test")
+        path = os.path.join(built, "CLIENT_DATA", "product.opsiinc")
+        with open(path, encoding="utf-8") as handle:
+            product_script = handle.read()
+
+        self.assertRegex(product_script, r'Set \$DetectMode\$\s+= "package"')
+        package_line = next(line for line in product_script.splitlines()
+                            if "Set $DetectPackageName$" in line)
+        self.assertIn('"' + self.PACKAGE_NAME + '"', package_line)
 
 
 class TwoStageTest(unittest.TestCase):

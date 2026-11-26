@@ -1,11 +1,11 @@
 {
-  "checked_at": "2026-11-16T07:39:30",
+  "checked_at": "2026-11-25T15:34:07",
   "download_error": "",
   "download_probe": {
     "name": "MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
-    "size": 215116512
+    "size": 294099168
   },
   "error": "",
   "url": "https://community.chocolatey.org/api/v2/Packages()?$filter=(tolower(Id)%20eq%20'webview2-runtime')%20and%20IsLatestVersion",
-  "version": "157.0.4341.60"
+  "version": "158.0.4370.33"
 }
