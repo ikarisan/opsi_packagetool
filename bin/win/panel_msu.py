@@ -365,11 +365,19 @@ def show_msu(env):
     ttk.Label(specs, text="CBS-Paketidentität:").grid(
         row=3, column=0, sticky="w", pady=3)
     package_name_entry = ttk.Entry(
-        specs, textvariable=package_name_var, width=58, state="readonly")
-    package_name_entry.grid(row=3, column=1, sticky="we", pady=3)
+        specs, textvariable=package_name_var, width=44, state="readonly")
+    # Ueber beide Spalten wie "Anzeigename": Spalte 2 traegt die langen
+    # Hinweistexte, Spalte 1 allein waere zu schmal fuer den Paketnamen.
+    package_name_entry.grid(row=3, column=1, columnspan=2, sticky="we", pady=3)
     identity_status_var = tk.StringVar()
-    ttk.Label(specs, textvariable=identity_status_var, foreground="#555555").grid(
-        row=3, column=2, sticky="w", padx=(8, 0))
+    identity_status = ttk.Label(specs, textvariable=identity_status_var,
+                                foreground="#555555")
+    identity_status.grid(row=4, column=1, columnspan=2, sticky="w")
+    identity_status.grid_remove()
+    # Die Zeile gibt es nur, waehrend gelesen wird - sonst bliebe eine Luecke.
+    identity_status_var.trace_add(
+        "write", lambda *_a: (identity_status.grid() if identity_status_var.get()
+                              else identity_status.grid_remove()))
     env.with_note(package_name_entry,
                   "Wird im Hintergrund aus update.xml der Zieldatei gelesen. Es "
                   "wird nur das XML-Metadatenelement extrahiert, nicht das "
@@ -377,9 +385,9 @@ def show_msu(env):
                   "dasteht, bleibt Uebernehmen gesperrt.")
 
     ttk.Label(specs, text="Anzeigename:").grid(
-        row=4, column=0, sticky="w", pady=3)
+        row=5, column=0, sticky="w", pady=3)
     ttk.Entry(specs, textvariable=name_var, width=44).grid(
-        row=4, column=1, columnspan=2, sticky="we", pady=3)
+        row=5, column=1, columnspan=2, sticky="we", pady=3)
 
     finding_var = tk.StringVar()
     finding = ttk.Label(frame, textvariable=finding_var, foreground="#8a1f1f",

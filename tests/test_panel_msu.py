@@ -587,6 +587,31 @@ class MsuTkTest(MsuFixture):
             time.sleep(0.01)
         self.assertTrue(condition())
 
+    def test_package_identity_field_is_as_wide_as_the_display_name(self):
+        def layout(label):
+            widget = self.field(label)
+            info = widget.grid_info()
+            return (int(info["column"]), int(info["columnspan"]), info["sticky"],
+                    str(widget.cget("width")))
+
+        self.assertEqual(layout("CBS-Paketidentität:"), layout("Anzeigename:"))
+
+    def status_label(self):
+        return next(widget for widget in self.field("Anzeigename:").master.winfo_children()
+                    if isinstance(widget, self.ttk.Label) and str(widget.cget("textvariable")))
+
+    def test_the_status_line_only_exists_while_reading(self):
+        # Beim Oeffnen wird erst die Datei des vorhandenen Produkts gelesen.
+        self.pump_until(lambda: self.status_label().winfo_manager() == "")
+        path = self.download(CHECKPOINT, dict(NEW_INFO, build="", kb="KB5121003"))
+        self.release.clear()
+        self.add(path)
+        self.tree.selection_set(CHECKPOINT)
+        self.button("Als Ziel markieren").invoke()
+        self.assertEqual(self.status_label().winfo_manager(), "grid")
+        self.release.set()
+        self.pump_until(lambda: self.status_label().winfo_manager() == "")
+
     def test_identity_is_read_in_the_background(self):
         path = self.download(CHECKPOINT, dict(NEW_INFO, build="", kb="KB5121003"))
         self.release.clear()
