@@ -1197,9 +1197,14 @@ def main(argv):
             "kb": (args.kb or target_info.get("kb", "")).strip().upper(),
             "name": target_info.get("name", ""),
             "description": target_info.get("description", ""),
+            # Immer aus der Datei bzw. ihren Begleitangaben: es gibt keinen
+            # Schalter dafuer. Wie im Fenster gilt sie vor der KB-Nummer;
+            # fehlte sie hier, meldete check() sie als Widerspruch.
+            "package_name": target_info.get("package_name", ""),
         }
         target_info = dict(target_info, **{key: values[key] for key in
-                               ("version", "build", "kb", "name", "description")})
+                           ("version", "build", "kb", "name", "description",
+                            "package_name")})
         target = os.path.basename(args.files[0])
         error = check(values, args.files, target, target_info=target_info)
         if error:

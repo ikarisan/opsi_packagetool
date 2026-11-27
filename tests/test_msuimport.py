@@ -536,3 +536,51 @@ class BackfillTest(unittest.TestCase):
 
         self.assertEqual(known['files'][MSU_NAME.lower()]['sha256'], expected)
         self.assertEqual(known['kb'], 'KB5094126')
+
+
+class CommandLinePackageNameTest(unittest.TestCase):
+    """
+    main() baut die Werte von Hand auf. Fehlt dort die CBS-Paketidentitaet,
+    meldet check() sie als Widerspruch zur Zieldatei, und der Import bricht
+    bei jeder MSU ab, die eine enthaelt.
+    """
+
+    PACKAGE = ('Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~'
+               '10.0.9363.1')
+
+    def run_main(self, *extra, package=PACKAGE, build=''):
+        applied = []
+        known = {'version': '2026.10.13', 'kb': 'KB5127690', 'build': build,
+                 'package_name': package, 'name': 'Testprodukt',
+                 'description': '', 'product_id': 'testprodukt'}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = os.path.join(tmpdir, 'windows11.0-kb5127690-x64.msu')
+            with io.open(path, 'w') as handle:
+                handle.write('x')
+            with patch.object(MSU, 'knowledge_about', return_value=dict(known)), \
+                    patch.object(MSU, 'manifest_path', return_value=''), \
+                    patch.object(MSU, 'apply',
+                                 side_effect=lambda *args: applied.append(args)), \
+                    patch('sys.stdout', new_callable=io.StringIO), \
+                    patch('sys.stderr', new_callable=io.StringIO) as err:
+                code = MSU.main(['msuimport.py', '--produkt', 'testprodukt',
+                                 *extra, path])
+        return code, applied, err.getvalue()
+
+    def test_identity_from_the_file_is_passed_on(self):
+        code, applied, err = self.run_main()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(applied[0][2]['package_name'], self.PACKAGE)
+
+    def test_explicit_kb_keeps_the_identity(self):
+        # Die KB bleibt Metadatum; erkannt wird wie im Fenster ueber die Identitaet.
+        code, applied, err = self.run_main('--kb', 'kb5127690')
+        self.assertEqual(code, 0, err)
+        values = applied[0][2]
+        self.assertEqual((values['kb'], values['build'], values['package_name']),
+                         ('KB5127690', '', self.PACKAGE))
+
+    def test_without_identity_nothing_changes(self):
+        code, applied, err = self.run_main(package='')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(applied[0][2]['package_name'], '')
