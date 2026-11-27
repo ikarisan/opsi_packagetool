@@ -143,5 +143,5 @@ Nutzen sind die Schätzungen aus dem Review.
 - Einen Fehler zuerst offline reproduzieren, gezielt korrigieren, denselben Fall danach
   prüfen.
 
-Die Prompts für weitere Reviews liegen daneben: `copilot-review-projekt.md` (Programmlogik,
-ganzes Projekt) und `copilot-review-download.md` (Download-Funktionalität).
+Der Prompt für ein weiteres Review liegt daneben: `copilot-review-projekt.md` (Programmlogik,
+ganzes Projekt).

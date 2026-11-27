@@ -108,10 +108,11 @@ die KB steht dort nicht zwingend im Namen.
 | `Installed` | vorhanden | |
 | `Superseded` | vorhanden | ein neueres Update hat diese KB bereits ersetzt. Früher galt das als fehlend — das Paket spielte das Update erneut ein, und DISM lehnte ab |
 | `InstallPending`, `Staged` | **nicht** vorhanden | genau der Zwischenzustand, um den es beim zweistufigen Ablauf geht: abgelegt, aber nicht angewendet |
-| kein Paket mit dieser Nummer | nicht vorhanden | |
+| kein passendes Paket (Identität bzw. KB-Nummer) | nicht vorhanden | |
 
 Alle Zustände kommen aus **einer** Abfrage, hinter einer eigenen Kennung
-(`OFW-PAKET-ZUSTAND:Installed,Superseded`) und stehen so auch im Log. Fehlt die Kennung —
+(`OFW-PAKET-ZUSTAND:…` bei der CBS-Identität, `OFW-KB-ZUSTAND:…` bei der KB-Nummer, etwa
+`OFW-KB-ZUSTAND:Installed,Superseded`) und stehen so auch im Log. Fehlt die Kennung —
 `Get-WindowsPackage` scheitert oder antwortet nicht —, gilt das Ergebnis als unbekannt:
 Das Log warnt, das Update wird eingespielt, und DISM entscheidet selbst. Unbekannt darf
 nie „vorhanden" heißen; eine frühere Fassung mit zwei getrennten Abfragen tat genau das,
@@ -125,9 +126,9 @@ behalten. Für die Erkennung wird die automatisch gelesene CBS-Identität bevorz
 
 ```
 products/win11-25h2-cumulative/
-   product.toml      Typ msu, Version, targetBuild bzw. packageName oder kb, Properties
+    product.toml      Typ msu, Version, targetBuild bzw. packageName oder kb, Properties
     probe.json        aus dem Analysieren
-   version.json      Pruefsumme, Groesse, KB-Nummer und CBS-Paketidentitaet
+    version.json      Pruefsumme, Groesse, KB-Nummer und CBS-Paketidentitaet
     files/
         windows11.0-kb5094126-x64.msu
 ```
@@ -141,7 +142,7 @@ installer = "files/windows11.0-kb5094126-x64.msu"
 version   = "2026.06.09"
 
 [detect]
-targetBuild = "26200.9168"   # beim Kumulativupdate; sonst: kb = "KB5120708"
+targetBuild = "26200.9168"   # beim Kumulativupdate; sonst: packageName bzw. kb
 
 [install]
 minSpaceMB              = 20000
@@ -272,7 +273,8 @@ hinterlässt. Der Wert ist der Angelpunkt der ganzen Nachprüfung.
 
 **`[detect] targetBuild` und einen anderen Erkennungsweg zugleich.** Der Ziel-Build hat
 Vorrang. Bei allem außer einem Kumulativupdate sucht der Client damit nach etwas, das
-dieses Update gar nicht verändert. Das Review warnt vor widersprüchlichen Angaben.
+dieses Update gar nicht verändert. Steht daneben eine KB-Nummer, warnt das Review; neben
+einem `packageName` warnt es **nicht**.
 
 ### Dateien hinzufügen oder entfernen
 
@@ -300,7 +302,7 @@ python bin/win/msuimport.py --produkt win11-25h2-cumulative \
 
 ## 4. Woher die Angaben kommen
 
-Normalerweise füllen sich die drei Felder von selbst. Es gibt drei Quellen, und sie werden
+Normalerweise füllen sich die Felder von selbst. Es gibt drei Quellen, und sie werden
 in dieser Reihenfolge befragt:
 
 | Rang | Quelle | Liegt | Enthält |
@@ -311,6 +313,9 @@ in dieser Reihenfolge befragt:
 
 Bei einem **bereits angelegten** Produkt kommen die Felder aus dem Produkt selbst: aus
 seiner `product.toml` und der `version.json` daneben.
+
+Die **CBS-Paketidentität** stammt dagegen immer, wenn lesbar, aus der `.msu` selbst und hat
+damit Vorrang vor allen Begleitdateien.
 
 Die `readme.md`, die der Fetcher zu jedem Update ablegt, reicht allein aus.
 
@@ -478,7 +483,7 @@ Anders als bei jedem anderen Paket läuft das Skript **zweimal**:
 ```
 Lauf 1  (Merker Stage leer)
   Preflight      64 Bit, min_os_build, minSpaceMB, ausstehender Neustart
-   Erkennung      Build, CBS-Paketidentitaet oder KB -> schon drauf? dann uebersprungen, fertig
+  Erkennung      Build, CBS-Paketidentitaet oder KB -> schon drauf? dann uebersprungen, fertig
   copy_to_local  Pflicht
   DISM /Online /Add-Package ...   -> Exitcode 0 oder 3010
   Merker         Stage="awaiting-reboot", Attempt=1,
@@ -487,10 +492,10 @@ Lauf 1  (Merker Stage leer)
                  -> ActionRequest bleibt stehen
 
 Lauf 2  (Merker Stage="awaiting-reboot", laeuft nach dem Neustart von selbst)
-   Nachweis       osbuild : CurrentBuild+UBR >= targetBuild ?
-                         package : exakte CBS-Identitaet Installed oder Superseded ?
-                         kb      : KB im Zustand Installed oder Superseded ?
-                         sonst   : Wert ungleich DetectedBefore ?
+  Nachweis       osbuild: CurrentBuild+UBR >= targetBuild ?
+                 package: exakte CBS-Identitaet Installed oder Superseded ?
+                 kb     : KB im Zustand Installed oder Superseded ?
+                 sonst  : Wert ungleich DetectedBefore ?
      ja      ->  Merker Stage="done", Erfolg
      nein    ->  steht noch ein Neustart aus und Attempt < 2 ?
                     ja   -> Attempt=2, noch einmal neu starten

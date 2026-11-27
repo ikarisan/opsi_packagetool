@@ -506,7 +506,7 @@ usual.
 |---|---|
 | Produkt (product) | display name, description, advice (multi-line), image in the installation window, installer type, version, package version, priority (−100 to 100), licence required, minimum Windows build |
 | Herkunft (source) | where the file comes from: *Download-Adresse (fest)* (fixed download address), *Seite* (page), *Ausdruck* (expression), *Auswahl bei mehreren Treffern* (choice if there are several matches), and *Datei im ZIP-Archiv* (file in ZIP archive) (`url`, `urlPage`, `urlRegex`, `urlPick`, `urlUnpack`; only for types with an installer file); where the vendor version comes from: the five fields of the version check (`checkUrl`, `checkJson`, `checkXml`, `checkRegex`, `checkReplace`). An invalid expression in `urlRegex` is rejected here already |
-| Erkennung (detection) | detection pattern, program file, *MSI-ProductCode* (`msi`, `advancedmsi`), detection method, version command, *Ziel-Buildnummer* (target build number) and *KB-Nummer* (KB number) (`msu` only) |
+| Erkennung (detection) | detection pattern, program file, *MSI-ProductCode* (`msi`, `advancedmsi`), detection method, version command, *Ziel-Buildnummer* (target build number), *KB-Nummer* (KB number) and *CBS-Paketidentität* (CBS package identity) (`msu` only) |
 | Installeraufruf (installer call) | *Installationsbefehl* (install command) (`generic` only), *MSI-Eigenschaften* (MSI properties) (`msi`, `advancedmsi` only), *Transform-Datei* (transform file) (`msi` only), *Setup-Typ* (setup type) (`inno` only), *Features* (`msi`, `advancedmsi`, `inno`), *Aufgaben* (tasks) (`inno` only), *zusätzliche Argumente* (additional arguments) and *Argumente aus Properties* (arguments from properties) (every type with an installer call except `generic`), *Umgebungsvariablen* (environment variables); underneath, the **preview of the call** |
 | Properties | table of the product's own properties (`[[property]]`) |
 | Installation | programs that block the installation; programs that block the automatic restart; free space needed; successful exit codes; install over the old version when updating |
@@ -1711,7 +1711,7 @@ version when uploading), then *Hochladen* (upload) → *Paket bauen* (build pack
 
 ### 7.2 What the window needs from you
 
-Three fields. They normally fill themselves in, from a `version.json` or `readme.md` next to the
+Four fields to fill in and one that's read for you. They normally fill themselves in, from a `version.json` or `readme.md` next to the
 `.msu`, from the download tool's central `manifest.json`, or, for an existing product, from the
 product itself.
 
@@ -1719,7 +1719,8 @@ product itself.
 |---|---|---|
 | Version | `2026.06.09` | the release date. That's what opsi compares between two releases, because the file itself has no version |
 | Target build number | `26200.9168` | **cumulative updates only.** The client uses it to decide whether the update is needed, and after the restart to confirm that it arrived |
-| or KB number | `KB5120708` | for any other `.msu`: a .NET rollup, a servicing stack update, or the Defender platform don't change the Windows build number. The check is then whether DISM lists the package as installed |
+| KB number | `KB5120708` | kept as metadata, and the fallback if the MSU carries no CBS package identity |
+| CBS package identity (read-only) | `Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1` | read from the XML metadata inside the MSU (the CAB and payload aren't unpacked). Preferred for any `.msu` that doesn't change the Windows build: a .NET rollup, a servicing stack update, or the Defender platform. The client then asks DISM for exactly this package name, so an older rollup of the same family doesn't count. A .NET rollup's package name needn't contain the KB number |
 | Display name | | what the product should be called in opsi |
 
 *Übernehmen* stays locked as long as something is missing or in the wrong format; the reason is
@@ -1738,7 +1739,7 @@ manifest = "X:/.../win11-offline-updater/Downloads/manifest.json"
 You don't have to, though; the `readme.md` next to the file is enough.
 
 After you apply, the tool saves a `version.json` in the product folder. It records the checksum,
-size, and KB number and is versioned along with everything else. The `.msu` itself is too big
+size, KB number, and CBS package identity and is versioned along with everything else. The `.msu` itself is too big
 for git, so this file is the only thing that will later prove *which* file was deployed.
 
 ### 7.3 Several files in one product
@@ -2134,9 +2135,10 @@ inside a file name are allowed. For detection, the review works from the same ef
 | `detect.msiProductCode` | overrides the code from `probe.json` |
 | `detect.exePath` | fallback if there's no registry entry |
 | `detect.versionCommand` | PowerShell one-liner that prints the installed version. For programs **without** an uninstall entry, such as Defender updates. Evaluated before the registry lookups. Must not contain anything of the form `$Name$`, because opsi-script would read that as one of its own variables. For `treiberpaket`, the type brings its own command (looking in the driver store); a custom one takes precedence |
-| `detect.targetBuild` | cumulative updates only: the Windows build number the update leaves behind, e.g. `26200.9168` |
-| `detect.kb` | the alternative for any `.msu` that doesn't change the Windows build: `KB5120708`. The client uses `Get-WindowsPackage -Online` to ask whether this package is in the `Installed` or `Superseded` (replaced by a newer update) state. If the query fails, the update is installed |
-| `detect.mode` | sets the detection method by hand: `osbuild`, `kb`, `bios`, or empty. Normally unnecessary, because it follows from `targetBuild` or `kb`; for `delldup` it's `bios` (Win32_BIOS against `source.version`) |
+| `detect.targetBuild` | cumulative updates only: the Windows build number the update leaves behind, e.g. `26200.9168`. Takes precedence over the two below |
+| `detect.packageName` | preferred for any other `.msu`: the full CBS package identity `Name~PublicKeyToken~Architecture~Language~Version` from the MSU's metadata. Installed means exactly this package is in the `Installed` or `Superseded` state. The build checks the form |
+| `detect.kb` | the fallback for an `.msu` without a package identity: `KB5120708`. The client uses `Get-WindowsPackage -Online` to ask whether this package is in the `Installed` or `Superseded` (replaced by a newer update) state. If the query fails, the update is installed |
+| `detect.mode` | sets the detection method by hand: `osbuild`, `kb`, `package`, `bios`, or empty. Normally unnecessary, because it follows from `targetBuild`, then `packageName`, then `kb`; for `delldup` it's `bios` (Win32_BIOS against `source.version`) |
 | `install.msiProperties` | MSI properties, e.g. `ALLUSERS=1`. Only for `msi` and `advancedmsi`; fixed in the call at build time. Names in upper case, or msiexec ignores them |
 | `install.addLocal` | default of the `features` property; on the client `ADDLOCAL=…` (MSI) or `/COMPONENTS="…"` (Inno). Empty = the installer's default set |
 | `install.setupType` | Inno only: default of the `setup_type` property, e.g. `"client"`. If there's no entry, the setup uses its default type. Features from `install.addLocal` take precedence. Unknown names make the build stop |
@@ -2381,7 +2383,7 @@ python bin\win\msuimport.py --list
 python bin\win\msuimport.py --produkt win11-25h2-cumulative D:\updates\lcu.msu
 ```
 
-For an update that's detected by its KB number and has no target build number:
+For an update without a target build number (here the KB number is passed explicitly):
 
 ```bash
 python bin\win\msuimport.py --produkt win11-dotnet --version 2026.10.15 --kb KB5120708 D:\updates\dotnet.msu
@@ -2389,9 +2391,10 @@ python bin\win\msuimport.py --produkt win11-dotnet --version 2026.10.15 --kb KB5
 
 The first file is the explicitly chosen target, and any further files are checkpoint updates.
 Derived product details only come from this target file, never from a checkpoint as a substitute.
-Missing details have to be passed explicitly. `--kb` without `--build` selects detection by KB
-number instead of a derived build number. Unless given explicitly, the KB number is taken from
-the target file's metadata.
+Missing details have to be passed explicitly. `--kb` without `--build` suppresses a derived
+build number. Unless given explicitly, the KB number is taken from the target file's metadata.
+The CBS package identity has no switch: it is read from the file, and if there is one, detection
+goes by it and the KB number is only metadata.
 
 ```bash
 python bin\win\opsi_panel.py --cli --products 7zip --all-steps --publish
@@ -2919,7 +2922,7 @@ genauso.
 |---|---|
 | Produkt | Anzeigename, Beschreibung, Hinweis (mehrzeilig), Bild im Installationsfenster, Installertyp, Version, Paketversion, Priorität (−100 bis 100), Lizenz erforderlich, Mindest-Windows-Build |
 | Herkunft | woher die Datei kommt: *Download-Adresse (fest)*, *Seite*, *Ausdruck*, *Auswahl bei mehreren Treffern* und *Datei im ZIP-Archiv* (`url`, `urlPage`, `urlRegex`, `urlPick`, `urlUnpack`; nur bei Typen mit Installerdatei); woher die Herstellerversion kommt: die fünf Felder der Versionsprüfung (`checkUrl`, `checkJson`, `checkXml`, `checkRegex`, `checkReplace`). Ein ungültiger Ausdruck in `urlRegex` wird schon hier abgewiesen |
-| Erkennung | Erkennungsmuster, Programmdatei, *MSI-ProductCode* (`msi`, `advancedmsi`), Erkennungsweg, Versionsbefehl, *Ziel-Buildnummer* und *KB-Nummer* (nur `msu`) |
+| Erkennung | Erkennungsmuster, Programmdatei, *MSI-ProductCode* (`msi`, `advancedmsi`), Erkennungsweg, Versionsbefehl, *Ziel-Buildnummer*, *KB-Nummer* und *CBS-Paketidentität* (nur `msu`) |
 | Installeraufruf | *Installationsbefehl* (nur `generic`), *MSI-Eigenschaften* (nur `msi`, `advancedmsi`), *Transform-Datei* (nur `msi`), *Setup-Typ* (nur `inno`), *Features* (`msi`, `advancedmsi`, `inno`), *Aufgaben* (nur `inno`), *zusätzliche Argumente* und *Argumente aus Properties* (jeder Typ mit Installeraufruf außer `generic`), *Umgebungsvariablen*; darunter die **Vorschau des Aufrufs** |
 | Properties | Tabelle der eigenen Properties (`[[property]]`) |
 | Installation | Programme, die die Installation verhindern; Programme, die den automatischen Neustart verhindern; benötigter freier Platz; erfolgreiche Exitcodes; beim Aktualisieren überinstallieren |
@@ -4113,7 +4116,7 @@ neu starten, denn bereits geöffnete Fenster arbeiten weiter mit dem vorher gela
 
 ### 7.2 Was das Fenster von dir will
 
-Drei Felder. Normalerweise füllen sie sich von selbst, und zwar aus einer `version.json` oder
+Vier Felder zum Ausfüllen und eines, das für dich gelesen wird. Normalerweise füllen sie sich von selbst, und zwar aus einer `version.json` oder
 `readme.md` neben der `.msu`, aus der zentralen `manifest.json` des Ladewerkzeugs oder, bei
 einem vorhandenen Produkt, aus dem Produkt selbst.
 
@@ -4121,7 +4124,8 @@ einem vorhandenen Produkt, aus dem Produkt selbst.
 |---|---|---|
 | Version | `2026.06.09` | das Erscheinungsdatum. Das vergleicht opsi zwischen zwei Ausgaben, denn die Datei selbst hat keine Version |
 | Ziel-Buildnummer | `26200.9168` | **nur beim kumulativen Update.** Daran entscheidet der Client, ob das Update nötig ist, und daran erkennt er nach dem Neustart, dass es angekommen ist |
-| oder KB-Nummer | `KB5120708` | für jede andere `.msu`: Ein .NET-Rollup, ein Servicing-Stack-Update oder die Defender-Plattform ändern die Windows-Buildnummer nicht. Geprüft wird dann, ob DISM das Paket als installiert führt |
+| KB-Nummer | `KB5120708` | bleibt als Metadatum erhalten und ist der Rückfallweg, wenn die MSU keine CBS-Paketidentität enthält |
+| CBS-Paketidentität (nur lesbar) | `Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1` | wird aus den XML-Metadaten in der MSU gelesen (CAB und Payload werden nicht entpackt). Bevorzugt für jede `.msu`, die den Windows-Build nicht ändert: .NET-Rollup, Servicing-Stack-Update, Defender-Plattform. Der Client fragt DISM dann nach genau diesem Paketnamen, ein älteres Rollup derselben Familie zählt nicht. Der Paketname eines .NET-Rollups muss die KB-Nummer nicht enthalten |
 | Anzeigename | | wie das Produkt in opsi heißen soll |
 
 *Übernehmen* bleibt gesperrt, solange etwas fehlt oder die Form nicht stimmt; der Grund steht
@@ -4139,7 +4143,7 @@ manifest = "X:/.../win11-offline-updater/Downloads/manifest.json"
 Nötig ist das nicht, die `readme.md` neben der Datei reicht.
 
 Nach dem Übernehmen legt das Werkzeug im Produktverzeichnis eine `version.json` ab. Sie hält
-Prüfsumme, Größe und KB-Nummer fest und wird mit versioniert. Die `.msu` selbst ist für git zu
+Prüfsumme, Größe, KB-Nummer und CBS-Paketidentität fest und wird mit versioniert. Die `.msu` selbst ist für git zu
 groß, und so ist diese Datei das Einzige, was später noch belegt, *welche* Datei damals
 eingespielt wurde.
 
@@ -4533,9 +4537,10 @@ Versionsbefehl.
 | `detect.msiProductCode` | übersteuert den Code aus `probe.json` |
 | `detect.exePath` | Rückfallebene, wenn es keinen Registry-Eintrag gibt |
 | `detect.versionCommand` | PowerShell-Zeile, die die installierte Version ausgibt. Für Programme **ohne** Uninstall-Eintrag, etwa Defender-Updates. Wird vor den Registry-Abfragen ausgewertet. Darf nichts der Form `$Name$` enthalten, das würde opsi-script als eigene Variable lesen. Bei `treiberpaket` bringt der Typ den Befehl mit (Nachsehen im Treiberspeicher); ein eigener hat Vorrang |
-| `detect.targetBuild` | nur beim kumulativen Update: Windows-Buildnummer, die das Update hinterlässt, z. B. `26200.9168` |
-| `detect.kb` | die Alternative dazu für jede `.msu`, die den Windows-Build nicht ändert: `KB5120708`. Der Client fragt mit `Get-WindowsPackage -Online`, ob dieses Paket im Zustand `Installed` oder `Superseded` (durch ein neueres Update ersetzt) ist. Scheitert die Abfrage, wird eingespielt |
-| `detect.mode` | legt den Erkennungsweg von Hand fest: `osbuild`, `kb`, `bios` oder leer. Normalerweise unnötig, denn er ergibt sich aus `targetBuild` bzw. `kb`; bei `delldup` ist es `bios` (Win32_BIOS gegen `source.version`) |
+| `detect.targetBuild` | nur beim kumulativen Update: Windows-Buildnummer, die das Update hinterlässt, z. B. `26200.9168`. Hat Vorrang vor den beiden folgenden |
+| `detect.packageName` | bevorzugt für jede andere `.msu`: die vollständige CBS-Paketidentität `Name~PublicKeyToken~Architektur~Sprache~Version` aus den Metadaten der MSU. Installiert heißt: genau dieses Paket ist im Zustand `Installed` oder `Superseded`. Der Build prüft die Form |
+| `detect.kb` | der Rückfallweg für eine `.msu` ohne Paketidentität: `KB5120708`. Der Client fragt mit `Get-WindowsPackage -Online`, ob dieses Paket im Zustand `Installed` oder `Superseded` (durch ein neueres Update ersetzt) ist. Scheitert die Abfrage, wird eingespielt |
+| `detect.mode` | legt den Erkennungsweg von Hand fest: `osbuild`, `kb`, `package`, `bios` oder leer. Normalerweise unnötig, denn er ergibt sich aus `targetBuild`, dann `packageName`, dann `kb`; bei `delldup` ist es `bios` (Win32_BIOS gegen `source.version`) |
 | `install.msiProperties` | MSI-Eigenschaften, z. B. `ALLUSERS=1`. Nur bei `msi` und `advancedmsi`; werden beim Bauen fest in den Aufruf geschrieben. Namen in Großbuchstaben, sonst verwirft msiexec sie |
 | `install.addLocal` | Vorgabe der Property `features`; am Client `ADDLOCAL=…` (MSI) bzw. `/COMPONENTS="…"` (Inno). Leer = Standardumfang des Installers |
 | `install.setupType` | nur Inno: Vorgabe der Property `setup_type`, z. B. `"client"`. Fehlt der Eintrag, nimmt das Setup seinen Standardtyp. Features aus `install.addLocal` haben Vorrang. Unbekannte Namen lassen den Bau abbrechen |
@@ -4779,7 +4784,7 @@ python bin\win\msuimport.py --list
 python bin\win\msuimport.py --produkt win11-25h2-cumulative D:\updates\lcu.msu
 ```
 
-Für ein Update, das über die KB-Nummer erkannt wird und keine Ziel-Buildnummer hat:
+Für ein Update ohne Ziel-Buildnummer (hier mit ausdrücklich übergebener KB-Nummer):
 
 ```bash
 python bin\win\msuimport.py --produkt win11-dotnet --version 2026.10.15 --kb KB5120708 D:\updates\dotnet.msu
@@ -4787,9 +4792,10 @@ python bin\win\msuimport.py --produkt win11-dotnet --version 2026.10.15 --kb KB5
 
 Die erste Datei ist das ausdrücklich gewählte Ziel, alle weiteren sind Checkpoint-Updates.
 Abgeleitete Produktangaben stammen nur aus dieser Zieldatei, nie ersatzweise aus einem
-Checkpoint. Fehlende Angaben musst du ausdrücklich übergeben. `--kb` ohne `--build` wählt die
-Erkennung über die KB-Nummer statt über eine abgeleitete Buildnummer. Ohne ausdrückliche Angabe
-wird die KB-Nummer aus den Metadaten der Zieldatei übernommen.
+Checkpoint. Fehlende Angaben musst du ausdrücklich übergeben. `--kb` ohne `--build` unterdrückt eine abgeleitete
+Buildnummer. Ohne ausdrückliche Angabe wird die KB-Nummer aus den Metadaten der Zieldatei
+übernommen. Für die CBS-Paketidentität gibt es keinen Schalter: Sie wird aus der Datei gelesen,
+und gibt es eine, läuft die Erkennung über sie; die KB-Nummer ist dann nur Metadatum.
 
 ```bash
 python bin\win\opsi_panel.py --cli --products 7zip --all-steps --publish

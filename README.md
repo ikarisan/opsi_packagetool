@@ -152,7 +152,8 @@ Sub_ofw_finish            summary, reboot behaviour
 `ofw-detect.opsiinc` searches in this order:
 
 1. **Detection without an uninstall entry**, if `detect_mode` or `detect.mode` is set: by
-   Windows build number (`osbuild`, cumulative updates), KB number (`kb`, other `.msu` files),
+   Windows build number (`osbuild`, cumulative updates), CBS package identity (`package`) or KB
+   number (`kb`, other `.msu` files),
    or BIOS version (`bios`, Dell firmware)
 2. **A version command** from `detect.versionCommand`, if set: a PowerShell one-liner for
    programs without an uninstall entry, such as Defender updates. An installer type can supply
@@ -698,7 +699,7 @@ As of November 2026 there are about 1,400 tests in 31 files:
 | `test_review.py` | findings, field catalogue, writing back single lines and whole blocks, TODO reminders, preview of the installer call, image size; plus parts of the opsi scripts (installer log, detection methods, Dell BIOS) |
 | `test_review_safety.py` | checked, atomic changes to `product.toml`: dependencies, block editor, encoding, line endings, simulated write conflicts |
 | `test_import_safety.py` | MSU import in one go and safe product templates, including analysis comments |
-| `test_msuimport.py` | accompanying files, order of sources, checksums |
+| `test_msuimport.py` | accompanying files, order of sources, checksums, CBS package identity from the MSU metadata |
 | `test_panel_msu.py` | MSU details bound to the target file, automatic target selection, checkpoints, manual conflicts, saving and reloading, real isolated Tk dialogs |
 | `test_ofwhttp.py` | the file name a server sends (Content-Disposition, final address, percent encoding), gzip responses, proxy credentials in messages, redirects, download limits, GitHub token only for api.github.com |
 | `test_logfile.py` | the logs in `logs/`: RFC 5424 records, severity and classification, blocks, action ID per thread, retention |
@@ -729,8 +730,9 @@ client with opsi-script.
 
 * detection that **doesn't** go through the uninstall registry, because an update has no
   uninstall key. For a cumulative update it's the Windows build number (`detect.targetBuild`),
-  for any other `.msu` it's the KB number (`detect.kb`), since a .NET rollup or a servicing
-  stack update doesn't change the Windows build;
+  for any other `.msu` it's the CBS package identity read from the MSU (`detect.packageName`),
+  with the KB number (`detect.kb`) as fallback, since a .NET rollup or a servicing stack update
+  doesn't change the Windows build;
 * a **two-stage process**: an update like this only takes effect after a reboot, so the script
   runs a second time afterwards and checks that it has actually arrived.
 
@@ -942,8 +944,8 @@ Sub_ofw_finish            Zusammenfassung, Neustartverhalten
 `ofw-detect.opsiinc` sucht in dieser Reihenfolge:
 
 1. **Erkennung ohne Uninstall-Eintrag**, wenn `detect_mode` bzw. `detect.mode` gesetzt ist:
-   über die Windows-Buildnummer (`osbuild`, kumulative Updates), die KB-Nummer (`kb`, andere
-   `.msu`) oder die BIOS-Version (`bios`, Dell-Firmware)
+   über die Windows-Buildnummer (`osbuild`, kumulative Updates), die CBS-Paketidentität
+   (`package`) oder die KB-Nummer (`kb`, andere `.msu`) oder die BIOS-Version (`bios`, Dell-Firmware)
 2. **Versionsbefehl** aus `detect.versionCommand`, falls gesetzt: eine PowerShell-Zeile für
    Programme ohne Uninstall-Eintrag, etwa Defender-Updates. Ein Installertyp kann ihn
    mitbringen (`detect_command`); so wird ein Treiberpaket im Treiberspeicher von Windows
@@ -1504,7 +1506,7 @@ Stand November 2026 sind es rund 1 400 Tests in 31 Dateien:
 | `test_review.py` | Befunde, Feldkatalog, Zurückschreiben einzelner Zeilen und ganzer Blöcke, TODO-Hinweise, Vorschau des Installeraufrufs, Bildgröße; dazu Stellen der opsi-Skripte (Installer-Log, Erkennungswege, Dell-BIOS) |
 | `test_review_safety.py` | geprüfte, atomare Änderungen an `product.toml`: Abhängigkeiten, Blockeditor, Kodierung, Zeilenenden, simulierte Schreibkonflikte |
 | `test_import_safety.py` | MSU-Übernahme in einem Schritt und sichere Produktvorlagen samt Analysekommentaren |
-| `test_msuimport.py` | Begleitdateien, Reihenfolge der Quellen, Prüfsummen |
+| `test_msuimport.py` | Begleitdateien, Reihenfolge der Quellen, Prüfsummen, CBS-Paketidentität aus den MSU-Metadaten |
 | `test_panel_msu.py` | an die Zieldatei gebundene MSU-Angaben, automatische Zielwahl, Checkpoints, manuelle Konflikte, Speichern und Wiederladen, echte isolierte Tk-Dialoge |
 | `test_ofwhttp.py` | der Dateiname, den ein Server nennt (Content-Disposition, Zieladresse, Prozentkodierung), gzip-Antworten, Proxy-Zugangsdaten in Meldungen, Weiterleitungen, Grenzen beim Download, GitHub-Token nur für api.github.com |
 | `test_logfile.py` | das Protokoll in `logs/`: Datensätze nach RFC 5424, Schweregrad und Einstufung, Blöcke, Aktionskennung je Thread, Aufbewahrung |
@@ -1536,8 +1538,9 @@ brauchen:
 
 * eine Erkennung, die **nicht** über die Uninstall-Registry läuft, denn ein Update steht in
   keinem Uninstall-Schlüssel. Beim kumulativen Update ist es die Windows-Buildnummer
-  (`detect.targetBuild`), bei jeder anderen `.msu` die KB-Nummer (`detect.kb`): Ein .NET-Rollup
-  oder ein Servicing-Stack-Update ändert den Windows-Build nicht;
+  (`detect.targetBuild`), bei jeder anderen `.msu` die aus der MSU gelesene CBS-Paketidentität
+  (`detect.packageName`), ersatzweise die KB-Nummer (`detect.kb`): Ein .NET-Rollup oder ein
+  Servicing-Stack-Update ändert den Windows-Build nicht;
 * einen **Ablauf in zwei Schritten**: Ein solches Update wirkt erst nach dem Neustart, also läuft
   das Skript danach ein zweites Mal und prüft, ob es angekommen ist.
 
