@@ -85,7 +85,7 @@ class SharedPreflightTest(test_review.ProductFixture):
                                'build': '26200.1', 'name': 'Checkpoint'},
         }
         with patch.object(MSU, 'manifest_path', return_value=''), \
-                patch.object(MSU, 'knowledge_about', side_effect=lambda path, index: metadata[path]), \
+                patch.object(MSU, 'knowledge_about', side_effect=lambda path, index, **_kw: metadata[path]), \
                 patch.object(MSU, 'apply') as apply:
             code = MSU.main(['msuimport.py', '--produkt', 'demo',
                              'target.msu', 'checkpoint.msu'])

@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import threading
+import time
 import tomllib
 import types
 import unittest
@@ -255,7 +257,29 @@ class TargetSelectionTest(unittest.TestCase):
         self.assertEqual(MSU.choose_target(files, "", ["a", "b"]), "")
 
 
-class MsuDialogLogicTest(MsuFixture):
+class ReaderStub:
+    """Statt panel_msu.IdentityReader: antwortet sofort oder erst auf release()."""
+
+    def __init__(self):
+        self.results = {}
+        self.deferred = False
+        self.requests = []
+        self.waiting = {}
+
+    def request(self, path, done):
+        self.requests.append(path)
+        if self.deferred:
+            self.waiting[path] = done
+        else:
+            done(path, self.results.get(os.path.basename(path), ""))
+
+    def release(self, path, found):
+        self.waiting.pop(path)(path, found)
+
+
+class DialogHarness(MsuFixture):
+    """Die Rueckrufe aus show_msu() ohne Fenster; selbst ohne Tests."""
+
     def setUp(self):
         super().setUp()
         source = Path(MSU.__file__).with_name("panel_msu.py")
@@ -263,8 +287,10 @@ class MsuDialogLogicTest(MsuFixture):
         show = next(node for node in tree.body
                     if isinstance(node, ast.FunctionDef) and node.name == "show_msu")
         functions = [node for node in show.body if isinstance(node, ast.FunctionDef)]
+        self.reader = ReaderStub()
         self.namespace = {
             "os": os, "re": re, "msuimport_mod": MSU, "manifest": {},
+            "reader": self.reader, "identity_status_var": Variable(),
             "status": types.SimpleNamespace(
                 ROOT=str(self.root), load_installer_name=self.installer_name),
             "files": {}, "target_name": {"value": ""},
@@ -309,6 +335,8 @@ class MsuDialogLogicTest(MsuFixture):
         ]
         MSU.apply("demo", entries, self.values(), log=lambda text: None)
 
+
+class MsuDialogLogicTest(DialogHarness):
     def test_loading_repairs_legacy_kb_in_form_without_editing_disk(self):
         self.assertEqual(self.values()["kb"], OLD_INFO["kb"])
         stored = json.loads((self.product / "version.json").read_text(encoding="utf-8"))
@@ -322,7 +350,8 @@ class MsuDialogLogicTest(MsuFixture):
             self.assertEqual(values[field], NEW_INFO[field], field)
 
     def test_import_reads_package_identity_from_msu(self):
-        info = dict(NEW_INFO, build="", package_name=PACKAGE_NAME)
+        info = dict(NEW_INFO, build="")
+        self.reader.results = {NEW: PACKAGE_NAME}
         with patch.object(MSU, "knowledge_about", return_value=info):
             self.call("take_in", [self.new])
         self.select_target(NEW)
@@ -331,14 +360,15 @@ class MsuDialogLogicTest(MsuFixture):
                          PACKAGE_NAME)
 
     def test_existing_msu_without_saved_identity_is_analyzed(self):
-        with patch.object(MSU, "package_name_from_msu", return_value=PACKAGE_NAME):
-            self.call("load_existing")
+        self.reader.results = {OLD: PACKAGE_NAME}
+        self.call("load_existing")
         self.assertEqual(self.values()["package_name"], PACKAGE_NAME)
 
     def test_selecting_existing_msu_reads_its_identity(self):
         self.namespace["files"][OLD]["info"]["package_name"] = ""
-        with patch.object(MSU, "package_name_from_msu", return_value=PACKAGE_NAME):
-            self.select_target(OLD)
+        self.namespace["files"][OLD]["identity"] = None      # noch nicht gelesen
+        self.reader.results = {OLD: PACKAGE_NAME}
+        self.select_target(OLD)
         self.assertEqual(self.values()["package_name"], PACKAGE_NAME)
 
     def test_save_reload_preserves_package_detection(self):
@@ -486,6 +516,8 @@ class MsuTkTest(MsuFixture):
         self.root_widget = tk.Tk()
         self.root_widget.withdraw()
         self.addCleanup(self.root_widget.destroy)
+        # Laeuft vor destroy: wartende after()-Rueckrufe des Lesers abarbeiten.
+        self.addCleanup(self.settle)
         self.callback_errors = []
         self.root_widget.report_callback_exception = lambda *error: self.callback_errors.append(error)
         self.addCleanup(self.assertEqual, self.callback_errors, [])
@@ -504,11 +536,29 @@ class MsuTkTest(MsuFixture):
         self.enterContext(patch.object(panel_msu.probe_mod, "probe_product",
                                        return_value=({"installer": NEW}, "")))
         self.apply_mock = self.enterContext(patch.object(MSU, "apply"))
+        # Kein echtes expand.exe: das Lesen im Hintergrund wartet auf release.
+        self.release = threading.Event()
+        self.release.set()
+        self.identity = ""
+
+        def read(_path):
+            self.release.wait(10)
+            return self.identity
+
+        self.enterContext(patch.object(MSU, "read_package_name", read))
         panel_msu.show_msu(self.env)
         self.window = next(widget for widget in self.root_widget.winfo_children()
                            if isinstance(widget, tk.Toplevel))
         self.tree = next(widget for widget in self.widgets()
                          if isinstance(widget, ttk.Treeview))
+
+    def settle(self):
+        release = getattr(self, "release", None)
+        if release is not None:
+            release.set()
+        for _ in range(15):
+            self.root_widget.update()
+            time.sleep(0.01)
 
     def widgets(self):
         pending = [self.window]
@@ -529,6 +579,40 @@ class MsuTkTest(MsuFixture):
     def add(self, path):
         with patch("tkinter.filedialog.askopenfilenames", return_value=(path,)):
             self.button("Hinzuf\u00fcgen ...").invoke()
+
+    def pump_until(self, condition):
+        deadline = time.monotonic() + 10
+        while not condition() and time.monotonic() < deadline:
+            self.root_widget.update()
+            time.sleep(0.01)
+        self.assertTrue(condition())
+
+    def test_identity_is_read_in_the_background(self):
+        path = self.download(CHECKPOINT, dict(NEW_INFO, build="", kb="KB5121003"))
+        self.release.clear()
+        self.identity = PACKAGE_NAME
+        self.add(path)
+        self.tree.selection_set(CHECKPOINT)
+        self.button("Als Ziel markieren").invoke()
+        entry = self.field("Ziel-Buildnummer:")
+        entry.delete(0, "end")
+        # Das Fenster ist bedienbar, waehrend gelesen wird - und gesperrt, wo es muss.
+        self.root_widget.update()
+        self.assertEqual(self.field("CBS-Paketidentität:").get(), "")
+        self.assertTrue(self.button("Übernehmen").instate(["disabled"]))
+        self.release.set()
+        self.pump_until(lambda: self.field("CBS-Paketidentität:").get() == PACKAGE_NAME)
+        self.assertFalse(self.button("Übernehmen").instate(["disabled"]))
+
+    def test_closing_while_reading_raises_nothing(self):
+        self.release.clear()
+        self.add(self.new)
+        self.button("Abbrechen").invoke()
+        self.release.set()
+        for _ in range(20):
+            self.root_widget.update()
+            time.sleep(0.01)
+        self.assertFalse(self.window.winfo_exists())
 
     def test_cbs_package_identity_is_visible_and_read_only(self):
         field = self.field("CBS-Paketidentität:")
@@ -580,3 +664,161 @@ class MsuTkTest(MsuFixture):
         self.button("Als Ziel markieren").invoke()
         self.assertEqual(self.field("oder KB-Nummer:").get(), "KB5000000")
         self.assertFalse(self.button("\u00dcbernehmen").instate(["disabled"]))
+
+
+class IdentityInBackgroundTest(DialogHarness):
+    """Die Paketidentitaet kommt spaeter: was das Fenster so lange tut."""
+
+    def add_dotnet(self):
+        """Eine MSU ohne Ziel-Build - nur bei ihr kommt es auf die Identitaet an."""
+        self.reader.deferred = True
+        self.reader.requests.clear()
+        info = dict(NEW_INFO, build="")
+        with patch.object(MSU, "knowledge_about", return_value=info) as read:
+            self.call("take_in", [self.new])
+        self.read_calls = read.call_args_list
+        self.select_target(NEW)
+        self.namespace["build_var"].set("")
+        self.call("on_input", "build")
+
+    def findings(self):
+        return self.namespace["finding_var"].get()
+
+    def test_adding_does_not_run_expand_in_the_tk_thread(self):
+        self.add_dotnet()
+        self.assertEqual([call.kwargs for call in self.read_calls], [{"identity": False}])
+
+    def test_apply_is_blocked_while_reading(self):
+        self.add_dotnet()
+        self.assertIn("wird noch gelesen", self.findings())
+        self.assertEqual(self.namespace["identity_status_var"].get(), "wird gelesen \u2026")
+        self.namespace["apply_button"].configure.assert_called_with(state="disabled")
+
+    def test_result_fills_the_field_and_releases_apply(self):
+        self.add_dotnet()
+        self.reader.release(self.new, PACKAGE_NAME)
+        self.assertEqual(self.values()["package_name"], PACKAGE_NAME)
+        self.assertEqual(self.namespace["identity_status_var"].get(), "")
+        self.assertNotIn("wird noch gelesen", self.findings())
+
+    def test_with_a_target_build_apply_is_not_blocked(self):
+        self.add_dotnet()
+        self.namespace["build_var"].set("26200.9711")
+        self.call("on_input", "build")
+        self.assertNotIn("wird noch gelesen", self.findings())
+
+    def test_only_the_target_is_read_and_only_once(self):
+        self.add_dotnet()
+        self.select_target(NEW)
+        self.select_target(NEW)
+        self.assertEqual(self.reader.requests, [self.new])
+        self.reader.release(self.new, "")
+        self.select_target(NEW)
+        self.assertEqual(self.reader.requests, [self.new])
+
+    def test_late_result_for_a_former_target_stays_with_its_file(self):
+        self.add_dotnet()
+        self.reader.deferred = False
+        self.select_target(OLD)
+        self.reader.release(self.new, PACKAGE_NAME)
+        self.assertNotEqual(self.values()["package_name"], PACKAGE_NAME)
+        self.assertEqual(self.namespace["files"][NEW]["info"]["package_name"], PACKAGE_NAME)
+        self.select_target(NEW)
+        self.assertEqual(self.values()["package_name"], PACKAGE_NAME)
+
+    def test_result_for_a_removed_file_is_ignored(self):
+        self.add_dotnet()
+        self.remove(NEW)
+        self.reader.release(self.new, PACKAGE_NAME)
+        self.assertNotIn(NEW, self.namespace["files"])
+        self.assertNotEqual(self.values()["package_name"], PACKAGE_NAME)
+
+    def test_the_file_beats_the_companion_data(self):
+        self.reader.deferred = True
+        info = dict(NEW_INFO, build="", package_name="aus~der~Begleitdatei")
+        with patch.object(MSU, "knowledge_about", return_value=info):
+            self.call("take_in", [self.new])
+        self.select_target(NEW)
+        self.reader.release(self.new, PACKAGE_NAME)
+        self.assertEqual(self.values()["package_name"], PACKAGE_NAME)
+
+    def test_a_failed_read_is_reported_and_tried_again(self):
+        self.add_dotnet()
+        self.namespace["env"].emit.reset_mock()
+        self.reader.release(self.new, None)
+        warnings = [call.args[0] for call in self.namespace["env"].emit.call_args_list]
+        self.assertTrue([w for w in warnings if "liess sich nicht lesen" in w], warnings)
+        self.select_target(NEW)
+        self.assertEqual(self.reader.requests, [self.new, self.new])
+
+    def test_no_warning_for_a_wim_file(self):
+        with open(self.new, "wb") as handle:
+            handle.write(b"MSWIM\0\0\0rest")
+        self.add_dotnet()
+        self.namespace["env"].emit.reset_mock()
+        self.reader.release(self.new, "")
+        self.namespace["env"].emit.assert_not_called()
+
+
+class IdentityReaderTest(unittest.TestCase):
+    """panel_msu.IdentityReader: Arbeit im Faden, Ergebnis ueber after()."""
+
+    def setUp(self):
+        self.panel = _load("panel_msu", "panel_msu.py")
+        self.queued = []
+        self.alive = True
+        self.got = []
+        self.gate = threading.Event()
+        self.calls = []
+
+    def reader(self, read):
+        return self.panel.IdentityReader(
+            lambda _ms, callback: self.queued.append(callback), lambda: self.alive, read)
+
+    def slow(self, path):
+        self.calls.append(path)
+        self.gate.wait(10)
+        return PACKAGE_NAME
+
+    def pump(self):
+        deadline = time.monotonic() + 10
+        while self.queued and time.monotonic() < deadline:
+            self.queued.pop(0)()
+            time.sleep(0.001)
+
+    def done(self, path, found):
+        self.got.append((path, found))
+
+    def test_request_returns_at_once_and_delivers_later(self):
+        reader = self.reader(self.slow)
+        reader.request("a.msu", self.done)
+        self.assertEqual(self.got, [])
+        self.gate.set()
+        self.pump()
+        self.assertEqual(self.got, [("a.msu", PACKAGE_NAME)])
+
+    def test_the_same_file_is_read_once_while_running(self):
+        reader = self.reader(self.slow)
+        reader.request("a.msu", self.done)
+        reader.request("a.msu", self.done)
+        self.gate.set()
+        self.pump()
+        self.assertEqual(self.calls, ["a.msu"])
+        self.assertEqual(len(self.got), 1)
+
+    def test_nothing_is_delivered_after_the_window_closed(self):
+        reader = self.reader(self.slow)
+        reader.request("a.msu", self.done)
+        self.alive = False
+        self.gate.set()
+        self.pump()
+        self.assertEqual(self.got, [])
+        self.assertEqual(self.queued, [])
+
+    def test_an_exception_counts_as_not_read(self):
+        def broken(_path):
+            raise RuntimeError("kaputt")
+
+        self.reader(broken).request("a.msu", self.done)
+        self.pump()
+        self.assertEqual(self.got, [("a.msu", None)])

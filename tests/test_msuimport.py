@@ -295,6 +295,84 @@ class SuggestionTest(unittest.TestCase):
         self.assertEqual(values['sources']['build'], 'readme.md')
 
 
+class IdentityReadingTest(unittest.TestCase):
+    """Format zuerst, Ergebnis merken, Fehlschlag nicht merken, Warnung nur wo sinnvoll."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+
+    def file(self, head, name='update.msu'):
+        path = os.path.join(self.folder, name)
+        with open(path, 'wb') as handle:
+            handle.write(head + b'rest of the container')
+        return path
+
+    def expand(self, returncode=0, xml=None, error=None):
+        def run(command, **_kwargs):
+            if error:
+                raise error
+            if xml is not None:
+                with open(os.path.join(command[3], 'update.xml'), 'wb') as handle:
+                    handle.write(xml)
+            return type('Completed', (), {'returncode': returncode})()
+        return patch.object(MSU.subprocess, 'run', side_effect=run)
+
+    def test_wim_is_not_handed_to_expand(self):
+        path = self.file(b'MSWIM\0\0\0')
+        with self.expand() as run:
+            self.assertEqual(MSU.read_package_name(path), '')
+        run.assert_not_called()
+        self.assertTrue(MSU.is_wim(path))
+        self.assertFalse(MSU.is_wim(self.file(b'MSCF', 'cab.msu')))
+        self.assertFalse(MSU.is_wim(os.path.join(self.folder, 'fehlt.msu')))
+
+    def test_an_empty_result_is_remembered(self):
+        path = self.file(b'MSCF')
+        self.assertIsNone(MSU.cached_package_name(path))
+        with self.expand() as run:
+            self.assertEqual(MSU.read_package_name(path), '')
+            self.assertEqual(MSU.read_package_name(path), '')
+        run.assert_called_once()
+        self.assertEqual(MSU.cached_package_name(path), '')
+
+    def test_a_changed_file_is_read_again(self):
+        path = self.file(b'MSCF')
+        with self.expand() as run:
+            MSU.read_package_name(path)
+            with open(path, 'ab') as handle:
+                handle.write(b' and more')
+            MSU.read_package_name(path)
+        self.assertEqual(run.call_count, 2)
+
+    def test_a_failure_is_not_remembered(self):
+        for number, options in enumerate((
+                {'returncode': 1},
+                {'error': MSU.subprocess.TimeoutExpired('expand.exe', 30)},
+                {'error': OSError('kein expand.exe')})):
+            path = self.file(b'MSCF', 'f{0}.msu'.format(number))
+            with self.expand(**options) as run:
+                self.assertIsNone(MSU.read_package_name(path), options)
+                self.assertEqual(MSU.package_name_from_msu(path), '')
+            self.assertEqual(run.call_count, 2)
+            self.assertIsNone(MSU.cached_package_name(path))
+
+    def test_knowledge_about_without_identity_runs_nothing(self):
+        path = self.file(b'MSCF')
+        with self.expand() as run:
+            MSU.knowledge_about(path, {}, identity=False)
+        run.assert_not_called()
+
+    def test_warning_only_for_a_cabinet_without_build_and_identity(self):
+        cab = self.file(b'MSCF')
+        self.assertIn('liess sich nicht lesen', MSU.identity_warning(cab, {}))
+        self.assertEqual(MSU.identity_warning(cab, {'build': '26200.1'}), '')
+        self.assertEqual(MSU.identity_warning(cab, {'package_name': 'x'}), '')
+        self.assertEqual(MSU.identity_warning(self.file(b'MSWIM', 'w.msu'), {}), '')
+        self.assertEqual(MSU.identity_warning(os.path.join(self.folder, 'fehlt'), {}), '')
+
+
 if __name__ == '__main__':
     unittest.main()
 

@@ -315,7 +315,22 @@ Bei einem **bereits angelegten** Produkt kommen die Felder aus dem Produkt selbs
 seiner `product.toml` und der `version.json` daneben.
 
 Die **CBS-Paketidentität** stammt dagegen immer, wenn lesbar, aus der `.msu` selbst und hat
-damit Vorrang vor allen Begleitdateien.
+damit Vorrang vor allen Begleitdateien. Eine im Produkt schon gemerkte wird nicht neu gelesen.
+
+Gelesen wird so:
+
+- **Nur die Zieldatei.** Checkpoints bekommen keine Identität; nur die des Ziels landet in der
+  `product.toml`. Wird ein Checkpoint zum Ziel, wird er dann gelesen.
+- **Im Hintergrund.** Neben dem Feld steht „wird gelesen …“. Solange keine Ziel-Buildnummer
+  dasteht, bleibt *Übernehmen* so lange gesperrt. `expand.exe` hat höchstens 30 Sekunden.
+- **Nicht bei WIM.** MSU-Dateien im WIM-Format (Beginn `MSWIM`, etwa die Kumulativupdates ab
+  24H2) enthalten für `expand.exe` keine Metadaten und werden gar nicht erst übergeben.
+- **Einmal je Datei.** Auch „keine Identität“ wird gemerkt, solange sich Größe und
+  Änderungszeit nicht ändern. Ein Fehlschlag wird nicht gemerkt: *Als Ziel markieren* versucht
+  es erneut.
+- **Mit Warnung.** Gibt eine Cabinet-Datei ohne Ziel-Buildnummer nichts her, steht das im
+  Protokoll (auf der Kommandozeile in der Ausgabe), denn erkannt würde dann nur über die
+  KB-Nummer.
 
 Die `readme.md`, die der Fetcher zu jedem Update ablegt, reicht allein aus.
 

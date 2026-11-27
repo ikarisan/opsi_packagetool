@@ -12,7 +12,9 @@ das Fenster darum.
 """
 
 import os
+import queue
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -31,6 +33,58 @@ def msu_mode_state(mode, existing, template=""):
     if mode == "kopieren":
         return {"template": template, "product": "", "load": bool(template)}
     return {"template": "", "product": "", "load": False}
+
+
+class IdentityReader:
+    """
+    Liest CBS-Paketidentitaeten im Hintergrund: expand.exe darf bis zu 30
+    Sekunden brauchen und steht deshalb nicht im Tk-Faden.
+
+    Anders als DialogTask belegt das die Auftragssperre nicht - es wird nur
+    gelesen, und ein Zielwechsel waehrenddessen soll moeglich bleiben.
+    """
+
+    def __init__(self, after, alive, read=None):
+        """
+        @param after Funktion(ms, rueckruf) im Tk-Faden
+        @param alive Funktion ohne Argument: gibt es das Fenster noch
+        @param read  Funktion(pfad) -> Text oder None; Vorgabe
+                     msuimport.read_package_name
+        """
+        self.after = after
+        self.alive = alive
+        self.read = read
+        self._waiting = {}
+
+    def request(self, path, done):
+        """
+        Liest die Datei, falls nicht schon geschehen, und ruft danach
+        done(pfad, ergebnis) im Tk-Faden - nicht, wenn das Fenster zu ist.
+        """
+        running = path in self._waiting
+        self._waiting[path] = done
+        if running:
+            return
+        completed = queue.Queue()
+
+        def background():
+            try:
+                completed.put((self.read or msuimport_mod.read_package_name)(path))
+            except Exception:  # noqa: BLE001 - zaehlt als nicht gelesen
+                completed.put(None)
+
+        def poll():
+            if not self.alive():
+                return
+            try:
+                found = completed.get_nowait()
+            except queue.Empty:
+                self.after(50, poll)
+                return
+            self._waiting.pop(path)(path, found)
+
+        threading.Thread(target=background, daemon=True).start()
+        self.after(50, poll)
 
 
 def show_msu(env):
@@ -129,6 +183,7 @@ def show_msu(env):
     # Die Metadaten bleiben bei ihrer Datei, die Zielmarkierung steht separat.
     files = {}
     target_name = {"value": ""}
+    reader = IdentityReader(env.root.after, lambda: bool(dialog.winfo_exists()))
 
     def draw_items():
         for iid in items.get_children():
@@ -150,7 +205,8 @@ def show_msu(env):
 
     def take_in(paths):
         try:
-            incoming = [(path, msuimport_mod.knowledge_about(path, manifest)) for path in paths]
+            incoming = [(path, msuimport_mod.knowledge_about(path, manifest, identity=False))
+                        for path in paths]
         except msuimport_mod.MsuError as exc:
             env.emit("FEHLER: MSU-Dateiangaben konnten nicht gelesen werden: " + str(exc))
             return
@@ -181,6 +237,48 @@ def show_msu(env):
                 files, target_name["value"], newly_added)
         apply_suggestion()
         draw_items()
+        request_identity()
+
+    def request_identity():
+        """
+        Liest die Paketidentitaet der Zieldatei - nur ihre, denn nur sie
+        landet in der product.toml.
+        """
+        entry = files.get(target_name["value"])
+        if entry and entry.get("source") and entry.get("identity") is None:
+            path = entry["source"]
+            cached = msuimport_mod.cached_package_name(path)
+            if cached is not None:
+                identity_read(path, cached)
+            else:
+                entry["identity"] = "pending"
+                reader.request(path, identity_read)
+        check_inputs()
+
+    def identity_read(path, found):
+        """
+        Das Ergebnis gehoert zur Datei, nicht zum gerade gewaehlten Ziel.
+        found: Text, "" = keine, None = Lesen gescheitert (naechster Klick
+        versucht es erneut).
+        """
+        for name, entry in files.items():
+            if entry.get("source") != path:
+                continue
+            entry["identity"] = None if found is None else "done"
+            if found:
+                entry["info"]["package_name"] = found
+            if name != target_name["value"]:
+                continue
+            if found:
+                set_value(package_name_var, "package_name", found,
+                          entry["info"].get("origin", "datei"))
+            else:
+                warning = msuimport_mod.identity_warning(path, {
+                    "build": build_var.get(),
+                    "package_name": entry["info"].get("package_name", "")})
+                if warning:
+                    env.emit(warning)
+        check_inputs()
 
     def add():
         paths = filedialog.askopenfilenames(
@@ -204,12 +302,9 @@ def show_msu(env):
         selection = items.selection()
         if selection:
             target_name["value"] = selection[0]
-            target = files[target_name["value"]]
-            if not target["info"].get("package_name"):
-                target["info"]["package_name"] = msuimport_mod.package_name_from_msu(
-                    target["source"])
             apply_suggestion()
             draw_items()
+            request_identity()
 
     file_buttons = ttk.Frame(frame)
     file_buttons.grid(row=8, column=0, columnspan=2, sticky="w", pady=(4, 0))
@@ -271,10 +366,15 @@ def show_msu(env):
         row=3, column=0, sticky="w", pady=3)
     package_name_entry = ttk.Entry(
         specs, textvariable=package_name_var, width=58, state="readonly")
-    package_name_entry.grid(row=3, column=1, columnspan=2, sticky="we", pady=3)
+    package_name_entry.grid(row=3, column=1, sticky="we", pady=3)
+    identity_status_var = tk.StringVar()
+    ttk.Label(specs, textvariable=identity_status_var, foreground="#555555").grid(
+        row=3, column=2, sticky="w", padx=(8, 0))
     env.with_note(package_name_entry,
-                  "Wird beim Lesen der MSU aus update.xml ermittelt. Es wird nur "
-                  "das XML-Metadatenelement extrahiert, nicht das Update-CAB.")
+                  "Wird im Hintergrund aus update.xml der Zieldatei gelesen. Es "
+                  "wird nur das XML-Metadatenelement extrahiert, nicht das "
+                  "Update-CAB. Solange gelesen wird und keine Ziel-Buildnummer "
+                  "dasteht, bleibt Uebernehmen gesperrt.")
 
     ttk.Label(specs, text="Anzeigename:").grid(
         row=4, column=0, sticky="w", pady=3)
@@ -345,6 +445,12 @@ def show_msu(env):
         for name, entry in files.items():
             if name != target_name["value"]:
                 error.extend(msuimport_mod.metadata_errors(name, entry.get("info", {})))
+        pending = files.get(target_name["value"], {}).get("identity") == "pending"
+        identity_status_var.set("wird gelesen \u2026" if pending else "")
+        # Mit Ziel-Build wird die Identitaet nicht gebraucht; ohne ihn
+        # schriebe ein schneller Klick still die schwaechere KB-Erkennung.
+        if pending and not build_var.get().strip():
+            error.append("Die CBS-Paketidentität der Zieldatei wird noch gelesen.")
         finding_var.set("\n".join("• " + f for f in error))
         apply_button.configure(
             state="disabled" if error else "normal")
@@ -450,6 +556,9 @@ def show_msu(env):
                     "origin": "liegt bereits im Produkt",
                     "info": msuimport_mod.product_file_info(known, name, current),
                 }
+                # Eine im Produkt gemerkte Identitaet wird nicht neu gelesen.
+                if files[name]["info"].get("package_name"):
+                    files[name]["identity"] = "done"
             if current in files:
                 target_name["value"] = current
                 kb = files[current]["info"].get("kb", "")
@@ -465,13 +574,9 @@ def show_msu(env):
                                  known.get("package_name")),
                                 ("name", name_var, known.get("name"))):
             set_value(var, field, value or "", "produkt" if value else "")
-        if target_name["value"] in files:
-            target_info = files[target_name["value"]]["info"]
-            if not target_info.get("package_name"):
-                target_info["package_name"] = msuimport_mod.package_name_from_msu(
-                    files[target_name["value"]]["source"])
         apply_suggestion()
         draw_items()
+        request_identity()
 
     def clear_form():
         files.clear()

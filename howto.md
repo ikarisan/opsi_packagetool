@@ -1723,8 +1723,13 @@ product itself.
 | CBS package identity (read-only) | `Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1` | read from the XML metadata inside the MSU (the CAB and payload aren't unpacked). Preferred for any `.msu` that doesn't change the Windows build: a .NET rollup, a servicing stack update, or the Defender platform. The client then asks DISM for exactly this package name, so an older rollup of the same family doesn't count. A .NET rollup's package name needn't contain the KB number |
 | Display name | | what the product should be called in opsi |
 
-*Übernehmen* stays locked as long as something is missing or in the wrong format; the reason is
-given in plain language underneath. You'll find the build number in brackets in the update's
+The CBS package identity is read in the background from the target file only; ‘wird gelesen …’
+(being read) shows next to the field. WIM-format MSUs carry none that can be read and are skipped.
+If a cabinet MSU without a target build number yields nothing, a warning appears in the log.
+
+*Übernehmen* stays locked as long as something is missing or in the wrong format - or, without a
+target build number, while the identity is still being read; the reason is given in plain language
+underneath. You'll find the build number in brackets in the update's
 title and in the changelog as ‘OS Builds 26200.9168 and …’. The value from the registry
 (`10.0.26200.9168`) has to be entered without the leading `10.0.`. The KB number is pre-filled
 from the file name.
@@ -4128,8 +4133,13 @@ einem vorhandenen Produkt, aus dem Produkt selbst.
 | CBS-Paketidentität (nur lesbar) | `Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1` | wird aus den XML-Metadaten in der MSU gelesen (CAB und Payload werden nicht entpackt). Bevorzugt für jede `.msu`, die den Windows-Build nicht ändert: .NET-Rollup, Servicing-Stack-Update, Defender-Plattform. Der Client fragt DISM dann nach genau diesem Paketnamen, ein älteres Rollup derselben Familie zählt nicht. Der Paketname eines .NET-Rollups muss die KB-Nummer nicht enthalten |
 | Anzeigename | | wie das Produkt in opsi heißen soll |
 
-*Übernehmen* bleibt gesperrt, solange etwas fehlt oder die Form nicht stimmt; der Grund steht
-im Klartext darunter. Die Buildnummer findest du im Titel des Updates in Klammern und im
+Die CBS-Paketidentität wird im Hintergrund nur aus der Zieldatei gelesen; neben dem Feld steht
+so lange „wird gelesen …“. MSU-Dateien im WIM-Format enthalten keine lesbare und werden
+übersprungen. Gibt eine Cabinet-MSU ohne Ziel-Buildnummer nichts her, steht eine Warnung im
+Protokoll.
+
+*Übernehmen* bleibt gesperrt, solange etwas fehlt oder die Form nicht stimmt - oder, ohne
+Ziel-Buildnummer, die Identität noch gelesen wird; der Grund steht im Klartext darunter. Die Buildnummer findest du im Titel des Updates in Klammern und im
 Changelog als „OS Builds 26200.9168 and …“. Die Angabe aus der Registry (`10.0.26200.9168`)
 trägst du ohne das führende `10.0.` ein. Die KB-Nummer wird aus dem Dateinamen vorbelegt.
 

@@ -198,15 +198,63 @@ def package_name_from_xml(xml_data):
     return identities[0] if len(identities) == 1 else ""
 
 
-def package_name_from_msu(path):
-    """Liest nur das XML-Mitglied des MSU-Containers, nicht dessen Payload."""
+# So beginnt eine MSU im WIM-Format (Windows 11 24H2, Kumulativupdates).
+# expand.exe findet darin keine XML-Metadaten - gemessen an KB5043080 und
+# KB5132061; der Aufruf waere nur Wartezeit.
+WIM_MAGIC = b"MSWIM"
+
+# Je Datei einmal lesen: (Pfad, Groesse, Aenderungszeit) -> Ergebnis, auch das
+# leere. Ein Fehlschlag (Zeitueberschreitung, expand.exe) steht nicht darin.
+_IDENTITIES = {}
+
+
+def is_wim(path):
+    """
+    Ob eine .msu im WIM-Format vorliegt statt als Cabinet.
+
+    @param path die Datei
+    @return True oder False; False auch, wenn sie nicht lesbar ist
+    """
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(len(WIM_MAGIC)) == WIM_MAGIC
+    except OSError:
+        return False
+
+
+def _identity_key(path):
+    """Woran eine Datei im Speicher wiedererkannt wird; None ohne Datei."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return (os.path.normcase(os.path.abspath(path)), info.st_size, info.st_mtime_ns)
+
+
+def cached_package_name(path):
+    """
+    Die schon gelesene Paketidentitaet einer Datei.
+
+    @return Text, "" fuer "keine vorhanden", None fuer "noch nicht gelesen"
+    """
+    key = _identity_key(path)
+    return _IDENTITIES.get(key) if key else None
+
+
+def _expand_package_name(path):
+    """
+    Liest nur das XML-Mitglied des MSU-Containers, nicht dessen Payload.
+
+    @return Identitaet, "" wenn die Datei keine eindeutige nennt, None wenn
+            sich das nicht feststellen liess
+    """
     try:
         with tempfile.TemporaryDirectory(prefix=".ofw-msu-meta-") as folder:
             result = subprocess.run(
                 ["expand.exe", "-F:*.xml", os.path.abspath(path), folder],
                 capture_output=True, timeout=30, check=False)
             if result.returncode != 0:
-                return ""
+                return None
             xml_files = [os.path.join(folder, name) for name in os.listdir(folder)
                          if name.lower().endswith(".xml")
                          and os.path.isfile(os.path.join(folder, name))]
@@ -215,7 +263,29 @@ def package_name_from_msu(path):
             with open(xml_files[0], "rb") as handle:
                 return package_name_from_xml(handle.read())
     except (OSError, subprocess.SubprocessError):
-        return ""
+        return None
+
+
+def read_package_name(path):
+    """
+    Die CBS-Paketidentitaet einer .msu. Kann Sekunden dauern (hoechstens 30) -
+    in der Oberflaeche deshalb nur im Hintergrund aufrufen.
+
+    @param path die Datei
+    @return Identitaet, "" wenn sie keine hat, None wenn das Lesen scheiterte
+    """
+    key = _identity_key(path)
+    if key in _IDENTITIES:
+        return _IDENTITIES[key]
+    found = "" if is_wim(path) else _expand_package_name(path)
+    if key and found is not None:
+        _IDENTITIES[key] = found
+    return found
+
+
+def package_name_from_msu(path):
+    """Wie read_package_name(), aber "" auch bei einem Fehlschlag."""
+    return read_package_name(path) or ""
 
 
 # ---------------------------------------------------------------------
@@ -568,7 +638,7 @@ def companion_info(path):
 # Vorschlag und Pruefung
 # ---------------------------------------------------------------------
 
-def knowledge_about(path, index):
+def knowledge_about(path, index, identity=True):
     """
     Alles, was ueber eine Datei bekannt ist - Begleitdatei schlaegt
     zentrales Manifest.
@@ -600,7 +670,9 @@ def knowledge_about(path, index):
             info["origin"] = "manifest.json"
     if not info.get("kb"):
         info["kb"] = kb_from_file_name(path)
-    package_name = package_name_from_msu(path)
+    # identity=False: ohne expand.exe - fuer Checkpoints, deren Identitaet
+    # niemand braucht, und fuer das Fenster, das im Hintergrund liest.
+    package_name = package_name_from_msu(path) if identity else ""
     if package_name:
         info["package_name"] = package_name
     return info
@@ -1132,6 +1204,24 @@ def _apply(product_id, entries, values, log, product_dir):
 # Kommandozeile
 # ---------------------------------------------------------------------
 
+def identity_warning(path, values):
+    """
+    Die Warnung, wenn eine Cabinet-MSU ohne Ziel-Build keine Paketidentitaet
+    hergibt - sonst fiele die Erkennung still auf die KB-Nummer zurueck.
+
+    @param path   die Zieldatei
+    @param values die Angaben (build, package_name)
+    @return Text, "" wenn nichts zu melden ist
+    """
+    if (str(values.get("build", "")).strip()
+            or str(values.get("package_name", "")).strip()
+            or not os.path.isfile(path) or is_wim(path)):
+        return ""
+    return ("WARNUNG: " + os.path.basename(path) + " - die CBS-Paketidentitaet "
+            "liess sich nicht lesen. Erkannt wird nur ueber die KB-Nummer, die "
+            "nicht in jedem Paketnamen steht.")
+
+
 def main(argv):
     parser = argparse.ArgumentParser(
         description="Verwaltet MSU-Update-Dateien (.msu) in einem "
@@ -1209,10 +1299,14 @@ def main(argv):
         error = check(values, args.files, target, target_info=target_info)
         if error:
             raise MsuError("\n".join("  - " + f for f in error))
+        warning = identity_warning(args.files[0], values)
+        if warning:
+            print(warning)
 
         entries = []
         for pos, file in enumerate(args.files):
-            info = target_info if pos == 0 else knowledge_about(file, index)
+            info = (target_info if pos == 0
+                    else knowledge_about(file, index, identity=False))
             entries.append({
                 "source": file,
                 "name": os.path.basename(file),
