@@ -5,7 +5,7 @@
   "installer": "vcredist-14-x64-x64.exe",
   "internal_name": "setup",
   "original_filename": "VC_redist.x64.exe",
-  "probed_at": "2026-12-01T10:31:03",
+  "probed_at": "2026-12-03T10:55:37",
   "product_code": "",
   "product_name": "Microsoft Visual C++ v14 Redistributable (x64) - 14.52.37029",
   "size": 18863624,

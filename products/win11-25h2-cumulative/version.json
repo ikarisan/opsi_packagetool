@@ -5,6 +5,7 @@
   "name": "Kumulatives Update 25H2 (LCU+SSU)",
   "description": "Keine Kurzbeschreibung abrufbar. Vollstaendige Release Notes siehe Changelog-Link oben.",
   "productId": "win11-25h2-cumulative",
+  "packageName": "",
   "files": [
     {
       "name": "windows11.0-kb5043080-x64_953449672073f8fb99badb4cc6d5d7849b9c83e8.msu",
@@ -17,7 +18,8 @@
         "releaseDate": "",
         "targetBuild": "",
         "name": "",
-        "description": ""
+        "description": "",
+        "packageName": ""
       }
     },
     {
@@ -31,7 +33,8 @@
         "releaseDate": "2026-11-10",
         "targetBuild": "26200.9974",
         "name": "Kumulatives Update 25H2 (LCU+SSU)",
-        "description": "Keine Kurzbeschreibung abrufbar. Vollstaendige Release Notes siehe Changelog-Link oben."
+        "description": "Keine Kurzbeschreibung abrufbar. Vollstaendige Release Notes siehe Changelog-Link oben.",
+        "packageName": ""
       }
     }
   ]
