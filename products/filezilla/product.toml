@@ -9,7 +9,7 @@
 id              = "filezilla"
 name            = "FileZilla"
 description     = "Kostenloser SFTP Client"
-icon            = "files/filezilla.png"
+icon            = "filezilla.png"
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false

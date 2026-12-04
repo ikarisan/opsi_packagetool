@@ -32,7 +32,7 @@
   "installer": "adoptium-jre21-x64.msi",
   "manufacturer": "Eclipse Adoptium",
   "msi_wrapper": false,
-  "probed_at": "2026-12-03T10:53:55",
+  "probed_at": "2026-12-04T12:18:03",
   "product_code": "{289CFB7C-5FB9-40CB-AACA-529957897D0B}",
   "product_name": "Eclipse Temurin JRE with Hotspot 21.0.13.1+2 (x64)",
   "size": 35024896,

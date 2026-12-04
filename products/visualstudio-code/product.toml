@@ -9,7 +9,7 @@
 id              = "visualstudio-code"
 name            = "Visual Studio Code"
 description     = "OpenSource Code Editor von Microsoft"
-icon            = "files/vscode.png"   # optional: Bild im Installationsfenster (PNG, 160x160)
+icon            = "vscode.png"   # optional: Bild im Installationsfenster (PNG, 160x160)
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false

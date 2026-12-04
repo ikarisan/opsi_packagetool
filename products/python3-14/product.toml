@@ -9,7 +9,7 @@
 id              = "python3-14"
 name            = "Python 3.14"
 description     = "Python in der Version 3.14.x"
-icon            = "files/python.png"
+icon            = "python.png"
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false

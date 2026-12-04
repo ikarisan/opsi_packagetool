@@ -9,7 +9,7 @@
 id              = "firefox-esr"
 name            = "Mozilla Firefox ESR"
 description     = "Mozilla Firefox in der Extended Service Release"
-icon            = "files/firefox-esr.png"
+icon            = "firefox-esr.png"
 advice          = """Maschineninstallation fuer alle Benutzer.
 Die Selbstaktualisierung ist abgeschaltet (Dienst MozillaMaintenance und Richtlinie),
 weil Updates ueber opsi verteilt werden und die Clients kein Internet haben.

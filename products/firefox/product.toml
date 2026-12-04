@@ -15,7 +15,7 @@
 id              = "firefox"
 name            = "Mozilla Firefox"
 description     = "Mozilla Firefox in der normalen Edition (kein ESR)"
-icon            = "files/firefox.png"
+icon            = "firefox.png"
 advice          = """Maschineninstallation fuer alle Benutzer.
 Die Selbstaktualisierung ist abgeschaltet (Dienst MozillaMaintenance und Richtlinie),
 weil Updates ueber opsi verteilt werden und die Clients kein Internet haben.

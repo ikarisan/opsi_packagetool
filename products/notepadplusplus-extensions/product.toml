@@ -28,7 +28,7 @@ Bei der Deinstallation werden ausschliesslich die von diesem Paket abgelegten Da
 priority        = 0
 licenseRequired = false
 min_os_build    = "19045"
-icon = "icon.png"
+icon = "notepadplusplus.png"
 
 # Ohne Notepad++ haben die Plugins keinen Ort, an den sie gehoeren.
 # opsi loest das selbst auf: wird dieses Paket auf setup gesetzt, sorgt

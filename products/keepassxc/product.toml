@@ -14,7 +14,7 @@ description     = "Passwortmanager, lokal und ohne Cloud-Anbindung"
 advice          = """Maschineninstallation fuer alle Benutzer.
 Die Aktualisierungspruefung ist abgeschaltet, weil die Clients kein Internet haben.
 Der gewuenschte Funktionsumfang wird ueber die Property features gesteuert."""
-icon            = "files/keepassxc.png"
+icon            = "keepassxc.png"
 priority        = 0
 licenseRequired = false
 min_os_build    = "19045"

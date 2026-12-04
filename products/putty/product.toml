@@ -9,7 +9,7 @@
 id              = "putty"
 name            = "PuTTY release"
 description     = "Beliebter SSH und Telnet Client"
-icon            = "files/putty.png"
+icon            = "putty.png"
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false

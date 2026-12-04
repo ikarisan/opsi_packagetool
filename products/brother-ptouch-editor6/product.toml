@@ -10,7 +10,7 @@
 id              = "brother-ptouch-editor6"
 name            = "P-touch Editor v6"
 description     = "Brother P-touch Editor in der Version 6.x"
-icon            = "files/icon.png"            # optional: Bild im Installationsfenster (PNG, 160x160)
+icon            = "brother.png"            # optional: Bild im Installationsfenster (PNG, 160x160)
 advice          = "Maschineninstallation fuer alle Benutzer."
 priority        = 0
 licenseRequired = false
