@@ -80,6 +80,9 @@ bin/build/         Ubuntu: generate.py, opsi-build.sh, depot-list.py,
                    archive on the server)
 docs/              background on the trickier types (German)
   review/          open points from the code review, prompts for further reviews
+maintenance/       helper scripts for the opsi server, not part of the framework
+                   (create clients, {crypt} passwords, remove netboot
+                   products); see docs/maintenance.md
 tests/             automated tests for the Windows and build sides
 build/             generated, not versioned
 dist/              packages fetched back from the server, not versioned
@@ -876,6 +879,9 @@ bin/build/         Ubuntu: generate.py, opsi-build.sh, depot-list.py,
                    Archiv auf dem Server entgegen)
 docs/              Hintergrund zu den kniffligen Typen
   review/          offene Punkte aus dem Code-Review, Prompts für weitere Reviews
+maintenance/       Hilfsskripte für den opsi-Server, nicht Teil des Frameworks
+                   (Clients anlegen, {crypt}-Kennwörter, Netboot-Produkte
+                   entfernen); siehe docs/maintenance.md
 tests/             automatische Tests für die Windows- und die Build-Seite
 build/             wird erzeugt, nicht versioniert
 dist/              vom Server zurückgeholte Pakete, nicht versioniert

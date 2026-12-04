@@ -1,2 +1,0 @@
-test01.opsi.internal
-test02.opsi.internal
