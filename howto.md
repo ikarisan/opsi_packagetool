@@ -276,6 +276,94 @@ explanation appears next to the pointer after a moment, and in the status bar at
 
 ---
 
+### 2.6 Your own products: the products repository
+
+`products/` is **not part of this repository.** It holds what *you* roll out on *your* opsi
+server, and that changes all the time. It's a clone of your own repository, and the framework
+ignores it completely. Without it the panel still starts: the list is empty, and the log says
+where to get products.
+
+**Starting fresh.** Either copy one of the three samples from `examples/` into `products/<id>/`
+(see `examples/README.md`), create a product with *Neues Paket anlegen*, or clone a products
+repository you already have:
+
+```bash
+git clone <address-of-your-products-repository> products
+```
+
+That only works into a folder that doesn't exist yet or is empty - the framework therefore no
+longer ships a `products/` folder. Installers under `files/` are **not** versioned (they're big and
+can be fetched again); `payload/` isn't either, apart from a hand-written `payload/policies.json`.
+Put this `.gitignore` in the root of the products repository:
+
+```
+# Everything except the small text files stays out.
+/*/*
+!/*/product.toml
+!/*/probe.json
+!/*/check.json
+!/*/version.json
+!/*/payload/
+/*/payload/*
+!/*/payload/policies.json
+```
+
+**Matching framework version.** New keys in `product.toml` arrive with the framework (most
+recently `packageName` and `mode = "package"`). To make an old framework say so, put a
+`products.toml` in the root of the products repository:
+
+```toml
+[products]
+requires_framework = "1.3.0"
+```
+
+At start the panel compares it with `version` in `framework.toml` (as numbers, so 1.10 is higher
+than 1.3) and warns if the framework is older. The file is optional; nothing is aborted.
+
+**Moving a machine that has its products in this repository today.** The order matters. Before
+you pull the commit that takes `products/` out of this repository (git would delete the product
+files in your working directory), turn the folder into its own repository, in place - the
+installers stay where they are:
+
+```bash
+# 1. In this repository: split off the history of products/ (changes nothing)
+git subtree split --prefix=products -b products-history
+
+# 2. Make products/ a repository of its own
+cd products
+git init -b main
+git fetch .. products-history
+git reset FETCH_HEAD            # working files stay, the index matches the history
+git rm -q .gitkeep              # now in the way of "git clone"
+# add the .gitignore from above and a products.toml, then:
+git add .gitignore products.toml
+git commit -m "Products repository: .gitignore, products.toml"
+
+# 3. Create the remote repository, then:
+git remote add origin <address>
+git push -u origin main
+
+# 4. Back in the framework repository: now it's safe to pull
+cd ..
+git branch -D products-history
+git pull
+```
+
+**Every further machine** (say, the staging system): back up `products/` first, then connect the
+folder to the same remote. Your own changes stay, and the `.gitignore` is restored:
+
+```bash
+cd products
+git init -b main
+git remote add origin <address>
+git fetch origin
+git reset origin/main
+git checkout -- .gitignore products.toml
+```
+
+`git status` then shows only what differs from the remote. From here on, commit and push product
+changes from `products/`, not from the framework repository.
+
 ## 3. Packaging a new application
 
 The example used here is Notepad++.
@@ -357,6 +445,8 @@ generator has produced, and it's essential for everything the generator can't kn
 ```bash
 mkdir products\notepadplusplus\files
 ```
+
+(`products/` is your own clone, see 2.6; `mkdir` also creates the folder if it doesn't exist yet.)
 
 The folder name is the opsi product ID: lower-case letters, digits, and hyphens only.
 
@@ -2696,6 +2786,95 @@ Statusleiste.
 
 ---
 
+### 2.6 Eigene Produkte: das Produkte-Repository
+
+`products/` gehört **nicht zu diesem Repository.** Dort liegt, was *du* auf *deinem* opsi-Server
+ausrollst, und das wechselt ständig. Es ist der Klon deines eigenen Repositorys, und das Framework
+ignoriert es vollständig. Ohne es startet das Panel trotzdem: Die Liste ist leer, und das
+Protokoll sagt, wo man Produkte herbekommt.
+
+**Neu anfangen.** Entweder eines der drei Beispiele aus `examples/` nach `products/<id>/`
+kopieren (siehe `examples/README.md`), mit *Neues Paket anlegen* ein Produkt erzeugen oder ein
+vorhandenes Produkte-Repository klonen:
+
+```bash
+git clone <adresse-deines-produkte-repositorys> products
+```
+
+Das klappt nur in einen Ordner, den es noch nicht gibt oder der leer ist - das Framework liefert
+deshalb keinen Ordner `products/` mehr mit. Installer unter `files/` werden **nicht** versioniert
+(groß und wiederzubeschaffen), `payload/` auch nicht, bis auf eine von Hand geschriebene
+`payload/policies.json`. Diese `.gitignore` gehört in die Wurzel des Produkte-Repositorys:
+
+```
+# Alles ausser den kleinen Textdateien bleibt draussen.
+/*/*
+!/*/product.toml
+!/*/probe.json
+!/*/check.json
+!/*/version.json
+!/*/payload/
+/*/payload/*
+!/*/payload/policies.json
+```
+
+**Passende Framework-Version.** Neue Schlüssel in `product.toml` kommen mit dem Framework (zuletzt
+`packageName` und `mode = "package"`). Damit ein altes Framework das sagt, legst du im
+Wurzelverzeichnis des Produkte-Repositorys eine `products.toml` an:
+
+```toml
+[products]
+requires_framework = "1.3.0"
+```
+
+Das Panel vergleicht sie beim Start mit `version` aus `framework.toml` (als Zahlen, 1.10 ist also
+höher als 1.3) und warnt, wenn das Framework älter ist. Die Datei ist freiwillig; abgebrochen
+wird nichts.
+
+**Einen Rechner umstellen, der seine Produkte heute in diesem Repository hat.** Die Reihenfolge
+zählt. Bevor du den Commit holst, der `products/` aus diesem Repository nimmt (git würde die
+Produktdateien in deinem Arbeitsverzeichnis löschen), machst du aus dem Ordner ein eigenes
+Repository, an Ort und Stelle - die Installer bleiben liegen:
+
+```bash
+# 1. In diesem Repository: die Historie von products/ abspalten (ändert nichts)
+git subtree split --prefix=products -b products-historie
+
+# 2. products/ zu einem eigenen Repository machen
+cd products
+git init -b main
+git fetch .. products-historie
+git reset FETCH_HEAD            # Arbeitsdateien bleiben, der Index passt zur Historie
+git rm -q .gitkeep              # stünde "git clone" jetzt im Weg
+# die .gitignore von oben und eine products.toml anlegen, dann:
+git add .gitignore products.toml
+git commit -m "Produkte-Repository: .gitignore, products.toml"
+
+# 3. Das entfernte Repository anlegen, dann:
+git remote add origin <adresse>
+git push -u origin main
+
+# 4. Zurück im Framework-Repository: jetzt ist das Pullen sicher
+cd ..
+git branch -D products-historie
+git pull
+```
+
+**Jeder weitere Rechner** (etwa das Staging-System): erst `products/` sichern, dann den Ordner mit
+demselben Remote verbinden. Eigene Änderungen bleiben, die `.gitignore` kommt zurück:
+
+```bash
+cd products
+git init -b main
+git remote add origin <adresse>
+git fetch origin
+git reset origin/main
+git checkout -- .gitignore products.toml
+```
+
+`git status` zeigt dann nur, was vom Remote abweicht. Änderungen an Produkten committest und
+pushst du ab jetzt aus `products/`, nicht aus dem Framework-Repository.
+
 ## 3. Ein neues Programm paketieren
 
 Als Beispiel dient Notepad++.
@@ -2774,6 +2953,9 @@ Generator erzeugt hat, und ist unverzichtbar für alles, was er nicht wissen kan
 ```bash
 mkdir products\notepadplusplus\files
 ```
+
+(`products/` ist dein eigener Klon, siehe 2.6; `mkdir` legt den Ordner auch an, wenn es ihn noch
+nicht gibt.)
 
 Der Verzeichnisname ist die opsi-Produkt-ID: nur Kleinbuchstaben, Ziffern und Bindestriche.
 

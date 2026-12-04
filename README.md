@@ -52,7 +52,10 @@ common/            the framework itself
                    (they know nothing about installer types; that comes
                    from product.opsiinc)
   OPSI/            preinst/postinst, properties.d/standard.toml
-products/<id>/     product.toml, probe.json, version.json, check.json,
+examples/          three finished sample products (msi, inno, msu) to start from
+products/          NOT part of this repository: your own clone, ignored here
+                   (howto.md, "Your own products"); in it, products/<id>/ holds
+                   product.toml, probe.json, version.json, check.json,
                    files/, payload/
 framework.toml     project name, version, product prefix, depot path;
                    framework.local.toml next to it overrides the prefix and
@@ -666,10 +669,10 @@ fixed address with a version number, it only does so if the address already poin
 vendor's version; otherwise it's delivering the old file. The comparison lives in
 `panel_status.py`, not `review.py`, because the vendor's version belongs to the panel.
 
-**The tests don't depend on `products/`.** What's in there depends on the opsi server in
-question, isn't versioned apart from `product.toml`, `probe.json`, `version.json`, and
-`check.json`, and can disappear at any time. The tests therefore create their own products in a
-throwaway folder.
+**The tests don't depend on `products/`.** It's your own clone, specific to the opsi server in
+question, and missing from a fresh clone of this repository. The tests therefore create their own
+products in a throwaway folder; the three samples under `examples/` are checked by
+`test_examples.py`. Two tests guard the owner's Edge product and only run where it exists.
 
 **opsi scripts are pure ASCII.** That way the question of encoding never comes up; German text
 there is written without umlauts. `product.toml` and the documentation may contain umlauts.
@@ -682,7 +685,7 @@ there is written without umlauts. `product.toml` and the documentation may conta
 python -m unittest discover -s tests
 ```
 
-As of November 2026 there are about 1,400 tests in 31 files:
+As of November 2026 there are about 1,500 tests in 33 files:
 
 | File | What it tests |
 |---|---|
@@ -709,6 +712,8 @@ As of November 2026 there are about 1,400 tests in 31 files:
 | `test_transport.py`, `test_transport_bundle.py` | binding the WSL source address, the removal call, archive snapshot with ownership check and rollback, manifest last, rsync command, unpacking the packages fetched back |
 | `test_panel_buttons.py` | every button and menu item in the main window, triggered once with real background threads, in a throwaway repository, without network, SSH, or subprocesses; no job may hang or raise an error in the window |
 | `test_framework_local.py` | `framework.local.toml`: overriding just the prefix, typos and wrong types as errors, `[framework]` can't be changed locally, no silently empty prefix in the panel, entry in `.gitignore` |
+| `test_examples.py` | the sample products under `examples/`: valid, matching id, no findings from the review, ASCII, nothing but `product.toml` |
+| `test_products_notes.py` | the start hints for `products/`: no products, `products.toml` with `requires_framework` (compared as numbers), invalid and unreadable files |
 | `test_depot_list.py` | server state, built packages, version comparison and sorting of the comparison symbols; from the panel: the order of a run, package version, server and tool sync; showing the version without git, from `.git`, and from an archive |
 | `test_toolsync.py` | the tool sync on the first access to the server: once per session and server, not for the connection test, failure raises, *Hochladen* counts as the sync |
 | `test_product_remove.py` | locks when deleting, how `opsi-package-manager` is called |
@@ -843,8 +848,11 @@ common/            das eigentliche Framework
                    (kennen keinen Installertyp – der kommt aus
                    product.opsiinc)
   OPSI/            preinst/postinst, properties.d/standard.toml
-products/<id>/     product.toml, probe.json, version.json, check.json,
-                   files/, payload/
+examples/          drei fertige Beispielprodukte (msi, inno, msu) zum Anfangen
+products/          NICHT Teil dieses Repositorys: dein eigener Klon, hier
+                   ignoriert (howto.md, „Eigene Produkte“); darin hält
+                   products/<id>/ product.toml, probe.json, version.json,
+                   check.json, files/, payload/
 framework.toml     Projektname, Version, Produkt-Präfix, Depot-Pfad;
                    framework.local.toml daneben überschreibt Präfix und
                    Depot-Pfad (nicht versioniert, wird aber mit übertragen)
@@ -1472,10 +1480,11 @@ liefert. Bei einer festen Adresse mit Versionsnummer nur dann, wenn sie schon au
 Herstellers zeigt; sonst liefert sie ja gerade die alte Datei. Der Vergleich steckt in
 `panel_status.py`, nicht in `review.py`, weil die Herstellerversion zum Panel gehört.
 
-**Die Tests hängen nicht an `products/`.** Was dort liegt, hängt am jeweiligen opsi-Server, ist
-bis auf `product.toml`, `probe.json`, `version.json` und `check.json` nicht versioniert und kann
-jederzeit verschwinden. Die Tests legen sich ihre Produkte deshalb selbst in einem
-Wegwerfverzeichnis an.
+**Die Tests hängen nicht an `products/`.** Es ist dein eigener Klon, hängt am jeweiligen
+opsi-Server und fehlt in einem frischen Klon dieses Repositorys. Die Tests legen sich ihre
+Produkte deshalb selbst in einem Wegwerfverzeichnis an; die drei Beispiele unter `examples/`
+prüft `test_examples.py`. Zwei Tests bewachen das Edge-Produkt des Besitzers und laufen nur,
+wo es liegt.
 
 **opsi-Skripte sind reines ASCII.** Dann stellt sich die Frage nach der Kodierung gar nicht erst;
 deutsche Texte stehen dort ohne Umlaute. `product.toml` und die Dokumentation dürfen Umlaute
@@ -1489,7 +1498,7 @@ enthalten.
 python -m unittest discover -s tests
 ```
 
-Stand November 2026 sind es rund 1 400 Tests in 31 Dateien:
+Stand November 2026 sind es rund 1 500 Tests in 33 Dateien:
 
 | Datei | Was geprüft wird |
 |---|---|
@@ -1516,6 +1525,8 @@ Stand November 2026 sind es rund 1 400 Tests in 31 Dateien:
 | `test_transport.py`, `test_transport_bundle.py` | Bindung an die WSL-Quelladresse, Aufruf zum Entfernen, Archiv-Abgleich mit Besitzprüfung und Rücksicherung, Merkzettel zuletzt, rsync-Befehl, Auspacken der zurückgeholten Pakete |
 | `test_panel_buttons.py` | jeder Knopf und jeder Menüpunkt des Hauptfensters, einmal ausgelöst, mit echten Hintergrundthreads, in einem Wegwerf-Repository und ohne Netz, SSH oder Unterprozesse; kein Auftrag darf hängen bleiben oder einen Fehler im Fenster auslösen |
 | `test_framework_local.py` | `framework.local.toml`: nur das Präfix überschreiben, Tippfehler und falsche Typen als Fehler, `[framework]` lokal nicht änderbar, kein stilles leeres Präfix im Panel, Eintrag in `.gitignore` |
+| `test_examples.py` | die Beispielprodukte unter `examples/`: gültig, passende id, kein Befund aus dem Review, ASCII, nichts außer `product.toml` |
+| `test_products_notes.py` | die Starthinweise zu `products/`: keine Produkte, `products.toml` mit `requires_framework` (als Zahlen verglichen), ungültige und unlesbare Dateien |
 | `test_depot_list.py` | Serverstand, gebaute Pakete, Versionsvergleich und Sortierung der Vergleichszeichen; aus dem Panel: Reihenfolge eines Durchlaufs, Paketversion, Server- und Werkzeugabgleich; *Version anzeigen* ohne git, aus `.git` und aus einem Archiv |
 | `test_toolsync.py` | der Werkzeugabgleich beim ersten Zugriff auf den Server: einmal je Sitzung und Server, nicht beim Verbindungstest, Scheitern löst eine Ausnahme aus, *Hochladen* zählt als Abgleich |
 | `test_product_remove.py` | Sperren beim Löschen, Aufruf von `opsi-package-manager` |

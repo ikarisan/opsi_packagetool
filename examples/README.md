@@ -13,7 +13,7 @@ und gehört in ein eigenes Repository unter `products/`.
 ## Ausprobieren
 
 1. Ein Beispiel nach `products/<id>/` kopieren, etwa
-   `copy examples\notepadplusplus products\notepadplusplus /e` (oder in der Shell
+   `xcopy /e /i examples\notepadplusplus products\notepadplusplus` (oder in der Shell
    `cp -r examples/notepadplusplus products/`).
 2. Im Panel *Versionen prüfen*, *Von URL laden* und *Analysieren* ausführen.
    Das Beispiel `windows-update-msu` legst du dagegen über *Produkt → MSU-Update verwalten* an.
