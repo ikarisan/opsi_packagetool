@@ -1,0 +1,56 @@
+# =====================================================================
+# BEISPIEL: Windows-Update (.msu), Erkennung ueber die CBS-Paketidentitaet
+# ---------------------------------------------------------------------
+# Fuer ein solches Produkt nicht von Hand ausfuellen, sondern im Panel
+# "Produkt -> MSU-Update verwalten" benutzen: es liest Version, KB-Nummer
+# und Paketidentitaet aus den Begleitdateien bzw. der MSU selbst.
+# Warum diese Pakete anders funktionieren als die uebrigen:
+# docs/windows-updates.md
+# =====================================================================
+
+[product]
+id              = "windows-update-msu"
+name            = ".NET Framework Update (Windows 11 25H2)"
+description     = "Cumulative Update for .NET Framework 3.5 and 4.8.1 for Windows 11, version 25H2"
+advice          = """Spielt das Update offline per DISM ein.
+Es wirkt erst nach einem Neustart - bis dahin ist der Client NICHT gepatcht.
+Nach dem Neustart laeuft dieses Paket noch einmal und prueft das Ergebnis nach."""
+priority        = 0
+licenseRequired = false
+min_os_build    = "26200"
+
+[package]
+version = 1
+
+[source]
+type      = "msu"
+installer = "files/windows11.0-kb5127690-x64-ndp481.msu"
+# Erscheinungsdatum des Updates. Das ist es, was opsi zwischen zwei
+# Ausgaben vergleicht - die Datei selbst traegt keine Version.
+version   = "2026.10.13"
+
+[detect]
+# Dieses Update aendert die Windows-Buildnummer nicht, und die KB-Nummer
+# steht nicht im CBS-Paketnamen. Massgeblich ist die Identitaet aus der
+# update.xml in der MSU. Ein Kumulativupdate bekommt stattdessen
+# targetBuild = "26200.9168" (der Build steht im Titel des Updates).
+mode        = "package"
+packageName = "Package_for_DotNetRollup_481~31bf3856ad364e35~amd64~~10.0.9363.1"
+
+[install]
+exitCodesOk             = [0]
+blockingProcesses       = []
+rebootBlockingProcesses = ["OUTLOOK", "WINWORD", "EXCEL"]
+minSpaceMB              = 20000
+
+[property_defaults]
+# Von einer Netzwerkfreigabe schlaegt das Einspielen auf Clients ohne
+# KB5079391 mit 0x800F0922 fehl. Unabhaengig davon ist eine mehrere
+# Gigabyte grosse Installation ueber SMB keine gute Idee.
+copy_to_local = "true"
+# Ohne Neustart bleibt das Update wirkungslos.
+reboot_policy = "allow"
+
+[cleanup]
+paths    = []
+registry = []

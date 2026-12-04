@@ -1,0 +1,61 @@
+# =====================================================================
+# BEISPIEL: MSI-Installer mit Versionspruefung ueber GitHub
+# ---------------------------------------------------------------------
+# So sieht ein fertig ausgefuelltes Produkt aus. Zum Ausprobieren den
+# Ordner nach products/<id>/ kopieren, die Installerdatei unter files/
+# ablegen (oder "Von URL laden") und "Analysieren" waehlen. Was
+# newproduct.py anlegt, sieht danach genauso aus: hier sind alle Stellen
+# schon ausgefuellt, die dort noch offen bleiben.
+# =====================================================================
+
+[product]
+id              = "notepadplusplus"
+name            = "Notepad++"
+description     = "Texteditor mit Syntaxhervorhebung"
+advice          = "Maschineninstallation fuer alle Benutzer."
+priority        = 0
+licenseRequired = false
+min_os_build    = "19045"
+# icon = "notepadplusplus.png"   # optional: PNG neben product.toml
+
+[package]
+version = 1
+
+[source]
+installer = "files/notepadplusplus-x64.msi"
+type      = "msi"
+version   = ""   # leer = Wert aus probe.json (die MSI-Produktversion)
+transform = ""
+
+# Versionspruefung ueber die GitHub-Releases-API. Der Tag heisst
+# "v8.9.8", deshalb holt checkRegex die Nummer heraus.
+checkUrl   = "https://api.github.com/repos/notepad-plus-plus/notepad-plus-plus/releases/latest"
+checkJson  = "tag_name"
+checkRegex = "v?([0-9.]+)"
+# Die Download-Adresse liest "Von URL laden" bei jedem Lauf aus derselben
+# Antwort ab (urlPage leer = die Antwort von checkUrl). So steht keine
+# Versionsnummer in einer festen Adresse, die mit dem naechsten Release
+# veraltet.
+urlRegex = "\"browser_download_url\":\\s*\"([^\"]*/npp\\.[\\d.]+\\.Installer\\.x64\\.msi)\""
+
+[detect]
+displayName    = "Notepad++*"   # so, wie es unter "Apps & Features" steht
+msiProductCode = ""             # leer = Wert aus probe.json
+
+[install]
+msiProperties     = ["ALLUSERS=1", "REBOOT=ReallySuppress"]
+# Leere Liste = der Standardumfang des Installers. Hier bewusst ohne den
+# AutoUpdater: die Clients haben kein Internet, er erzeugte nur Fehler.
+addLocal          = ["MainApplication", "NativeLangFeature"]
+exitCodesOk       = [0, 3010, 1641]
+blockingProcesses = ["notepad++.exe"]
+minSpaceMB        = 300
+
+[post]
+icon_name        = "Notepad++"
+icon_target      = "%ProgramFiles64Dir%\\Notepad++\\notepad++.exe"
+icon_working_dir = "%ProgramFiles64Dir%\\Notepad++"
+
+[cleanup]
+paths    = ["%ProgramFiles64Dir%\\Notepad++"]
+registry = []

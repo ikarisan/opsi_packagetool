@@ -1,0 +1,62 @@
+# =====================================================================
+# BEISPIEL: Inno-Setup-Installer, Version ueber einen Befehl
+# ---------------------------------------------------------------------
+# Zeigt drei Dinge, die ein MSI-Produkt nicht braucht:
+#   * Inno-Schalter ueber [install] args,
+#   * eine Erkennung ohne Uninstall-Eintrag ueber versionCommand,
+#   * eine Versionsnummer, die mit checkReplace umgebaut wird.
+# Zum Ausprobieren nach products/<id>/ kopieren und "Analysieren" waehlen.
+# =====================================================================
+
+[product]
+id              = "git-scm"
+name            = "Git"
+description     = "Versionsverwaltung (Git for Windows)"
+advice          = "Maschineninstallation fuer alle Benutzer."
+priority        = 0
+licenseRequired = false
+min_os_build    = "19045"
+
+[package]
+version = 1
+
+[source]
+installer = "files/git-scm-x64.exe"
+type      = "inno"
+version   = ""   # leer = Wert aus probe.json
+transform = ""
+
+# Der Tag heisst "v2.55.0.windows.5", die installierte Fassung "2.55.0.5".
+# Das "windows" steht mitten in der Nummer - deshalb faengt der Ausdruck
+# zwei Gruppen ein und checkReplace setzt sie wieder zusammen.
+# Ausnahme ".windows.1": dann heisst die Datei nur "Git-2.56.0-64-bit.exe",
+# Version 2.56.0. Deshalb ist die zweite Gruppe bei 1 leer - der Punkt,
+# der dabei uebrig bliebe, faellt in versioncheck.py weg.
+checkUrl     = "https://api.github.com/repos/git-for-windows/git/releases/latest"
+checkJson    = "tag_name"
+checkRegex   = "(\\d+(?:\\.\\d+)*)\\.windows\\.(?:1$|(\\d+))"
+checkReplace = "\\1.\\2"
+urlRegex     = "\"browser_download_url\":\\s*\"([^\"]*/Git\\-[\\d.]+\\-64\\-bit\\.exe)\""
+
+[detect]
+displayName    = "Git*"
+msiProductCode = ""
+# Die installierte Version, ausgegeben als Punktzahl. Fuer Programme ohne
+# Uninstall-Eintrag; wird vor der Registry-Suche ausgewertet.
+versionCommand = "([regex]::Matches((git --version), '\\d+').Value) -join '.'"
+
+[install]
+msiProperties     = []
+addLocal          = []
+# Inno-Schalter des Installers (siehe die Dokumentation des Herstellers).
+args              = "/o:NoAutoCrlf=true /o:WindowsTerminalProfile=true /o:DefaultBranchName=main /o:EditorOption=Notepad"
+exitCodesOk       = [0, 3010, 1641]
+blockingProcesses = []
+minSpaceMB        = 200
+
+[uninstall]
+possible = true
+
+[cleanup]
+paths    = []
+registry = []
