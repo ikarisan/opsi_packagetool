@@ -30,52 +30,22 @@ bin/win/config.toml
 # ---------------------------------------------------------------------
 # Dieses Repository haelt das FRAMEWORK fest, nicht den Warenbestand.
 #
-# products/ ist dynamisch und haengt am jeweiligen opsi-Server: welche
-# Programme dort ausgerollt werden, wechselt staendig und hat mit dem
-# Stand des Frameworks nichts zu tun. Waere es versioniert, bestuende die
-# Historie ueberwiegend aus "Produkt X aufgenommen" und aus Rauschen wie
-# den Zeitstempeln in probe.json - der eigentliche Verlauf des Frameworks
-# ginge darin unter.
+# products/ ist ein eigener Klon des Benutzers - sein Produkte-Repository
+# (git clone <adresse> products), bei einem frischen Klon des Frameworks
+# zunaechst nicht vorhanden. Welche Programme auf einem opsi-Server
+# ausgerollt werden, wechselt staendig und hat mit dem Stand des Frameworks
+# nichts zu tun; in diesem Verlauf ginge es unter, und Zeitstempel wie die
+# in probe.json und check.json waeren dauerndes Rauschen.
 #
 # Die Werkzeuge kommen ohne das Verzeichnis aus: newproduct.py legt es per
-# makedirs selbst an, und list_products() liefert eine leere Liste, wenn es
-# fehlt. Ein frischer Klon ist also arbeitsfaehig, nur eben ohne Produkte.
+# makedirs selbst an, list_products() liefert eine leere Liste, und das
+# Panel sagt beim Start, wo man Produkte herbekommt. Beispiele zum Anfangen
+# liegen unter examples/. Alles Weitere steht in howto.md, "Eigene Produkte".
 #
-# Versioniert werden genau zwei Dateien je Produkt: product.toml und
-# probe.json. Sie sind klein, sie sind Text, und sie beschreiben das
-# Produkt vollstaendig - sie gehen sonst bei einem Plattenschaden
-# verloren.
-#
-# Alles andere bleibt draussen: Installer unter files/ und der Payload,
-# also die grossen, wiederbeschaffbaren Binaerdateien.
-#
-# Zur Schreibweise: ein ausgeschlossenes VERZEICHNIS betritt git gar
-# nicht erst, eine Ausnahme darin bliebe wirkungslos. Deshalb wird
-# jeweils nur der Inhalt ausgeschlossen und das Verzeichnis selbst
-# wieder freigegeben.
-/products/*
-!/products/.gitkeep
-!/products/*/
-/products/*/*
-!/products/*/product.toml
-!/products/*/probe.json
-# Windows-Updates: haelt Pruefsumme und Groesse der .msu fest. Die
-# Datei selbst ist zu gross fuer git - damit ist das hier das Einzige,
-# was spaeter noch belegt, WELCHE Datei einmal eingespielt wurde.
-# Schreibt bin/win/msuimport.py.
-!/products/*/version.json
-
-# Die zuletzt beim Hersteller gefundene Version. Klein, Text, und auf
-# dem Rechner am opsi-Server nicht neu zu beschaffen - dort gibt es kein
-# Internet. Schreibt bin/win/versioncheck.py.
-!/products/*/check.json
-
-# Ausnahme: handgeschrieben und nicht wiederbeschaffbar - die
-# Firefox-Unternehmensrichtlinie (DisableAppUpdate, DisableTelemetry,
-# Homepage). Wer weitere solche Dateien anlegt, traegt sie hier ein.
-!/products/*/payload/
-/products/*/payload/*
-!/products/*/payload/policies.json
+# Das Produkte-Repository fuehrt eine eigene .gitignore: Installer und
+# Payload bleiben draussen, versioniert werden product.toml, probe.json,
+# check.json, version.json und payload/policies.json.
+/products/
 
 # Python
 __pycache__/
