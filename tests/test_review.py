@@ -331,6 +331,14 @@ displayName = "Beispiel*"
 '''
 
 
+# products/ ist ein eigener Klon des Benutzers und fehlt in einem frischen Klon
+# dieses Repositorys. Diese Pruefung bewacht die Daten des Besitzers und laeuft
+# nur, wo das Produkt liegt; die Beispiele unter examples/ prueft test_examples.py.
+EDGE_TOML = os.path.join(os.path.dirname(__file__), '..', 'products',
+                         'win11-ms-edge-enterprise', 'product.toml')
+
+
+@unittest.skipUnless(os.path.isfile(EDGE_TOML), 'products/win11-ms-edge-enterprise fehlt')
 class EdgeProductConfigTest(unittest.TestCase):
     def test_edge_msi_productcode_ist_gesetzt(self):
         path = os.path.join(
