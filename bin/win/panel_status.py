@@ -78,6 +78,90 @@ def framework_problem(root=None):
     return ""
 
 
+# Die Datei im Wurzelverzeichnis des Produkte-Repositorys (products/), die
+# nennt, ab welcher Version des Frameworks sich die Produkte bauen lassen.
+PRODUCTS_META = "products.toml"
+
+
+def _numeric_version(text):
+    """
+    Eine Versionsnummer als Zahlentupel ohne abschliessende Nullen, None wenn
+    sie nicht nur aus Zahlen und Punkten besteht. Die Nullen fallen weg, damit
+    (1, 3) und (1, 3, 0) gleich sind.
+    """
+    text = str(text or "").strip()
+    if not re.fullmatch(r"\d+(?:\.\d+)*", text):
+        return None
+    numbers = [int(part) for part in text.split(".")]
+    while len(numbers) > 1 and numbers[-1] == 0:
+        numbers.pop()
+    return tuple(numbers)
+
+
+def products_notes(root=None):
+    """
+    Was dem Start zum Ordner products/ auffaellt - Zeilen fuers Protokoll.
+
+    products/ ist ein eigener Klon des Benutzers (siehe howto.md, "Eigene
+    Produkte") und fehlt in einem frischen Klon des Frameworks. Zwei Dinge:
+
+      * Gibt es kein Produkt, sagt eine Zeile, wo man welche herbekommt.
+      * Nennt products/products.toml eine hoehere Framework-Version, als hier
+        laeuft, gibt es eine Warnung: neuere Schluessel in product.toml
+        (zuletzt packageName) kennt dieses Framework dann nicht. Die Datei ist
+        freiwillig; fehlt sie, bleibt es still.
+
+    Nichts davon bricht etwas ab - es sind Hinweise.
+
+    @param root Wurzelverzeichnis, None = ROOT
+    @return Liste von Zeilen, leer wenn nichts auffaellt
+    """
+    folder = os.path.join(root or ROOT, "products")
+    notes = []
+    try:
+        found = [name for name in os.listdir(folder)
+                 if os.path.isfile(os.path.join(folder, name, "product.toml"))]
+    except OSError:
+        found = []
+    if not found:
+        notes.append(
+            "Keine Produkte gefunden. Das Verzeichnis products/ gehört dir: ein "
+            "eigenes Produkte-Repository dorthin klonen (git clone <Adresse> "
+            "products), ein Beispiel aus examples/ hineinkopieren oder "
+            "„Neues Paket anlegen“ wählen.")
+
+    path = os.path.join(folder, PRODUCTS_META)
+    if not os.path.isfile(path) or tomllib is None:
+        return notes
+    try:
+        with open(path, "rb") as handle:
+            data = tomllib.load(handle)
+    except (OSError, ValueError) as exc:
+        notes.append("WARNUNG: products/{0} ist nicht lesbar ({1}); die geforderte "
+                     "Framework-Version bleibt ungeprüft.".format(PRODUCTS_META, exc))
+        return notes
+    section = data.get("products")
+    required = section.get("requires_framework") if isinstance(section, dict) else None
+    if required in (None, ""):
+        return notes
+    wanted = _numeric_version(required)
+    if wanted is None:
+        notes.append("WARNUNG: products/{0}: requires_framework = {1!r} ist keine "
+                     "Versionsnummer (erwartet etwa \"1.3.0\").".format(PRODUCTS_META, required))
+        return notes
+    try:
+        running_text = load_framework(root).get("framework", {}).get("version", "")
+    except FrameworkError:
+        return notes          # den Fehler meldet framework_problem()
+    running = _numeric_version(running_text)
+    if running is not None and wanted > running:
+        notes.append(
+            "WARNUNG: Die Produkte in products/ verlangen Framework {0}, hier läuft "
+            "{1}. Neuere Angaben in product.toml (etwa packageName) kennt diese "
+            "Fassung womöglich nicht - Framework aktualisieren.".format(required, running_text))
+    return notes
+
+
 def product_prefix():
     """Das Praefix der opsi-Produkt-IDs. FrameworkError, wenn es sich nicht sicher bestimmen laesst."""
     return (load_framework().get("products", {}).get("prefix") or "").strip()

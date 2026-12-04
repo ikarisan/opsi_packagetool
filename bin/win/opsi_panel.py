@@ -1206,6 +1206,8 @@ def run_gui():
     elif os.path.isfile(os.path.join(status.ROOT, "framework.local.toml")):
         emit("Lokale Einstellungen aus framework.local.toml aktiv - Präfix der "
              "Produkte: " + (status.product_prefix() or "(keins)"))
+    for note in status.products_notes():
+        emit(note)
     emit("Produkte oben auswählen (Mehrfachauswahl mit Strg), dann einen "
          "Schritt oder 'Alles ausführen'.")
     session = logfile.session()

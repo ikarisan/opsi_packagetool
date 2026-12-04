@@ -101,6 +101,10 @@ class PanelButtonsTest(unittest.TestCase):
             with open(path, "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(text)
         os.makedirs(os.path.join(self.tmp, "logs"))
+        # Das Produkte-Repo verlangt ein neueres Framework: der Start muss es sagen.
+        with open(os.path.join(self.tmp, "products", "products.toml"), "w",
+                  encoding="utf-8", newline="\n") as handle:
+            handle.write('[products]\nrequires_framework = "99.0.0"\n')
         self.errors = []
         self.messages = []
         self.patches = []
@@ -310,6 +314,10 @@ class PanelButtonsTest(unittest.TestCase):
         # darf noch kein Runner angelegt worden sein.
         self.assertEqual([entry for entry in self.messages if entry[0] == "Runner.neu"], [],
                          "Der Start hat einen Runner angelegt und damit den Server angerufen.")
+        # Der Start sagt, dass die Produkte ein neueres Framework verlangen (products.toml).
+        start_log = "".join(widget.get("1.0", "end") for widget in self.all_widgets(root)
+                            if widget.winfo_class() == "Text")
+        self.assertIn("verlangen Framework 99.0.0", start_log)
         self.assertTrue(self.select_demo(root), "Das Wegwerfprodukt fehlt in der Liste.")
 
         buttons = self.buttons(root)
