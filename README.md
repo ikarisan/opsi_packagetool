@@ -18,6 +18,20 @@ That said, there's nothing to stop you using it in production. ;)
 Large parts of the documentation and the source code were written in pair-programming
 sessions with Claude (claude.ai).
 
+## License
+
+Copyright (C) 2026 Thorsten R.
+
+This framework is free software under the **GNU General Public License, version 3 or (at your
+option) any later version** (`GPL-3.0-or-later`); the full text is in [LICENSE.txt](LICENSE.txt).
+You may use, change and pass it on, also commercially. If you pass on the framework or a changed
+version of it, you must do so under the same license and make the source code available. It comes
+with **no warranty**.
+
+The license covers this repository. The product definitions in the separate products repository
+(`opsi_packagetool_products`) are public domain (Unlicense). The installers they refer to belong
+to their vendors and are covered by the vendors' own licenses.
+
 ## What this is
 
 A toolkit for building opsi 4.3 packages in which a new application needs nothing more than
@@ -819,6 +833,20 @@ Das heißt aber nicht, dass man es nicht auch produktiv einsetzen kann. ;)
 
 Große Teile der Dokumentation und des Quellcodes sind im Pair-Programming mit Claude
 (claude.ai) entstanden.
+
+## Lizenz
+
+Copyright (C) 2026 Thorsten R.
+
+Dieses Framework ist freie Software unter der **GNU General Public License, Version 3 oder (nach
+deiner Wahl) jeder späteren Version** (`GPL-3.0-or-later`); der vollständige Text steht in
+[LICENSE.txt](LICENSE.txt). Du darfst es nutzen, ändern und weitergeben, auch kommerziell. Gibst
+du das Framework oder eine geänderte Fassung weiter, musst du das unter derselben Lizenz tun und
+den Quelltext zugänglich machen. Es gibt **keine Gewährleistung**.
+
+Die Lizenz gilt für dieses Repository. Die Produktbeschreibungen im getrennten Produkte-Repository
+(`opsi_packagetool_products`) sind gemeinfrei (Unlicense). Die Installer, auf die sie verweisen,
+gehören ihren Herstellern und stehen unter deren eigenen Lizenzen.
 
 ## Worum es geht
 
