@@ -1,6 +1,9 @@
 # KI spezifisch
 /.github/skills/*
 
+# Superpowers implementation scratch data
+/.superpowers/
+
 # Generierte Build-Verzeichnisse
 #
 # Nicht "/build/", sondern "/build/*": ein ausgeschlossenes Verzeichnis
