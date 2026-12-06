@@ -7,6 +7,9 @@
 ### Neu hier?
 
 Die [Projektübersicht](../README.md#deutsch) erklärt, wofür das Framework gedacht ist.
+Die [ersten Schritte](erste-schritte.md#deutsch) führen zum ersten Notepad++-Paket
+auf dem opsi-Server. Die [technische Referenz](entwicklung.md#deutsch) richtet sich
+an Mitwirkende.
 Für die praktische Arbeit führt die [Anleitung zum Paketieren](pakete-erstellen.md#deutsch)
 durch die folgenden Schritte:
 
@@ -36,6 +39,9 @@ Die [Review-Unterlagen](review/) richten sich an Mitwirkende und sind kein Einst
 ### Getting started
 
 The [project overview](../README.md#english) explains what the framework does.
+The [first steps](erste-schritte.md#english) lead to a first Notepad++ package built
+on the opsi server. The [technical reference](entwicklung.md#english) is for
+contributors.
 The [packaging guide](pakete-erstellen.md#english) covers the practical steps:
 
 1. [Check requirements](pakete-erstellen.md#1-requirements).
