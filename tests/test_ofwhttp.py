@@ -36,6 +36,26 @@ SPEC.loader.exec_module(HTTP)
 MSI = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
 
 
+class ConfigLocationTest(unittest.TestCase):
+    def test_neue_und_alte_datei_sowie_konflikt(self):
+        with tempfile.TemporaryDirectory() as root:
+            new = os.path.join(root, 'conf', 'config.toml')
+            old = os.path.join(root, 'bin', 'win', 'config.toml')
+            os.makedirs(os.path.dirname(new))
+            os.makedirs(os.path.dirname(old))
+            with patch.object(HTTP, 'CONFIG_PATH', new), \
+                    patch.object(HTTP, 'LEGACY_CONFIG_PATH', old, create=True):
+                with open(old, 'w', encoding='utf-8') as handle:
+                    handle.write('[server]\nhost = "alt"\n')
+                self.assertEqual(HTTP.load_config()['server']['host'], 'alt')
+                with open(new, 'w', encoding='utf-8') as handle:
+                    handle.write('[server]\nhost = "neu"\n')
+                with self.assertRaisesRegex(HTTP.DownloadError, r'config\.toml'):
+                    HTTP.load_config()
+                os.remove(old)
+                self.assertEqual(HTTP.load_config()['server']['host'], 'neu')
+
+
 class Response:
     """Das Wenige, was delivered_name() von einer Antwort braucht."""
 

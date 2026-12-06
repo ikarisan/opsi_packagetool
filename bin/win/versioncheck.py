@@ -43,7 +43,7 @@ Die Download-Adresse ist ein eigenes Thema und steht in downloadurl.py
 ermittelt sie gleich mit und legt sie in check.json ab, und eine leere
 urlPage heisst "die Antwort von checkUrl".
 
-Woher man die Adresse bekommt, steht in howto.md. Drei Fundstellen sind
+Woher man die Adresse bekommt, steht in docs/pakete-erstellen.md. Drei Fundstellen sind
 eingebaut, weil keine davon alles kennt: der Katalog
 EUCPilots/evergreen-apps (Feld Get.Update.Uri), die GitHub-Releases-API
 (bei einer github.com-Adresse in [source] url ohne jede Anfrage

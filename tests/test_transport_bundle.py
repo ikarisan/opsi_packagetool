@@ -93,6 +93,27 @@ class StagingLastTest(unittest.TestCase):
         self.assertFalse([n for n in names if n.startswith('products')])
         self.assertNotIn('bin/win/config.toml', names)
 
+    def test_neue_konfiguration_bleibt_lokal(self):
+        _write(self.root, 'conf/config.toml', 'secret')
+        _write(self.root, 'conf/framework.toml', 'framework')
+        _write(self.root, 'conf/framework.local.toml', 'local')
+        manifest = TRANSPORT.tool_manifest(self.root)
+        self.assertIn('conf/framework.toml', manifest)
+        self.assertIn('conf/framework.local.toml', manifest)
+        self.assertNotIn('conf/config.toml', manifest)
+        for pack in (lambda: TRANSPORT.pack_tools(self.archive, manifest, root=self.root),
+                     lambda: TRANSPORT.pack_repository(self.archive, ['a'], manifest, root=self.root)):
+            pack()
+            names, _ = self.names_and_staging()
+            self.assertIn('conf/framework.toml', names)
+            self.assertNotIn('conf/config.toml', names)
+        self.assertIn('/conf/config.toml', TRANSPORT.rsync_command(
+            '/source', '/stage', 'user@host', '/target', 'ssh'))
+
+    def test_empfaenger_weist_neue_zugangsdaten_zurueck(self):
+        with self.assertRaises(RECEIVER.SyncError):
+            RECEIVER.safe_path('conf/config.toml')
+
 
 class RsyncCommandTest(unittest.TestCase):
     def command(self):
@@ -229,6 +250,23 @@ class ArchiveSnapshotTest(unittest.TestCase):
         self.pack()
         self.receive()
         self.assertTrue((self.target / "framework.local.toml").is_file())
+
+    def test_tools_sync_migrates_previously_managed_framework(self):
+        self.write(self.target, "framework.toml", 'version = "old"')
+        self.write(self.target, "framework.local.toml", '[products]\nprefix = "old_"\n')
+        self.write(self.target, TRANSPORT.TOOL_STAMP,
+                   json.dumps(TRANSPORT.tool_manifest(str(self.target))))
+        (self.source / "framework.toml").unlink()
+        self.write(self.source, "conf/framework.toml", 'version = "new"')
+        self.write(self.source, "conf/framework.local.toml", '[products]\nprefix = "new_"\n')
+        self.write(self.source, "conf/config.toml", "private")
+        self.pack(tools=True)
+        self.receive()
+        self.assertFalse((self.target / "framework.toml").exists())
+        self.assertFalse((self.target / "framework.local.toml").exists())
+        self.assertEqual((self.target / "conf/framework.toml").read_text(), 'version = "new"')
+        self.assertTrue((self.target / "conf/framework.local.toml").is_file())
+        self.assertFalse((self.target / "conf/config.toml").exists())
 
     def test_tools_sync_removes_owned_tools_but_leaves_all_products(self):
         before = self.snapshot()

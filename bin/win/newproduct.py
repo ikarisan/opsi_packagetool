@@ -351,7 +351,7 @@ def render_toml(product_id, data, installer_name, url, notes):
 
     if installer_type == "delldup":
         # Den Neustart nach dem Bereitstellen loest das Framework aus, nicht
-        # das DUP (kein /r) - siehe docs/dell-bios.md.
+        # das DUP (kein /r) - siehe docs/dell-bios-updates.md.
         lines += [
             "",
             "[property_defaults]",

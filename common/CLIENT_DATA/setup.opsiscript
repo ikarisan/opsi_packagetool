@@ -68,6 +68,12 @@ if ($OfwFailed$ = "false") and ($DoInstall$ = "true")
 	Sub_ofw_post_install
 endif
 
+; Zusatz-Payload wird nach dem Kopieren verifiziert. Fuer den Typ
+; "files" geschieht die Kopie bereits in Sub_ofw_install.
+if ($OfwFailed$ = "false") and not($PayloadFiles$ = "")
+	Sub_ofw_verify_payload
+endif
+
 ; Befehle aus [[post.command]]. Nur, wenn die Installation begonnen hat;
 ; when = "always" auch nach einem Fehlschlag, when = "success" nur ohne.
 if $OfwPreRan$ = "true"

@@ -336,11 +336,11 @@ class Runner:
         @throws transport.TransportError wenn der Abgleich scheitert
         """
         if self._server is None:
-            if not os.path.isfile(ofwhttp.CONFIG_PATH):
+            if not os.path.isfile(ofwhttp.config_path()):
                 raise transport.TransportError(
-                    "Es gibt noch keine bin/win/config.toml.\n"
+                    "Es gibt noch keine conf/config.toml.\n"
                     "Vorlage kopieren und ausfuellen:\n"
-                    "    copy bin\\win\\config.example.toml bin\\win\\config.toml"
+                    "    copy conf\\config.example.toml conf\\config.toml"
                 )
             self._server = transport.Server(self.config)
         if self.tool_sync if tool_sync is None else tool_sync:

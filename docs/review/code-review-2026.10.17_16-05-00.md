@@ -35,7 +35,7 @@ Abschnitt 3). Bis dahin keinen dieser Punkte als behoben markieren.
 | Nr. | Schwere | Stelle | Was passiert | Richtung der Korrektur |
 |---|---|---|---|---|
 | B1 | kritisch | `ofw-detect.opsiinc`, Nachprüfung nach der Installation | Verlangt ist 2.0, vorhanden 1.0, `overinstall` aktiv; der Installer meldet 0 und ändert nichts. Die abweichende (oder unlesbare) Version wird nur gewarnt, der Marker für 2.0 wird trotzdem geschrieben. | Fehlenden oder abweichenden Versionsnachweis als Fehler behandeln; zulässige Abweichungen ausdrücklich erlauben. |
-| B2 | kritisch | `ofw-core.opsiinc`, `Sub_ofw_warn_unfinished` | MSU-/BIOS-Update ist nur bereitgestellt, `reboot_policy = "suppress"` oder ein Neustartblocker verhindert den Neustart. Das Skript endet normal, obwohl der Zielstand nicht nachgewiesen ist. Der Widerspruch zwischen `docs/windows-updates.md` (zweiter Lauf „gegeben“) und `docs/dell-bios.md` (offene Frage) ist seit 03.11.2026 behoben: beide nennen die Frage offen. | Unbestätigten Zustand nicht als Erfolg abschließen und die spätere Nachprüfung sichern, ohne die Neustartunterdrückung zu umgehen. |
+| B2 | kritisch | `ofw-core.opsiinc`, `Sub_ofw_warn_unfinished` | MSU-/BIOS-Update ist nur bereitgestellt, `reboot_policy = "suppress"` oder ein Neustartblocker verhindert den Neustart. Das Skript endet normal, obwohl der Zielstand nicht nachgewiesen ist. Der Widerspruch zwischen `docs/windows-11-updates.md` (zweiter Lauf „gegeben“) und `docs/dell-bios-updates.md` (offene Frage) ist seit 03.11.2026 behoben: beide nennen die Frage offen. | Unbestätigten Zustand nicht als Erfolg abschließen und die spätere Nachprüfung sichern, ohne die Neustartunterdrückung zu umgehen. |
 | B3 | kritisch | `ofw-detect.opsiinc` (Payload-Prüfung), `ofw-post.opsiinc` | Ersetzen einer vorhandenen Zieldatei scheitert, die alte Datei bleibt liegen und besteht beim Typ `files` die Nachprüfung (geprüft wird nur „existiert“). Bei anderen Typen wird Zusatz-Payload sogar erst nach der Verifikation kopiert. | Kopierfehler als Fehler übernehmen, Zusatz-Payload nach dem Kopieren prüfen. Keine SHA256-Prüfung. |
 | B4 | hoch | `uninstall.opsiscript`, Aufruf `Sub_ofw_cleanup` | Vorprüfung oder Deinstallation scheitert, die konfigurierten Aufräumpfade und Registry-Schlüssel werden trotzdem gelöscht (`delete -sf`). | Aufräumen nur nach erreichtem Deinstallationszustand. |
 | B5 | hoch | `ofw-detect.opsiinc`, Zustand `awaiting-reboot` | Nach endgültig gescheiterter Nachprüfung bleibt der Marker auf `awaiting-reboot`. Jeder neue setup-Auftrag prüft nur erneut, installiert aber nicht neu – auch nicht bei einer neuen Paketversion, weil der Marker nicht an Version und Ziel gebunden ist. (Rest des früheren Verdachtsfalls F2; der Erfolgspfad ist korrigiert.) | Endgültigen Fehler von offener Nachprüfung unterscheiden, Wiederholungsweg festlegen, Paket- und Zielidentität im Marker prüfen. |
@@ -105,7 +105,7 @@ eine davon schließen will, braucht eine eigene Entscheidung.
 - **Produktive Abläufe:** Übertragen, Bauen und Einspielen auf dem Server mit echten
   Produkten. Geprüft wurden nur synthetische Fälle, schreibend ausschließlich in einem
   isolierten, danach entfernten Verzeichnis.
-- **Vollständiger Abgleich der Dokumentation** mit dem Code: `howto.md` und `docs/` am
+- **Vollständiger Abgleich der Dokumentation** mit dem Code: `docs/pakete-erstellen.md` und `docs/` am
   03.11.2026 abgeglichen, `README.md` steht noch aus.
 
 ---
@@ -122,7 +122,7 @@ Nutzen sind die Schätzungen aus dem Review.
 | Den kopflosen TOML-Bearbeitungskern aus `review.py` (≈2 900 Zeilen) in ein eigenes Modul herauslösen. | mittel | hoch | offen |
 | Wirksame Versionsquelle, Erkennungsmodus und Aktualität der Analyse an **einer** Stelle bestimmen statt in Generator, Review und Statusanzeige getrennt. | mittel | hoch | teilweise: gemeinsame Vorprüfung `configuration_errors()` und `product_version()` vorhanden |
 | `build()` entlang der vorhandenen Aufgaben weiter aufteilen, damit Vorbereitung und Ausgabe einzeln prüfbar sind. | mittel | mittel | teilweise: `_build()` mit eigenem Build-Verzeichnis |
-| Installertyp-Tabelle und Dokumentation (`howto.md` 11.2) maschinell abgleichen. | klein | mittel | offen |
+| Installertyp-Tabelle und Dokumentation (`docs/pakete-erstellen.md` 11.2) maschinell abgleichen. | klein | mittel | offen |
 | Fehlerkontext im Generator vereinheitlichen: Produkt, Abschnitt, Schlüssel und Abhilfe in jeder Meldung. | klein | mittel | teilweise (Literale nennen jetzt ihren Kontext) |
 | Abhängigkeitsdateien je Build-Lauf nur einmal lesen. | klein | gering | offen, Zeitgewinn nicht gemessen |
 | Produktliste je Auffrischen einmal einlesen statt TOML und Verzeichnisse im Hauptfaden mehrfach zu lesen. | mittel | mittel | offen, Zeitgewinn nicht gemessen |
@@ -132,10 +132,11 @@ Nutzen sind die Schätzungen aus dem Review.
 
 ## 5. Leitplanken für die Fortsetzung
 
-- `bin/win/config.toml` nicht lesen (Proxy-Kennwort, GitHub-Token); zulässige Schlüssel
-  stehen in `bin/win/config.example.toml`.
-- Panel, `opsi_panel.pyw` und `sync.ps1` nicht für Tests starten – sie gleichen beim Start
-  Werkzeuge mit dem produktiven Server ab. Nichts aus `maintenance/` ausführen.
+- `conf/config.toml` und die gegebenenfalls noch vorhandene `bin/win/config.toml` nicht
+  lesen (mögliche Zugangsdaten); zulässige Schlüssel stehen in `conf/config.example.toml`.
+- Panel, die Starter `opsi_panel.pyw` im Projektwurzelverzeichnis und in `bin/win/` sowie
+  `sync.ps1` nicht für Tests starten. Panel-Aufträge können Werkzeuge mit dem produktiven
+  Server abgleichen. Nichts aus `maintenance/` ausführen.
 - Den Server `192.168.201.6` nur nach ausdrücklicher Freigabe ansprechen, schreibend nur in
   isolierten, danach entfernten Testverzeichnissen.
 - Keine neuen Abhängigkeiten, kein anderes Format für `product.toml`, keine

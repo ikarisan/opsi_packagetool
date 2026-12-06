@@ -1412,13 +1412,28 @@ class OwnPropertyTest(unittest.TestCase):
         self.assertIn('Die Property zabbix_sourceip enthaelt', source)
         # Nichts, was opsi-script als Variable laese, ausser den eigenen.
         allowed = {'$OfwPropArg$', '$OfwPropValue$', '$OfwPropSkip$', '$InstallerArgs$',
-                   '$OfwFailMsg$'}
+                   '$OfwFailMsg$', '$OfwTmp$'}
         self.assertEqual(set(GEN.re.findall(r'\$\w+\$', part)) - allowed, set())
 
     def test_sektion_ohne_eintraege(self):
         text = GEN.render_product_sections('demo')
         self.assertIn('[Sub_ofw_product_property_args]\n'
                       'comment "Keine Argumente aus Properties konfiguriert."', text)
+
+    def test_quoted_property_ends_on_backslash_is_rejected(self):
+        quoted = GEN.render_product_sections(
+            'demo',
+            property_args=self.entries(['/DIR="{property:zabbix_server}"']))
+        part = quoted.split('[Sub_ofw_product_property_args]', 1)[1]
+        self.assertIn('takeString(-1, splitString($OfwPropValue$', part)
+        self.assertIn('abschliessenden Rueckwaertsschr', part)
+
+    def test_unquoted_property_does_not_need_backslash_guard(self):
+        unquoted = GEN.render_product_sections(
+            'demo',
+            property_args=self.entries(['/DEST={property:zabbix_server}']))
+        part = unquoted.split('[Sub_ofw_product_property_args]', 1)[1]
+        self.assertNotIn('takeString(-1, splitString($OfwPropValue$', part)
 
     def test_setup_ruft_die_sektion_vor_jeder_aenderung(self):
         root = os.path.join(os.path.dirname(__file__), '..', 'common', 'CLIENT_DATA')

@@ -882,7 +882,7 @@ TEMPLATE = '''\
 # ausgetauscht, alles andere bleibt so, wie du es eingestellt hast.
 #
 # Warum dieses Paket anders funktioniert als die uebrigen:
-# docs/windows-updates.md
+# docs/windows-11-updates.md
 # =====================================================================
 
 [product]
@@ -1251,7 +1251,7 @@ def main(argv):
                 raise MsuError(
                     "Es ist nicht bekannt, wo die manifest.json liegt.\n"
                     "Entweder --manifest <pfad> angeben oder in "
-                    "bin/win/config.toml eintragen:\n\n"
+                    "conf/config.toml eintragen:\n\n"
                     "    [updates]\n"
                     '    manifest = "X:/.../Downloads/manifest.json"'
                 )

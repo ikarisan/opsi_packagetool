@@ -6,7 +6,7 @@ gelaufen** — was der erste Lauf zeigen muss, steht in Abschnitt 6.
 Geltungsbereich: Gerätetreiber, die als `.inf` mit signiertem Katalog vorliegen — Drucker,
 USB-Geräte, Scanner. Nicht gemeint sind die Treiber, die zur Hardware des Rechners gehören
 (Chipsatz, Netzwerk, Grafik); für die gibt es `opsi-win-driver-update`, siehe
-[treiber-updates.md](treiber-updates.md).
+[treiber-aktualisieren.md](treiber-aktualisieren.md).
 
 ---
 

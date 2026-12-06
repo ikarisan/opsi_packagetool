@@ -57,6 +57,26 @@ class RepoCase(unittest.TestCase):
 class MergeTest(RepoCase):
     """generate.load_framework() - die Regel, nach der beide Seiten lesen."""
 
+    def test_neuer_konfigurationsordner(self):
+        os.remove(os.path.join(self.root, 'framework.toml'))
+        os.mkdir(os.path.join(self.root, 'conf'))
+        self.write('conf/framework.toml', FRAMEWORK)
+        self.write('conf/framework.local.toml', '[products]\nprefix = "firma_"\n')
+        self.assertEqual(GEN.load_framework(self.root)['products']['prefix'], 'firma_')
+
+    def test_alte_und_neue_datei_sind_ein_konflikt(self):
+        os.mkdir(os.path.join(self.root, 'conf'))
+        self.write('conf/framework.toml', FRAMEWORK)
+        with self.assertRaisesRegex(GEN.BuildError, r'framework\.toml'):
+            GEN.load_framework(self.root)
+
+    def test_alte_und_neue_lokale_datei_sind_ein_konflikt(self):
+        os.mkdir(os.path.join(self.root, 'conf'))
+        self.write('framework.local.toml', '[products]\nprefix = "alt_"\n')
+        self.write('conf/framework.local.toml', '[products]\nprefix = "neu_"\n')
+        with self.assertRaisesRegex(GEN.BuildError, r'framework\.local\.toml'):
+            GEN.load_framework(self.root)
+
     def test_ohne_lokale_datei_gilt_framework_toml(self):
         cfg = GEN.load_framework(self.root)
         self.assertEqual(cfg['products']['prefix'], 'intern_')

@@ -312,7 +312,7 @@ FIELDS = (
      "only_on_rule": ("needs_installer", True), "tip": URL_TIPS["urlUnpack"]},
     # Die Versionspruefung. Getrennt von der Download-Adresse, weil beide
     # selten dieselbe sind: geladen wird die Datei, gefragt wird eine
-    # Auskunft. Wo die Adresse herkommt, steht in howto.md; der Menuepunkt
+    # Auskunft. Wo die Adresse herkommt, steht in docs/pakete-erstellen.md; der Menuepunkt
     # "Pruefadresse suchen" traegt sie ein.
     {"key": "checkUrl", "section": "source", "kind": "text",
      "group": "Herkunft", "label": "Versionspruefung: Adresse",

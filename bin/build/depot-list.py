@@ -20,14 +20,11 @@ import datetime as dt
 import getpass
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tomllib
 
-
-EMPTY = {"version": "", "package_version": "", "name": "", "description": ""}
 
 # Das Repository auf dem Server - dieses Skript liegt in bin/build/.
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -237,76 +234,6 @@ def read_file(path):
         return None, "Nicht lesbar: " + path + " (" + str(exc) + ")"
 
 
-def parse_legacy(raw_text):
-    """Altformat OPSI/control - Zeilen der Form 'schluessel: wert'."""
-    values = dict(EMPTY)
-    section = ""
-    for line in raw_text.splitlines():
-        line = line.rstrip()
-        if line.startswith("["):
-            section = line.strip("[]").lower()
-            continue
-        if ":" not in line:
-            continue
-        key, _, value = line.partition(":")
-        key = key.strip().lower()
-        value = value.strip()
-        if section == "product" and key == "version":
-            values["version"] = value
-        elif section == "package" and key == "version":
-            values["package_version"] = value
-        elif section == "product" and key == "name":
-            values["name"] = value
-        elif section == "product" and key == "description":
-            values["description"] = value
-    return values
-
-
-def read_control(product_dir):
-    """
-    Liest Version und Paketversion aus der aktuellen TOML-Control-Datei,
-    ersatzweise aus dem Altformat OPSI/control - damit auch Pakete
-    auftauchen, die nicht mit diesem Framework gebaut wurden.
-
-    Zusaetzlich zu den Werten wird "problem" gefuellt: der Grund, warum
-    nichts gelesen werden konnte. Fruehere Fassungen haben Fehler
-    stillschweigend verschluckt und leere Werte geliefert - eine
-    unlesbare Datei sah damit aus wie eine fehlende, und die Oberflaeche
-    zeigte beides als Strich an.
-    """
-    toml_path = os.path.join(product_dir, "OPSI", "control.toml")
-    legacy_path = os.path.join(product_dir, "OPSI", "control")
-
-    raw, problem = read_file(toml_path)
-    if raw is not None:
-        try:
-            data = tomllib.loads(raw.decode("utf-8", "replace"))
-            return {
-                "version": data.get("Product", {}).get("version", ""),
-                "package_version": str(data.get("Package", {}).get("version", "")),
-                "name": data.get("Product", {}).get("name", ""),
-                "description": data.get("Product", {}).get("description", ""),
-                "problem": "",
-            }
-        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
-            problem = "OPSI/control.toml ist syntaktisch fehlerhaft: " + str(exc)
-
-    raw2, problem2 = read_file(legacy_path)
-    if raw2 is not None:
-        values = parse_legacy(raw2.decode("utf-8", "replace"))
-        # Das Altformat ist die Rueckfallebene. Wenn daraus keine Version
-        # herauskommt, war der eigentliche Grund der von control.toml.
-        values["problem"] = "" if values["version"] else (
-            problem or "In OPSI/control steht keine Produktversion.")
-        return values
-
-    result = dict(EMPTY)
-    result["problem"] = problem or problem2 or (
-        "Weder OPSI/control.toml noch OPSI/control vorhanden in "
-        + os.path.join(product_dir, "OPSI"))
-    return result
-
-
 def read_home(root, prefix=""):
     """
     Was per "Hochladen" im Repository auf dem Server liegt: je Produkt die
@@ -368,8 +295,9 @@ def built_package(root, name, prefix=""):
     ist.
 
     "Hochladen" legt nur die Quellen ins Repository; gebaut ist damit noch
-    nichts. generate.py leert build/<name>/ vor jedem Bau, und
-    opsi-makepackage legt dort genau ein Paket
+    nichts. generate.py baut build/<name>/ in einem Staging-Verzeichnis
+    und tauscht es erst nach erfolgreicher Paketierung ein. opsi-makepackage legt
+    dort genau ein Paket
     <praefix><name>_<version>-<paketversion>.opsi ab. Scheitert das
     Paketieren, fehlt es - genau das soll auffallen.
     """

@@ -55,7 +55,8 @@ EXCLUDES = ROOT_EXCLUDES + ANY_EXCLUDES
 # framework.local.toml gehoert dazu, obwohl sie nicht versioniert ist: Sie
 # ueberschreibt das Praefix, und gebaut wird auf dem Server. Fehlt sie
 # lokal, faellt sie dort beim naechsten Abgleich ebenfalls weg.
-TOOL_PATHS = ("bin", "common", "framework.toml", "framework.local.toml")
+TOOL_PATHS = ("bin", "common", "framework.toml", "framework.local.toml",
+              "conf/framework.toml", "conf/framework.local.toml")
 
 # Merkzettel im Wurzelverzeichnis auf dem Server: welche Fassung der
 # Werkzeuge dort zuletzt abgelegt wurde. Er gehoert dem Server und liegt
@@ -93,7 +94,8 @@ def _tool_relevant(rel_path):
         return False
     # Die lokalen Zugangsdaten bleiben lokal - sie gehen den Server
     # nichts an und wuerden den Vergleich bei jeder Aenderung ausloesen.
-    if parts[-1] == "config.toml" and "win" in parts:
+    if rel_path.replace("\\", "/") == "conf/config.toml" or (
+            parts[-1] == "config.toml" and "win" in parts):
         return False
     return True
 
@@ -365,7 +367,8 @@ def _repo_filter(wanted):
             return None
         if parts[0] in ROOT_EXCLUDES:
             return None
-        if parts[-1] == "config.toml" and "win" in parts:
+        if info.name == "conf/config.toml" or (
+                parts[-1] == "config.toml" and "win" in parts):
             return None  # lokale Zugangsdaten bleiben lokal
         if parts[0] in ("bin", "common") and parts[-1].endswith(".pyc"):
             return None
@@ -461,6 +464,7 @@ def rsync_command(source, staging_source, target, remote, ssh_remote):
     for prefix in WORK_PREFIXES:
         cmd.extend(["--exclude", prefix + "*"])
     cmd.extend(["--exclude", "/bin/win/config.toml"])
+    cmd.extend(["--exclude", "/conf/config.toml"])
     cmd.extend(["-e", ssh_remote])
     cmd.extend(sources)
     cmd.append("{0}:{1}/".format(target, remote))
@@ -576,8 +580,8 @@ class Server:
                     ("remote_path", self.remote)) if not value]
         if missing:
             raise TransportError(
-                "In bin/win/config.toml fehlen unter [server]: " + ", ".join(missing)
-                + "\nVorlage: bin/win/config.example.toml"
+                "In conf/config.toml fehlen unter [server]: " + ", ".join(missing)
+                + "\nVorlage: conf/config.example.toml"
             )
 
     # --- Adressen ----------------------------------------------------
@@ -619,7 +623,7 @@ class Server:
         """Die Meldung fuer eine Schluesseldatei, die es nicht gibt."""
         return (
             "Die Schluesseldatei gibt es nicht:\n    " + self.identity + "\n\n"
-            "Den Pfad in bin/win/config.toml unter [server] identity_file\n"
+            "Den Pfad in conf/config.toml unter [server] identity_file\n"
             "pruefen - oder den Schluessel erzeugen. Der Dateiname ist\n"
             "wichtig, sonst wird ein vorhandener persoenlicher Schluessel\n"
             "ueberschrieben:\n\n    " + self.keygen_hint()
@@ -810,7 +814,7 @@ class Server:
             "     Paketbau anlegen. Der Dateiname ist bewusst ein anderer,\n"
             "     damit nichts Vorhandenes ueberschrieben wird:\n"
             "         " + self.keygen_hint(new, indent="         ") + "\n\n"
-            "     Danach in bin/win/config.toml eintragen:\n"
+            "     Danach in conf/config.toml eintragen:\n"
             '         identity_file = "' + new.replace("\\", "\\\\") + '"\n'
         )
 
@@ -859,7 +863,7 @@ class Server:
             log("WARNUNG: der Verbindungsaufbau hat {0:.0f} Sekunden gedauert.".format(seconds))
             log("         Das ist fast immer eine IPv6-Adresse, die nicht erreichbar")
             log("         ist - ssh wartet den ConnectTimeout ab und nimmt dann IPv4.")
-            log("         Abhilfe in bin/win/config.toml:")
+            log("         Abhilfe in conf/config.toml:")
             log("             [server]")
             log('             address_family = "ipv4"')
         elif code == 0:

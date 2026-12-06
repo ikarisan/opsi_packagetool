@@ -39,8 +39,9 @@ A toolkit for building opsi 4.3 packages in which a new application needs nothin
 uninstalling, installing, checking the result, and logging) lives once in `common/` and is
 byte-for-byte identical in every package.
 
-**Want to build a package?** Head to [howto.md](howto.md). This README explains
-how the framework works.
+**Want to build a package?** Start with the [packaging guide](docs/pakete-erstellen.md#english).
+The [documentation index](docs/README.md#english) points to setup, troubleshooting and
+special topics. This README explains how the framework works.
 
 The panel and its logs are in German, so this README quotes the German labels in italics and
 adds a translation where it helps.
@@ -68,12 +69,14 @@ common/            the framework itself
   OPSI/            preinst/postinst, properties.d/standard.toml
 examples/          three finished sample products (msi, inno, msu) to start from
 products/          NOT part of this repository: your own clone, ignored here
-                   (howto.md, "Your own products"); in it, products/<id>/ holds
+                   (docs/pakete-erstellen.md, "Your own products"); in it, products/<id>/ holds
                    product.toml, probe.json, version.json, check.json,
                    files/, payload/
-framework.toml     project name, version, product prefix, depot path;
-                   framework.local.toml next to it overrides the prefix and
-                   depot path (not versioned, but uploaded to the server)
+conf/              framework.toml: project name, version, prefix, depot path;
+                   framework.local.toml: local overrides, uploaded to the server;
+                   config.example.toml: template for the local config.toml
+                   (both local files are ignored by Git; config.toml stays local)
+opsi_panel.pyw     Windows panel launcher for double-clicking
 git-stand.txt      placeholder; "git archive" fills in the hash and date
                    (export-subst in .gitattributes)
 bin/win/           Windows: fetch, probe, inno, review, newproduct, msuimport,
@@ -92,11 +95,11 @@ bin/win/           Windows: fetch, probe, inno, review, newproduct, msuimport,
 bin/build/         Ubuntu: generate.py, opsi-build.sh, depot-list.py,
                    product-remove.py, archive_sync.py (receives the
                    archive on the server)
-docs/              background on the trickier types (German)
+docs/              documentation index, packaging guide and topic notes
   review/          open points from the code review, prompts for further reviews
 maintenance/       helper scripts for the opsi server, not part of the framework
                    (create clients, {crypt} passwords, remove netboot
-                   products); see docs/maintenance.md
+                   products); see docs/opsi-server-wartung.md
 tests/             automated tests for the Windows and build sides
 build/             generated, not versioned
 dist/              packages fetched back from the server, not versioned
@@ -278,9 +281,9 @@ Defender platform update is an ordinary self-extracting EXE that still can't be 
 Four types make use of this:
 
 - **`delldup`**: for a Dell Update Package, success isn't 0 but **2**. The EXE doesn't flash
-  the firmware itself; it stages it for the next POST. See [docs/dell-bios.md](docs/dell-bios.md).
+  the firmware itself; it stages it for the next POST. See [docs/dell-bios-updates.md](docs/dell-bios-updates.md).
 - **`msu`**: Windows updates only take effect after a reboot. See
-  [docs/windows-updates.md](docs/windows-updates.md).
+  [docs/windows-11-updates.md](docs/windows-11-updates.md).
 - **`installshield-pftw`**: a PackageForTheWeb self-extractor wrapped round an InstallShield
   installation. It doesn't understand `/v`; its `/s` only silences the wrapper, and switches
   for the inner `setup.exe` go after `/a`.
@@ -290,7 +293,7 @@ Four types make use of this:
   the code means, written to the client log), `detect_command` and `uninstall_script`
   (looking up and removing the driver by the original `.inf` name), and
   `copy_source_dir = "tree"` (the whole folder, subfolders included). See
-  [docs/treiberpakete.md](docs/treiberpakete.md).
+  [docs/inf-treiberpakete.md](docs/inf-treiberpakete.md).
 
 Optionally, add a signature to `MARKERS` in `bin/win/probe.py` so that `probe.py` notices when
 an update changes the installer type. Every marker is searched for in **both** encodings,
@@ -323,7 +326,7 @@ script), and **Winget** (needs internet access on the client). For everything el
 `type = "generic"` with `install.command` will do.
 
 To deploy plain files without an installer, there's `type = "files"` with `[[payload]]`
-entries; see [howto.md](howto.md), section 5. Payload sources are always relative to
+entries; see [docs/pakete-erstellen.md](docs/pakete-erstellen.md), section 5. Payload sources are always relative to
 `products/<id>/payload/`; absolute paths, drive letters, and `..` aren't allowed. Symbolic
 links and directory junctions are rejected anywhere in the payload tree, even in subfolders
 that aren't selected.
@@ -373,13 +376,13 @@ on the finished command line; both sides of the replacement are resolved the sam
 `Set`, so they match. The disk space needed for the copy is worked out at build time from the
 real file size, so the opsi script doesn't have to do any arithmetic.
 
-**The product prefix is set in exactly one place.** `framework.toml` defines what gets put in
+**The product prefix is set in exactly one place.** `conf/framework.toml` defines what gets put in
 front of every opsi product ID. The folders under `products/` and the `id` in `product.toml`
 stay as they are; `generate.py` adds the prefix at build time. The filter for the depot query
 therefore comes from the same source and can't drift apart, and changing the prefix means
 editing one line rather than renaming everything. The same file holds the project name and
 version, which the panel shows in its title bar. A prefix that shouldn't appear in the
-repository goes in `framework.local.toml`; the panel and the generator read both files through
+repository goes in `conf/framework.local.toml`; the panel and the generator read both files through
 the same function (`generate.load_framework()`).
 
 **What's on the server comes from two sources.** For the depot, `bin/build/depot-list.py` runs
@@ -392,6 +395,16 @@ side by side, with a coloured symbol between each pair showing how the left one 
 the right one. In front of them come the vendor's version and the *URL* column, which aren't
 part of this chain. Only the individual cell is coloured; that needs Tk 9 (`tag cell`), and
 with older versions of Tk the symbol stays black.
+
+The tool sync is not tied to opening the panel. At the first server access of a runner session
+and target, `bin/`, `common/`, `conf/framework.toml`, and an existing `conf/framework.local.toml` are
+compared and updated without transferring products. Further server access in the same session
+uses the cached sync result for that target.
+
+For a build, `generate.py` prepares the output below a temporary `.ofw-build-*` directory.
+The existing `build/<id>/` directory is exchanged for the finished staged directory only after
+the build and package creation have succeeded. If that exchange fails, the previous build is
+restored when possible. Failed restoration is reported with the retained backup path.
 
 The **date** of the last deployment appears in the log and has to come from the file system:
 `ProductOnDepot` only knows `productId`, `productType`, `productVersion`, `packageVersion`,
@@ -414,7 +427,7 @@ inside WSL to a particular local IP address. If it's left empty, the operating s
 usual; routes and the normal Windows connections stay untouched. On the rsync route, the
 connection test in the panel checks Windows SSH and WSL SSH separately, including rsync on both
 ends. It doesn't start a sync or copy any keys. Details are in
-[howto.md](howto.md#23-creating-the-configuration).
+[docs/pakete-erstellen.md](docs/pakete-erstellen.md#23-creating-the-configuration).
 
 **One SSH connection per step, not per product.** Uploading, building and deploying, fetching
 packages back, and cleaning up each run in a single call for all selected products. Windows
@@ -434,7 +447,7 @@ and reports them. Tools that have been dropped are only removed if their content
 the previous manifest; unknown tools, or tools changed on the server, are kept. Other files in
 the repository are updated but not mirrored or deleted wholesale. Build output, package
 storage, logs, and the local `config.toml` with its credentials are not affected. More on
-backups and locks in [howto.md](howto.md#4-rolling-out-a-new-version).
+backups and locks in [docs/pakete-erstellen.md](docs/pakete-erstellen.md#4-rolling-out-a-new-version).
 
 **The package version is bumped locally, before uploading.** `opsi-build.sh --bump` only
 changes the copy on the server, and the next upload would overwrite it again. A run also
@@ -447,7 +460,7 @@ analysis window are counted separately from failures and take no part in any fur
 Product or analysis data that's already been saved isn't rolled back.
 
 **The panel syncs the tools on the first access to the server, not when it starts.** `bin/`,
-`common/`, `framework.toml`, and `framework.local.toml` are uploaded as soon as they differ from
+`common/`, `conf/framework.toml`, and `conf/framework.local.toml` are uploaded as soon as they differ from
 the manifest on the server; products aren't. This sync also removes unchanged tools that the
 previous manifest says have been dropped; old tools that were modified on the server are kept,
 with a warning. *Paket bauen* (build package) and *Serverstand abrufen* (fetch server status) run
@@ -461,7 +474,7 @@ carry on with old scripts - and the next job tries again. *Hochladen* (upload) c
 with it and counts as the sync.
 
 **‘Info → Version anzeigen’ (show version) doesn't need git.** The version comes from
-`framework.toml`; the exact state comes from the first source that has something to say:
+`conf/framework.toml`; the exact state comes from the first source that has something to say:
 `git-stand.txt` in an unpacked `git archive` (git fills in the hash and date when packing;
 the repository only contains a placeholder), otherwise `git` itself (the only source that
 also knows about local changes), and otherwise the files under `.git` (`HEAD`, `refs/`,
@@ -482,7 +495,7 @@ flushing, or closing a log fails, you'll see it: in the panel as a permanent not
 collapsible log area, and on stderr for CLI runs. The job carries on regardless. A broken log
 file isn't silently reopened or swapped for a replacement that pretends nothing was lost, and
 the display remains usable. More on exporting, the lock file, and limitations in
-[howto.md](howto.md#10-when-something-goes-wrong).
+[docs/pakete-erstellen.md](docs/pakete-erstellen.md#10-when-something-goes-wrong).
 
 **The UI never touches a widget from a worker thread.** Worker threads only put messages into a
 `queue.Queue`, and an `after` timer in the main thread picks them up. Tk isn't thread-safe.
@@ -661,7 +674,7 @@ publishes it: the GitHub API response, the download page, or a directory listing
 `urlRegex`, `urlPick`). An HTML parser wouldn't add anything that's needed here and would be
 the first third-party dependency. The address is read afresh on every download. If that fails,
 it's an error and not a reason to fall back on the fixed address; that silent fallback was
-exactly the problem. The background is in [docs/download-adressen.md](docs/download-adressen.md).
+exactly the problem. The background is in [docs/download-adressen-hintergrund.md](docs/download-adressen-hintergrund.md).
 
 **Regular expressions run with a time limit.** `urlRegex` and `urlUnpack` are written by the
 user and run over text from somewhere else. A badly built expression can take practically for
@@ -728,7 +741,7 @@ As of November 2026 there are about 1,500 tests in 33 files:
 | `test_server_safety.py` | safe commands and paths on the server, `config.toml` stays local, deletion locks, empty depot, fetching complete packages only |
 | `test_transport.py`, `test_transport_bundle.py` | binding the WSL source address, the removal call, archive snapshot with ownership check and rollback, manifest last, rsync command, unpacking the packages fetched back |
 | `test_panel_buttons.py` | every button and menu item in the main window, triggered once with real background threads, in a throwaway repository, without network, SSH, or subprocesses; no job may hang or raise an error in the window |
-| `test_framework_local.py` | `framework.local.toml`: overriding just the prefix, typos and wrong types as errors, `[framework]` can't be changed locally, no silently empty prefix in the panel, entry in `.gitignore` |
+| `test_framework_local.py` | `conf/framework.local.toml`: overriding just the prefix, typos and wrong types as errors, `[framework]` can't be changed locally, no silently empty prefix in the panel, entry in `.gitignore` |
 | `test_examples.py` | the sample products under `examples/`: valid, matching id, no findings from the review, ASCII, nothing but `product.toml` |
 | `test_products_notes.py` | the start hints for `products/`: no products, `products.toml` with `requires_framework` (compared as numbers), invalid and unreadable files |
 | `test_depot_list.py` | server state, built packages, version comparison and sorting of the comparison symbols; from the panel: the order of a run, package version, server and tool sync; showing the version without git, from `.git`, and from an archive |
@@ -769,7 +782,7 @@ kept, and known contradictions block the import. Details for individual files ar
 saving and reopening too. When an MSU is analysed, the panel shows the package date you've
 entered, because the file has no file version the way an EXE or MSI does; a missing date is
 reported explicitly. If you're working on this, read
-[docs/windows-updates.md](docs/windows-updates.md) first. It explains why DISM is used rather
+[docs/windows-11-updates.md](docs/windows-11-updates.md) first. It explains why DISM is used rather
 than `wusa`, and why the patch level comes from `CurrentBuild` + `UBR` rather than `LCUVer`.
 
 **Defender updates** (signatures and platform) don't leave an uninstall entry either, but their
@@ -794,13 +807,13 @@ vendor's setup, which often can't be run silently at all, and also checks there 
 package is present and in which version. It's looked up by the original name of the `.inf`,
 because the published name (`oem12.inf`) is different on every client. If the device isn't
 connected, the driver is still staged, and that counts as a success, not an error. This hasn't
-been run on a real client yet; [docs/treiberpakete.md](docs/treiberpakete.md) describes what the
+been run on a real client yet; [docs/inf-treiberpakete.md](docs/inf-treiberpakete.md) describes what the
 first run needs to show.
 
 **Dell BIOS updates** use the `delldup` type and run in two stages like a cumulative update:
 stage the update, reboot (whether immediately is controlled by the `reboot_policy` property),
 then compare `Win32_BIOS` with `source.version`. Before that, the script checks the
-manufacturer, the power supply, and BitLocker. [docs/dell-bios.md](docs/dell-bios.md) explains
+manufacturer, the power supply, and BitLocker. [docs/dell-bios-updates.md](docs/dell-bios-updates.md) explains
 which test is needed on a spare machine before using it for real.
 
 ---
@@ -812,7 +825,7 @@ provides a product for this, `opsi-win-driver-update`: it deploys the drivers st
 driver repository of a netboot product and matches them by manufacturer and model from the
 inventory. That's a separate mechanism with its own folders; there'd be nothing to build here,
 only something to rebuild. How it works, what it needs, and which drivers are worth the effort
-is covered in [docs/treiber-updates.md](docs/treiber-updates.md).
+is covered in [docs/treiber-aktualisieren.md](docs/treiber-aktualisieren.md).
 
 That doesn't include the driver for a **single device** that can be plugged into any computer,
 such as a label printer or a scanner. That's an ordinary product of type `treiberpaket`; see
@@ -855,8 +868,9 @@ Ein Baukasten für opsi-4.3-Pakete: Ein neues Programm besteht nur noch aus **ei
 Deinstallation, Installation, Prüfung danach und Protokoll – liegt einmal in `common/` und ist
 in jedem Paket byte-identisch.
 
-**Du willst ein Paket bauen?** Dann lies [howto.md](howto.md). Dieses README beschreibt, wie das
-Framework funktioniert.
+**Du willst ein Paket bauen?** Beginne mit der [Anleitung zum Paketieren](docs/pakete-erstellen.md#deutsch).
+Das [Dokumentationsverzeichnis](docs/README.md#deutsch) führt zu Einrichtung, Fehlersuche und
+Spezialthemen. Dieses README beschreibt, wie das Framework funktioniert.
 
 ---
 
@@ -881,12 +895,14 @@ common/            das eigentliche Framework
   OPSI/            preinst/postinst, properties.d/standard.toml
 examples/          drei fertige Beispielprodukte (msi, inno, msu) zum Anfangen
 products/          NICHT Teil dieses Repositorys: dein eigener Klon, hier
-                   ignoriert (howto.md, „Eigene Produkte“); darin hält
+                   ignoriert (docs/pakete-erstellen.md, „Eigene Produkte“); darin hält
                    products/<id>/ product.toml, probe.json, version.json,
                    check.json, files/, payload/
-framework.toml     Projektname, Version, Produkt-Präfix, Depot-Pfad;
-                   framework.local.toml daneben überschreibt Präfix und
-                   Depot-Pfad (nicht versioniert, wird aber mit übertragen)
+conf/              framework.toml: Projektname, Version, Präfix, Depot-Pfad;
+                   framework.local.toml: lokale Abweichungen, wird übertragen;
+                   config.example.toml: Vorlage für die lokale config.toml
+                   (beide lokalen Dateien sind ignoriert; config.toml bleibt lokal)
+opsi_panel.pyw     Windows-Panel per Doppelklick starten
 git-stand.txt      Platzhalter; „git archive" setzt Hash und Datum ein
                    (export-subst in .gitattributes)
 bin/win/           Windows: fetch, probe, inno, review, newproduct, msuimport,
@@ -905,11 +921,11 @@ bin/win/           Windows: fetch, probe, inno, review, newproduct, msuimport,
 bin/build/         Ubuntu: generate.py, opsi-build.sh, depot-list.py,
                    product-remove.py, archive_sync.py (nimmt das
                    Archiv auf dem Server entgegen)
-docs/              Hintergrund zu den kniffligen Typen
+docs/              Dokumentationsverzeichnis, Paketanleitung und Fachthemen
   review/          offene Punkte aus dem Code-Review, Prompts für weitere Reviews
 maintenance/       Hilfsskripte für den opsi-Server, nicht Teil des Frameworks
                    (Clients anlegen, {crypt}-Kennwörter, Netboot-Produkte
-                   entfernen); siehe docs/maintenance.md
+                   entfernen); siehe docs/opsi-server-wartung.md
 tests/             automatische Tests für die Windows- und die Build-Seite
 build/             wird erzeugt, nicht versioniert
 dist/              vom Server zurückgeholte Pakete, nicht versioniert
@@ -1096,9 +1112,9 @@ Vier Typen nutzen das:
 
 - **`delldup`**: Bei einem Dell Update Package bedeutet nicht 0 Erfolg, sondern **2**. Die EXE
   flasht nicht selbst, sondern legt die Firmware für den nächsten Start (POST) bereit. Siehe
-  [docs/dell-bios.md](docs/dell-bios.md).
+  [docs/dell-bios-updates.md](docs/dell-bios-updates.md).
 - **`msu`**: Windows-Updates wirken erst nach dem Neustart. Siehe
-  [docs/windows-updates.md](docs/windows-updates.md).
+  [docs/windows-11-updates.md](docs/windows-11-updates.md).
 - **`installshield-pftw`**: ein PackageForTheWeb-Entpacker um eine InstallShield-Installation.
   Er kennt `/v` nicht; sein `/s` macht nur ihn selbst still, Schalter für das innere
   `setup.exe` gehören hinter `/a`.
@@ -1107,7 +1123,7 @@ Vier Typen nutzen das:
   braucht: `ok_codes` (259 = kein Gerät angeschlossen, trotzdem Erfolg) mit `code_notes` (was
   der Code bedeutet, steht am Client im Log), `detect_command` und `uninstall_script`
   (Nachsehen und Entfernen über den Originalnamen der `.inf`) sowie `copy_source_dir = "tree"`
-  (der ganze Ordner samt Unterordnern). Siehe [docs/treiberpakete.md](docs/treiberpakete.md).
+  (der ganze Ordner samt Unterordnern). Siehe [docs/inf-treiberpakete.md](docs/inf-treiberpakete.md).
 
 Optional kommt noch eine Signatur in `MARKERS` in `bin/win/probe.py` dazu, damit `probe.py`
 merkt, wenn sich der Installertyp beim Aktualisieren ändert. Jeder Marker wird in **beiden**
@@ -1142,7 +1158,7 @@ Steuerskript) und **Winget** (braucht Internet auf dem Client). Für alles ander
 `type = "generic"` mit `install.command`.
 
 Für das reine Verteilen von Dateien ohne Installer gibt es `type = "files"` mit
-`[[payload]]`-Einträgen, siehe [howto.md](howto.md), Abschnitt 5. Payload-Quellen liegen immer
+`[[payload]]`-Einträgen, siehe [docs/pakete-erstellen.md](docs/pakete-erstellen.md), Abschnitt 5. Payload-Quellen liegen immer
 relativ unter `products/<id>/payload/`; absolute Pfade, Laufwerksangaben und `..` sind nicht
 erlaubt. Symbolische Links und Verzeichnisverknüpfungen (Junctions) werden im ganzen
 Payload-Baum abgelehnt, auch in Unterordnern, die gar nicht ausgewählt sind.
@@ -1194,13 +1210,13 @@ nicht ersetzt würde. Die lokale Kopie wird deshalb nicht beim Bauen berücksich
 und passen dadurch zusammen. Den Platzbedarf für die Kopie berechnet der Build aus der echten
 Dateigröße, damit im opsi-Skript nicht gerechnet werden muss.
 
-**Das Produkt-Präfix steht an genau einer Stelle.** `framework.toml` legt fest, was allen
+**Das Produkt-Präfix steht an genau einer Stelle.** `conf/framework.toml` legt fest, was allen
 opsi-Produkt-IDs vorangestellt wird. Die Verzeichnisse unter `products/` und die `id` in
 `product.toml` bleiben davon unberührt; `generate.py` setzt das Präfix beim Bauen. Der Filter
 für die Depot-Abfrage kommt so aus derselben Quelle und kann nicht auseinanderlaufen, und ein
 neues Präfix ist eine geänderte Zeile statt einer großen Umbenennung. In derselben Datei stehen
 auch Projektname und Version, die das Panel im Fenstertitel zeigt. Ein eigenes Präfix, das nicht
-im Repository stehen soll, gehört in `framework.local.toml`; Panel und Generator lesen beide
+im Repository stehen soll, gehört in `conf/framework.local.toml`; Panel und Generator lesen beide
 Dateien über dieselbe Funktion (`generate.load_framework()`).
 
 **Der Stand auf dem Server kommt aus zwei Quellen.** Für das Depot fragt
@@ -1213,6 +1229,17 @@ Depot und `dist/` nebeneinander, dazwischen jeweils ein farbiges Zeichen, wie de
 rechten steht. Davor stehen die Version beim Hersteller und die Spalte *URL*, die nicht zu dieser
 Kette gehören. Eingefärbt wird nur die einzelne Zelle; das geht erst ab Tk 9 (`tag cell`), mit
 älterem Tk bleibt das Zeichen schwarz.
+
+Der Werkzeugabgleich ist nicht ans Öffnen des Panels gebunden. Beim ersten Serverzugriff eines
+Runner-Laufs je Sitzung und Ziel werden `bin/`, `common/`, `conf/framework.toml` und eine vorhandene
+`conf/framework.local.toml` abgeglichen, Produkte werden dabei nicht übertragen. Weitere Zugriffe
+derselben Sitzung verwenden den gemerkten Abgleichsstand für dieses Ziel.
+
+Beim Bauen bereitet `generate.py` die Ausgabe unter einem temporären `.ofw-build-*`-Verzeichnis
+vor. Das bisherige `build/<id>/` wird erst nach erfolgreichem Bau und Paketieren gegen das
+fertige Staging-Verzeichnis ausgetauscht. Scheitert der Austausch, wird der bisherige Stand
+wiederhergestellt, wenn das möglich ist. Ein fehlgeschlagener Wiederherstellungsversuch nennt
+den aufbewahrten Sicherungspfad.
 
 Das **Datum**, wann zuletzt eingespielt wurde, steht im Protokoll und kommt zwangsläufig aus dem
 Dateisystem: `ProductOnDepot` kennt nur `productId`, `productType`, `productVersion`,
@@ -1236,7 +1263,7 @@ SSH-Aufruf innerhalb von WSL an eine bestimmte lokale IP-Adresse. Ohne den Eintr
 Betriebssystem wie gewohnt; Routen und die normalen Windows-Verbindungen bleiben unverändert.
 Beim rsync-Weg prüft der Verbindungstest im Panel Windows-SSH und WSL-SSH getrennt,
 einschließlich rsync auf beiden Seiten. Er startet dabei keinen Abgleich und kopiert keine
-Schlüssel. Mehr dazu in [howto.md](howto.md#23-konfiguration-anlegen).
+Schlüssel. Mehr dazu in [docs/pakete-erstellen.md](docs/pakete-erstellen.md#23-konfiguration-anlegen).
 
 **Eine SSH-Verbindung pro Arbeitsschritt, nicht pro Produkt.** Hochladen, Bauen und Einspielen,
 Abholen und Aufräumen laufen für alle ausgewählten Produkte jeweils in einem einzigen Aufruf.
@@ -1257,7 +1284,7 @@ entfernt, wenn ihr Inhalt noch zum bisherigen Merkzettel passt; unbekannte oder 
 geänderte Werkzeuge bleiben stehen. Andere Dateien im Repository werden aktualisiert, aber nicht
 pauschal gespiegelt oder gelöscht. Build-Ausgaben, Paketablagen, Logs und die lokale
 `config.toml` mit den Zugangsdaten sind davon nicht betroffen. Mehr zu Sicherungen und Sperren
-in [howto.md](howto.md#4-eine-neue-version-einspielen).
+in [docs/pakete-erstellen.md](docs/pakete-erstellen.md#4-eine-neue-version-einspielen).
 
 **Die Paketversion wird lokal erhöht, vor dem Hochladen.** `opsi-build.sh --bump` ändert nur die
 Kopie auf dem Server, und das nächste Hochladen würde sie wieder überschreiben. Ein Durchlauf hat
@@ -1271,7 +1298,7 @@ weiteren Schritt teil. Schon gespeicherte Produkt- oder Analysedaten werden dadu
 zurückgenommen.
 
 **Das Panel gleicht die Werkzeuge beim ersten Zugriff auf den Server ab, nicht beim Start.**
-`bin/`, `common/`, `framework.toml` und `framework.local.toml` gehen auf den Server, sobald sie
+`bin/`, `common/`, `conf/framework.toml` und `conf/framework.local.toml` gehen auf den Server, sobald sie
 sich vom dortigen Merkzettel unterscheiden – Produkte nicht. Dabei werden auch unveränderte Werkzeuge entfernt, die laut
 bisherigem Merkzettel weggefallen sind; auf dem Server angepasste alte Werkzeuge bleiben mit
 einer Warnung stehen. *Paket bauen* und *Serverstand abrufen* führen Skripte aus diesem
@@ -1284,7 +1311,7 @@ braucht. Scheitert er, scheitert dieser Auftrag mit dem Grund – er arbeitet ni
 Skripten weiter –, und der nächste Auftrag versucht es erneut. *Hochladen* bringt die Werkzeuge
 mit und zählt als Abgleich.
 
-**„Info → Version anzeigen“ braucht kein git.** Die Version kommt aus `framework.toml`, der
+**„Info → Version anzeigen“ braucht kein git.** Die Version kommt aus `conf/framework.toml`, der
 genaue Stand aus der ersten Quelle, die etwas liefert: `git-stand.txt` in einem entpackten
 `git archive` (git trägt dort beim Packen Hash und Datum ein, im Repository steht nur ein
 Platzhalter), sonst `git` selbst – als einzige Quelle weiß es auch von lokalen Änderungen –,
@@ -1305,7 +1332,7 @@ Leeren des Puffers oder Schließen fehl, sieht man das: im Panel als dauerhafter
 außerhalb des einklappbaren Protokollbereichs, bei CLI-Läufen auf stderr. Der Auftrag läuft
 trotzdem weiter. Eine defekte Protokolldatei wird weder stillschweigend neu geöffnet noch durch
 eine Ersatzdatei ersetzt, die so tut, als fehle nichts. Die Anzeige bleibt benutzbar. Mehr zu
-Export, Sperrdatei und Grenzen in [howto.md](howto.md#10-wenn-etwas-schiefgeht).
+Export, Sperrdatei und Grenzen in [docs/pakete-erstellen.md](docs/pakete-erstellen.md#10-wenn-etwas-schiefgeht).
 
 **Die Oberfläche fasst kein Widget aus einem Arbeitsthread an.** Arbeitsthreads legen nur
 Nachrichten in eine `queue.Queue`, und ein `after`-Timer im Hauptthread holt sie ab. Tk ist
@@ -1489,7 +1516,7 @@ einer Verzeichnisliste (`urlPage`, `urlRegex`, `urlPick`). Ein HTML-Parser würd
 bringen und wäre die erste fremde Abhängigkeit. Abgelesen wird bei jedem Laden neu. Klappt das
 nicht, ist das ein Fehler und kein Grund, auf die feste Adresse auszuweichen – genau dieses
 stille Ausweichen war das Problem. Die Untersuchung dazu steht in
-[docs/download-adressen.md](docs/download-adressen.md).
+[docs/download-adressen-hintergrund.md](docs/download-adressen-hintergrund.md).
 
 **Reguläre Ausdrücke laufen mit Zeitlimit.** `urlRegex` und `urlUnpack` schreibt der Benutzer,
 und sie laufen über fremden Text. Ein ungünstig gebauter Ausdruck kann praktisch endlos rechnen,
@@ -1558,7 +1585,7 @@ Stand November 2026 sind es rund 1 500 Tests in 33 Dateien:
 | `test_server_safety.py` | sichere Befehle und Pfade auf dem Server, `config.toml` bleibt lokal, Sperren beim Löschen, leeres Depot, Abholen nur vollständiger Pakete |
 | `test_transport.py`, `test_transport_bundle.py` | Bindung an die WSL-Quelladresse, Aufruf zum Entfernen, Archiv-Abgleich mit Besitzprüfung und Rücksicherung, Merkzettel zuletzt, rsync-Befehl, Auspacken der zurückgeholten Pakete |
 | `test_panel_buttons.py` | jeder Knopf und jeder Menüpunkt des Hauptfensters, einmal ausgelöst, mit echten Hintergrundthreads, in einem Wegwerf-Repository und ohne Netz, SSH oder Unterprozesse; kein Auftrag darf hängen bleiben oder einen Fehler im Fenster auslösen |
-| `test_framework_local.py` | `framework.local.toml`: nur das Präfix überschreiben, Tippfehler und falsche Typen als Fehler, `[framework]` lokal nicht änderbar, kein stilles leeres Präfix im Panel, Eintrag in `.gitignore` |
+| `test_framework_local.py` | `conf/framework.local.toml`: nur das Präfix überschreiben, Tippfehler und falsche Typen als Fehler, `[framework]` lokal nicht änderbar, kein stilles leeres Präfix im Panel, Eintrag in `.gitignore` |
 | `test_examples.py` | die Beispielprodukte unter `examples/`: gültig, passende id, kein Befund aus dem Review, ASCII, nichts außer `product.toml` |
 | `test_products_notes.py` | die Starthinweise zu `products/`: keine Produkte, `products.toml` mit `requires_framework` (als Zahlen verglichen), ungültige und unlesbare Dateien |
 | `test_depot_list.py` | Serverstand, gebaute Pakete, Versionsvergleich und Sortierung der Vergleichszeichen; aus dem Panel: Reihenfolge eines Durchlaufs, Paketversion, Server- und Werkzeugabgleich; *Version anzeigen* ohne git, aus `.git` und aus einem Archiv |
@@ -1600,7 +1627,7 @@ Widersprüche sperren die Übernahme. Angaben zu einzelnen Dateien bleiben auch 
 und erneuten Öffnen erhalten. Beim Analysieren einer MSU zeigt das Panel das eingetragene
 Paketdatum an, weil die Datei keine Dateiversion hat wie eine EXE oder MSI; fehlt das Datum, wird
 das ausdrücklich gemeldet. Wer daran arbeitet, sollte zuerst
-[docs/windows-updates.md](docs/windows-updates.md) lesen. Dort steht, warum DISM statt `wusa`
+[docs/windows-11-updates.md](docs/windows-11-updates.md) lesen. Dort steht, warum DISM statt `wusa`
 und warum der Patchstand aus `CurrentBuild` + `UBR` kommt und nicht aus `LCUVer`.
 
 **Defender-Updates** (Signaturen und Plattform) hinterlassen ebenfalls keinen Uninstall-Eintrag,
@@ -1626,13 +1653,13 @@ dort auch nach, ob und in welcher Version das Paket vorhanden ist. Gesucht wird 
 Originalnamen der `.inf`, denn der veröffentlichte Name (`oem12.inf`) ist auf jedem Client ein
 anderer. Ist das Gerät nicht angeschlossen, liegt der Treiber trotzdem bereit, und das gilt als
 Erfolg, nicht als Fehler. Auf einem echten Client ist das noch nicht gelaufen; was der erste Lauf
-zeigen muss, steht in [docs/treiberpakete.md](docs/treiberpakete.md).
+zeigen muss, steht in [docs/inf-treiberpakete.md](docs/inf-treiberpakete.md).
 
 **Dell-BIOS-Updates** laufen über den Typ `delldup` in zwei Schritten wie ein kumulatives Update:
 bereitstellen, neu starten (ob sofort, regelt die Property `reboot_policy`), dann `Win32_BIOS`
 mit `source.version` vergleichen. Vorher prüft das Skript Hersteller, Netzteil und BitLocker.
 Welcher Test vor dem Einsatz auf einem entbehrlichen Gerät nötig ist, steht in
-[docs/dell-bios.md](docs/dell-bios.md).
+[docs/dell-bios-updates.md](docs/dell-bios-updates.md).
 
 ---
 
@@ -1643,7 +1670,7 @@ Welcher Test vor dem Einsatz auf einem entbehrlichen Gerät nötig ist, steht in
 Treiberverzeichnis eines Netboot-Produkts liegen, und ordnet sie über Hersteller und Modell aus
 der Inventarisierung zu. Das ist ein eigener Mechanismus mit eigenen Verzeichnissen; hier gäbe es
 nichts zu bauen, nur nachzubauen. Wie das funktioniert, was es voraussetzt und für welche Treiber
-es sich überhaupt lohnt, steht in [docs/treiber-updates.md](docs/treiber-updates.md).
+es sich überhaupt lohnt, steht in [docs/treiber-aktualisieren.md](docs/treiber-aktualisieren.md).
 
 Nicht gemeint ist der Treiber für ein **einzelnes Gerät**, das an beliebigen Rechnern hängen kann
 – ein Etikettendrucker, ein Scanner. Das ist ein ganz normales Produkt vom Typ `treiberpaket`,

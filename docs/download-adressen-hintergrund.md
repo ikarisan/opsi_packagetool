@@ -10,7 +10,7 @@ gilt unverändert. Der Abschnitt *Stand der Produkte in diesem Repository* ist a
 03.11.2026 neu erhoben.
 
 > **Umgesetzt am 30.09.2026.** Die Adresse lässt sich jetzt **ablesen statt eintragen**:
-> `urlPage`, `urlRegex` und `urlPick` in `[source]` (siehe howto.md, *Download-Adressen,
+> `urlPage`, `urlRegex` und `urlPick` in `[source]` (siehe docs/pakete-erstellen.md, *Download-Adressen,
 > die nicht veralten*). Ein regulärer Ausdruck liest sie bei jedem *Von URL laden* aus der
 > Antwort der GitHub-API, einer Downloadseite oder einer Verzeichnisliste — ohne HTML-Parser,
 > ohne Abhängigkeit. Anlass war Notepad++: geprüft 8.9.8.1, geladen still 8.9.8. Die Spalte
@@ -153,15 +153,15 @@ Zwei Punkte dafür:
 * Die GitHub-API erlaubt ohne Anmeldung 60 Anfragen pro Stunde und IP. Für diesen Zweck
   reichlich, aber erwähnenswert: Die Versionsprüfung fragt dieselbe Schnittstelle bereits
   fünfmal je Durchlauf. (Seit 08.10.2026 lässt sich unter `[github] token` in
-  `config.toml` ein Token hinterlegen; es geht nur an `api.github.com`.)
+  `conf/config.toml` ein Token hinterlegen; es geht nur an `api.github.com`.)
 
 ### 3. Weder noch
 
 Bleibt Handarbeit: Adresse beim Aktualisieren mitpflegen oder die Datei von Hand in
 `files/` ablegen und nur *Analysieren* ausführen. Zehn der 32 Produkte stehen so da. Die
 Gründe reichen von „Downloadseite mit JavaScript" (FileZilla, PDF-XChange) über
-„modellgebundene Adresse" (Dell-BIOS, siehe [dell-bios.md](dell-bios.md)) bis „kommt aus
-dem Update-Katalog" (die MSU-Pakete, siehe [windows-updates.md](windows-updates.md)).
+„modellgebundene Adresse" (Dell-BIOS, siehe [dell-bios-updates.md](dell-bios-updates.md)) bis „kommt aus
+dem Update-Katalog" (die MSU-Pakete, siehe [windows-11-updates.md](windows-11-updates.md)).
 
 ---
 
@@ -368,7 +368,7 @@ festgehalten, denn daraus liest `probe.py` notfalls die Version.
 
 Nicht angefasst wird eine EXE mit vorangestelltem Entpacker (Brother, „WinZip
 Self-Extractor“): die beginnt mit `MZ`, nicht mit `PK`, und kann ebenso gut ein richtiger
-Installer sein. Details in howto.md, *Der Installer steckt in einem ZIP-Archiv*.
+Installer sein. Details in docs/pakete-erstellen.md, *Der Installer steckt in einem ZIP-Archiv*.
 
 ---
 

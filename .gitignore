@@ -21,10 +21,12 @@
 
 # Lokale Konfiguration (enthaelt ggf. Proxy-Passwort und Serverdaten)
 bin/win/config.toml
+/conf/config.toml
 
 # Rechnerbezogene Abweichungen von framework.toml, etwa das Praefix des
 # eigenen Depots. Wird trotzdem auf den Server uebertragen.
 /framework.local.toml
+/conf/framework.local.toml
 
 # Produkte
 # ---------------------------------------------------------------------
@@ -40,7 +42,7 @@ bin/win/config.toml
 # Die Werkzeuge kommen ohne das Verzeichnis aus: newproduct.py legt es per
 # makedirs selbst an, list_products() liefert eine leere Liste, und das
 # Panel sagt beim Start, wo man Produkte herbekommt. Beispiele zum Anfangen
-# liegen unter examples/. Alles Weitere steht in howto.md, "Eigene Produkte".
+# liegen unter examples/. Alles Weitere steht in docs/pakete-erstellen.md, "Eigene Produkte".
 #
 # Das Produkte-Repository fuehrt eine eigene .gitignore: Installer und
 # Payload bleiben draussen, versioniert werden product.toml, probe.json,

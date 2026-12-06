@@ -45,10 +45,10 @@ Gesteuert wird alles über ein Tk-Fenster: `bin/win/opsi_panel.py` mit den Schic
 `panel_status` (was vorliegt), `panel_runner` (was getan wird, auch `--cli`),
 `panel_table` (Produktliste), `panel_widgets` und den Fenstern `panel_*`.
 
-Lies zuerst `README.md` (Aufbau, Randbedingungen) und in `howto.md` die Abschnitte 3, 4, 10
+Lies zuerst `README.md` (Aufbau, Randbedingungen) und in `docs/pakete-erstellen.md` die Abschnitte 3, 4, 10
 und 11 (Referenz: `product.toml`, Installertypen, Properties, Kommandozeile). Die Notizen in
-`docs/` vertiefen die schwierigen Typen (`dell-bios.md`, `treiberpakete.md`,
-`windows-updates.md`, `download-adressen.md`).
+`docs/` vertiefen die schwierigen Typen (`dell-bios-updates.md`, `inf-treiberpakete.md`,
+`windows-11-updates.md`, `download-adressen-hintergrund.md`).
 
 ## Entwurfsregeln
 
@@ -163,7 +163,8 @@ Aus einem früheren Review stammen diese Punkte. Sie sind nicht alle bestätigt 
 möglicherweise inzwischen behoben. **Prüfe jeden** und sag ausdrücklich: besteht noch /
 behoben / war nie ein Fehler — mit Beleg.
 
-1. Der rsync-Weg in `transport.py` überträgt `bin/win/config.toml` mit.
+1. Der rsync-Weg in `transport.py` überträgt die lokale `config.toml` mit. Prüfe
+   sowohl `conf/config.toml` als auch den alten Pfad `bin/win/config.toml`.
 2. Gestaffelte Updates bleiben dauerhaft auf `Stage = "awaiting-reboot"` stehen.
 3. `sanitize_version()` lässt `-` und `_` zu und kennt keine Längengrenze.
 4. `[proxy] no_proxy` in `config.toml` wirkt nicht.
@@ -197,18 +198,21 @@ alles neu schreiben, Typannotationen flächendeckend nachrüsten oder Namen änd
   wichtigsten fehlenden Tests als Testnamen mit je einem Satz.
 - Gibt es Tests, die nichts beweisen (prüfen nur eine Attrappe), die vom Netz, von der
   Uhrzeit oder von der Reihenfolge abhängen oder globalen Zustand nicht zurückstellen?
-- Stimmen `README.md`, `howto.md` (besonders Abschnitt 11, Referenz) und `docs/` mit dem
+- Stimmen `README.md`, `docs/pakete-erstellen.md` (besonders Abschnitt 11, Referenz) und `docs/` mit dem
   Code überein? Nenne jede Stelle, die etwas anderes behauptet, als der Code tut.
 
 ## Was du nicht tun sollst
 
 - **Nichts ändern**, keine Dateien schreiben, nichts committen.
-- **Nicht starten:** `bin/win/opsi_panel.py`, `opsi_panel.pyw` und `sync.ps1` gleichen beim
-  Start Werkzeuge mit einem **produktiven opsi-Server** ab. Auch nichts aus `maintenance/`
-  ausführen und keine SSH-Verbindung aufbauen. Die Tests brauchen weder Fenster noch Server.
+- **Nicht starten:** `bin/win/opsi_panel.py`, die Starter `opsi_panel.pyw` im
+  Projektwurzelverzeichnis und in `bin/win/` sowie `sync.ps1`. Panel-Aufträge können
+  Werkzeuge mit einem **produktiven opsi-Server** abgleichen. Auch nichts aus
+  `maintenance/` ausführen und keine SSH-Verbindung aufbauen. Die Tests brauchen weder
+  Fenster noch Server.
 - Keine Anfragen ins Netz.
-- `bin/win/config.toml` **nicht lesen** — dort stehen ein Proxy-Kennwort und ein GitHub-Token.
-  Was an Schlüsseln möglich ist, zeigt `bin/win/config.example.toml`.
+- `conf/config.toml` und die gegebenenfalls noch vorhandene `bin/win/config.toml`
+  **nicht lesen** — sie können ein Proxy-Kennwort und ein GitHub-Token enthalten.
+  Was an Schlüsseln möglich ist, zeigt `conf/config.example.toml`.
 - Nichts über `products/` hinaus verallgemeinern: Die Produktdaten sind Beispiele, kein Code.
 
 ## Form des Berichts

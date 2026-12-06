@@ -24,7 +24,7 @@ Daraus folgen drei Dinge:
 2. Direkt nach dem Bereitstellen meldet `Win32_BIOS` noch die **alte** Version. Ob das
    Update angekommen ist, lässt sich erst nach dem Neustart sagen.
 3. Deshalb läuft ein BIOS-Produkt **zweistufig**, genauso wie das Kumulativupdate
-   ([windows-updates.md](windows-updates.md)).
+   ([windows-11-updates.md](windows-11-updates.md)).
 
 ## 2. Der Ablauf
 
@@ -260,7 +260,7 @@ Modelle mitliefern. Dass manche UEFI-Pakete für mehrere Modelle gelten, ist sp�
 
 ## Verwandte Notizen
 
-Der Grundsatz aus [download-adressen.md](download-adressen.md) gilt hier verschärft: Dell
+Der Grundsatz aus [download-adressen-hintergrund.md](download-adressen-hintergrund.md) gilt hier verschärft: Dell
 verteilt BIOS-Dateien über modell- und versionsgebundene Adressen (`driverid=D5F6V`). Eine
 versionslose Adresse gibt es nicht — die Datei wird von Hand abgelegt, `[source] url` bleibt
 leer.

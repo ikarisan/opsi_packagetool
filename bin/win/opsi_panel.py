@@ -1153,11 +1153,14 @@ def run_gui():
         """
         try:
             cfg = ofwhttp.load_config()
-        except Exception:  # noqa: BLE001
-            cfg = {}
-        if not os.path.isfile(ofwhttp.CONFIG_PATH):
+            config_exists = os.path.isfile(ofwhttp.config_path())
+        except Exception as exc:  # noqa: BLE001
+            server_var.set("Server: Konfiguration nicht lesbar: " + str(exc))
+            proxy_var.set("Proxy: Konfiguration nicht lesbar")
+            return
+        if not config_exists:
             server_var.set("Server: keine config.toml - "
-                           "bin/win/config.example.toml kopieren")
+                           "conf/config.example.toml kopieren")
         else:
             section = cfg.get("server", {})
             server_var.set("Server: {0}@{1}:{2}".format(
@@ -1203,7 +1206,8 @@ def run_gui():
     if framework_problem:
         emit("FEHLER: " + framework_problem)
         emit("  Bauen und alle Serveraktionen scheitern, bis das behoben ist.")
-    elif os.path.isfile(os.path.join(status.ROOT, "framework.local.toml")):
+    elif any(os.path.isfile(os.path.join(status.ROOT, *parts)) for parts in (
+            ("framework.local.toml",), ("conf", "framework.local.toml"))):
         emit("Lokale Einstellungen aus framework.local.toml aktiv - Präfix der "
              "Produkte: " + (status.product_prefix() or "(keins)"))
     for note in status.products_notes():

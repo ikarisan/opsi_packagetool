@@ -5,7 +5,7 @@
 # "Produkt -> MSU-Update verwalten" benutzen: es liest Version, KB-Nummer
 # und Paketidentitaet aus den Begleitdateien bzw. der MSU selbst.
 # Warum diese Pakete anders funktionieren als die uebrigen:
-# docs/windows-updates.md
+# docs/windows-11-updates.md
 # =====================================================================
 
 [product]

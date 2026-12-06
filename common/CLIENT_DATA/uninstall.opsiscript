@@ -55,7 +55,9 @@ if $OfwFailed$ = "false"
 	Sub_ofw_product_uninstall
 endif
 
-Sub_ofw_cleanup
+if ($OfwFailed$ = "false") and ($OfwSkipped$ = "false")
+	Sub_ofw_cleanup
+endif
 ; Den Marker nur entfernen, wenn wirklich deinstalliert wurde. Nach
 ; einem Fehlschlag ist das Produkt noch da - ein geloeschter Marker
 ; wuerde es beim naechsten Lauf als Fremdinstallation ausweisen.

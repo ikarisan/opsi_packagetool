@@ -10,7 +10,8 @@ import shutil
 import tempfile
 
 # Was als Werkzeug gilt - dieselbe Liste wie TOOL_PATHS in bin/win/transport.py.
-TOOL_FILES = ("framework.toml", "framework.local.toml")
+TOOL_FILES = ("framework.toml", "framework.local.toml",
+              "conf/framework.toml", "conf/framework.local.toml")
 TOOL_DIRS = ("bin", "common")
 PLAN = ".ofw-archive-plan.json"
 STAMP = ".ofw-tools.json"
@@ -31,6 +32,7 @@ def safe_path(name):
                    or any(ord(c) < 32 for c in p) for p in parts)
             or parts[0] in ROOT_EXCLUDES
             or any(p in ANY_EXCLUDES or p.startswith(WORK_PREFIXES) for p in parts)
+            or name == "conf/config.toml"
             or (parts[-1] == "config.toml" and "win" in parts)):
         raise SyncError("Nicht erlaubter Archiv-/Manifestpfad: " + repr(name))
     return parts
@@ -128,7 +130,7 @@ def receive(archive, destination):
                 if plan["scope"] != "repository" or (len(parts) > 1 and parts[1] not in selected):
                     raise SyncError("Nicht ausgewaehltes Produkt im Archiv: " + repr(member.name))
             elif plan["scope"] == "tools" and member.name != STAMP:
-                if parts[0] not in TOOL_DIRS + TOOL_FILES:
+                if member.name not in TOOL_FILES and parts[0] not in TOOL_DIRS:
                     raise SyncError("Fremder Eintrag im Werkzeugarchiv: " + repr(member.name))
             path = stage.joinpath(*parts)
             if member.isdir():

@@ -12,6 +12,11 @@
 Message "Suche vorhandene Installation ..."
 Set $FoundAny$  = "false"
 Set $FoundSource$ = ""
+Set $OfwCandidateCount$ = "0"
+Set $OfwCandidateKey$ = ""
+Set $OfwCandidateView$ = ""
+Set $OfwCandidateKeys$ = ""
+Set $OfwCandidateNames$ = ""
 
 ; --- 0. Erkennung ueber die Windows-Buildnummer ----------------------
 ; Ein Kumulativupdate steht in keinem Uninstall-Schluessel. Die
@@ -65,6 +70,18 @@ if ($FoundAny$ = "false") and not($MsiProductCode$ = "")
 		Set $FoundIsMsi$    = "true"
 		Set $FoundMsiCode$  = $MsiProductCode$
 		Set $FoundSource$   = "MSI-ProductCode"
+		Set $OfwRegistryView$ = "64"
+		Sub_ofw_read_uninstall_key
+	endif
+endif
+if ($FoundAny$ = "false") and not($MsiProductCode$ = "")
+	Set $OfwCurrentKey$ = "HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\" + $MsiProductCode$
+	if RegKeyExists($OfwCurrentKey$, "32bit")
+		Set $FoundAny$      = "true"
+		Set $FoundIsMsi$    = "true"
+		Set $FoundMsiCode$  = $MsiProductCode$
+		Set $FoundSource$   = "MSI-ProductCode (32-Bit)"
+		Set $OfwRegistryView$ = "32"
 		Sub_ofw_read_uninstall_key
 	endif
 endif
@@ -72,14 +89,19 @@ endif
 ; --- 2. Suche ueber den DisplayName in beiden Registry-Sichten -------
 if ($FoundAny$ = "false") and not($DetectNeedle$ = "")
 	Set $OfwBaseKey$ = "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+	Set $OfwBaseView$ = "64"
 	Set $OfwList$    = getRegistryKeyList64($OfwBaseKey$)
 	for %ofwkey% in $OfwList$ do Sub_ofw_probe_uninstall_entry
 endif
 
 if ($FoundAny$ = "false") and not($DetectNeedle$ = "")
 	Set $OfwBaseKey$ = "HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+	Set $OfwBaseView$ = "32"
 	Set $OfwList$    = getRegistryKeyList64($OfwBaseKey$)
 	for %ofwkey% in $OfwList$ do Sub_ofw_probe_uninstall_entry
+endif
+if ($FoundAny$ = "false") and not($DetectNeedle$ = "")
+	Sub_ofw_finish_uninstall_candidates
 endif
 
 ; --- 3. Rueckfallebene: Programmdatei auf der Platte -----------------
@@ -277,7 +299,7 @@ endif
 ; Ergebnis jetzt als unbekannt, und unbekannt heisst: nicht vorhanden.
 ; DISM entscheidet dann beim Einspielen selbst.
 ;
-; NOCH ZU KLAEREN, siehe docs/windows-updates.md: wie lange
+; NOCH ZU KLAEREN, siehe docs/windows-11-updates.md: wie lange
 ; Get-WindowsPackage -Online auf den Clients braucht.
 ; ---------------------------------------------------------------------
 [Sub_ofw_detect_kb]
@@ -418,15 +440,50 @@ if $FoundAny$ = "false"
 	if strPos($OfwCurrentKey$, "\") = "0"
 		Set $OfwCurrentKey$ = $OfwBaseKey$ + "\" + $OfwCurrentKey$
 	endif
-	Set $OfwCandidateName$ = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] DisplayName")
+	if $OfwBaseView$ = "32"
+		Set $OfwCandidateName$ = GetRegistryStringValue32("[" + $OfwCurrentKey$ + "] DisplayName")
+	else
+		Set $OfwCandidateName$ = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] DisplayName")
+	endif
 	if not($OfwCandidateName$ = "")
 		Sub_ofw_match_display_name
 		if $OfwTmp2$ = "yes"
-			Set $FoundAny$    = "true"
-			Set $FoundSource$ = "Uninstall-Registry: " + $OfwCurrentKey$
-			Sub_ofw_read_uninstall_key
+			Sub_ofw_collect_uninstall_candidate
 		endif
 	endif
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_collect_uninstall_candidate
+; Sammelt jeden passenden Eintrag, statt den ersten Treffer still als
+; einzige Installation zu waehlen. Mehrere Kandidaten werden erst nach
+; beiden Registry-Sichten gemeinsam ausgewertet.
+; ---------------------------------------------------------------------
+[Sub_ofw_collect_uninstall_candidate]
+Set $OfwCandidateCount$ = calculate($OfwCandidateCount$ + "+1")
+Set $OfwCandidateKeys$ = $OfwCandidateKeys$ + "|" + $OfwCurrentKey$
+Set $OfwCandidateNames$ = $OfwCandidateNames$ + "|" + $OfwCandidateName$
+if $OfwCandidateCount$ = "1"
+	Set $OfwCandidateKey$ = $OfwCurrentKey$
+	Set $OfwCandidateView$ = $OfwBaseView$
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_finish_uninstall_candidates
+; Genau ein Treffer setzt die gefundene Installation. Mehrere passende
+; Eintraege sind mehrdeutig und werden als Fehler gemeldet.
+; ---------------------------------------------------------------------
+[Sub_ofw_finish_uninstall_candidates]
+if $OfwCandidateCount$ INT> "1"
+	Set $OfwFailMsg$ = "Mehrere passende Uninstall-Eintraege wurden gefunden fuer DisplayName-Muster '" + $DetectNeedle$ + "': " + trim($OfwCandidateNames$) + ". Kandidaten: " + trim($OfwCandidateKeys$) + ". Die Erkennung wird abgebrochen."
+	Sub_ofw_fail
+endif
+if ($OfwCandidateCount$ = "1") and ($OfwFailed$ = "false")
+	Set $FoundAny$ = "true"
+	Set $FoundSource$ = "Uninstall-Registry: " + $OfwCandidateKey$
+	Set $OfwCurrentKey$ = $OfwCandidateKey$
+	Set $OfwRegistryView$ = $OfwCandidateView$
+	Sub_ofw_read_uninstall_key
 endif
 
 ; ---------------------------------------------------------------------
@@ -458,10 +515,17 @@ endif
 ; Liest alle interessanten Werte aus $OfwCurrentKey$.
 ; ---------------------------------------------------------------------
 [Sub_ofw_read_uninstall_key]
-Set $FoundDisplayName$       = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] DisplayName")
-Set $FoundVersion$           = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] DisplayVersion")
-Set $FoundUninstallCmd$      = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] UninstallString")
-Set $FoundQuietUninstallCmd$ = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] QuietUninstallString")
+if $OfwRegistryView$ = "32"
+	Set $FoundDisplayName$       = GetRegistryStringValue32("[" + $OfwCurrentKey$ + "] DisplayName")
+	Set $FoundVersion$           = GetRegistryStringValue32("[" + $OfwCurrentKey$ + "] DisplayVersion")
+	Set $FoundUninstallCmd$      = GetRegistryStringValue32("[" + $OfwCurrentKey$ + "] UninstallString")
+	Set $FoundQuietUninstallCmd$ = GetRegistryStringValue32("[" + $OfwCurrentKey$ + "] QuietUninstallString")
+else
+	Set $FoundDisplayName$       = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] DisplayName")
+	Set $FoundVersion$           = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] DisplayVersion")
+	Set $FoundUninstallCmd$      = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] UninstallString")
+	Set $FoundQuietUninstallCmd$ = GetRegistryStringValue64("[" + $OfwCurrentKey$ + "] QuietUninstallString")
+endif
 
 ; Ruft der Uninstall-Eintrag msiexec auf, ist es eine MSI-Installation.
 if not(strPos(lower($FoundUninstallCmd$), "msiexec") = "0")
@@ -573,10 +637,55 @@ if ($DetectMode$ = "osbuild") and ($DetectTargetBuild$ = "")
 	Set $OfwFailMsg$ = "Im Paket fehlt die Ziel-Buildnummer. In product.toml gehoert unter [detect] ein Eintrag targetBuild, z. B. targetBuild = ""26200.9168"". Ohne ihn laesst sich weder entscheiden noch nachweisen, ob das Update noetig war."
 	Sub_ofw_fail
 else
-	if $Stage$ = "awaiting-reboot"
-		Sub_ofw_verify_after_reboot
-	else
+	if $Stage$ = "failed"
+		Set $Stage$ = ""
 		Sub_ofw_decide_first_run
+	else
+		if $Stage$ = "awaiting-reboot"
+			Sub_ofw_stage_target_mismatch
+			if $StageTargetMismatch$ = "true"
+				Set $Stage$ = ""
+				Sub_ofw_decide_first_run
+			else
+				Sub_ofw_verify_after_reboot
+			endif
+		else
+			Sub_ofw_decide_first_run
+		endif
+	endif
+endif
+
+; ---------------------------------------------------------------------
+; Sub_ofw_stage_target_mismatch
+; Ein bestehender Marker darf nur den Nachweis fuer das Ziel dieses
+; Packages fortsetzen. Paket- oder Versionswechsel beginnen wieder als
+; neuer Installationsdurchgang, damit ein alter awaiting-reboot-Marker
+; keinen neuen Zielstand verdeckt.
+; ---------------------------------------------------------------------
+[Sub_ofw_stage_target_mismatch]
+Set $StageTargetMismatch$ = "false"
+if $DetectMode$ = "osbuild"
+	Set $OfwTmp$ = GetRegistryStringValue64("[" + $MarkerKey$ + "] TargetBuild")
+	if not($OfwTmp$ = $DetectTargetBuild$)
+		Set $StageTargetMismatch$ = "true"
+	endif
+endif
+if $DetectMode$ = "kb"
+	Set $OfwTmp$ = GetRegistryStringValue64("[" + $MarkerKey$ + "] TargetKb")
+	if not($OfwTmp$ = $DetectKb$)
+		Set $StageTargetMismatch$ = "true"
+	endif
+endif
+if $DetectMode$ = "package"
+	Set $OfwTmp$ = GetRegistryStringValue64("[" + $MarkerKey$ + "] TargetPackage")
+	if not($OfwTmp$ = $DetectPackageName$)
+		Set $StageTargetMismatch$ = "true"
+	endif
+endif
+if ($DetectMode$ = "bios") or ($DetectMode$ = "marker")
+	Set $OfwTmp$ = GetRegistryStringValue64("[" + $MarkerKey$ + "] ProductVersion")
+	if not($OfwTmp$ = $ProductVersion$)
+		Set $StageTargetMismatch$ = "true"
 	endif
 endif
 
@@ -743,6 +852,7 @@ else
 		else
 			Set $OfwFailMsg$ = $OfwFailMsg$ + " Das Update wurde also abgelegt, aber nicht angewendet. Die Ursache steht in C:\Windows\Logs\CBS\CBS.log; haeufig sind es fehlende Optional Features, ein deaktivierter HTTP-Dienst oder ein beschaedigter Komponentenspeicher (DISM /Online /Cleanup-Image /RestoreHealth)."
 		endif
+		Set $Stage$ = "failed"
 		Sub_ofw_dump_installer_log
 		Sub_ofw_fail
 	endif
@@ -980,9 +1090,9 @@ else
 		if $OfwVerFound$ = $OfwVerWanted$
 			comment "Verifikation erfolgreich: Version " + $FoundVersion$ + " ist installiert."
 		else
-			LogWarning "ofw: Nach der Installation wurde Version " + $FoundVersion$ + " gefunden, erwartet war " + $ProductVersion$ + "."
-			LogWarning "ofw: Die Installation hat funktioniert, aber die Versionsangaben passen nicht zusammen. Solange das so bleibt, kann die Entscheidungslogik dieses Produkt nicht sauber vergleichen."
-			LogWarning "ofw: Abhilfe: in products/" + $ProductId$ + "/product.toml unter [source] version genau diesen Wert eintragen: " + $FoundVersion$
+			Set $OfwFailMsg$ = "Nach der Installation wurde Version " + $FoundVersion$ + " gefunden, erwartet war " + $ProductVersion$ + ". Die Entscheidungslogik kann die Installation nicht verifizieren. In products/" + $ProductId$ + "/product.toml unter [source] version den tatsaechlichen Sollstand oder eine passende Erkennung eintragen."
+			Sub_ofw_dump_installer_log
+			Sub_ofw_fail
 		endif
 	endif
 endif

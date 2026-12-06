@@ -31,5 +31,5 @@ Framework-Version, ab der es sich bauen lässt:
 requires_framework = "1.3.0"
 ```
 
-Das Panel warnt beim Start, wenn das Framework älter ist. Alles Weitere steht in `howto.md`,
+Das Panel warnt beim Start, wenn das Framework älter ist. Alles Weitere steht in `docs/pakete-erstellen.md`,
 Abschnitt „Eigene Produkte“.

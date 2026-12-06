@@ -149,15 +149,17 @@ delete -f "%ofwfile%"
 ; Laeuft auch dann, wenn nichts gefunden wurde - schadet nicht.
 ; ---------------------------------------------------------------------
 [Sub_ofw_cleanup]
-if not($CleanupPaths$ = "")
-	comment "Entferne Reste im Dateisystem ..."
-	Set $OfwList$ = splitString($CleanupPaths$, "|")
-	for %ofwpath% in $OfwList$ do Sub_ofw_cleanup_one_path
-endif
-if not($CleanupRegistry$ = "")
-	comment "Entferne Reste in der Registry ..."
-	Set $OfwList$ = splitString($CleanupRegistry$, "|")
-	for %ofwregkey% in $OfwList$ do Sub_ofw_cleanup_one_regkey
+if ($OfwFailed$ = "false") and ($OfwSkipped$ = "false")
+	if not($CleanupPaths$ = "")
+		comment "Entferne Reste im Dateisystem ..."
+		Set $OfwList$ = splitString($CleanupPaths$, "|")
+		for %ofwpath% in $OfwList$ do Sub_ofw_cleanup_one_path
+	endif
+	if not($CleanupRegistry$ = "")
+		comment "Entferne Reste in der Registry ..."
+		Set $OfwList$ = splitString($CleanupRegistry$, "|")
+		for %ofwregkey% in $OfwList$ do Sub_ofw_cleanup_one_regkey
+	endif
 endif
 
 [Sub_ofw_cleanup_one_path]

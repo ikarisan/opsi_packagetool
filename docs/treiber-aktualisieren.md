@@ -13,7 +13,7 @@ Windows Update, das Treiber sonst nebenbei mitbringt, fällt damit als Quelle au
 > Gerät**, das an beliebigen Rechnern hängen kann (ein Etikettendrucker, ein Scanner), ist
 > ein anderer Fall, und der ist seit Oktober 2026 gebaut: der Installertyp `treiberpaket`
 > spielt eine `.inf` samt Katalog über `pnputil` ein. Siehe
-> [treiberpakete.md](treiberpakete.md).
+> [inf-treiberpakete.md](inf-treiberpakete.md).
 
 ---
 
@@ -29,7 +29,7 @@ weiterhin von Hand bei Dell oder Intel und legst sie auf das Depot. Das Produkt 
 Verteilen, nicht das Beschaffen.
 
 Ebenfalls nicht enthalten: Firmware. BIOS, Intel ME/CSME, Thunderbolt und TPM laufen über
-andere Wege — für das BIOS siehe [dell-bios.md](dell-bios.md), wo das Thema zurückgestellt
+andere Wege — für das BIOS siehe [dell-bios-updates.md](dell-bios-updates.md), wo das Thema zurückgestellt
 ist.
 
 Laut Doku ist das Produkt **nicht für Clients mit der WAN-Erweiterung** geeignet.
@@ -221,8 +221,8 @@ Begründung, WLAN und Grafik nicht gesondert im Blick zu behalten.
 
 ## Verwandte Notizen
 
-[dell-bios.md](dell-bios.md) — Firmware desselben Herstellers, zurückgestellt am gesetzten
-BIOS-Kennwort. [windows-updates.md](windows-updates.md) — der andere Weg, auf dem Clients
+[dell-bios-updates.md](dell-bios-updates.md) — Firmware desselben Herstellers, zurückgestellt am gesetzten
+BIOS-Kennwort. [windows-11-updates.md](windows-11-updates.md) — der andere Weg, auf dem Clients
 ohne Internet aktuell bleiben.
 
 Nichts davon berührt dieses Framework: `opsi-win-driver-update` ist ein fremdes Paket, es

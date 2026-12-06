@@ -2095,6 +2095,96 @@ class RuntimeComponentsTest(unittest.TestCase):
             self.assertIn('slot == "' + part + '"', preview, part)
 
 
+class RepeatedClientFindingTest(unittest.TestCase):
+    @staticmethod
+    def read(name):
+        path = os.path.join(os.path.dirname(__file__), '..', 'common',
+                            'CLIENT_DATA', name)
+        with io.open(path, encoding='utf-8') as handle:
+            return handle.read()
+
+    @staticmethod
+    def block(text, section):
+        return text.split('\n[' + section + ']', 1)[1].split('\n[', 1)[0]
+
+    def test_b1_versionsabweichung_macht_die_verifikation_fatal(self):
+        block = self.block(self.read('ofw-detect.opsiinc'),
+                           'Sub_ofw_verify_by_detect')
+        mismatch = block.split(
+            'if $OfwVerFound$ = $OfwVerWanted$', 1)[1]
+        mismatch = mismatch.split('\n\t\tendif', 1)[0]
+        self.assertIn('Set $OfwFailMsg$', mismatch)
+        self.assertIn('Sub_ofw_fail', mismatch)
+        self.assertNotIn('LogWarning "ofw: Nach der Installation', mismatch)
+
+    def test_b2_blockierter_oder_unterdrueckter_neustart_bleibt_fehler(self):
+        block = self.block(self.read('ofw-core.opsiinc'), 'Sub_ofw_finish')
+        blocked = block.split(
+            'if not($RebootBlockedBy$ = "")', 1)[1].split(
+                'else\n\t\tif $PropRebootPolicy$', 1)[0]
+        suppressed = block.split(
+            'if $PropRebootPolicy$ = "suppress"', 1)[1].split(
+                'else\n\t\t\tcomment "Neustart', 1)[0]
+        self.assertIn('Sub_ofw_fail', blocked)
+        self.assertIn('Sub_ofw_fail', suppressed)
+
+    def test_b3_payload_kopierfehler_werden_vor_der_verifikation_bereitgestellt(self):
+        text = self.read('ofw-post.opsiinc')
+        copy_block = self.block(text, 'Sub_ofw_copy_payload')
+        self.assertIn('Sub_ofw_prepare_payload', copy_block)
+        self.assertIn('Sub_ofw_verify_payload', copy_block)
+
+        prepare = self.block(text, 'Sub_ofw_prepare_payload')
+        self.assertIn('Set $OfwList$', prepare)
+        self.assertIn('Sub_ofw_prepare_one_payload_file', prepare)
+        prepare_one = self.block(text, 'Sub_ofw_prepare_one_payload_file')
+        self.assertIn('delete -f', prepare_one)
+
+        setup = self.read('setup.opsiscript')
+        self.assertIn('Sub_ofw_post_install\nendif', setup)
+        self.assertIn('Sub_ofw_verify_payload', setup)
+
+    def test_b5_marker_bindung_unterscheidet_pending_failed_und_neuen_zielstand(self):
+        marker = self.block(self.read('ofw-core.opsiinc'),
+                            'Registry_ofw_write_marker')
+        staged = self.block(self.read('ofw-detect.opsiinc'),
+                            'Sub_ofw_decide_staged')
+        verify = self.block(self.read('ofw-detect.opsiinc'),
+                            'Sub_ofw_verify_after_reboot')
+        self.assertIn('TargetBuild', marker)
+        self.assertIn('TargetKb', marker)
+        self.assertIn('TargetPackage', marker)
+        self.assertIn('StageTargetMismatch', staged)
+        self.assertIn('Set $Stage$ = "failed"', verify)
+        self.assertIn('Registry_ofw_write_stage', verify)
+
+    def test_b4_cleanup_laeuft_nach_erfolgreicher_deinstallation_nur(self):
+        text = self.read('uninstall.opsiscript')
+        position = text.index('Sub_ofw_cleanup')
+        preceding = text[max(0, text.rfind('\n', 0, position) - 120):position]
+        self.assertIn('if ($OfwFailed$ = "false") and ($OfwSkipped$ = "false")',
+                      preceding)
+        self.assertIn('Sub_ofw_cleanup', text[position:text.index(
+            'Sub_ofw_finish', position)])
+
+    def test_b6_mehrere_displayname_treffer_machen_die_erkennung_fatal(self):
+        text = self.read('ofw-detect.opsiinc')
+        probe = self.block(text, 'Sub_ofw_probe_uninstall_entry')
+        finish = self.block(text, 'Sub_ofw_finish_uninstall_candidates')
+        self.assertIn('Sub_ofw_collect_uninstall_candidate', probe)
+        self.assertIn('$OfwCandidateCount$', finish)
+        self.assertIn('INT> "1"', finish)
+        self.assertIn('Mehrere passende Uninstall-Eintraege', finish)
+        self.assertIn('Sub_ofw_fail', finish)
+
+    def test_b12_msi_productcode_liest_64bit_und_32bit(self):
+        text = self.read('ofw-detect.opsiinc')
+        self.assertIn('WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+                      text)
+        self.assertIn('RegKeyExists($OfwCurrentKey$, "32bit")', text)
+        self.assertIn('GetRegistryStringValue32', text)
+
+
 class DellBiosScriptTest(unittest.TestCase):
     """
     Der Ablauf eines BIOS-Updates in den opsi-Skripten. Auf einem echten

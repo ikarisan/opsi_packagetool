@@ -248,7 +248,7 @@ INSTALLER_TYPES = {
     # DUP-Rahmens, nicht die des BIOS. Die BIOS-Version steht auf der
     # Dell-Downloadseite und gehoert nach [source] version.
     #
-    # NOCH ZU KLAEREN, siehe docs/dell-bios.md:
+    # NOCH ZU KLAEREN, siehe docs/dell-bios-updates.md:
     #   - ob bei gesetztem BIOS-Administratorkennwort "/p=" noetig ist
     #     (Code 7) und ob die Abfrage stattdessen beim POST erscheint
     "delldup": {
@@ -289,7 +289,7 @@ INSTALLER_TYPES = {
     # dieser Fall eine Stufe frueher, in Sub_ofw_decide_first_run: die
     # Buildnummer wird VOR dem Aufruf verglichen.
     #
-    # NOCH ZU KLAEREN, siehe docs/windows-updates.md:
+    # NOCH ZU KLAEREN, siehe docs/windows-11-updates.md:
     #   - welchen Zahlenwert getLastExitCode fuer die DISM-HRESULTs
     #     liefert (vorzeichenbehaftet oder nicht)
     #   - ob ein zweiter Neustart noetig sein kann
@@ -819,15 +819,23 @@ FRAMEWORK_LOCAL_SECTIONS = ("products", "depot")
 
 def load_framework(root):
     """
-    framework.toml im Wurzelverzeichnis - gilt fuer beide Seiten.
-    Fehlt sie, gelten die Vorgaben (kein Praefix).
+    conf/framework.toml gilt fuer beide Seiten. Fehlt sie, wird der alte
+    Pfad im Wurzelverzeichnis gelesen; andernfalls gelten die Vorgaben.
 
     Liegt daneben framework.local.toml, ueberschreibt sie einzelne Werte,
     etwa nur [products] prefix. Siehe merge_framework().
     """
-    path = os.path.join(root, FRAMEWORK_FILE)
+    def location(name):
+        new = os.path.join(root, "conf", name)
+        old = os.path.join(root, name)
+        if os.path.isfile(new) and os.path.isfile(old):
+            raise BuildError("Konfiguration doppelt vorhanden: {0} und {1}. "
+                             "Bitte eine Datei entfernen oder verschieben.".format(new, old))
+        return new if os.path.isfile(new) else old
+
+    path = location(FRAMEWORK_FILE)
     cfg = load_toml(path) if os.path.isfile(path) else {}
-    local = os.path.join(root, FRAMEWORK_LOCAL_FILE)
+    local = location(FRAMEWORK_LOCAL_FILE)
     if os.path.isfile(local):
         cfg = merge_framework(cfg, load_toml(local), local)
     return cfg
@@ -1536,6 +1544,25 @@ def render_property_args(entries):
                     "Anfuehrungszeichen. Es zerbraeche den Installeraufruf."),
                 "\tSub_ofw_fail",
                 "endif",
+            ]
+            placeholder = "{property:" + name + "}"
+            position = entry["text"].find(placeholder)
+            if position >= 0:
+                before = entry["text"][:position]
+                after = entry["text"][position + len(placeholder):]
+                quoted = before.count('"') % 2 == 1 and '"' in after
+                if quoted:
+                    out += [
+                        "Set $OfwTmp$ = takeString(-1, splitString($OfwPropValue$, \"\\\"))",
+                        "if (not(strPos($OfwPropValue$, \"\\\") = \"0\")) and ($OfwTmp$ = \"\")",
+                        "\tSet $OfwFailMsg$ = " + o_str(
+                            "Die Property " + name + " endet auf einen abschliessenden "
+                            "Rueckwaertsschr. In Anfuehrungszeichen wuerde er das "
+                            "schliessende Anfuehrungszeichen maskieren."),
+                        "\tSub_ofw_fail",
+                        "endif",
+                    ]
+            out += [
                 "Set $OfwPropArg$  = $OfwPropArg$ + $OfwPropValue$",
             ]
         out += [

@@ -11,7 +11,7 @@ wuerde einen gesetzten Systemproxy schlicht ignorieren. Ausserdem
 bleibt so alles bei der Standardbibliothek.
 
 Rangfolge der Proxy-Ermittlung, absteigend:
-  1. [proxy] in bin/win/config.toml
+  1. [proxy] in conf/config.toml
   2. Umgebungsvariablen HTTPS_PROXY / HTTP_PROXY / NO_PROXY
   3. Windows-Systemproxy aus der Registry
   4. Direktverbindung
@@ -35,7 +35,8 @@ except ModuleNotFoundError:  # Python < 3.11
     tomllib = None
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-CONFIG_PATH = os.path.join(ROOT, "bin", "win", "config.toml")
+CONFIG_PATH = os.path.join(ROOT, "conf", "config.toml")
+LEGACY_CONFIG_PATH = os.path.join(ROOT, "bin", "win", "config.toml")
 
 USER_AGENT = "opsi-framework-fetch/1.0"
 TIMEOUT = 60
@@ -69,8 +70,16 @@ class Cancelled(DownloadError):
 # Konfiguration
 # ---------------------------------------------------------------------
 
+def config_path():
+    if os.path.isfile(CONFIG_PATH) and os.path.isfile(LEGACY_CONFIG_PATH):
+        raise DownloadError("Konfiguration doppelt vorhanden: {0} und {1}. "
+                            "Bitte eine Datei entfernen oder verschieben.".format(
+                                CONFIG_PATH, LEGACY_CONFIG_PATH))
+    return CONFIG_PATH if os.path.isfile(CONFIG_PATH) else LEGACY_CONFIG_PATH
+
+
 def load_config(path=None):
-    path = path or CONFIG_PATH
+    path = path if path is not None else config_path()
     if not os.path.isfile(path):
         return {}
     if tomllib is None:

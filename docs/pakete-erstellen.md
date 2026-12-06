@@ -111,7 +111,7 @@ readable) and tells you in plain language what to do.
 
 ### 2.2 Setting the project name and product prefix
 
-`framework.toml` applies to **both** sides, the panel on Windows and the build on the server:
+`conf/framework.toml` applies to **both** sides, the panel on Windows and the build on the server:
 
 ```toml
 [framework]
@@ -142,30 +142,42 @@ prefix is what tells you which products come from this repository, and *Serverst
 Leaving the prefix empty switches the feature off.
 
 **A prefix of your own that isn't versioned.** If your depot's prefix shouldn't appear in the
-repository, put it in a `framework.local.toml` next to `framework.toml`:
+repository, put it in a `conf/framework.local.toml` next to `conf/framework.toml`:
 
 ```toml
 [products]
 prefix = "firma_"
 ```
 
-The file is listed in `.gitignore`, but it's uploaded to the server just like `framework.toml`,
+The file is listed in `.gitignore`, but it's uploaded to the server just like `conf/framework.toml`,
 because that's where packages are built and where the prefix counts. If you delete it, it also
 disappears from the server at the next sync. The panel shows which prefix applies when it starts.
 
 Only values from `[products]` and `[depot]` can be overridden, only keys that exist in
-`framework.toml`, and only with a value of the same type. A typo such as `prefx` is therefore an
+`conf/framework.toml`, and only with a value of the same type. A typo such as `prefx` is therefore an
 error: the panel and the build stop with a message instead of quietly building with the
 versioned prefix, which opsi would treat as a different product. `[framework]` (name, version)
 is the same on every machine and can't be changed locally.
 
+Existing installations may continue using `framework.toml` and `framework.local.toml` in
+the repository root, and `bin/win/config.toml`. To migrate, move each existing local file
+to `conf/` without overwriting another file. If both the old and new location of the same
+configuration file exist, check which settings to keep and remove the duplicate; the
+program reports the conflict instead of choosing. The framework files may be uploaded
+to the server, but `config.toml` must stay local.
+
 ### 2.3 Creating the configuration
 
+For a new installation, copy the versioned template:
+
 ```bash
-copy bin\win\config.example.toml bin\win\config.toml
+copy conf\config.example.toml conf\config.toml
 ```
 
-Set at least these four values in `bin/win/config.toml`:
+If you already have `bin/win/config.toml`, move that file instead of creating a second
+configuration, and keep your existing settings.
+
+Set at least these four values in `conf/config.toml`:
 
 ```toml
 [server]
@@ -209,7 +221,7 @@ credentials never appear in any log or error message.
 
 **GitHub's request limit.** Without authentication, requests to `api.github.com` are limited to
 60 an hour per public IP address (`X-RateLimit-Remaining: 0`). Once you hit that, add a personal
-token under `[github]` in `bin/win/config.toml` or set the `GITHUB_TOKEN` environment variable:
+token under `[github]` in `conf/config.toml` or set the `GITHUB_TOKEN` environment variable:
 
 ```toml
 [github]
@@ -229,9 +241,10 @@ Start the panel:
 python bin\win\opsi_panel.py
 ```
 
-For everyday use, double-clicking `bin\win\opsi_panel.pyw` is enough: the same code, just
-without the empty console window next to it. Keep the `.py` for running without a window
-(`--cli`) and whenever you want to read the output as it happens.
+For everyday use, double-clicking `opsi_panel.pyw` in the repository root is enough: the same code,
+just without the empty console window next to it. The existing `bin\win\opsi_panel.pyw` starter
+still works. Keep the `.py` for running without a window (`--cli`) and whenever you want to read
+the output as it happens.
 
 In the *Server* menu, choose *Public Key anzeigen* (show public key), copy the key, and add it
 to `~/.ssh/authorized_keys` on the server. Then choose *Server* → *Verbindung testen* (test
@@ -252,7 +265,7 @@ missing, the test says so explicitly. Uploading still creates that copy by itsel
 WSL are handled exactly as they are when uploading; WSL keeps its own `known_hosts`, separate
 from Windows.
 
-With `internet_test = true` under `[proxy]` in `bin/win/config.toml`, the test also checks
+With `internet_test = true` under `[proxy]` in `conf/config.toml`, the test also checks
 whether `https://www.google.com/` can be reached through the proxy, as a last step
 (`Internetzugang ueber: …`). It's off by default, because on a computer without internet it
 would run into a timeout every time.
@@ -266,7 +279,7 @@ the action stops with a message that names the cause and the fix. Without this c
 only report ‘Permission denied (publickey)’ and exit code 255.
 
 **Every time it starts**, the panel syncs the tools with the server: `bin/`, `common/`,
-`framework.toml`, and, if present, `framework.local.toml` are uploaded if they differ from what's
+`conf/framework.toml`, and, if present, `conf/framework.local.toml` are uploaded if they differ from what's
 on the server; products aren't. The log only mentions it when something was actually uploaded.
 Without a connection to the server, the sync stays silent; a missing or unusable key is reported,
 though, because it doesn't fix itself.
@@ -317,7 +330,7 @@ recently `packageName` and `mode = "package"`). To make an old framework say so,
 requires_framework = "1.3.0"
 ```
 
-At start the panel compares it with `version` in `framework.toml` (as numbers, so 1.10 is higher
+At start the panel compares it with `version` in `conf/framework.toml` (as numbers, so 1.10 is higher
 than 1.3) and warns if the framework is older. The file is optional; nothing is aborted.
 
 **Moving a machine that has its products in this repository today.** The order matters. Before
@@ -403,7 +416,7 @@ on this in section 4 under *The installer is inside a ZIP archive*.
 **A driver package (.inf files)** is created the same way: choose *Diese Datei verwenden* and
 pick the `.inf`. Not just that one file is taken but the whole folder it's in, including the
 catalogue and subfolders; the `.inf` keeps its name. Version, manufacturer, and devices are read
-from the `.inf`. Details in [docs/treiberpakete.md](docs/treiberpakete.md) (German).
+from the `.inf`. Details in [docs/inf-treiberpakete.md](inf-treiberpakete.md) (German).
 
 **If the file isn't an installer at all but an archive that only unpacks itself** (vendors like
 to ship drivers as a ‘WinZip Self-Extractor’), the log tells you what's inside and what to do
@@ -945,6 +958,15 @@ In the panel, choose *Alles ausführen* (run everything). This runs *Von URL lad
 *Analysieren* → *Hochladen* (upload) → *Paket bauen* (build package) → *Paket abholen* (fetch
 package). The finished package is then in `dist/`.
 
+The tool sync happens when the runner first accesses a server target in this session, not when
+the panel window is opened. It only compares `bin/`, `common/`, `conf/framework.toml`, and an existing
+`conf/framework.local.toml`; products are not transferred by this step.
+
+Before replacing `build/<id>/`, `generate.py` completes the package in a temporary staging
+directory. The old build is kept as a backup until the staged directory can be exchanged.
+Package or input errors leave the previous build unchanged. If the exchange itself fails, the
+old build is restored when possible; otherwise the retained backup path is reported.
+
 *Client → Dist-Ordner aufräumen …* checks the local `dist/` folder (or
 `[local] dist_dir`) for all products. It keeps the newest product version and
 package revision, and previews older `.opsi` files and their `.md5` and
@@ -1402,7 +1424,7 @@ Three things the check **doesn't** do:
 
 * It doesn't look for the version on download pages. Where there's no machine-readable
   information, the column stays empty. The reasons are explained in
-  [docs/download-adressen.md](docs/download-adressen.md) (German). (The download *address*, on
+  [docs/download-adressen-hintergrund.md](download-adressen-hintergrund.md) (German). (The download *address*, on
   the other hand, can be read from a page; see the next section.)
 * It doesn't download anything. That's still the job of *Von URL laden*, and you decide whether
   the new version is any good.
@@ -1711,7 +1733,7 @@ The five fields:
 
 | Field | Meaning |
 |---|---|
-| `requiredProduct` | folder name of the other product, **without the prefix**, just like `id`. The prefix from `framework.toml` is added at build time |
+| `requiredProduct` | folder name of the other product, **without the prefix**, just like `id`. The prefix from `conf/framework.toml` is added at build time |
 | `action` | *our* action that triggers the dependency. Usually `setup` |
 | `requiredStatus` | `installed`: the other product must **be** installed; opsi installs it first if it's missing. The normal case |
 | `requiredAction` | alternative to `requiredStatus`: `setup` forces the other product to **run as well** in this pass, even if it's already installed |
@@ -1757,7 +1779,7 @@ Cumulative updates for Windows 11 take a route of their own: not through *Neues 
 (create new package) but through **MSU-Update verwalten** (manage MSU update), in the button bar
 and in the *Produkt* (product) menu.
 
-The full reasoning is in [docs/windows-updates.md](docs/windows-updates.md) (German). This is
+The full reasoning is in [docs/windows-11-updates.md](windows-11-updates.md) (German). This is
 just what you do each month.
 
 ### 7.1 The monthly routine
@@ -1824,7 +1846,7 @@ title and in the changelog as ‘OS Builds 26200.9168 and …’. The value from
 (`10.0.26200.9168`) has to be entered without the leading `10.0.`. The KB number is pre-filled
 from the file name.
 
-So that the central `manifest.json` can be found, enter it in `bin/win/config.toml`:
+So that the central `manifest.json` can be found, enter it in `conf/config.toml`:
 
 ```toml
 [updates]
@@ -1986,8 +2008,8 @@ date given is the modification date of the product folder on the depot. It also 
 someone touches something there by hand.
 
 **Other people's products aren't in the list.** It's filtered by the prefix from
-`framework.toml`, so the list only shows what comes from this framework. Packages from uib, such
-as `opsi-win-driver-update` for drivers (see [docs/treiber-updates.md](docs/treiber-updates.md),
+`conf/framework.toml`, so the list only shows what comes from this framework. Packages from uib, such
+as `opsi-win-driver-update` for drivers (see [docs/treiber-aktualisieren.md](treiber-aktualisieren.md),
 German), are on the same depot but don't appear here. configed is the place for those.
 
 ---
@@ -2061,7 +2083,7 @@ column.
 | `Es fehlt .../probe.json` (…/probe.json is missing) | the product has never been analysed | press *Analysieren* |
 | `WARNUNG: source.type ist 'x', erkannt wurde 'y'` (source.type is 'x', 'y' was detected) | the vendor has changed the installer type | `source.type` in `product.toml` |
 | Installer type isn't recognized at all | some installers don't carry a known signature | look inside with 7-Zip; see 3.4 |
-| `Die Datei ist kein Installer, sondern ein ZIP-Archiv mit Entpacker` (the file isn't an installer but a ZIP archive with an extractor) | the vendor ships an archive that only unpacks itself | extract it; the finding says what's inside. For an `.inf`: type `treiberpaket`, see [docs/treiberpakete.md](docs/treiberpakete.md) |
+| `Die Datei ist kein Installer, sondern ein ZIP-Archiv mit Entpacker` (the file isn't an installer but a ZIP archive with an extractor) | the vendor ships an archive that only unpacks itself | extract it; the finding says what's inside. For an `.inf`: type `treiberpaket`, see [docs/inf-treiberpakete.md](inf-treiberpakete.md) |
 | `Die Katalogdatei des Treiberpakets fehlt` (the driver package's catalogue file is missing) | only the `.inf` is in `files/` | put the `.inf`'s whole folder in `files/` |
 | *Von URL laden* is greyed out | none of the selected products has a download address | *URL* column; `[source] url` or *Produkt → Download-Adresse einrichten …* (set up download address) |
 | `WARNUNG: Beim Hersteller gibt es …, lokal liegt …` (the vendor has …, locally there's …) before downloading | fixed address with a version number, and the vendor is ahead; the old file is downloaded again | *Produkt → Download-Adresse einrichten …* or adjust `[source] url` |
@@ -2094,7 +2116,7 @@ column.
 | Client reports `failed`, and the log says ‘Produkt ist danach nicht auffindbar’ (product can't be found afterwards) | `detect.displayName` doesn't match | uninstall registry on the client |
 | Client reports `failed` with exit code 1603 | the previous version wasn't removed cleanly, or the application was still running | MSI log, see below |
 | Driver package: the log shows exit code 259 and ‘erfolgreich’ (successful) | not an error: no matching device is connected, and the driver is ready in the driver store | the line ‘Bedeutung des Exitcodes [259] …’ (meaning of exit code 259) underneath |
-| Driver package: client reports `failed` | the catalogue is missing or not validly signed, or `pnputil.exe` couldn't be reached | `C:\Windows\INF\setupapi.dev.log` on the client; [docs/treiberpakete.md](docs/treiberpakete.md), section 6 |
+| Driver package: client reports `failed` | the catalogue is missing or not validly signed, or `pnputil.exe` couldn't be reached | `C:\Windows\INF\setupapi.dev.log` on the client; [docs/inf-treiberpakete.md](inf-treiberpakete.md), section 6 |
 | Client stays on `installed` although nothing happened | can't happen, because the package checks after installing | – |
 
 **Which log is where:**
@@ -2353,15 +2375,15 @@ if (Test-Path $quelle) { Move-Item $quelle "$env:ProgramData\Beispiel\config" -F
 | `selfextract` | EXE that runs silently by itself and takes no switches (the Defender updater, for example) |
 | `generic` | any call; `install.command` is required |
 | `files` | no installer; only rolls out `payload/`; see section 5 |
-| `msu` | Windows update; see [docs/windows-updates.md](docs/windows-updates.md) (German) and section 7 |
-| `delldup` | Dell Update Package (BIOS/firmware). In two stages: stage the update, restart according to `reboot_policy`, then check `Win32_BIOS` against `source.version`. `source.version` is required. See [docs/dell-bios.md](docs/dell-bios.md) (German) |
-| `treiberpaket` | **driver package (.inf files).** The whole `files/` folder, including subfolders, goes into the package; it's installed with `pnputil /add-driver … /install`, bypassing the vendor's setup. Detection and removal use the Windows driver store. See [docs/treiberpakete.md](docs/treiberpakete.md) (German) |
+| `msu` | Windows update; see [docs/windows-11-updates.md](windows-11-updates.md) (German) and section 7 |
+| `delldup` | Dell Update Package (BIOS/firmware). In two stages: stage the update, restart according to `reboot_policy`, then check `Win32_BIOS` against `source.version`. `source.version` is required. See [docs/dell-bios-updates.md](dell-bios-updates.md) (German) |
+| `treiberpaket` | **driver package (.inf files).** The whole `files/` folder, including subfolders, goes into the package; it's installed with `pnputil /add-driver … /install`, bypassing the vendor's setup. Detection and removal use the Windows driver store. See [docs/inf-treiberpakete.md](inf-treiberpakete.md) (German) |
 
 In the confirmation window, the same list appears as hover text on the *Installertyp* (installer
 type) field.
 
 Adding a new type means adding an entry to `INSTALLER_TYPES` in `bin/build/generate.py`. The
-details are in the [README](README.md).
+details are in the [README](../README.md).
 
 ### 11.3 Properties in every package
 
@@ -2618,7 +2640,7 @@ Schlüssel nicht lesbar) und sagt dir im Klartext, was zu tun ist.
 
 ### 2.2 Projektname und Produkt-Präfix festlegen
 
-`framework.toml` gilt für **beide** Seiten, das Panel unter Windows und den Bau auf dem Server:
+`conf/framework.toml` gilt für **beide** Seiten, das Panel unter Windows und den Bau auf dem Server:
 
 ```toml
 [framework]
@@ -2649,30 +2671,42 @@ danach filtert *Serverstand abrufen*.
 Lässt du das Präfix leer, ist die Funktion abgeschaltet.
 
 **Ein eigenes Präfix, ohne es zu versionieren.** Soll das Präfix deines Depots nicht im
-Repository stehen, gehört es in eine `framework.local.toml` neben `framework.toml`:
+Repository stehen, gehört es in eine `conf/framework.local.toml` neben `conf/framework.toml`:
 
 ```toml
 [products]
 prefix = "firma_"
 ```
 
-Die Datei steht in `.gitignore`, wird aber genau wie `framework.toml` auf den Server übertragen,
+Die Datei steht in `.gitignore`, wird aber genau wie `conf/framework.toml` auf den Server übertragen,
 denn dort wird gebaut, und dort zählt das Präfix. Löschst du sie, verschwindet sie beim
 nächsten Abgleich auch auf dem Server. Welches Präfix gilt, zeigt das Panel beim Start an.
 
 Überschreiben lassen sich nur Werte aus `[products]` und `[depot]`, nur Schlüssel, die es in
-`framework.toml` gibt, und nur mit demselben Typ. Ein Tippfehler wie `prefx` ist deshalb ein
+`conf/framework.toml` gibt, und nur mit demselben Typ. Ein Tippfehler wie `prefx` ist deshalb ein
 Fehler: Panel und Bau brechen mit einer Meldung ab, statt still mit dem versionierten Präfix zu
 bauen – für opsi wäre das ein anderes Produkt. `[framework]` (Name, Version) ist auf jedem
 Rechner gleich und lässt sich nicht lokal ändern.
 
+Bei bestehenden Installationen funktionieren `framework.toml` und `framework.local.toml`
+im Projektwurzelverzeichnis sowie `bin/win/config.toml` weiterhin. Für die Umstellung kannst
+du vorhandene lokale Dateien nach `conf/` verschieben, ohne andere Dateien zu überschreiben.
+Liegt dieselbe Konfigurationsdatei am alten und am neuen Ort, wird der Konflikt gemeldet:
+Prüfe die Einstellungen und entferne die nicht benötigte Kopie. Die Framework-Dateien
+dürfen auf den Server, `config.toml` bleibt dagegen lokal.
+
 ### 2.3 Konfiguration anlegen
 
+Für eine neue Installation die versionierte Vorlage kopieren:
+
 ```bash
-copy bin\win\config.example.toml bin\win\config.toml
+copy conf\config.example.toml conf\config.toml
 ```
 
-In `bin/win/config.toml` mindestens diese vier Werte eintragen:
+Ist bereits eine `bin/win/config.toml` vorhanden, verschiebe stattdessen diese Datei und
+behalte deine Einstellungen, statt eine zweite Konfiguration anzulegen.
+
+In `conf/config.toml` mindestens diese vier Werte eintragen:
 
 ```toml
 [server]
@@ -2718,7 +2752,7 @@ Fehlermeldung.
 
 **Anfragelimit von GitHub.** Für Abfragen an `api.github.com` gilt ohne Anmeldung ein festes
 Limit von 60 Anfragen pro Stunde und öffentlicher IP-Adresse (`X-RateLimit-Remaining: 0`). Ist
-es erreicht, trägst du in `bin/win/config.toml` unter `[github]` ein persönliches Token ein
+es erreicht, trägst du in `conf/config.toml` unter `[github]` ein persönliches Token ein
 oder setzt die Umgebungsvariable `GITHUB_TOKEN`:
 
 ```toml
@@ -2739,8 +2773,9 @@ Panel starten:
 python bin\win\opsi_panel.py
 ```
 
-Im Alltag reicht ein Doppelklick auf `bin\win\opsi_panel.pyw`: derselbe Code, nur ohne das
-leere Konsolenfenster daneben. Die `.py` brauchst du für den Betrieb ohne Fenster (`--cli`) und
+Im Alltag reicht ein Doppelklick auf `opsi_panel.pyw` im Projektwurzelverzeichnis: derselbe Code,
+nur ohne das leere Konsolenfenster daneben. Der bisherige Starter `bin\win\opsi_panel.pyw`
+funktioniert weiterhin. Die `.py` brauchst du für den Betrieb ohne Fenster (`--cli`) und
 immer dann, wenn du die Ausgabe mitlesen willst.
 
 Im Menü *Server* → *Public Key anzeigen* den Schlüssel kopieren und auf dem Server in
@@ -2761,7 +2796,7 @@ des Schlüssels in WSL schon vorhanden sein; fehlt sie, sagt der Test das ausdr�
 Hochladen legt diese Kopie weiterhin selbst an. Hostschlüssel in WSL werden genauso behandelt
 wie beim Hochladen; WSL führt dafür eine eigene `known_hosts`, getrennt von Windows.
 
-Mit `internet_test = true` unter `[proxy]` in `bin/win/config.toml` prüft der Test als letzten
+Mit `internet_test = true` unter `[proxy]` in `conf/config.toml` prüft der Test als letzten
 Schritt zusätzlich, ob `https://www.google.com/` über den Proxy erreichbar ist
 (`Internetzugang ueber: …`). Das ist standardmäßig aus, weil es am Rechner ohne Internet jedes
 Mal in eine Zeitüberschreitung liefe.
@@ -2774,11 +2809,12 @@ es die unter `identity_file` genannte Datei nicht, hat sie eine Passphrase oder 
 Benutzer sie lesen, bricht die Aktion mit einer Meldung ab, die Ursache und Abhilfe nennt. Ohne
 diese Prüfung meldete SSH nur „Permission denied (publickey)“ und Rückgabewert 255.
 
-**Bei jedem Start** gleicht das Panel die Werkzeuge mit dem Server ab: `bin/`, `common/`,
-`framework.toml` und, falls vorhanden, `framework.local.toml` werden übertragen, wenn sie sich
-vom Stand auf dem Server unterscheiden – Produkte nicht. Im Protokoll steht nur dann etwas, wenn
-wirklich etwas übertragen wurde. Ohne Verbindung zum Server bleibt der Abgleich stumm; ein
-fehlender oder unbrauchbarer Schlüssel wird aber gemeldet, denn der behebt sich nicht von selbst.
+**Beim ersten Serverzugriff je Sitzung und Ziel** gleicht das Panel die Werkzeuge ab: `bin/`,
+`common/`, `conf/framework.toml` und, falls vorhanden, `conf/framework.local.toml` werden übertragen,
+wenn sie sich vom Stand auf dem Server unterscheiden – Produkte nicht. Im Protokoll steht nur
+dann etwas, wenn wirklich etwas übertragen wurde. Ohne Verbindung zum Server bleibt der Abgleich
+stumm; ein fehlender oder unbrauchbarer Schlüssel wird aber gemeldet, denn der behebt sich nicht
+von selbst.
 
 **Erklärungen:** Hältst du die Maus über einen Knopf, ein Feld oder eine Spaltenüberschrift,
 erscheint nach kurzer Zeit eine Erklärung neben dem Mauszeiger und gleichzeitig in der
@@ -2827,7 +2863,7 @@ Wurzelverzeichnis des Produkte-Repositorys eine `products.toml` an:
 requires_framework = "1.3.0"
 ```
 
-Das Panel vergleicht sie beim Start mit `version` aus `framework.toml` (als Zahlen, 1.10 ist also
+Das Panel vergleicht sie beim Start mit `version` aus `conf/framework.toml` (als Zahlen, 1.10 ist also
 höher als 1.3) und warnt, wenn das Framework älter ist. Die Datei ist freiwillig; abgebrochen
 wird nichts.
 
@@ -2912,7 +2948,7 @@ gewünschte Datei. Mehr dazu in Abschnitt 4 unter *Der Installer steckt in einem
 **Ein Treiberpaket (.inf-Dateien)** legst du genauso an: *Diese Datei verwenden* und die `.inf`
 auswählen. Übernommen wird dann nicht nur diese eine Datei, sondern der ganze Ordner, in dem sie
 liegt, samt Katalog und Unterordnern; die `.inf` behält dabei ihren Namen. Version, Hersteller
-und Geräte stehen in der `.inf`. Einzelheiten in [docs/treiberpakete.md](docs/treiberpakete.md).
+und Geräte stehen in der `.inf`. Einzelheiten in [docs/inf-treiberpakete.md](inf-treiberpakete.md).
 
 **Ist die Datei gar kein Installer, sondern ein Archiv, das sich nur selbst auspackt**
 (Hersteller liefern Treiber gern als „WinZip Self-Extractor“), steht im Protokoll, was darin
@@ -3452,6 +3488,16 @@ eventuell Voraussetzungen. Daraus ergibt sich meist sofort der richtige Typ.
 Im Panel *Alles ausführen* wählen. Das erledigt nacheinander *Von URL laden* → *Analysieren* →
 *Hochladen* → *Paket bauen* → *Paket abholen*. Das fertige Paket liegt danach in `dist/`.
 
+Der Werkzeugabgleich erfolgt beim ersten Serverzugriff eines Runner-Laufs in dieser Sitzung,
+nicht beim Öffnen des Panel-Fensters. Verglichen werden `bin/`, `common/`, `conf/framework.toml`
+und eine vorhandene `conf/framework.local.toml`; Produkte werden dabei nicht übertragen.
+
+Vor dem Austausch von `build/<id>/` erstellt `generate.py` das Paket in einem temporären
+Staging-Verzeichnis. Das bisherige Build bleibt bis zum erfolgreichen Austausch als Sicherung
+bestehen. Eingabe- oder Paketierungsfehler lassen den bisherigen Stand unangetastet. Scheitert
+der Austausch selbst, wird der alte Stand nach Möglichkeit zurückgespielt; andernfalls nennt
+die Fehlermeldung den aufbewahrten Sicherungspfad.
+
 *Client → Dist-Ordner aufräumen …* prüft den lokalen Ordner `dist/` (bzw.
 `[local] dist_dir`) für alle Produkte. Die neueste Produktversion und
 Paketrevision bleiben erhalten; ältere `.opsi`-Dateien und ihre `.md5`- und
@@ -3909,7 +3955,7 @@ Drei Dinge, die die Prüfung **nicht** tut:
 
 * Sie sucht die Version nicht auf Downloadseiten. Wo es keine maschinenlesbare Auskunft gibt,
   bleibt die Spalte leer. Warum das so ist, steht in
-  [docs/download-adressen.md](docs/download-adressen.md). (Die Download-*Adresse* dagegen lässt
+  [docs/download-adressen-hintergrund.md](download-adressen-hintergrund.md). (Die Download-*Adresse* dagegen lässt
   sich von einer Seite ablesen, siehe den nächsten Abschnitt.)
 * Sie lädt nichts herunter. Das bleibt Sache von *Von URL laden*, und ob die neue Version taugt,
   entscheidest du.
@@ -4213,7 +4259,7 @@ Die fünf Felder:
 
 | Feld | Bedeutung |
 |---|---|
-| `requiredProduct` | Verzeichnisname des anderen Produkts, **ohne Präfix**, genau wie bei `id`. Das Präfix aus `framework.toml` kommt beim Bauen dazu |
+| `requiredProduct` | Verzeichnisname des anderen Produkts, **ohne Präfix**, genau wie bei `id`. Das Präfix aus `conf/framework.toml` kommt beim Bauen dazu |
 | `action` | *unsere* Aktion, die die Abhängigkeit auslöst. Meistens `setup` |
 | `requiredStatus` | `installed`: Das andere Produkt muss installiert **sein**; opsi holt es nach, falls es fehlt. Der Normalfall |
 | `requiredAction` | Alternative zu `requiredStatus`: `setup` erzwingt, dass das andere Produkt in diesem Lauf **mitläuft**, auch wenn es schon installiert ist |
@@ -4259,7 +4305,7 @@ irgendetwas kopiert wird.
 Kumulative Updates für Windows 11 gehen einen eigenen Weg: nicht über *Neues Paket anlegen*,
 sondern über **MSU-Update verwalten** (in der Knopfleiste und im Menü *Produkt*).
 
-Die ausführliche Begründung steht in [docs/windows-updates.md](docs/windows-updates.md). Hier nur
+Die ausführliche Begründung steht in [docs/windows-11-updates.md](windows-11-updates.md). Hier nur
 das, was du jeden Monat tust.
 
 ### 7.1 Die Monatsroutine
@@ -4325,7 +4371,7 @@ Ziel-Buildnummer, die Identität noch gelesen wird; der Grund steht im Klartext 
 Changelog als „OS Builds 26200.9168 and …“. Die Angabe aus der Registry (`10.0.26200.9168`)
 trägst du ohne das führende `10.0.` ein. Die KB-Nummer wird aus dem Dateinamen vorbelegt.
 
-Damit die zentrale `manifest.json` gefunden wird, trägst du sie in `bin/win/config.toml` ein:
+Damit die zentrale `manifest.json` gefunden wird, trägst du sie in `conf/config.toml` ein:
 
 ```toml
 [updates]
@@ -4484,9 +4530,9 @@ keinen Zeitstempel (nur `productId`, `productType`, `productVersion`, `packageVe
 `depotId` und `locked`). Angegeben ist deshalb das Änderungsdatum des Produktverzeichnisses auf
 dem Depot. Es ändert sich auch, wenn dort jemand von Hand etwas anfasst.
 
-**Fremde Produkte fehlen in der Liste.** Gefiltert wird nach dem Präfix aus `framework.toml`, die
+**Fremde Produkte fehlen in der Liste.** Gefiltert wird nach dem Präfix aus `conf/framework.toml`, die
 Liste zeigt also nur, was aus diesem Framework stammt. Pakete von uib, etwa
-`opsi-win-driver-update` für Treiber (siehe [docs/treiber-updates.md](docs/treiber-updates.md)),
+`opsi-win-driver-update` für Treiber (siehe [docs/treiber-aktualisieren.md](treiber-aktualisieren.md)),
 liegen auf demselben Depot, tauchen hier aber nicht auf. Für sie ist configed zuständig.
 
 ---
@@ -4557,7 +4603,7 @@ ist dazu da, Platz zu schaffen, nicht zum Aufräumen, und braucht deshalb keine 
 | `Es fehlt .../probe.json` | das Produkt wurde noch nie analysiert | *Analysieren* drücken |
 | `WARNUNG: source.type ist 'x', erkannt wurde 'y'` | der Hersteller hat den Installertyp gewechselt | `source.type` in der `product.toml` |
 | Installertyp wird gar nicht erkannt | manche Installer haben keine bekannte Signatur | mit 7-Zip hineinschauen, siehe 3.4 |
-| `Die Datei ist kein Installer, sondern ein ZIP-Archiv mit Entpacker` | der Hersteller liefert ein Archiv, das sich nur auspackt | auspacken; der Befund nennt, was darin steckt. Bei einer `.inf`: Typ `treiberpaket`, siehe [docs/treiberpakete.md](docs/treiberpakete.md) |
+| `Die Datei ist kein Installer, sondern ein ZIP-Archiv mit Entpacker` | der Hersteller liefert ein Archiv, das sich nur auspackt | auspacken; der Befund nennt, was darin steckt. Bei einer `.inf`: Typ `treiberpaket`, siehe [docs/inf-treiberpakete.md](inf-treiberpakete.md) |
 | `Die Katalogdatei des Treiberpakets fehlt` | in `files/` liegt nur die `.inf` | den ganzen Ordner der `.inf` nach `files/` legen |
 | *Von URL laden* ist ausgegraut | keines der ausgewählten Produkte hat eine Download-Adresse | Spalte *URL*; `[source] url` oder *Produkt → Download-Adresse einrichten …* |
 | `WARNUNG: Beim Hersteller gibt es …, lokal liegt …` vor dem Laden | feste Adresse mit Versionsnummer, der Hersteller ist weiter; es wird wieder die alte Datei geladen | *Produkt → Download-Adresse einrichten …* oder `[source] url` anpassen |
@@ -4590,7 +4636,7 @@ ist dazu da, Platz zu schaffen, nicht zum Aufräumen, und braucht deshalb keine 
 | Client meldet `failed`, das Log zeigt „Produkt ist danach nicht auffindbar“ | `detect.displayName` passt nicht | Uninstall-Registry auf dem Client |
 | Client meldet `failed` mit Exitcode 1603 | die Vorversion wurde nicht sauber entfernt, oder das Programm lief noch | MSI-Log, siehe unten |
 | Treiberpaket: Log zeigt Exitcode 259 und „erfolgreich“ | kein Fehler: Es ist kein passendes Gerät angeschlossen, der Treiber liegt im Treiberspeicher bereit | die Zeile „Bedeutung des Exitcodes [259] …“ darunter |
-| Treiberpaket: Client meldet `failed` | der Katalog fehlt oder ist nicht gültig signiert, oder `pnputil.exe` war nicht erreichbar | `C:\Windows\INF\setupapi.dev.log` am Client; [docs/treiberpakete.md](docs/treiberpakete.md), Abschnitt 6 |
+| Treiberpaket: Client meldet `failed` | der Katalog fehlt oder ist nicht gültig signiert, oder `pnputil.exe` war nicht erreichbar | `C:\Windows\INF\setupapi.dev.log` am Client; [docs/inf-treiberpakete.md](inf-treiberpakete.md), Abschnitt 6 |
 | Client bleibt auf `installed`, obwohl nichts passiert ist | kann nicht vorkommen, denn das Paket prüft nach der Installation nach | – |
 
 **Welches Log wo liegt:**
@@ -4851,14 +4897,14 @@ if (Test-Path $quelle) { Move-Item $quelle "$env:ProgramData\Beispiel\config" -F
 | `selfextract` | EXE, die von sich aus still durchläuft und keine Schalter annimmt (etwa der Defender-Updater) |
 | `generic` | beliebiger Aufruf, `install.command` ist Pflicht |
 | `files` | kein Installer, rollt nur `payload/` aus, siehe Abschnitt 5 |
-| `msu` | Windows-Update, siehe [docs/windows-updates.md](docs/windows-updates.md) und Abschnitt 7 |
-| `delldup` | Dell Update Package (BIOS/Firmware). In zwei Stufen: bereitstellen, je nach `reboot_policy` neu starten, dann `Win32_BIOS` gegen `source.version` prüfen. `source.version` ist Pflicht. Siehe [docs/dell-bios.md](docs/dell-bios.md) |
-| `treiberpaket` | **Treiberpaket (.inf-Dateien).** Der ganze Ordner `files/` samt Unterordnern kommt ins Paket; eingespielt wird mit `pnputil /add-driver … /install`, am Setup des Herstellers vorbei. Erkannt und entfernt wird über den Treiberspeicher von Windows. Siehe [docs/treiberpakete.md](docs/treiberpakete.md) |
+| `msu` | Windows-Update, siehe [docs/windows-11-updates.md](windows-11-updates.md) und Abschnitt 7 |
+| `delldup` | Dell Update Package (BIOS/Firmware). In zwei Stufen: bereitstellen, je nach `reboot_policy` neu starten, dann `Win32_BIOS` gegen `source.version` prüfen. `source.version` ist Pflicht. Siehe [docs/dell-bios-updates.md](dell-bios-updates.md) |
+| `treiberpaket` | **Treiberpaket (.inf-Dateien).** Der ganze Ordner `files/` samt Unterordnern kommt ins Paket; eingespielt wird mit `pnputil /add-driver … /install`, am Setup des Herstellers vorbei. Erkannt und entfernt wird über den Treiberspeicher von Windows. Siehe [docs/inf-treiberpakete.md](inf-treiberpakete.md) |
 
 Im Bestätigungsfenster steht dieselbe Liste im Mouse-Over des Felds *Installertyp*.
 
 Ein neuer Typ ist ein Eintrag in `INSTALLER_TYPES` in `bin/build/generate.py`. Die Einzelheiten
-stehen in der [README](README.md).
+stehen in der [README](../README.md).
 
 ### 11.3 Properties in jedem Paket
 

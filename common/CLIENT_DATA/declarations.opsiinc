@@ -113,6 +113,7 @@ DefVar $UninstallSilentArgs$
 ; Neustarts und ist die Bremse gegen eine Schleife.
 DefVar $Stage$
 DefVar $StageAttempt$
+DefVar $StageTargetMismatch$
 DefVar $RebootBlockedBy$
 ; Der vor dem Einspielen vorgefundene Wert. Nach dem Neustart ist er der
 ; Vergleichsmassstab fuer Produkte, die keinen festen Zielwert haben.
@@ -168,6 +169,13 @@ DefVar $OfwTmp2$
 DefVar $OfwCurrentKey$
 DefVar $OfwBaseKey$
 DefVar $OfwCandidateName$
+DefVar $OfwCandidateCount$
+DefVar $OfwCandidateKey$
+DefVar $OfwCandidateView$
+DefVar $OfwCandidateKeys$
+DefVar $OfwCandidateNames$
+DefVar $OfwRegistryView$
+DefVar $OfwBaseView$
 DefStringList $OfwList$
 DefStringList $OfwList2$
 DefStringList $OfwMap$

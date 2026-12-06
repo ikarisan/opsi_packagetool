@@ -3,7 +3,7 @@
 # ---------------------------------------------------------------------
 # Diese Datei wird versioniert und von BEIDEN Seiten gelesen: vom Build
 # auf dem opsi-Server und vom Panel unter Windows. Rechnerbezogenes
-# (Servername, Schluessel, Proxy) gehoert dagegen in bin/win/config.toml.
+# (Servername, Schluessel, Proxy) gehoert dagegen in conf/config.toml.
 #
 # Einzelne Werte aus [products] und [depot] lassen sich in
 # framework.local.toml daneben ueberschreiben - nicht versioniert, aber

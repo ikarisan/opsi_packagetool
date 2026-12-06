@@ -475,7 +475,10 @@ def _version():
     """Die Version des Frameworks, fuer die erste Zeile. Ohne ist es auch gut."""
     try:
         import tomllib
-        with open(os.path.join(ROOT, "framework.toml"), "rb") as handle:
+        path = os.path.join(ROOT, "conf", "framework.toml")
+        if not os.path.isfile(path):
+            path = os.path.join(ROOT, "framework.toml")
+        with open(path, "rb") as handle:
             return str(tomllib.load(handle).get("framework", {}).get("version", ""))
     except Exception:  # noqa: BLE001 - die Version ist Beiwerk
         return ""

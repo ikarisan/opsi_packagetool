@@ -334,7 +334,7 @@ Gelesen wird so:
 
 Die `readme.md`, die der Fetcher zu jedem Update ablegt, reicht allein aus.
 
-Damit die zentrale `manifest.json` gefunden wird, trägst du sie in `bin/win/config.toml`
+Damit die zentrale `manifest.json` gefunden wird, trägst du sie in `conf/config.toml`
 ein — nötig ist das nicht:
 
 ```toml
@@ -558,7 +558,7 @@ für `reboot_policy = "suppress"`.
 **Wann Lauf 2 dann stattfindet, ist ungeprüft.** Ohne `ExitWindows` endet das Skript
 normal, und opsi dürfte den ActionRequest zurücksetzen — die Nachprüfung käme dann erst
 beim nächsten `setup`, nicht beim nächsten Neustart. Dieselbe offene Frage steht in
-[dell-bios.md](dell-bios.md); im Code-Review ist sie Befund B2.
+[dell-bios-updates.md](dell-bios-updates.md); im Code-Review ist sie Befund B2.
 
 ### Nur installieren, nie entfernen
 
@@ -755,7 +755,7 @@ Nichts davon lässt sich ohne einen Windows-Client entscheiden:
    aus `rebootBlockingProcesses`) — beim nächsten Neustart oder erst beim nächsten `setup`.
 5. **Ob `/LogPath` mit Anführungszeichen um den Pfad zurechtkommt.** Beim Dell-DUP ist das
    für `/l=` geklärt — Dell erlaubt die Anführungszeichen ausdrücklich (siehe
-   [dell-bios.md](dell-bios.md)); für DISM ist es nicht dokumentiert.
+   [dell-bios-updates.md](dell-bios-updates.md)); für DISM ist es nicht dokumentiert.
 
 ## Nicht Teil davon
 

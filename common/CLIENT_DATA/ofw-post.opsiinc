@@ -53,9 +53,27 @@ else
 		Set $OfwFailMsg$ = "Im Paket fehlt das Verzeichnis payload, obwohl Dateien ausgerollt werden sollen."
 		Sub_ofw_fail
 	else
+		Sub_ofw_prepare_payload
 		Set $OfwList$ = splitString($PayloadPairs$, "|")
 		for %ofwpair% in $OfwList$ do Sub_ofw_copy_one_pair
+		if $OfwFailed$ = "false"
+			Sub_ofw_verify_payload
+		endif
 	endif
+endif
+
+[Sub_ofw_prepare_payload]
+if not($PayloadFiles$ = "")
+	Set $OfwList$ = splitString($PayloadFiles$, "|")
+	for %ofwfile% in $OfwList$ do Sub_ofw_prepare_one_payload_file
+endif
+
+[Sub_ofw_prepare_one_payload_file]
+if FileExists("%ofwfile%")
+	comment "  entferne alte Nutzlastdatei %ofwfile%"
+	delete -f "%ofwfile%"
+else
+	comment "  alte Nutzlastdatei %ofwfile% ist nicht vorhanden"
 endif
 
 [Sub_ofw_copy_one_pair]

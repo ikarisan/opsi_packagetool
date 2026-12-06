@@ -1,7 +1,7 @@
 # =====================================================================
-# Vorlage fuer bin/win/config.toml
+# Vorlage fuer conf/config.toml
 # ---------------------------------------------------------------------
-# Diese Datei kopieren nach:   bin/win/config.toml
+# Diese Datei kopieren nach:   conf/config.toml
 # und dort die Werte eintragen. config.toml steht in .gitignore, weil
 # sie ein Proxy-Passwort enthalten kann.
 # =====================================================================

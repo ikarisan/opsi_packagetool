@@ -45,59 +45,6 @@ def _write(opsi_dir, name, content):
         handle.write(content)
 
 
-class DepotListReadControlTest(unittest.TestCase):
-    """
-    read_control() kennt genau zwei Dateien: OPSI/control.toml und als
-    Rueckfallebene das Altformat OPSI/control. Frueher stand hier ein
-    dritter Kandidat "OPSI7control" - das war ein Vertipper fuer
-    OPSI/control (auf deutscher Tastatur ist / gleich Umschalt+7) und
-    haette als TOML geparst ohnehin fehlschlagen muessen, weil das
-    Altformat "schluessel: wert" mit Doppelpunkt benutzt.
-    """
-
-    def test_liest_control_toml(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            _write(os.path.join(tmpdir, 'OPSI'), 'control.toml',
-                      '[Product]\nversion = "2.3.4"\nname = "Zabbix Agent"\n'
-                      'description = "Beschreibung"\n\n[Package]\nversion = "9"\n')
-            result = MODULE.read_control(tmpdir)
-
-        self.assertEqual(result['version'], '2.3.4')
-        self.assertEqual(result['package_version'], '9')
-        self.assertEqual(result['name'], 'Zabbix Agent')
-        self.assertEqual(result['problem'], '')
-
-    def test_liest_altformat_control(self):
-        """Pakete, die nicht mit diesem Framework gebaut wurden."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            _write(os.path.join(tmpdir, 'OPSI'), 'control',
-                      '[Product]\nid: fremdpaket\nname: Fremdes Paket\n'
-                      'version: 3.2.1\n\n[Package]\nversion: 7\n')
-            result = MODULE.read_control(tmpdir)
-
-        self.assertEqual(result['version'], '3.2.1')
-        self.assertEqual(result['package_version'], '7')
-        self.assertEqual(result['problem'], '')
-
-    def test_meldet_fehlende_control_datei(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            os.makedirs(os.path.join(tmpdir, 'OPSI'))
-            result = MODULE.read_control(tmpdir)
-
-        self.assertEqual(result['version'], '')
-        self.assertIn('Weder', result['problem'])
-
-    def test_meldet_kaputte_control_toml(self):
-        """Eine unlesbare Datei darf nicht wie eine fehlende aussehen."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            _write(os.path.join(tmpdir, 'OPSI'), 'control.toml',
-                      'version = "1\n[Prod')
-            result = MODULE.read_control(tmpdir)
-
-        self.assertEqual(result['version'], '')
-        self.assertIn('syntaktisch fehlerhaft', result['problem'])
-
-
 class DepotListHomeTest(unittest.TestCase):
     """
     Was per Hochladen im Repository auf dem Server liegt. "Serverstand

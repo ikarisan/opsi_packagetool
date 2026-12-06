@@ -50,7 +50,7 @@ class FrameworkError(Exception):
 
 def load_framework(root=None):
     """
-    framework.toml aus dem Wurzelverzeichnis, ueberlagert von
+    conf/framework.toml (oder der alte Pfad), ueberlagert von
     framework.local.toml - nach derselben Regel wie beim Bauen
     (generate.load_framework), damit Panel und Server dasselbe Praefix
     sehen.
@@ -102,7 +102,7 @@ def products_notes(root=None):
     """
     Was dem Start zum Ordner products/ auffaellt - Zeilen fuers Protokoll.
 
-    products/ ist ein eigener Klon des Benutzers (siehe howto.md, "Eigene
+    products/ ist ein eigener Klon des Benutzers (siehe docs/pakete-erstellen.md, "Eigene
     Produkte") und fehlt in einem frischen Klon des Frameworks. Zwei Dinge:
 
       * Gibt es kein Produkt, sagt eine Zeile, wo man welche herbekommt.
