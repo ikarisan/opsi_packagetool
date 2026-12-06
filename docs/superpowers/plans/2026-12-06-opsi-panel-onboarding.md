@@ -40,11 +40,11 @@
 - Consumes: the existing English and German technical sections of `README.md`.
 - Produces: a bilingual technical reference containing the repository layout, execution flow, package lifecycle and design rationale, tests, special package types, and scope boundaries.
 
-- [ ] **Step 1: Create `docs/entwicklung.md` by moving the detailed English and German reference sections from `README.md`**
+- [x] **Step 1: Create `docs/entwicklung.md` by moving the detailed English and German reference sections from `README.md`**
 
   Preserve the substance of the existing sections: “Ground rules”, “Repository layout”, “What runs where”, “What a package does on the client”, “Adding a new installer type”, “Why some things are done the way they are”, “Tests”, “Packages without an uninstall entry”, and “Deliberately out of scope”. Keep code samples and test command details. Adjust relative links for the new file location; do not rewrite product behavior or claims.
 
-- [ ] **Step 2: Verify migrated content and links**
+- [x] **Step 2: Verify migrated content and links**
 
   Compare the moved sections in both languages with the source README. Check that internal links now point to the correct paths from `docs/entwicklung.md`, and run `git diff --check`.
 
@@ -63,19 +63,19 @@
 - Consumes: requirements and setup details from `docs/pakete-erstellen.md`; the Notepad++ “Neues Paket anlegen” workflow and `Alles ausführen` build sequence.
 - Produces: a bilingual, compact path for a fresh user from clone and setup to a built Notepad++ package, with deep links to the full guide for detailed SSH/configuration instructions and exceptions.
 
-- [ ] **Step 1: Write a short German and English prerequisite checklist**
+- [x] **Step 1: Write a short German and English prerequisite checklist**
 
   Include the Windows workstation and Python/tkinter, OpenSSH, and the Ubuntu 24.04 opsi 4.3 server with its required build tools. Keep these values aligned with section 1 of `docs/pakete-erstellen.md`; do not invent additional requirements.
 
-- [ ] **Step 2: Explain the minimum setup and link directly to the detailed setup sections**
+- [x] **Step 2: Explain the minimum setup and link directly to the detailed setup sections**
 
   Give a direct sequence for cloning, preparing local configuration and SSH access, and opening `opsi_panel.pyw`. Link to the exact relevant anchors in `docs/pakete-erstellen.md` for key creation, configuration, server authorization, and connection testing rather than duplicating their detailed instructions.
 
-- [ ] **Step 3: Describe the Notepad++ first-build path and add a Mermaid diagram**
+- [x] **Step 3: Describe the Notepad++ first-build path and add a Mermaid diagram**
 
   Explain using *Neues Paket anlegen* with the Notepad++ MSI, reviewing the generated product data, and running *Alles ausführen* through *Paket bauen*. State that the server build is the milestone; depot deployment and client testing are later, optional steps. Show the Windows panel → upload → opsi server → built package flow in a simple Mermaid diagram.
 
-- [ ] **Step 4: Verify the steps against the detailed guide**
+- [x] **Step 4: Verify the steps against the detailed guide**
 
   Check all commands, menu labels, requirements, and anchors against `docs/pakete-erstellen.md` and `examples/README.md`. Confirm the German and English paths describe the same outcome, and run `git diff --check`.
 
@@ -95,15 +95,15 @@
 - Consumes: the quickstart and technical reference created in Tasks 1 and 2.
 - Produces: a compact bilingual README that explains the project’s value and directs new operators to the first-build path, plus updated documentation navigation.
 
-- [ ] **Step 1: Rewrite both README language sections as a concise landing page**
+- [x] **Step 1: Rewrite both README language sections as a concise landing page**
 
   Retain a brief project description and status, who the tool is for, its principal benefit, high-level prerequisites, and a prominent first-build link. Keep license information. Remove the detailed technical sections migrated in Task 1 and avoid reproducing the quickstart; link to `docs/erste-schritte.md` and `docs/entwicklung.md`.
 
-- [ ] **Step 2: Update the documentation index**
+- [x] **Step 2: Update the documentation index**
 
   Add direct German and English links for the first-package quickstart and the contributor technical reference. Keep the existing links to the full packaging guide and topic documents.
 
-- [ ] **Step 3: Check the complete documentation path**
+- [x] **Step 3: Check the complete documentation path**
 
   Verify all changed relative links and anchors, confirm the README no longer contains the exhaustive test matrix or architecture tables, check that both languages expose the same destinations, and run `git diff --check`.
 
