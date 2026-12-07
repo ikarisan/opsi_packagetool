@@ -27,6 +27,8 @@ flowchart LR
 
 ## Vom Klon zum ersten Paket
 
+<img src="images/hauptfenster.png" alt="Hauptfenster des opsi Panels" width="800">
+
 1. Klone das Framework auf dem Windows-Arbeitsplatz und wechsle in das Verzeichnis:
 
    ```powershell
@@ -96,6 +98,8 @@ flowchart LR
 ```
 
 ## From clone to first package
+
+<img src="images/hauptfenster.png" alt="Main window of the opsi Panel" width="800">
 
 1. Clone the framework on the Windows workstation and enter the directory:
 

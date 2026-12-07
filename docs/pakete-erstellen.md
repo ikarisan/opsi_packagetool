@@ -383,6 +383,8 @@ The example used here is Notepad++.
 
 ### 3.0 The quick way: *Neues Paket anlegen* (create new package)
 
+<img src="images/neues-paket.png" alt="Create new package dialog" width="460">
+
 The panel has a button for this. You enter a product ID and choose either an address or a file
 you already have:
 
@@ -583,6 +585,8 @@ wrong, but the package is still built.
 > backslash is the most common beginner's mistake; the error message points it out explicitly.
 
 ### 3.4 Analysing
+
+<img src="images/analyse.png" alt="Analysis window" width="800">
 
 In the panel, select the product and press *Analysieren* (analyse), or run:
 
@@ -1436,6 +1440,8 @@ fault shouldn't wipe out what was still valid yesterday.
 
 ### Download addresses that don't go out of date
 
+<img src="images/download-adresse.png" alt="Download address dialog" width="700">
+
 If `[source] url` contains a version number (`…/v8.9.8/npp.8.9.8.Installer.x64.msi`), *Von URL
 laden* still downloads the old file even when the vendor moved on long ago. It does so without an
 error, which is why nobody notices. The **URL** column shows you where you stand with each
@@ -1774,6 +1780,8 @@ before anything has been copied.
 ---
 
 ## 7. Installing Windows updates
+
+<img src="images/msu-update.png" alt="Manage MSU update dialog" width="700">
 
 Cumulative updates for Windows 11 take a route of their own: not through *Neues Paket anlegen*
 (create new package) but through **MSU-Update verwalten** (manage MSU update), in the button bar
@@ -2917,6 +2925,8 @@ Als Beispiel dient Notepad++.
 
 ### 3.0 Der schnelle Weg: *Neues Paket anlegen*
 
+<img src="images/neues-paket.png" alt="Dialog Neues Paket anlegen" width="460">
+
 Dafür gibt es im Panel einen eigenen Knopf. Du gibst eine Produkt-ID an und wählst entweder eine
 Adresse oder eine Datei, die du schon hast:
 
@@ -3118,6 +3128,8 @@ Befund; gebaut wird trotzdem.
 > darauf hin.
 
 ### 3.4 Analysieren
+
+<img src="images/analyse.png" alt="Analysefenster" width="800">
 
 Im Panel das Produkt auswählen und *Analysieren* drücken, oder:
 
@@ -3967,6 +3979,8 @@ Protokoll. Eine Störung im Netz soll nicht löschen, was gestern noch galt.
 
 ### Download-Adressen, die nicht veralten
 
+<img src="images/download-adresse.png" alt="Dialog Download-Adresse einrichten" width="700">
+
 Enthält `[source] url` eine Versionsnummer (`…/v8.9.8/npp.8.9.8.Installer.x64.msi`), lädt *Von
 URL laden* auch dann noch die alte Datei, wenn der Hersteller längst weiter ist. Das geht ohne
 Fehler und fällt deshalb niemandem auf. Die Spalte **URL** zeigt dir für jedes Produkt, woran du
@@ -4301,6 +4315,8 @@ irgendetwas kopiert wird.
 ---
 
 ## 7. Windows-Updates einspielen
+
+<img src="images/msu-update.png" alt="Dialog MSU-Update verwalten" width="700">
 
 Kumulative Updates für Windows 11 gehen einen eigenen Weg: nicht über *Neues Paket anlegen*,
 sondern über **MSU-Update verwalten** (in der Knopfleiste und im Menü *Produkt*).

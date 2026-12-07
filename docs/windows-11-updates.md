@@ -44,6 +44,8 @@ diesen Begleitdateien holt sich das Panel gleich alles, was es braucht.
 
 ### 1.2 Anlegen
 
+<img src="images/msu-update.png" alt="Dialog MSU-Update verwalten" width="700">
+
 Panel → *MSU-Update verwalten* → Arbeitsweise **Neu anlegen**.
 
 1. **Produkt-ID** eintippen, z. B. `win11-25h2-cumulative`. Kleinbuchstaben, Ziffern,
